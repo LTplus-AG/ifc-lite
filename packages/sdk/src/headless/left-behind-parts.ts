@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Warn when headless `removeEntity` removes an element assembly whose parts stay behind (#16138). */
+/** Warn when headless `removeEntity` removes a product whose parts stay behind (#16138). */
 
 import { storeHasSourceEntity, type MutablePropertyView } from '@ifc-lite/mutations';
 import {
@@ -12,6 +12,8 @@ import {
 import { stepText } from './overlay.js';
 
 const DECOMP_RELS = ['IfcRelAggregates', 'IfcRelNests'] as const;
+/** `IfcSpatialElement` since IFC4; IFC2X3 starts at `IfcSpatialStructureElement`. */
+const SPATIAL_BASES = ['IfcSpatialElement', 'IfcSpatialStructureElement'] as const;
 const MAX_LISTED_IDS = 10;
 const activeFlushes = new Set<() => void>();
 const proc = typeof process === 'object' && process !== null
@@ -23,14 +25,16 @@ function isAlive(store: IfcDataStore, view: MutablePropertyView, id: number): bo
   return !view.isDeleted(id) && (storeHasSourceEntity(store, id) || (view.readNewEntity?.(id) ?? view.getNewEntity(id)) != null);
 }
 
-/** Constant-time snapshot of an `IfcElement`'s label before removal (no overlay or relation scans). */
+/** Constant-time label of a product before removal (no overlay or relation scans). `null` for anything
+ * that is no product, and for spatial elements: a storey's children are not its parts. */
 function elementLabel(store: IfcDataStore, view: MutablePropertyView, id: number): string | null {
   if (view.isDeleted(id)) return null;
   const created = view.readNewEntity?.(id) ?? view.getNewEntity(id);
   const inSource = storeHasSourceEntity(store, id);
   const rawType = view.getEntityTypeMutation(id)?.newType ?? created?.type ?? (inSource ? store.entities.getTypeName(id) : undefined);
   const type = rawType && rawType !== 'Unknown' ? normalizeIfcTypeName(rawType) : null;
-  if (!type || !getInheritanceChainAcrossSchemas(type).includes('IfcElement')) return null;
+  const chain = type ? getInheritanceChainAcrossSchemas(type) : [];
+  if (!chain.includes('IfcProduct') || SPATIAL_BASES.some((base) => chain.includes(base))) return null;
   let name = created ? (stepText(created.attributes[2]) ?? '') : (inSource ? store.entities.getName(id) : '');
   for (const entry of view.getAttributeMutationsForEntity(id)) if (entry.name === 'Name') name = entry.value;
   const pos = view.getPositionalMutationsForEntity(id);

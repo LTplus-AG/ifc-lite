@@ -71,9 +71,9 @@ For embedded or remote contexts, continue using `createBimContext({ backend })` 
   placements, and material usages; shared records, filling doors/windows, and
   `IfcRelAggregates` / `IfcRelNests` parts stay in the model. In the headless
   SDK without a viewer (`openModel`, `HeadlessBackend`, CLI scripts, and MCP
-  `script_run_mutate`), removing an `IfcElement` assembly whose parts stay
-  behind without a living parent logs one `console.warn` (naming up to 10 part
-  ids and telling callers to collect parts with `bim.decomposes(ref)` before
+  `script_run_mutate`), removing a product (an assembly, or an alignment
+  with its segments; no spatial element) whose parts stay behind without a
+  living parent logs one `console.warn` (naming up to 10 part ids and telling callers to collect parts with `bim.decomposes(ref)` before
   deleting the parent and remove each with `bim.store.removeEntity(part.ref)`,
   or undo/reopen first). Only deletions, reparenting, or undo performed before
   the next timer turn or session close suppress the warning; later async edits

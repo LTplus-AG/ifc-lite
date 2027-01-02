@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Headless `bim.store.removeEntity` warns when removing an `IfcElement`
- * assembly leaves `IfcRelAggregates` / `IfcRelNests` parts behind without a
+ * Headless `bim.store.removeEntity` warns when removing a product
+ * (not a spatial element) leaves `IfcRelAggregates` / `IfcRelNests` parts behind without a
  * living parent (#16138).
  */
 
@@ -243,6 +243,31 @@ describe('headless removeEntity warns when assembly parts stay behind (#16138)',
       }
       await waitTick();
       expect(warn).not.toHaveBeenCalled();
+    } finally {
+      session.close();
+    }
+  });
+
+  it('warns for an IFC4X3 alignment whose segments stay behind, though it is no IfcElement', async () => {
+    const step = assemblyIfc(2)
+      .replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X3_ADD2'))")
+      .replace('ENDSEC;\nEND-ISO', `#40=IFCALIGNMENTHORIZONTAL('0000000000000000000040',$,'H1',$,$,$,$);
+#41=IFCALIGNMENTSEGMENT('0000000000000000000041',$,'S1',$,$,$,$,#43);
+#42=IFCALIGNMENTSEGMENT('0000000000000000000042',$,'S2',$,$,$,$,#43);
+#43=IFCALIGNMENTHORIZONTALSEGMENT($,$,#44,0.,0.,0.,10.,$,.LINE.);
+#44=IFCCARTESIANPOINT((0.,0.));
+#45=IFCRELNESTS('0000000000000000000045',$,$,$,#40,(#41,#42));
+ENDSEC;
+END-ISO`);
+    const session = await openModel(bytes(step), { modelId: 'model' });
+    try {
+      expect(session.bim.store.removeEntity({ modelId: 'model', expressId: 40 })).toBe(true);
+      await waitTick();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const message = String(warn.mock.calls[0][0]);
+      expect(message).toContain('IfcAlignmentHorizontal #40 "H1"');
+      expect(message).toContain('leaving 2 parts');
+      expect(message).toContain('#41, #42');
     } finally {
       session.close();
     }

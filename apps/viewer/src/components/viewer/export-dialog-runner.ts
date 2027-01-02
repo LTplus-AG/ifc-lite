@@ -12,8 +12,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { ifcxElementNotes, lostPropertyCollisionsNote, roundedIntegersNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
-import { ifcxScheduleRefusalForModel, singleStepScheduleSource } from '@/lib/export/model-changes';
+import { singleStepScheduleSource } from '@/lib/export/model-changes';
 import { exportableModels } from '@/lib/export/capture-export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/export/landXmlIfcDownload.js';
@@ -23,21 +22,21 @@ import { mergedExportSummary, stepExportSummary } from '@/lib/export/step-export
 import { formatMergedExportProgress, stepExportProgress } from '@/lib/export/step-progress.js';
 import { sectionMergeInputs } from '@/lib/export/section-export';
 import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
-import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { writesGeoreferencing } from '@/lib/geo/georef-changes';
-import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
+import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import type { UseTranslationResult } from '@/i18n';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
-import { hasScheduleChangesForModel, pendingScheduleRefusal, reportMergedScheduleRefusal, writesScheduleChanges } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, reportMergedScheduleRefusal, writesScheduleChanges } from '@/sdk/adapters/export-schedule-splice';
 import { countGeneratedTasks, useViewerStore } from '@/store';
-import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasRetainedSectionExport, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import type { useDialogs } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui/toast';
 import type { ExportProgress, SectionExportOptions } from '@ifc-lite/export';
 import { askBeforeExport } from './ask-before-export';
-import { activeChangesJsonMutations, changedEntityIds, changesJsonCount, exportChangesJson } from './export-changes-json.js';
+import { activeChangesJsonMutations, changesJsonCount, exportChangesJson } from './export-changes-json.js';
+import { runDialogIfcx } from './export-dialog-ifcx';
 import { buildMergeInputs, emptyMergeRefusal, mergedModels, mergeSkipNotice } from './export-merge-inputs';
 import type { resolveExportModel } from './export-model-selection';
 import type { ExportOutputInfo } from './export-output-format.js';
@@ -279,64 +278,23 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
 
     // ── IFC5 → always IFCX ──────────────────────────────────────────
     if (isIfc5) {
-      // IFC5 carries the meshes the viewer holds; a retained model that is incomplete or shape-only would export
-      // them as if they were the model (the same guard the GLB/KMZ/USD ribbon commands use).
-      const federatedModel = models.get(selectedModelId);
-      if (includeGeometry && !changesOnly && federatedModel && hasRetainedShapeOnlyModel(new Map([[selectedModelId, federatedModel]]))) {
-        return { success: false, message: t(RETAINED_SHAPE_ONLY_REASON) };
-      }
-      const state = useViewerStore.getState(), idOffset = federatedModel?.idOffset ?? 0, georefEdits = state.georefMutations.get(selectedModelId);
-      const scheduleLeftOut = (changesOnly || applyMutations)
-        ? (pendingScheduleRefusal(selectedModelId, 'IFC5', selectedModel.ifcDataStore, { ...state, loadedModelCount: state.models.size }, mutationView) ?? ifcxScheduleRefusalForModel(selectedModelId, state)) : null;
-
-      let localHidden: Set<number> | undefined, localIsolated: Set<number> | undefined;
-      let effectiveVisibleOnly = visibleOnly, effectiveApplyMutations = applyMutations;
-
-      if (changesOnly) {
-        // isolatedEntityIds is the allowlist: only the elements with an edit still in effect. Edited georeferencing needs none.
-        localIsolated = changedEntityIds(selectedModelId, mutationView, useViewerStore);
-        const georef = pendingGeoreferencing('IFC5', selectedModel.ifcDataStore, georefEdits, mutationView);
-        if (localIsolated.size === 0 && !georef.written) {
-          const message = [t('exportChangesReviewDialog.noPendingChanges'), georef.leftOut && t(georef.leftOut), scheduleLeftOut && t(scheduleLeftOut)].filter(Boolean).join(' ');
-          toast.error(message);
-          return { success: false, message };
-        }
-        effectiveVisibleOnly = true; effectiveApplyMutations = true;
-      } else if (visibleOnly) {
-        localHidden = getLocalHiddenIds(selectedModelId);
-        localIsolated = getLocalIsolatedIds(selectedModelId) ?? undefined;
-        effectiveVisibleOnly = true;
-      }
-
-      const { exportModelIfcx } = await import('@/lib/export/model-ifcx-export');
-      const result = await exportModelIfcx({
-        modelId: selectedModelId, dataStore: selectedModel.ifcDataStore,
-        geometryResult: selectedModel.geometryResult, mutationView: mutationView ?? undefined,
-        idOffset, maxExpressId: federatedModel ? federatedModel.maxExpressId ?? 0 : undefined, models: useViewerStore.getState().models, options: {
-          includeGeometry: changesOnly ? false : includeGeometry,
-          includeProperties: true,
-          applyMutations: effectiveApplyMutations, georefMutations: ifcxGeorefEdits(selectedModel.ifcDataStore, georefEdits),
-          visibleOnly: effectiveVisibleOnly, changesOnly,
-          hiddenEntityIds: localHidden,
-          isolatedEntityIds: localIsolated,
-          onlyKnownProperties,
-          author: 'IFClite',
-          stripPathPrefix: roomExportPathPrefix(useViewerStore.getState(), selectedModelId), // room path -> file path, #4444
-        },
+      const outcome = await runDialogIfcx({
+        selectedModel: { ...selectedModel, ifcDataStore: selectedModel.ifcDataStore },
+        selectedModelId,
+        includeGeometry,
+        applyMutations,
+        changesOnly,
+        visibleOnly,
+        onlyKnownProperties,
+        mutationView,
+        getLocalHiddenIds,
+        getLocalIsolatedIds,
+        models,
+        t,
+        confirmDialog,
       });
-
-      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
-      const suffix = changesOnly ? '_changes' : (visibleOnly ? '_visible' : '_export');
-      downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
-
-      const { nodeCount: nodes, meshCount: meshes, propertyCount: properties, skippedCount, propertyCollisions, roundedIntegers } = result.stats;
-      const losses = unrepresentedPsetsNote(skippedCount) + lostPropertyCollisionsNote(propertyCollisions) + roundedIntegersNote(roundedIntegers);
-      const ifcxMsg = t('notices.export.ifcx', { nodes, meshes, properties }) + losses;
-      exportedFormat = 'ifcx';
-      const notes = [...(scheduleLeftOut ? [t(scheduleLeftOut)] : []), ...ifcxElementNotes(result.stats, changesOnly), ...(result.stats.warnings ?? [])];
-      if (notes.length) return stepExportResult(ifcxMsg, notes, t);
-      toast[losses ? 'info' : 'success'](ifcxMsg); // #5201, #5376: not a plain success
-      return { success: true, message: ifcxMsg };
+      if (outcome?.success) exportedFormat = 'ifcx';
+      return outcome;
 
     // ── Pre-IFC5 full export → STEP ──────────────────────────────────
     } else {

@@ -26,6 +26,7 @@ import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { beginCollabAttempt, collabAttemptApis, liveCollabAttempt } from '@/lib/collab/session-attempt';
 import { __resetAbsorbedEmbeddedMarkupForTests, absorbEmbeddedMarkup } from '@/lib/drawing2d-markup/drawing-markup-absorbed';
 import { exportWarnings, warningOfModel } from '@/lib/export/export-warnings';
+import { refusal } from '@/lib/refusal';
 import { shownWarning, type ExportWarning } from '@/lib/export/shown-warning';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
@@ -45,11 +46,12 @@ import { ExportDialog } from './ExportDialog';
 
 const SIZES = 'Export with wrong sizes or positions?', VALUES = 'Export with wrong values?';
 const UNDO = 'To keep the right sizes, cancel and undo the deletion.';
-const ASKED: Partial<Record<ExportWarningCode, string>> = {
+const ASKED: Partial<Record<ExportWarningCode | 'sessionLeftOut' | 'sessionLeftOutWhy', string>> = {
   deletedProjectElements: SIZES, deletedProjectMap: SIZES, deletedProjectUnknownUnit: SIZES, deletedProjectMapUnknownUnit: SIZES,
   georefMapUnit: SIZES, georefPartialFactors: SIZES, georefFactorsOnUnscaled: SIZES, georefScaledUndeclared: SIZES,
   mergeUncoveredSchema: SIZES, mergeImplicitMapUnit: SIZES, mergeScaleLeft: SIZES, mergeFederated: SIZES, georefSetsSessionEdited: SIZES, georefSetsDifferentKind: SIZES, georefSetsNoUnit: SIZES,
   georefSetsNotRewritable: SIZES, georefSetsOtherCopies: SIZES, georefSetsExplicitUnit: SIZES, georefSetsDeltaOnly: SIZES,
+  anonymizeSeveralRoots: SIZES, sessionLeftOut: SIZES, sessionLeftOutWhy: SIZES,
   unwrittenUnit: VALUES, unreadableUnit: VALUES,
 };
 
@@ -222,13 +224,33 @@ describe('which warnings are asked about', () => {
   });
 
   it('says of each of them, in every language, that something is or may be wrong', () => {
-    const WRONG = { en: /wrong|may not|times too small/, de: /falsch|möglicherweise|-mal zu klein/, fr: /fauss|mauvais|peut-être|trop petits/, it: /errat|sbagliato|potrebbero|troppo piccoli/, ru: /неверн|не на том|могли|меньше, чем нужно/ };
+    const WRONG = {
+      en: /wrong|may not|times too small|lost|were not written/,
+      de: /falsch|möglicherweise|-mal zu klein|verloren|nicht geschrieben/,
+      fr: /fauss|mauvais|peut-être|trop petits|perdue|pas été écrites/,
+      it: /errat|sbagliato|potrebbero|troppo piccoli|persa|non sono state scritte/,
+      ru: /неверн|не на том|могли|меньше, чем нужно|утрачено|не записаны/,
+    };
     for (const [tag, wrong] of Object.entries(WRONG)) {
       setLocale(tag);
       for (const code of [...Object.keys(ASKED), 'mergeUnitsNotConverted']) {
         const line = shownWarning(warning(code));
         assert.match(line, wrong, `${tag} ${code}`);
       }
+    }
+  });
+
+  it('filters property-only warnings when scope is sizes, and classifies viewer-only IFCX and CityJSON keys (#16117)', async () => {
+    let askedCount = 0;
+    const silent = await askBeforeExport([{ name: 'a', models: 'a', warnings: ['Plain.', warning('unwrittenUnit')] }], new Map(), resolve, async () => { askedCount++; return true; }, 'sizes');
+    assert.equal(askedCount, 0);
+    assert.deepEqual(silent, [['Plain.']]);
+    const sized = await askBeforeExport([{ name: 'a', models: 'a', warnings: [warning('deletedProjectElements'), warning('unwrittenUnit')] }], new Map(), resolve, async () => { askedCount++; return true; }, 'sizes');
+    assert.equal(askedCount, 1);
+    assert.deepEqual(sized, [[]]);
+    assert.equal(await asks(refusal('exportDialog.ifcxGeoref.notCarried')), false);
+    for (const key of ['exportDialog.ifcxGeoref.epsgCode', 'exportDialog.ifcxGeoref.factors', 'notices.export.serverLengthUnitNote', 'cityJsonExport.localNotice'] as const) {
+      assert.equal(await asks(refusal(key)), true, key);
     }
   });
 });

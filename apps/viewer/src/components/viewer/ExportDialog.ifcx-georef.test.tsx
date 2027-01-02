@@ -11,11 +11,11 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { act } from 'react';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { cleanup, click, render, waitFor } from '@/test/render';
-import { model, OTHER, parseStep, seed } from '@/test/agent-tools-fixture';
+import { fileBytes, model, OTHER, parseStep, seed } from '@/test/agent-tools-fixture';
 import { resolve } from '@/i18n/registry.js';
 import { parseIfcx } from '@ifc-lite/ifcx';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
@@ -88,14 +88,21 @@ function button(label: string): HTMLButtonElement {
   return found;
 }
 function open(changesOnly: boolean): void {
-  render(<ExportDialog surface="ribbon" initialChangesOnly={changesOnly} />);
+  render(<><ExportDialog surface="ribbon" initialChangesOnly={changesOnly} /><ConfirmDialogHost /></>);
   click(button(resolve('exportDialog.trigger')));
 }
 /** Run the open dialog's export; the text of the file it downloaded, or null when it refused. */
-async function run(): Promise<string | null> {
+async function run(expectQuestion = false): Promise<string | null> {
+  const question = () => document.querySelector('[role="alertdialog"]');
   click(button(resolve('exportDialog.exportButton')));
-  await waitFor(() => shell().includes(resolve('exportDialog.resultSuccessTitle')) || shell().includes(NOTHING),
-    'the dialog showed neither a success nor the refusal');
+  await waitFor(() => !!question() || shell().includes(resolve('exportDialog.resultSuccessTitle')) || shell().includes(NOTHING),
+    'the dialog showed neither a question, a success nor the refusal');
+  assert.equal(!!question(), expectQuestion, expectQuestion ? 'expected confirmation dialog before IFCX download' : 'unexpected confirmation dialog');
+  if (question()) {
+    assert.deepEqual(downloadedNames(), [], 'nothing downloaded before consent');
+    click(button('Export anyway'));
+    await waitFor(() => shell().includes(resolve('exportDialog.resultSuccessTitle')), 'the dialog did not finish after consent');
+  }
   return downloadedNames().length ? written[0].text() : null;
 }
 
@@ -154,8 +161,8 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
       open(false);
       click(document.querySelectorAll<HTMLButtonElement>('[data-export-dialog-shell] [role="switch"]')[2]);
       assert.deepEqual([notes(), notes(NO_CODE)], [leftOut, 0], 'before the export');
-      assert.equal(await placeIn(await run()) === undefined, leftOut === 1);
-      assert.deepEqual([notes(), notes(NO_CODE)], [leftOut * 2, 0], 'the result says the same');
+      assert.equal(await placeIn(await run(leftOut === 1)) === undefined, leftOut === 1);
+      assert.deepEqual([notes(), notes(NO_CODE)], [leftOut, 0], 'the preview stays and the asked warning is not repeated');
     });
   }
 
@@ -167,10 +174,10 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
       open(changesOnly);
       assert.equal(shell().includes(resolve('exportDialog.pendingChangesTitle')), false, 'no pending changes are announced');
       assert.equal(notes(NO_CODE), 1, 'the dialog says so before the export');
-      const file = await run();
+      const file = await run(!changesOnly);
       if (changesOnly) assert.equal(file, null);
       else assert.equal(await placeIn(file), undefined);
-      assert.equal(notes(NO_CODE), 2, 'the result gives the reason');
+      assert.equal(notes(NO_CODE), changesOnly ? 2 : 1, changesOnly ? 'the refusal gives the reason' : 'asked before download, not repeated');
     });
   }
 
@@ -239,7 +246,7 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
 
   for (const scope of ['single', 'merged'] as const) {
     it(`property sets only, typed back, exported to IFC4 (${scope}): counted, because new records are written`, async () => {
-      const store2x3 = await parseStep(await readFile(EPSET));
+      const store2x3 = await parseStep(await fileBytes(EPSET));
       const models = [model('A', store2x3, { schemaVersion: 'IFC4' })];
       if (scope === 'merged') models.push(model('B', await parseStep(new TextEncoder().encode(OTHER)), { schemaVersion: 'IFC4' }));
       seed(models);

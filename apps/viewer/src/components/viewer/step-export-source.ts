@@ -70,7 +70,7 @@ export function writesSessionGeoref(model: StepExportModel): model is StepExport
  *     UNWRAPPED STEP payload, so an `.ifczip` model exports correctly instead
  *     of handing the raw ZIP container to the STEP-byte exporter;
  *  3. else the source file bytes, unwrapping ZIP containers (store-less fallback).
- * `warnings` lists session georeferencing edits that were refused or written only in part, `shownWarnings` as the user reads them.
+ * `warnings` lists all STEP diagnostics in English, `shownWarnings` as the user reads them.
  */
 export async function resolveStepExportSource(
   model: StepExportModel,
@@ -79,25 +79,25 @@ export async function resolveStepExportSource(
 ): Promise<{ bytes: Uint8Array; warnings: string[]; shownWarnings: ExportWarning[] }> {
   if (model.ifcDataStore) requireStepExportBytes(model.ifcDataStore);
   const view = getMutationView(model.id);
+  const shownWarnings: ExportWarning[] = [];
+  const withWarnings = (bytes: Uint8Array) => ({ bytes, warnings: shownWarnings.map(englishWarning), shownWarnings });
   const regenerate = async (store: IfcDataStore, georef?: StepExportGeorefMutations) => {
-    const { StepExporter } = await import('@/lib/export/step-export-runtime');
-    return new StepExporter(store, view ?? undefined).export({
+    const { StepExporter, exportWarnings } = await import('@/lib/export/step-export-runtime');
+    const result = new StepExporter(store, view ?? undefined).export({
       schema: store.schemaVersion,
       ...(georef ? { georefMutations: georef } : {}),
     });
+    shownWarnings.push(...exportWarnings(result.stats));
+    return withWarnings(result.content);
   };
   // Georeferencing edits live outside the mutation view, so they regenerate on their own. The exporter
   // throws on edits it cannot write (a partial position, IFC2X3); the export then goes ahead without them.
-  const shownWarnings: ExportWarning[] = [];
-  const withWarnings = (bytes: Uint8Array) => ({ bytes, warnings: shownWarnings.map(englishWarning), shownWarnings });
   if (hasGeorefEdits(georefMutations)) {
-    const { exportWarnings, sessionGeorefLeftOut } = await import('@/lib/export/export-warnings');
+    const { sessionGeorefLeftOut } = await import('@/lib/export/export-warnings');
     if (!writesSessionGeoref(model)) shownWarnings.push(sessionGeorefLeftOut());
     else {
       try {
-        const result = await regenerate(model.ifcDataStore, georefMutations);
-        shownWarnings.push(...exportWarnings({ ...result.stats, warnings: result.stats.georeferencingWarnings ?? [] }));
-        return withWarnings(result.content);
+        return await regenerate(model.ifcDataStore, georefMutations);
       } catch (error) {
         if (!isGeorefRefusal(error)) throw error;
         shownWarnings.push(sessionGeorefLeftOut(error));
@@ -105,15 +105,7 @@ export async function resolveStepExportSource(
     }
   }
   const mutationSource = resolveEnergyExportMutationSource({ mutationView: view, dataStore: model.ifcDataStore, schemaVersion: model.schemaVersion });
-  return withWarnings(mutationSource ? (await regenerate(mutationSource.dataStore)).content : await rawStepBytes(model));
-}
-
-/** {@link resolveStepExportSource} without session georeferencing, bytes only. */
-export async function resolveStepExportBytes(
-  model: StepExportModel,
-  getMutationView: (modelId: string) => MutablePropertyView | null,
-): Promise<Uint8Array> {
-  return (await resolveStepExportSource(model, getMutationView)).bytes;
+  return mutationSource ? regenerate(mutationSource.dataStore) : withWarnings(await rawStepBytes(model));
 }
 
 async function rawStepBytes(model: StepExportModel): Promise<Uint8Array> {

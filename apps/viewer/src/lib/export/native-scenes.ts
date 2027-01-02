@@ -8,7 +8,7 @@ import { modelAppearanceAssets } from '../appearance/model-assets.js';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
-import { resolveStepExportBytes, type StepExportModel } from '@/components/viewer/step-export-source';
+import { resolveStepExportSource, type StepExportModel } from '@/components/viewer/step-export-source';
 import { resolveRhinoVisibility, rhinoSceneOptions, type RhinoExportSettings } from '@/components/viewer/rhino-export-options';
 import { exportRhino3dmInWorker, type RhinoExportProgress } from './rhino-export-client';
 import { resolve as t } from '@/i18n/registry';
@@ -24,7 +24,10 @@ function gate(model: StepExportModel) {
   if (!/\.(ifc|ifczip)$/i.test(model.sourceFile.name)) throw new Error('This native exporter requires an IFC STEP source.');
 }
 export async function produceNativeUsd(model: StepExportModel, getMutationView = useViewerStore.getState().getMutationView, checkpoint = () => {}) {
-  gate(model); checkpoint(); const bytes = await resolveStepExportBytes(model, getMutationView); checkpoint();
+  gate(model);
+  checkpoint();
+  const { bytes, shownWarnings: stepWarnings } = await resolveStepExportSource(model, getMutationView);
+  checkpoint();
   const processor = new GeometryProcessor();
   try {
     await processor.init();
@@ -34,13 +37,16 @@ export async function produceNativeUsd(model: StepExportModel, getMutationView =
     const usd = processor.exportUsd(bytes);
     if (!usd) throw new Error(t('geometryExport.shared.geometryEngineUnavailableError'));
     checkpoint();
-    return new Blob([usd as BlobPart], { type: 'text/plain' });
+    return { blob: new Blob([usd as BlobPart], { type: 'text/plain' }), writer: 'usd' as const, stepWarnings, warnings: [] };
   } finally {
     processor.dispose();
   }
 }
 export async function produceNativeUsdz(model: StepExportModel, options: UsdzExportOptions = {}, getMutationView = useViewerStore.getState().getMutationView, checkpoint = () => {}) {
-  gate(model); checkpoint(); const bytes = await resolveStepExportBytes(model, getMutationView); checkpoint();
+  gate(model);
+  checkpoint();
+  const { bytes, shownWarnings: stepWarnings } = await resolveStepExportSource(model, getMutationView);
+  checkpoint();
   const retainedExport = modelAppearanceAssets.exportResources(model.id);
   const mergedResources = normalizeUsdzArchiveResources({
     originalResources: retainedExport.resources,
@@ -57,17 +63,30 @@ export async function produceNativeUsdz(model: StepExportModel, options: UsdzExp
   if (options.resources) {
     for (const [k, v] of options.resources) mergedResources.set(k, v);
   }
-  const result = await usdzEngine.exportFromIfc(bytes, mergedResources.size > 0 ? { ...options, resources: mergedResources } : options);
+  // Select the same writer as exportUsdzFromIfc on the unwrapped, edited STEP.
+  // A mesh stage can embed zero images and still omit all property sets.
+  const includeTextures = options.includeTextures !== false
+    && /\bIFC(?:IMAGE|BLOB|PIXEL)TEXTURE\s*\(/i.test(new TextDecoder('latin1').decode(bytes));
+  const result = await usdzEngine.exportFromIfc(bytes, {
+    ...options, includeTextures, ...(mergedResources.size > 0 && { resources: mergedResources }),
+  });
   checkpoint();
   return {
+    writer: includeTextures ? 'mesh' as const : 'usd' as const,
+    stepWarnings,
     blob: new Blob([result.bytes as BlobPart], { type: 'model/vnd.usdz+zip' }),
     warnings: translateUsdzWarnings([...archiveWarnings, ...result.warnings]),
   };
 }
 export async function produceNativeRhino(model: StepExportModel, settings: RhinoExportSettings, getMutationView = useViewerStore.getState().getMutationView, onProgress?: (p: RhinoExportProgress) => void, signal?: AbortSignal, checkpoint = () => {}) {
-  gate(model); signal?.throwIfAborted(); checkpoint();
-  const bytes = await resolveStepExportBytes(model, getMutationView); signal?.throwIfAborted(); checkpoint();
+  gate(model);
+  signal?.throwIfAborted();
+  checkpoint();
+  const { bytes, shownWarnings: stepWarnings } = await resolveStepExportSource(model, getMutationView);
+  signal?.throwIfAborted();
+  checkpoint();
   const visibility = settings.visibleOnly ? resolveRhinoVisibility(useViewerStore.getState(), model.id) : undefined;
   const result = await exportRhino3dmInWorker({ content: bytes, options: rhinoSceneOptions(settings, visibility), version: settings.version }, onProgress, signal);
-  checkpoint(); return result;
+  checkpoint();
+  return { ...result, stepWarnings };
 }

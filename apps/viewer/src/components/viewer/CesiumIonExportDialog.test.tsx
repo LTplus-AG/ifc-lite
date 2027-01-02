@@ -12,7 +12,8 @@ import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { configureMutationView } from '@/utils/configureMutationView';
-import { render, click, type, cleanup, waitFor } from '@/test/render';
+import { render, click, press, type, cleanup, waitFor } from '@/test/render';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { FIXTURE_MODEL, FIXTURE_WALL_A, parseFixtureModel as parseUnlocatedFixtureModel } from './anonymized-export/anonymized-export-fixture.test-support';
 import { CesiumIonExportDialog } from './CesiumIonExportDialog';
@@ -160,7 +161,7 @@ test('ion Cancel upload aborts the active request and exposes the partial asset 
   assert.equal(button('Upload').disabled, false, 'the user can retry after cancellation');
 });
 
-test('#14672 a value saved without its unit is reported with the upload and does not stop it', async () => {
+test('#14672 #16117 a value saved without its unit asks before upload; Cancel, Escape and abort upload nothing', async () => {
   const dataStore = await parseFixtureModel();
   const model = { ...fixtureModel('units.ifc'), ifcDataStore: dataStore, schemaVersion: 'IFC4' as const };
   const view = new MutablePropertyView(dataStore.properties ?? null, model.id);
@@ -168,17 +169,42 @@ test('#14672 a value saved without its unit is reported with the upload and does
   view.setProperty(FIXTURE_WALL_A, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
   useViewerStore.setState({ ...fixtureModels(model), activeModelId: model.id, mutationViews: new Map([[model.id, view]]),
     georefMutations: new Map(), scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null });
-  let sent: IonUploadInput | undefined;
-  render(<CesiumIonExportDialog surface="ribbon" upload={async input => { sent = input; return { assetId: 43 }; }} />);
+  const sent: IonUploadInput[] = [];
+  const question = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+  const dialogButton = (label: string, root: ParentNode = document) => {
+    const found = [...root.querySelectorAll('button')].find(node => node.textContent?.trim() === label);
+    assert.ok(found, `button ${label}`);
+    return found;
+  };
+  render(<><CesiumIonExportDialog surface="ribbon" upload={async input => { sent.push(input); return { assetId: 43 }; }} /><ConfirmDialogHost /></>);
   click(button('Upload to Cesium ion'));
   type(document.querySelector<HTMLInputElement>('#ion-token')!, 'private-test-token');
+  for (const dismiss of ['cancel', 'escape', 'abort'] as const) {
+    click(button('Upload'));
+    await waitFor(() => !!question() || sent.length > 0, 'expected confirmation before upload');
+    assert.ok(question(), 'dialog must ask before uploading a unit warning');
+    assert.equal(sent.length, 0, 'zero upload calls before consent');
+    const warning = question()!.querySelector('li')?.textContent ?? '';
+    assert.match(warning, /The unit "furlong" could not be written/);
+    assert.match(warning, /The project unit will apply/);
+    assert.match(warning, /Pset_New\.A .*IfcWall "Wall A" \(#\d+\)/);
+    if (dismiss === 'cancel') click(dialogButton('Cancel', question()!));
+    else if (dismiss === 'escape') press(question()!, 'Escape');
+    else {
+      const job = useActivityJournal.getState().jobs.at(-1)!;
+      act(() => activityCanceller(job.id)?.());
+    }
+    await waitFor(() => !question() && [...document.querySelectorAll('button')].some(node => node.textContent?.trim() === 'Upload' && !node.disabled), `${dismiss} did not close confirmation`);
+    assert.equal(sent.length, 0, `${dismiss} must upload nothing`);
+  }
   click(button('Upload'));
-  await waitFor(() => !!sent, 'the warning must not stop the upload');
+  await waitFor(() => !!question(), 'expected confirmation on retry');
+  click(dialogButton('Upload', question()!));
+  await waitFor(() => sent.length === 1, 'confirmed upload must run once');
   await waitFor(() => !!document.querySelector('[data-export-dialog-shell]')?.textContent?.includes('Submitted for tiling'), 'the upload must succeed');
-  const warning = document.querySelector('[data-export-dialog-shell] details li')?.textContent ?? '';
-  assert.match(warning, /The unit "furlong" could not be written/);
-  assert.match(warning, /The project unit will apply/);
-  assert.match(warning, /Pset_New\.A .*IfcWall "Wall A" \(#\d+\)/);
+  const uploaded = await new IfcParser().parseColumnar(sent[0].bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+  assert.ok(uploaded.properties.getForEntity(FIXTURE_WALL_A).some(ps => ps.name === 'Pset_New' && ps.properties.some(p => p.name === 'A')));
+  assert.doesNotMatch(document.querySelector('[data-export-dialog-shell]')?.textContent ?? '', /furlong/, 'asked warning is not repeated');
 });
 
 test('#10647 georef notice cannot close the dialog while an upload runs', async () => {

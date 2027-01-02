@@ -35,7 +35,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
-import { ExportDialogShell } from '../ExportDialogShell';
+import { useDialogs } from '@/components/ui/confirm-dialog';
+import { ExportDialogShell, type ExportDialogShellResult } from '../ExportDialogShell';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
@@ -74,6 +75,7 @@ interface AnonymizedExportDialogProps {
 
 export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDialogProps) {
   const { t } = useTranslation();
+  const { confirmDialog } = useDialogs();
   const [localOpen, setLocalOpen] = useState(false);
   // Only the trigger-less host instance (ViewerLayout's "Global Overlays")
   // responds to the store flag; a triggered instance (the export dropdown)
@@ -135,32 +137,34 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
     [set],
   );
 
-  const handleExport = useCallback(async () => {
+  const handleExport = useCallback(async (): Promise<ExportDialogShellResult | null> => {
     if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
       return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
     }
     if (!set.targetModelId || set.includedIds.size === 0) {
       return { success: false, message: t('anonymizedExport.dialog.modelDataUnavailableError') };
     }
+    const { georefMutations } = useViewerStore.getState();
     try {
       const dataStore = await ensureModelExportReady(set.targetModelId);
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
         return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       }
       if (!dataStore) throw new Error(t('anonymizedExport.dialog.modelDataUnavailableError'));
-      // Loaded with the export, as its texts are not part of the startup code.
-      const { exportWarnings } = await import('@/lib/export/export-warnings');
-      const result = await runAnonymizedExport({
+      const outcome = await runAnonymizedExport({
         store: dataStore,
         fileStem,
         includedIds: set.includedIds,
         options: toAnonymizeOptions(toggles),
+        confirm: { modelId: set.targetModelId, georefMutations, t, confirmDialog },
       });
-      const warningCount = result.stats.warnings.length;
+      if (!outcome) return null;
+      const { result, warnings } = outcome;
+      const warningCount = warnings.length;
       const msg = warningCount > 0
         ? t('anonymizedExport.dialog.exportedEntitiesWithWarnings', { count: result.stats.entityCount, warnings: warningCount })
         : t('anonymizedExport.dialog.exportedEntities', { count: result.stats.entityCount });
-      toast.success(msg);
+      if (warningCount > 0) toast.info(msg); else toast.success(msg);
 
       const relationToggles = [
         set.options.IfcRelVoidsElement ?? true ? 'voids' : null,
@@ -187,7 +191,7 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
         anonymize_georeferencing: toggles.georeferencing,
         anonymize_currency: toggles.currency,
       });
-      return { success: true, message: msg, warnings: exportWarnings(result.stats) };
+      return { success: true, message: msg, warnings };
     } catch (error) {
       const msg = t('anonymizedExport.dialog.exportFailedMessage', {
         message: error instanceof Error ? error.message : t('anonymizedExport.dialog.unknownError'),
@@ -195,7 +199,7 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
       toast.error(msg);
       return { success: false, message: msg };
     }
-  }, [set, toggles, fileStem, t, surface]);
+  }, [set, toggles, fileStem, t, surface, confirmDialog]);
 
   return (
     <ExportDialogShell

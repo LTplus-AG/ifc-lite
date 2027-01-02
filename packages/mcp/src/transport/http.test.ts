@@ -704,6 +704,14 @@ describe('HttpTransport session cap (#6943)', () => {
       cleanups.push(g.release);
       const port = await start({ maxSessions: 1, sessionIdleMs: IDLE }, g.factory);
       const sid = await initSession(port, 'alice-token');
+      const server = (transport as unknown as { server: Server }).server;
+      let onClose!: () => void;
+      const resClosed = new Promise<void>((resolve) => { onClose = resolve; });
+      server.prependListener('request', (req, res) => {
+        if (req.method === 'POST' && (req.headers.accept ?? '').includes('text/event-stream')) {
+          res.once('close', onClose);
+        }
+      });
       const ac = new AbortController();
       cleanups.push(() => ac.abort());
       const pending = request(port, 'alice-token', {
@@ -728,8 +736,8 @@ describe('HttpTransport session cap (#6943)', () => {
       expect(frames).toHaveLength(1);
       expect(frames[0]).toMatch(/^data: /);
       expect(JSON.parse(frames[0].replace(/^data: /, ''))).toEqual({ jsonrpc: '2.0', id: 2, result: {} });
-      // Let the server observe the response close before stepping the idle clock.
-      await sleep(50);
+      // Wait for the server response's real close event before stepping the idle clock.
+      await resClosed;
       // The stream closed on its own: idle time starts at close without the client aborting.
       await expectCapacityRefusal(await initialize(port));
       advance(IDLE - 1);
@@ -737,7 +745,7 @@ describe('HttpTransport session cap (#6943)', () => {
       advance(1);
       expect((await initialize(port)).status).toBe(200);
       expect(await ping(port, sid)).toBe(404);
-    });
+    }, 10_000);
 
     it('a POST SSE stream that has ended but not yet closed still blocks reclaim and starts the idle window at close (#16138)', async () => {
       const port = await start({ maxSessions: 1, sessionIdleMs: IDLE });
@@ -784,7 +792,88 @@ describe('HttpTransport session cap (#6943)', () => {
       advance(1);
       expect((await initialize(port)).status).toBe(200);
       expect(await ping(port, sid)).toBe(404);
-    });
+    }, 10_000);
+
+    it('DELETE does not call end() a second time on a draining POST SSE stream (#16138)', async () => {
+      const port = await start({ maxSessions: 1, sessionIdleMs: IDLE });
+      const sid = await initSession(port, 'alice-token');
+      const server = (transport as unknown as { server: Server }).server;
+      const heldCloses: Array<() => void> = [];
+      let endSpy: ReturnType<typeof vi.spyOn> | undefined;
+      cleanups.push(() => { for (const close of heldCloses.splice(0)) close(); });
+      server.prependListener('request', (req, res) => {
+        if (req.method !== 'POST' || !(req.headers.accept ?? '').includes('text/event-stream')) return;
+        endSpy = vi.spyOn(res, 'end');
+        const origOn = res.on.bind(res) as unknown as (event: string | symbol, listener: (...args: unknown[]) => void) => typeof res;
+        res.on = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+          if (event === 'close') {
+            heldCloses.push(() => listener());
+            return res;
+          }
+          return origOn(event, listener);
+        }) as unknown as typeof res.on;
+      });
+      const ac = new AbortController();
+      cleanups.push(() => ac.abort());
+      const stream = await request(port, 'alice-token', {
+        method: 'POST', sessionId: sid, body: PING(2), headers: { Accept: 'text/event-stream' }, signal: ac.signal,
+      });
+      expect(stream.status).toBe(200);
+      const timer = setTimeout(() => ac.abort(), 5_000);
+      try {
+        expect(await stream.text()).toMatch(/^data: /);
+      } finally {
+        clearTimeout(timer);
+      }
+      expect(endSpy).toHaveBeenCalledTimes(1);
+      // The stream is still tracked while draining; DELETE ends the session without a second res.end().
+      const del = await request(port, 'alice-token', { method: 'DELETE', sessionId: sid });
+      expect(del.status).toBe(204);
+      expect(endSpy).toHaveBeenCalledTimes(1);
+    }, 10_000);
+
+    it('an initialize aborted while the session factory is pending releases the newly opened session on SSE and JSON paths (#16138)', async () => {
+      for (const accept of ['text/event-stream', 'application/json']) {
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+        let firstStarted!: () => void;
+        const firstBuilding = new Promise<void>((resolve) => { firstStarted = resolve; });
+        let calls = 0;
+        cleanups.push(() => releaseFirst());
+        const port = await start({ maxSessions: 1, sessionIdleMs: IDLE }, {
+          build: async (scope, sessionId) => {
+            if (++calls === 1) {
+              firstStarted();
+              await firstGate;
+            }
+            return createMCPServer({ version: VERSION, scope, sessionId });
+          },
+        });
+        const server = (transport as unknown as { server: Server }).server;
+        let closed!: () => void;
+        const clientClosed = new Promise<void>((resolve) => { closed = resolve; });
+        server.prependListener('request', (req, res) => {
+          if (req.method === 'POST' && (req.headers.accept ?? '').includes(accept)) {
+            res.once('close', closed);
+          }
+        });
+        const ac = new AbortController();
+        const aborted = request(port, 'alice-token', {
+          method: 'POST',
+          body: INITIALIZE,
+          headers: { Accept: accept },
+          signal: ac.signal,
+        }).catch(() => null);
+        await firstBuilding;
+        ac.abort();
+        await Promise.all([aborted, clientClosed]);
+        releaseFirst();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect((await initialize(port)).status).toBe(200);
+        await transport?.close();
+        transport = undefined;
+      }
+    }, 10_000);
   });
 
   describe('idle timing', () => {
@@ -1033,10 +1122,12 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
       errSpy.mockRestore();
       await transport.close();
     }
-  });
+  }, 10_000);
 
   it('ends a POST SSE stream with a -32603 JSON-RPC error frame without leaking error details when handleMessage throws after headers are sent (#16138)', async () => {
     const secret = 'db-secret-token-16138';
+    let allowThrow!: () => void;
+    const readyToThrow = new Promise<void>((resolve) => { allowThrow = resolve; });
     const transport = makeTransport({
       build: (scope, sessionId) => {
         const server = createMCPServer({ version: VERSION, scope, sessionId });
@@ -1044,8 +1135,8 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
         server.handleMessage = async (m) => {
           if ((m as { method?: string }).method === 'ping') {
             server.notifyToolsChanged();
-            // Flush the notification so SSE response headers are already on the wire before throwing.
-            await sleep(20);
+            // Wait until the client receives the flushed 200 text/event-stream headers before throwing.
+            await readyToThrow;
             throw new Error(secret);
           }
           return handle(m);
@@ -1068,6 +1159,7 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
       });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/event-stream');
+      allowThrow();
       const timer = setTimeout(() => ac.abort(), 5_000);
       let text: string;
       try {
@@ -1090,11 +1182,12 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
         error: { code: -32603, message: 'Internal error' },
       });
     } finally {
+      allowThrow();
       ac.abort();
       errSpy.mockRestore();
       await transport.close();
     }
-  });
+  }, 10_000);
 
   it('closes a cancelled POST SSE stream with an empty body (#16138)', async () => {
     const { ToolRegistry } = await import('../tools/types.js');
@@ -1145,5 +1238,5 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
       ac.abort();
       await transport.close();
     }
-  });
+  }, 10_000);
 });

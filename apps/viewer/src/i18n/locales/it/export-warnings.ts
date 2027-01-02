@@ -188,4 +188,5 @@ export const exportWarningsIt = {
   'exportWarning.ask.valuesTitle': 'Esportare con valori errati?',
   'exportWarning.ask.intro': 'Nel file esportato:',
   'exportWarning.ask.undo': 'Per mantenere le dimensioni corrette, annullare l’esportazione e poi l’eliminazione.',
+  'exportWarning.cityJson.localFallback': 'La georeferenziazione del modello non è stata conservata in CityJSON. Verranno scritte le coordinate locali al posto delle coordinate cartografiche.',
 } as const;

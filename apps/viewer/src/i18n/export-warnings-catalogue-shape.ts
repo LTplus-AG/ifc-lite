@@ -184,6 +184,7 @@ const shape = {
   'ask.valuesTitle': [],
   'ask.intro': [],
   'ask.undo': [],
+  'cityJson.localFallback': [],
 } as const satisfies Record<Key, readonly string[]>;
 
 export function exportWarningMessageParameters(tail: string): readonly string[] | null {

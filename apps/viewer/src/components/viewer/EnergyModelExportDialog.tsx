@@ -34,6 +34,8 @@ import { toast } from '@/components/ui/toast';
 import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { produceNativeEnergy } from '@/lib/export/native-energy';
 import { radianceRefusalReason } from '@/lib/export/radiance-export-messages';
+import { useDialogs } from '@/components/ui/confirm-dialog';
+import { askBeforeExport } from './ask-before-export';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { RadianceSkySummary } from './RadianceSkySummary';
@@ -80,6 +82,7 @@ interface EnergyModelExportDialogProps {
 
 export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportDialogProps) {
   const { t } = useTranslation();
+  const { confirmDialog } = useDialogs();
   const models = useViewerStore((s) => s.models);
 
   const [format, setFormat] = useState<EnergyFormat>('hbjson');
@@ -90,15 +93,14 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
   const modelList = useMemo(
     () =>
       Array.from(models.values())
-        .filter((m) => m.ifcDataStore && (!m.sourceFile || /\.(ifc|ifcx|ifczip)$/i.test(m.sourceFile.name)))
-        .map((m) => ({ id: m.id, name: m.name, schemaVersion: m.schemaVersion })),
+        .filter((m) => m.ifcDataStore && (!m.sourceFile || /\.(ifc|ifcx|ifczip)$/i.test(m.sourceFile.name))),
     [models],
   );
   const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList);
 
   const spec = FORMATS[format];
 
-  const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
+  const handleExport = useCallback(async (): Promise<ExportDialogShellResult | null> => {
     // #8415: a dialog can stay open while a model switches kernels; recheck the live launch policy.
     if (hasRetainedGeometryModel(useViewerStore.getState().models)) {
       return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
@@ -108,11 +110,21 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
     }
 
     const spec = FORMATS[format];
+    const { georefMutations } = useViewerStore.getState();
     try {
-      const { blob, hbjsonSkipNote, warnings } = await produceNativeEnergy(selectedModel, format);
-      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
-        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
-      }
+      const result = await produceNativeEnergy(selectedModel, format);
+      const { blob, hbjsonSkipNote } = result;
+      const remaining = await askBeforeExport(
+        [{ name: selectedModel.name, models: selectedModel.id, warnings: result.stepWarnings }],
+        georefMutations, t, confirmDialog, 'sizes',
+      );
+      if (!remaining) return null;
+      const live = useViewerStore.getState().models;
+      if (hasUnboundedStreamingModel(live)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      if (hasRetainedGeometryModel(live)) return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
+      const current = live.get(selectedModel.id);
+      if (!current || current.sourceFile !== selectedModel.sourceFile || current.ifcDataStore !== selectedModel.ifcDataStore) return null;
+      const warnings = [...remaining[0], ...result.warnings];
       downloadBlob(blob, modelExportFilename(selectedModel.name, spec.ext));
       trackExportCompleted({ format, surface, size_kb: Math.round(blob.size / 1024) });
 
@@ -133,7 +145,7 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
       toast.error(errMsg);
       return { success: false, message: errMsg };
     }
-  }, [selectedModel, format, t, surface]);
+  }, [selectedModel, format, t, surface, confirmDialog]);
 
   const filenamePreview = selectedModel ? modelExportFilename(selectedModel.name, spec.ext) : undefined;
 

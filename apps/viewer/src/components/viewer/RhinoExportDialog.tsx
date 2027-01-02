@@ -32,6 +32,8 @@ import {
   type RhinoExportSettings,
 } from './rhino-export-options';
 import { RhinoExportFields, RhinoExportProgressRow } from './RhinoExportFields';
+import { useDialogs } from '@/components/ui/confirm-dialog';
+import { askBeforeExport } from './ask-before-export';
 import { useTranslation } from '@/i18n';
 import { produceNativeRhino } from '@/lib/export/native-scenes';
 import { isAbortError } from '@/lib/runs/abort';
@@ -50,6 +52,7 @@ interface RhinoExportDialogProps {
 
 export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) {
   const { t } = useTranslation();
+  const { confirmDialog } = useDialogs();
   const models = useViewerStore((s) => s.models);
   const getMutationView = useViewerStore((s) => s.getMutationView);
 
@@ -65,7 +68,7 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
     [],
   );
 
-  const handleExport = useCallback(async (activity: ExportDialogShellActivity): Promise<ExportDialogShellResult> => {
+  const handleExport = useCallback(async (activity: ExportDialogShellActivity): Promise<ExportDialogShellResult | null> => {
     // #8415: a dialog can stay open while a model switches kernels; recheck the live launch policy.
     if (hasRetainedGeometryModel(useViewerStore.getState().models)) {
       return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
@@ -78,19 +81,28 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
     abortRef.current = controller;
     activity.registerCancellation(controller);
     setProgress({ phase: 'scene' });
+    const { georefMutations } = useViewerStore.getState();
     try {
       const result = await produceNativeRhino(selectedModel, settings, getMutationView, setProgress, controller.signal);
-      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
-        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
-      }
-
+      setProgress(null);
+      const remaining = await askBeforeExport(
+        [{ name: selectedModel.name, models: selectedModel.id, warnings: result.stepWarnings }],
+        georefMutations, t, confirmDialog, settings.properties === 'all' ? 'all' : 'sizes',
+      );
+      if (!remaining || controller.signal.aborted) return null;
+      const live = useViewerStore.getState().models;
+      if (hasUnboundedStreamingModel(live)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      if (hasRetainedGeometryModel(live)) return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
+      const current = live.get(selectedModel.id);
+      if (!current || current.sourceFile !== selectedModel.sourceFile || current.ifcDataStore !== selectedModel.ifcDataStore) return null;
+      const warnings = [...remaining[0], ...result.warnings];
       downloadFile(result.bytes, modelExportFilename(selectedModel.name, '3dm'));
       const sizeKb = Math.round(result.bytes.byteLength / 1024);
       trackExportCompleted({ format: '3dm', surface, size_kb: sizeKb, visible_only: settings.visibleOnly });
 
       const msg = t('rhinoExport.exportedMessage', { sizeKb: String(sizeKb) });
-      toast.success(msg);
-      return { success: true, message: msg, warnings: result.warnings };
+      if (warnings.length > 0) toast.info(msg); else toast.success(msg);
+      return { success: true, message: msg, warnings };
     } catch (err) {
       if (isAbortError(err) || controller.signal.aborted) {
         return { success: false, cancelled: true, message: t('rhinoExport.cancelledMessage') };
@@ -110,7 +122,7 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
       abortRef.current = null;
       setProgress(null);
     }
-  }, [selectedModel, getMutationView, settings, t, surface]);
+  }, [selectedModel, getMutationView, settings, t, surface, confirmDialog]);
 
   const filenamePreview = selectedModel
     ? modelExportFilename(selectedModel.name, '3dm')

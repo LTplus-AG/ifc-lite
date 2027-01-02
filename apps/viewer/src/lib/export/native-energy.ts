@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import type { ExportWarning } from './shown-warning';
 import { requireStepExportBytes } from '@/lib/export/step-records-reason';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { exportRadianceFromIfc, packRadianceBundle } from '@ifc-lite/export';
@@ -29,6 +30,7 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
       // Read before the first await, so the file gets the date and place the dialog showed.
       const radianceSky = format === 'radiance' ? radianceExportSky(useViewerStore.getState(), modelId) : null;
       let warnings: string[] = [];
+      let stepWarnings: ExportWarning[] = [];
       const exportDataStore = await ensureModelExportReady(modelId); checkpoint();
       if (!exportDataStore) {
         throw new Error(t('geometryExport.energy.modelDataUnavailableError'));
@@ -125,18 +127,18 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
       if (mutationSource) {
         const sv = selectedModel.schemaVersion || 'IFC4';
         const schema = sv.includes('2X3') ? 'IFC2X3' : sv.includes('4X3') ? 'IFC4X3' : 'IFC4';
-        const { StepExporter } = await import('@/lib/export/step-export-runtime');
+        const { StepExporter, exportWarnings } = await import('@/lib/export/step-export-runtime');
         checkpoint();
         const exporter = new StepExporter(mutationSource.dataStore, mutationSource.mutationView);
-        out = await runExport(
-          exporter.export({
-            schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3',
-            includeGeometry: true,
-            applyMutations: true,
-            deltaOnly: false,
-            application: 'ifc-lite',
-          }).content,
-        );
+        const result = exporter.export({
+          schema,
+          includeGeometry: true,
+          applyMutations: true,
+          deltaOnly: false,
+          application: 'ifc-lite',
+        });
+        stepWarnings = exportWarnings(result.stats);
+        out = await runExport(result.content);
       } else {
         // Unedited (or IFC5, or source-less) model: hand the analytic exporter
         // the retained STEP bytes verbatim. `StepExporter` re-serializes
@@ -156,5 +158,5 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
       }
 
       const mimeType = format === 'radiance' ? 'application/zip' : 'application/json';
-      checkpoint(); return { blob: new Blob([out as BlobPart], { type: mimeType }), hbjsonSkipNote, stats: hbjsonStats, warnings };
+      checkpoint(); return { blob: new Blob([out as BlobPart], { type: mimeType }), hbjsonSkipNote, stats: hbjsonStats, stepWarnings, warnings };
 }

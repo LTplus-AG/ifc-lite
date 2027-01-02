@@ -13,10 +13,21 @@
 import { requireStepExportBytes } from '@/lib/export/step-records-reason';
 import type { AnonymizeOptions, AnonymizeResult } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { ConfirmOptions } from '@/components/ui/confirm-dialog';
+import type { UseTranslationResult } from '@/i18n';
 import { downloadFile, sanitizeFilename, stripExtension } from '@/lib/export/download';
+import type { ExportWarning } from '@/lib/export/shown-warning';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { resolve as t } from '@/i18n/registry';
+import { askBeforeExport } from '../ask-before-export';
+
+export interface AnonymizedExportConfirmation {
+  modelId: string;
+  georefMutations: ReturnType<typeof useViewerStore.getState>['georefMutations'];
+  t: UseTranslationResult['t'];
+  confirmDialog: (options: ConfirmOptions) => Promise<boolean>;
+}
 
 export interface RunAnonymizedExportArgs {
   store: IfcDataStore;
@@ -28,6 +39,8 @@ export interface RunAnonymizedExportArgs {
   fileStem: string;
   includedIds: ReadonlySet<number>;
   options?: AnonymizeOptions;
+  /** When supplied by the dialog, asks before downloading if relative positions are lost. */
+  confirm?: AnonymizedExportConfirmation;
 }
 
 /** Filename stem shared by the `.ifc` export and the GUID-map download, so
@@ -37,18 +50,38 @@ export function anonymizedStem(fileStem: string): string {
 }
 
 /**
- * Run `exportAnonymizedSubset` and immediately download the resulting STEP
- * file as `<stem>.ifc`. Returns the full result so the caller can
- * report stats/warnings. The old->new GlobalId map is deliberately NOT
- * offered for download here (the CLI has `--guid-map` for local correlation).
+ * Run `exportAnonymizedSubset` and download the resulting STEP file as `<stem>.ifc`,
+ * asking first when `confirm` is given and relative positions were lost (#16117).
+ * Returns `null` if cancelled, otherwise the result and any remaining warnings.
+ * The old->new GlobalId map is deliberately NOT offered for download here
+ * (the CLI has `--guid-map` for local correlation).
  */
-export async function runAnonymizedExport(args: RunAnonymizedExportArgs): Promise<AnonymizeResult> {
+export async function runAnonymizedExport(
+  args: RunAnonymizedExportArgs,
+): Promise<{ result: AnonymizeResult; warnings: ExportWarning[] } | null> {
   const { result, filename } = await produceAnonymizedExport(args);
+  // Loaded with the export, as its texts are not part of the startup code.
+  const { exportWarnings } = await import('@/lib/export/export-warnings');
+  let warnings = exportWarnings(result.stats);
+  if (args.confirm) {
+    const { modelId, georefMutations, t: translate, confirmDialog } = args.confirm;
+    const remaining = await askBeforeExport(
+      [{ name: filename, models: modelId, warnings }],
+      georefMutations, translate, confirmDialog,
+    );
+    if (!remaining) return null;
+    warnings = remaining[0];
+    const live = useViewerStore.getState().models;
+    if (live.size > 0) {
+      const current = live.get(modelId);
+      if (!current || current.ifcDataStore !== args.store) return null;
+    }
+  }
   if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
     throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
   }
   downloadFile(result.content, filename, 'text/plain');
-  return result;
+  return { result, warnings };
 }
 
 /** Same native anonymizer without a browser download side effect. */

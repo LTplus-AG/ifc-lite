@@ -37,6 +37,8 @@ import { toast } from '@/components/ui/toast';
 import { isNoRenderGeometryError } from '@ifc-lite/geometry';
 import { downloadBlob, buildExportFilename, stripExtension } from '@/lib/export/download';
 import { isStepSourceModel } from './step-export-source';
+import { useDialogs } from '@/components/ui/confirm-dialog';
+import { askBeforeExport } from './ask-before-export';
 import { useTranslation } from '@/i18n';
 import { produceNativeUsd, produceNativeUsdz } from '@/lib/export/native-scenes';
 import { usdzRefusalReason } from '@/lib/export/usdz-export-messages';
@@ -57,6 +59,7 @@ interface UsdExportDialogProps {
 
 export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
   const { t } = useTranslation();
+  const { confirmDialog } = useDialogs();
   const models = useViewerStore((s) => s.models);
   const getMutationView = useViewerStore((s) => s.getMutationView);
   const [format, setFormat] = useState<UsdFormat>('usda');
@@ -64,22 +67,10 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
   // Only STEP-backed IFC models can be exported — USD is rebuilt from the
   // source, not the tessellated geometry. `isStepSourceModel` also excludes
   // cache-restored models (no `sourceFile`) and `.ifcx` (a separate exporter).
-  const modelList = useMemo(
-    () =>
-      Array.from(models.values())
-        .filter(isStepSourceModel)
-        .map((m) => ({
-          id: m.id,
-          name: m.name,
-          sourceFile: m.sourceFile,
-          ifcDataStore: m.ifcDataStore,
-          schemaVersion: m.schemaVersion,
-        })),
-    [models],
-  );
+  const modelList = useMemo(() => Array.from(models.values()).filter(isStepSourceModel), [models]);
   const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList);
 
-  const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
+  const handleExport = useCallback(async (): Promise<ExportDialogShellResult | null> => {
     // #8415: a dialog can stay open while a model switches kernels; recheck the live launch policy.
     if (hasRetainedGeometryModel(useViewerStore.getState().models)) {
       return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
@@ -88,14 +79,24 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
       return { success: false, message: t('geometryExport.usd.noSourceDescription') };
     }
 
+    const { georefMutations } = useViewerStore.getState();
     try {
-      const { blob, warnings } =
+      const result =
         format === 'usdz'
           ? await produceNativeUsdz(selectedModel, { units: 'centimeters', upAxis: 'Y', centerAtOrigin: true }, getMutationView)
-          : { blob: await produceNativeUsd(selectedModel, getMutationView), warnings: [] };
-      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
-        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
-      }
+          : await produceNativeUsd(selectedModel, getMutationView);
+      const { blob } = result;
+      const remaining = await askBeforeExport(
+        [{ name: selectedModel.name, models: selectedModel.id, warnings: result.stepWarnings }],
+        georefMutations, t, confirmDialog, result.writer === 'usd' ? 'all' : 'sizes',
+      );
+      if (!remaining) return null;
+      const live = useViewerStore.getState().models;
+      if (hasUnboundedStreamingModel(live)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      if (hasRetainedGeometryModel(live)) return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
+      const current = live.get(selectedModel.id);
+      if (!current || current.sourceFile !== selectedModel.sourceFile || current.ifcDataStore !== selectedModel.ifcDataStore) return null;
+      const warnings = [...remaining[0], ...result.warnings];
       downloadBlob(blob, buildExportFilename(stripExtension(selectedModel.name), format));
       trackExportCompleted({ format, surface, size_kb: Math.round(blob.size / 1024) });
 
@@ -115,7 +116,7 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
       toast.error(errMsg);
       return { success: false, message: errMsg };
     }
-  }, [selectedModel, format, getMutationView, t, surface]);
+  }, [selectedModel, format, getMutationView, t, surface, confirmDialog]);
 
   const filenamePreview = selectedModel
     ? buildExportFilename(stripExtension(selectedModel.name), format)

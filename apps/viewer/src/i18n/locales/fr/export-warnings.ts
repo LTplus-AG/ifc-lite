@@ -188,4 +188,5 @@ export const exportWarningsFr = {
   'exportWarning.ask.valuesTitle': 'Exporter avec des valeurs fausses ?',
   'exportWarning.ask.intro': 'Dans le fichier exporté :',
   'exportWarning.ask.undo': 'Pour garder les bonnes tailles, annulez l’export, puis annulez la suppression.',
+  'exportWarning.cityJson.localFallback': 'Le géoréférencement du modèle n’a pas pu être conservé en CityJSON. Les coordonnées locales seront écrites à la place des coordonnées cartographiques.',
 } as const;

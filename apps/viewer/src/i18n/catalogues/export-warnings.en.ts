@@ -189,4 +189,5 @@ export const exportWarningsEn = {
   'exportWarning.ask.valuesTitle': 'Export with wrong values?',
   'exportWarning.ask.intro': 'In the exported file:',
   'exportWarning.ask.undo': 'To keep the right sizes, cancel and undo the deletion.',
+  'exportWarning.cityJson.localFallback': 'The model’s georeferencing could not be preserved in CityJSON. Local coordinates will be written instead of map coordinates.',
 } as const;

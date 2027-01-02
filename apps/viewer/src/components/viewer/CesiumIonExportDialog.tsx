@@ -9,6 +9,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -21,6 +22,7 @@ import { IonUploadError, ionAssetUrl, uploadToCesiumIon, type IonUploadPhase } f
 import { listIonExportModels, resolveExportModel } from './export-model-selection';
 import { preferredExportModelId } from './export-model-default';
 import { ExportDialogShell, type ExportDialogShellActivity, type ExportDialogShellResult } from './ExportDialogShell';
+import { askBeforeExport } from './ask-before-export';
 
 import { modelHasGeoreference } from '@/lib/geo/kmz-export';
 import { ExportGeorefNotice } from './ExportGeorefNotice';
@@ -34,6 +36,7 @@ export interface CesiumIonExportDialogProps {
 
 export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: CesiumIonExportDialogProps) {
   const { t } = useTranslation();
+  const { confirmDialog } = useDialogs();
   const models = useViewerStore(s => s.models);
   const activeModelId = useViewerStore(s => s.activeModelId);
   const legacyStore = useViewerStore(s => s.ifcDataStore);
@@ -66,7 +69,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
     selected.ifcDataStore, georefMutations.get(selectedId),
   ), [open, selected?.ifcDataStore, selectedId, georefMutations]);
 
-  async function onUpload(activity: ExportDialogShellActivity): Promise<ExportDialogShellResult> {
+  async function onUpload(activity: ExportDialogShellActivity): Promise<ExportDialogShellResult | null> {
     const abort = new AbortController();
     controller.current = abort;
     activity.registerCancellation(abort);
@@ -118,9 +121,23 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
       if (result.resources.exportResources().resources.size) {
         return { success: false, message: t('ionUpload.texturesUnsupported') };
       }
-      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+      if (mounted.current) setPhase(undefined);
+      const remaining = await askBeforeExport(
+        [{ name: fileName, models: selectedId, warnings: result.shownWarnings }],
+        state.georefMutations, t, confirmDialog, 'all',
+        { confirmLabel: t('ionUpload.upload'), signal: abort.signal },
+      );
+      if (abort.signal.aborted) return { success: false, cancelled: true, message: t('ionUpload.cancelled') };
+      if (!remaining || !mounted.current) return null;
+      const live = useViewerStore.getState();
+      if (hasUnboundedStreamingModel(live.models)) {
         return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       }
+      if (hasRetainedGeometryModel(live.models)) {
+        return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
+      }
+      const current = resolveExportModel(live.models, selectedId, live.ifcDataStore, live.geometryResult);
+      if (!current || current.ifcDataStore !== model.ifcDataStore) return null;
       const response = await upload({
         token, name: exportedAssetName,
         fileName,
@@ -129,7 +146,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
       });
       abort.signal.throwIfAborted();
       if (mounted.current) { setAssetId(response.assetId); setAssetName(response.name ?? exportedAssetName); }
-      return { success: true, message: t('ionUpload.accepted'), ...(unitWarnings.length ? { warnings: result.shownWarnings } : {}) };
+      return { success: true, message: t('ionUpload.accepted'), ...(remaining[0].length ? { warnings: remaining[0] } : {}) };
     } catch (error) {
       if (mounted.current && error instanceof IonUploadError) {
         setAssetId(error.assetId); setAssetName(exportedAssetName);

@@ -200,4 +200,5 @@ export const exportWarningsRu = {
   'exportWarning.ask.valuesTitle': 'Экспортировать с неверными значениями?',
   'exportWarning.ask.intro': 'В экспортированном файле:',
   'exportWarning.ask.undo': 'Чтобы сохранить верные размеры, отмените экспорт, а затем удаление.',
+  'exportWarning.cityJson.localFallback': 'Геопривязку модели не удалось сохранить в CityJSON. Вместо координат карты будут записаны локальные координаты.',
 } as const;

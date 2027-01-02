@@ -17,7 +17,7 @@ pub(crate) struct PlanLine {
 
 impl PlanLine {
     /// `None` unless every segment with a length is one [`SegmentPath`] reads.
-    pub(super) fn read(base: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Option<Self>> {
+    pub(super) fn from_base(base: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Option<Self>> {
         if base.ifc_type != IfcType::IfcCompositeCurve {
             return Ok(None);
         }
@@ -30,7 +30,7 @@ impl PlanLine {
             if crate::curve_segment::authored_segment_length(&segment, decoder) == Some(0.0) {
                 continue; // closing marker
             }
-            let Some(piece) = SegmentPath::read(&segment, decoder)? else {
+            let Some(piece) = SegmentPath::from_segment(&segment, decoder)? else {
                 return Ok(None);
             };
             end += piece.length();

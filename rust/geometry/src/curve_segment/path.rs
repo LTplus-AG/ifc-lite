@@ -25,7 +25,10 @@ pub(crate) struct SegmentPath {
 impl SegmentPath {
     /// `None` for a segment without an authored length or with a parent the
     /// sampler does not read, and for a zero-length closing marker.
-    pub(crate) fn read(segment: &DecodedEntity, decoder: &mut EntityDecoder) -> crate::Result<Option<Self>> {
+    pub(crate) fn from_segment(
+        segment: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+    ) -> crate::Result<Option<Self>> {
         if !authored_segment_length(segment, decoder).is_some_and(|length| length > 0.0) {
             return Ok(None);
         }

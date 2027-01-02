@@ -24,7 +24,7 @@ fn plan(tail: &str) -> Option<PlanLine> {
     let index = build_entity_index(&ifc);
     let mut decoder = EntityDecoder::with_index(&ifc, index);
     let base = decoder.decode_by_id(90).unwrap();
-    PlanLine::read(&base, &mut decoder).unwrap()
+    PlanLine::from_base(&base, &mut decoder).unwrap()
 }
 
 fn assert_at(plan: &PlanLine, station: f64, expected: (f64, f64, f64)) {

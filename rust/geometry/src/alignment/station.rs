@@ -134,7 +134,7 @@ impl StationCurve {
         if directrix.ifc_type == IfcType::IfcGradientCurve {
             if let Some(base) = directrix.ref_at(slot::IfcGradientCurve::BASE_CURVE) {
                 let base = decoder.decode_by_id(base)?;
-                curve.plan = budget::repeat(|| PlanLine::read(&base, decoder))?;
+                curve.plan = budget::repeat(|| PlanLine::from_base(&base, decoder))?;
             }
         }
         Ok(Some(curve))

@@ -1,0 +1,314 @@
+{
+  "description": "Authored BIM material names labelled with acceptable ÖKOBAUDAT OBD_2024_III UUIDs (or empty accept + expectUnassigned:true when ambiguous/uncertain names must stay for human review). Split into `cases` (tuning) and `holdout` (labelled before the first matcher run and never tuned on).",
+  "source": "oekobaudat",
+  "release": "OBD_2024_III",
+  "cases": [
+    {
+      "query": "Transportbeton C25/30",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": ["a71e60a5-b64b-4715-ae8a-c8c8819149d2"]
+    },
+    {
+      "query": "Ortbeton C30/37",
+      "ifcType": "IfcSlab",
+      "lang": "de",
+      "accept": ["d6f982e3-beda-49f0-a298-694fcbf3ba38"]
+    },
+    {
+      "query": "Concrete - Cast In Situ",
+      "ifcType": "IfcSlab",
+      "lang": "en",
+      "accept": ["a71e60a5-b64b-4715-ae8a-c8c8819149d2", "d6f982e3-beda-49f0-a298-694fcbf3ba38", "e3d7a045-ee91-43ac-8fb4-a5216c65ba0b"]
+    },
+    {
+      "query": "Beton, tragend 268571148",
+      "ifcType": "IfcWallStandardCase",
+      "lang": "de",
+      "accept": ["a71e60a5-b64b-4715-ae8a-c8c8819149d2", "d6f982e3-beda-49f0-a298-694fcbf3ba38", "e3d7a045-ee91-43ac-8fb4-a5216c65ba0b"]
+    },
+    {
+      "query": "f2_beton ihwg_C20/25",
+      "ifcType": "IfcFooting",
+      "lang": "nl",
+      "accept": ["e3d7a045-ee91-43ac-8fb4-a5216c65ba0b"]
+    },
+    {
+      "query": "Brettschichtholz",
+      "ifcType": "IfcBeam",
+      "lang": "de",
+      "accept": ["86138863-3c1c-4345-9ae9-03ba28a5f9a7", "78bfe151-3cf3-46cb-a1a5-61a79bbd5476"]
+    },
+    {
+      "query": "Konstruktionsvollholz KVH",
+      "ifcType": "IfcMember",
+      "lang": "de",
+      "accept": ["6b363ddc-f127-4d44-9f4b-54daada07465", "7aba3603-0689-4da5-8d24-fd92ae398d07"]
+    },
+    {
+      "query": "Cross Laminated Timber CLT",
+      "ifcType": "IfcSlab",
+      "lang": "en",
+      "accept": ["8c4eb262-9ae6-4ace-8f3d-0b06f2007f3e"]
+    },
+    {
+      "query": "Plywood sheathing",
+      "ifcType": "IfcPlate",
+      "lang": "en",
+      "accept": ["24b673e5-b737-4fe9-ab51-ca68391ccdd3", "1c01243d-fd22-4655-bfaf-484dc024d620"]
+    },
+    {
+      "query": "MDF Platte",
+      "ifcType": "IfcDoor",
+      "lang": "de",
+      "accept": ["b513a7f4-a689-4d5e-8efd-349fb25d21cb"]
+    },
+    {
+      "query": "Bewehrungsstahl",
+      "ifcType": "IfcReinforcingBar",
+      "lang": "de",
+      "accept": ["f6861618-5a92-4c3a-94ba-9f7329b29662"]
+    },
+    {
+      "query": "Structural Steel",
+      "ifcType": "IfcColumn",
+      "lang": "en",
+      "accept": ["20c29cbd-f9a2-4518-a1ce-c681246c29c8", "42de525f-7c48-4722-b503-6f423b39b4f4", "755a481d-a74b-4ba0-b417-cc26767b2d50"]
+    },
+    {
+      "query": "Aluminiumprofil",
+      "ifcType": "IfcCurtainWall",
+      "lang": "de",
+      "accept": ["3feca796-791b-46d3-8160-95ef243ffb9d", "d0e0f205-2f4d-4c7f-b63a-23a9abd6e60a", "c104fddf-7504-4b2a-9b9f-a706191ee5aa"]
+    },
+    {
+      "query": "Edelstahlblech",
+      "ifcType": "IfcCovering",
+      "lang": "de",
+      "accept": ["deae7522-47b9-47a8-b9a3-176db7c250ae"]
+    },
+    {
+      "query": "Kupferblech",
+      "ifcType": "IfcRoof",
+      "lang": "de",
+      "accept": ["e5a4ebf9-0e5c-4fd8-bb04-1acb5497312f"]
+    },
+    {
+      "query": "Mineralwolle Wärmedämmung",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": ["50d421e2-3a7b-4659-92a4-f20d6a52fcf0", "a5b22bbe-175d-4aef-bb19-4954e699eb8c", "d3661bd8-0107-4081-987b-4bdd5cfcb68d", "ac779922-219f-4730-9aef-a7da84d334c1", "60311c13-53d4-4cee-8777-1f9c9889b770", "5ad90c89-55b4-495f-9879-9b19356a2d1a"]
+    },
+    {
+      "query": "Wärmedämmung EPS",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": ["121c71e8-0f4c-4529-b72e-331198d15f0f"]
+    },
+    {
+      "query": "Extruded Polystyrene XPS",
+      "ifcType": "IfcSlab",
+      "lang": "en",
+      "accept": ["c4ddfdbc-ee2b-4dd5-a754-b317cf06470a"]
+    },
+    {
+      "query": "Holzfaserdämmplatte",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": ["c91aa879-2826-4078-8bfa-baae349549cb", "5488d3f3-1e39-4a71-b357-ef605b65ed9c"]
+    },
+    {
+      "query": "Schaumglas",
+      "ifcType": "IfcSlab",
+      "lang": "de",
+      "accept": ["7091503e-34e5-44cd-9acb-7c2f16f6097f"]
+    },
+    {
+      "query": "Kalksandstein",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": ["c916ceb3-a44d-40b7-8984-861afa589956"]
+    },
+    {
+      "query": "Mauerziegel",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": ["30514538-fcb4-483b-b5d5-c108d2037536", "b822aa09-3cb6-49a3-98f6-a3ebf325a70b", "1401638f-b9d7-4b33-9444-b072e2756f49"]
+    },
+    {
+      "query": "Porenbeton",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": ["e6819670-eb6c-4104-adea-f7f8bb2f49e6", "f1e6c40e-3f2e-4435-9fd8-abc2dd96c38c", "c5310f2b-23a1-4059-ba25-80d9b3e933f5", "45e2894f-09e7-4152-a4bd-8a13f6d5b0c3"]
+    },
+    {
+      "query": "Gipskartonplatte",
+      "ifcType": "IfcCovering",
+      "lang": "de",
+      "accept": ["0773f90c-78ef-4727-a966-3b005c1a1469", "46c055f0-84a2-423b-ae82-5264886e51ad", "deeb0bda-20fa-412a-b945-1a589638db21", "edec09e1-c56e-4655-a094-c9a18e1563ac", "f4ef6362-85e1-4aac-b263-d954d1acbcd1"]
+    },
+    {
+      "query": "Zementestrich",
+      "ifcType": "IfcSlab",
+      "lang": "de",
+      "accept": ["86d919ee-8f30-4ca4-9b7e-717aecba6ac0"]
+    },
+    {
+      "query": "Isolierverglasung",
+      "ifcType": "IfcWindow",
+      "lang": "de",
+      "accept": ["d7bf4202-d1a8-4f3e-8861-c3d78cd2bf70", "ba58d8b9-945b-4428-b4e0-aecda8b3df18"]
+    },
+    {
+      "query": "EPDM Dachbahn",
+      "ifcType": "IfcRoof",
+      "lang": "de",
+      "accept": ["498cd894-8ae6-458c-b874-9022cb148409"]
+    },
+    {
+      "query": "Bitumenbahn",
+      "ifcType": "IfcRoof",
+      "lang": "de",
+      "accept": ["23b67663-f4b0-445e-bbba-b741a59d57e6", "27ccffb8-02ec-466d-b925-f6db91d4ef71", "c984526a-18b5-45c1-a2eb-7b95466e8426", "25db4367-38c5-4483-b392-4fc071170e5e"]
+    },
+    {
+      "query": "Beton Holz Verbund",
+      "ifcType": "IfcSlab",
+      "lang": "de",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Default Material 01",
+      "ifcType": "IfcWall",
+      "lang": "en",
+      "accept": [],
+      "expectUnassigned": true
+    }
+  ],
+  "holdout": [
+    {
+      "query": "Béton armé C30/37",
+      "ifcType": "IfcColumn",
+      "lang": "fr",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Transportbeton C50/60",
+      "ifcType": "IfcColumn",
+      "lang": "de",
+      "accept": ["0a1fa7f9-ad49-4942-a173-cb8c4ad99c9b"]
+    },
+    {
+      "query": "Glulam beam",
+      "ifcType": "IfcBeam",
+      "lang": "en",
+      "accept": ["86138863-3c1c-4345-9ae9-03ba28a5f9a7", "78bfe151-3cf3-46cb-a1a5-61a79bbd5476"]
+    },
+    {
+      "query": "Schnittholz Fichte",
+      "ifcType": "IfcMember",
+      "lang": "de",
+      "accept": ["f00557bd-5b73-4624-8c7b-834db8e8b106", "2bd4c91f-16e5-4e01-b8b5-0c01aac363ce"]
+    },
+    {
+      "query": "Spanplatte roh",
+      "ifcType": "IfcCovering",
+      "lang": "de",
+      "accept": ["dce28570-db4a-4997-a05c-1fa0d75201c8", "0f2f2410-d9e2-4e0f-837a-987cb3186d81"]
+    },
+    {
+      "query": "Reinforcing steel rebar",
+      "ifcType": "IfcReinforcingBar",
+      "lang": "en",
+      "accept": ["f6861618-5a92-4c3a-94ba-9f7329b29662"]
+    },
+    {
+      "query": "Aluminium sheet cladding",
+      "ifcType": "IfcCovering",
+      "lang": "en",
+      "accept": ["143a4df2-563e-4ef9-b75b-90e1cf9f7ef9"]
+    },
+    {
+      "query": "Zinkblech",
+      "ifcType": "IfcRoof",
+      "lang": "de",
+      "accept": ["26353b00-6cd3-426d-903b-9fc5b1670398"]
+    },
+    {
+      "query": "Stone wool insulation",
+      "ifcType": "IfcWall",
+      "lang": "en",
+      "accept": ["5ad90c89-55b4-495f-9879-9b19356a2d1a", "50d421e2-3a7b-4659-92a4-f20d6a52fcf0", "a5b22bbe-175d-4aef-bb19-4954e699eb8c", "d3661bd8-0107-4081-987b-4bdd5cfcb68d", "15fb59fb-085b-4d66-9240-d098e4724112", "732dcc2d-1131-4a75-a669-e871675b5ba4", "17fd7497-26ba-4442-be48-54f83c0583de"]
+    },
+    {
+      "query": "Zellulose Einblasdämmung",
+      "ifcType": "IfcRoof",
+      "lang": "de",
+      "accept": ["5fac6347-55b0-47be-9118-d8229d7e62c4"]
+    },
+    {
+      "query": "Sand-lime brick masonry",
+      "ifcType": "IfcWall",
+      "lang": "en",
+      "accept": ["c916ceb3-a44d-40b7-8984-861afa589956"]
+    },
+    {
+      "query": "Gypsum plasterboard",
+      "ifcType": "IfcCovering",
+      "lang": "en",
+      "accept": ["0773f90c-78ef-4727-a966-3b005c1a1469", "46c055f0-84a2-423b-ae82-5264886e51ad", "deeb0bda-20fa-412a-b945-1a589638db21", "edec09e1-c56e-4655-a094-c9a18e1563ac", "f4ef6362-85e1-4aac-b263-d954d1acbcd1"]
+    },
+    {
+      "query": "Gipsputz innen",
+      "ifcType": "IfcCovering",
+      "lang": "de",
+      "accept": ["7e0c008a-009d-4357-92c1-afb2cec3bc0a"]
+    },
+    {
+      "query": "Lehmputz",
+      "ifcType": "IfcCovering",
+      "lang": "de",
+      "accept": ["422b2446-8a3f-457d-b47b-4728b2869d86"]
+    },
+    {
+      "query": "Triple glazing window",
+      "ifcType": "IfcWindow",
+      "lang": "en",
+      "accept": ["ba58d8b9-945b-4428-b4e0-aecda8b3df18"]
+    },
+    {
+      "query": "Parkett Mehrschicht",
+      "ifcType": "IfcCovering",
+      "lang": "de",
+      "accept": ["19c8f194-c3ab-4797-9b1a-8f1788bf12d8", "bfa87d42-18f1-4d7c-8786-ee60826b5050"]
+    },
+    {
+      "query": "PVC Bodenbelag",
+      "ifcType": "IfcCovering",
+      "lang": "de",
+      "accept": ["fde18fdc-ca6b-41d3-9918-aab96177fc24"]
+    },
+    {
+      "query": "Ceramic floor tile",
+      "ifcType": "IfcCovering",
+      "lang": "en",
+      "accept": ["5618689c-57a8-4860-85d3-7403ad5ba201", "91935678-1a09-43e0-8a84-294522407ac3"]
+    },
+    {
+      "query": "Stahl Dämmung",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Granitoptik Keramikfliese",
+      "ifcType": "IfcCovering",
+      "lang": "de",
+      "accept": [],
+      "expectUnassigned": true
+    }
+  ]
+}

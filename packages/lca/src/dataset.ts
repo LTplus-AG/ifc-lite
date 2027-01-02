@@ -3,52 +3,154 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The LCA dataset contract (`lcadata/dataset@1`) and its validating parser.
- *
- * One JSON document holds one immutable edition of a factor database. KBOB
- * via lcadata.ch is the first source; anything that can produce this shape
- * plugs in through {@link LcaDataSource}.
+ * The LCA dataset contract (`lcadata/dataset@1`): types, capability metadata,
+ * and source interface. Validation lives in `dataset-parse.ts`.
  */
 
-const DATASET_SCHEMA = 'lcadata/dataset@1';
+export const DATASET_SCHEMA = 'lcadata/dataset@1';
 
 export const INDICATOR_KEYS = ['gwp', 'ubp21', 'pe', 'peRenewable', 'peNonRenewable'] as const;
 export type IndicatorKey = (typeof INDICATOR_KEYS)[number];
 
-const UNITS = ['kg', 'm3', 'm2', 'm', 'pcs'] as const;
-export type DeclaredUnit = (typeof UNITS)[number];
+/** EN 15804 life-cycle modules tracked for EPD sources. KBOB never maps onto these. */
+export const MODULE_KEYS = ['A1-A3', 'C3', 'C4', 'D'] as const;
+export type ModuleKey = (typeof MODULE_KEYS)[number];
+
+export type LifecycleSystem = 'kbob' | 'en15804';
+export type BiogenicCarbonUnit = 'kg C' | 'kg CO2-eq';
+export type AssessmentStandard =
+  | 'KBOB'
+  | 'EN 15804+A2 (EF 3.1)'
+  | 'EN 15804+A2 (EF 3.0)'
+  | 'EN 15804+A2'
+  | 'EN 15804+A1';
+export type GwpComputationMethod = 'fossil+luluc' | 'total-biogenic' | 'a1';
+
+export const DECLARED_UNITS = ['kg', 'm3', 'm2', 'm', 'pcs'] as const;
+export type DeclaredUnit = (typeof DECLARED_UNITS)[number];
 
 /** The geometric unit each mass basis converts from. */
 export const GEOMETRIC_UNIT = { 'kg/m3': 'm3', 'kg/m2': 'm2', 'kg/m': 'm' } as const satisfies Record<string, DeclaredUnit>;
-type MassUnit = keyof typeof GEOMETRIC_UNIT;
+export type MassUnit = keyof typeof GEOMETRIC_UNIT;
 
 export interface Label {
   readonly de: string;
   readonly fr: string;
+  readonly en?: string;
 }
 
 /** Mass per volume, area or length. A range needs an explicit choice before it converts. */
 export type MassPer = { readonly unit: MassUnit } & ({ readonly value: number } | { readonly min: number; readonly max: number });
 
-/** Factors per declared unit. `disposal` is already part of `total`; never add it again. */
+/**
+ * Factors per declared unit. For KBOB, `disposal` is already part of `total`;
+ * never add it again. For EN 15804 sources, `total` is A1-A3 + C3 + C4 (never
+ * including D) while KBOB-only `production`/`disposal` phases and unavailable
+ * indicators are `NaN` (not available, never 0).
+ */
 export interface Factors {
   readonly total: number;
   readonly production: number;
   readonly disposal: number;
 }
 
+/** Sentinel placed in legacy `Record<IndicatorKey, Factors>` slots for unavailable indicators (never 0). */
+export const UNAVAILABLE_FACTORS: Factors = Object.freeze({
+  total: Number.NaN,
+  production: Number.NaN,
+  disposal: Number.NaN,
+});
+
+/** EN 15804 module GWP values in kg CO2-eq per 1 declared unit. */
+export interface En15804ModuleValues {
+  /** Non-biogenic GWP: `gwpFossil + gwpLuluc`, or `gwpTotal - gwpBiogenic` when fossil is undeclared, or A1 `GWP`. */
+  readonly gwp: number;
+  readonly gwpTotal?: number;
+  readonly gwpFossil?: number;
+  readonly gwpBiogenic?: number;
+  readonly gwpLuluc?: number;
+  readonly method: GwpComputationMethod;
+  /** True when `A1-A3` was summed from separately declared `A1`, `A2` and `A3`. */
+  readonly derivedFromSplit?: boolean;
+}
+
+/** Declares which life-cycle system, indicators and modules a dataset publishes. */
+export interface SourceCapabilities {
+  readonly system: LifecycleSystem;
+  readonly indicators: readonly IndicatorKey[];
+  /** EN 15804 modules declared by this source; always empty for KBOB. */
+  readonly modules: readonly ModuleKey[];
+  readonly biogenicCarbonUnit: BiogenicCarbonUnit;
+  /** Optional notice about intended use (e.g. whole-building LCA only). */
+  readonly scopeNote?: string;
+}
+
+/** Provenance of an immutable release file. */
+export interface DatasetReleaseMetadata {
+  readonly sha256?: string;
+  readonly retrievedAt?: string;
+  readonly sourceUrl?: string;
+  readonly termsUrl?: string;
+  readonly dataStockUuid?: string;
+}
+
+/** Default capabilities for legacy KBOB `lcadata/dataset@1` documents. */
+export const KBOB_CAPABILITIES: SourceCapabilities = Object.freeze({
+  system: 'kbob',
+  indicators: Object.freeze([...INDICATOR_KEYS]),
+  modules: Object.freeze([]),
+  biogenicCarbonUnit: 'kg C',
+});
+
+/** Resolve a dataset's declared capabilities, defaulting legacy KBOB documents to {@link KBOB_CAPABILITIES}. */
+export function datasetCapabilities(dataset: Pick<LcaDataset, 'capabilities'>): SourceCapabilities {
+  return dataset.capabilities ?? KBOB_CAPABILITIES;
+}
+
+/** Whether `dataset` publishes values for `indicator`. */
+export function hasIndicator(dataset: Pick<LcaDataset, 'capabilities'>, indicator: IndicatorKey): boolean {
+  return datasetCapabilities(dataset).indicators.includes(indicator);
+}
+
 export interface LcaMaterial {
-  /** Provider code, unique within an edition, e.g. `01.002` or `01.002.19`. */
+  /** Provider code, unique within an edition, e.g. `01.002` (KBOB) or a UUID (ÖKOBAUDAT / openEPD). */
   readonly code: string;
-  /** Provider UUID. Not unique: some editions share one across rows. */
+  /** Provider UUID. Not unique in every KBOB edition. */
   readonly uuid: string;
   readonly group: Label;
   readonly name: Label;
   readonly unit: DeclaredUnit;
   readonly massPer?: MassPer;
   readonly impacts: Readonly<Record<IndicatorKey, Factors>>;
-  /** kg C per declared unit, reported beside GWP, never subtracted from it. */
+  /**
+   * Stored/biogenic carbon per declared unit in `capabilities.biogenicCarbonUnit`
+   * (KBOB: `kg C`; ÖKOBAUDAT/openEPD: `kg CO2-eq`), reported beside GWP and
+   * never subtracted from it. `NaN` when not declared (`biogenicCarbonDeclared: false`).
+   */
   readonly biogenicCarbon: number;
+  /** Explicitly `false` when the entry does not declare biogenic carbon (e.g. EN 15804+A1). */
+  readonly biogenicCarbonDeclared?: boolean;
+  /** EN 15804 module GWP values per declared unit (`A1-A3`, `C3`, `C4`, `D`). Omitted for KBOB. */
+  readonly modules?: Readonly<Partial<Record<ModuleKey, En15804ModuleValues>>>;
+  /** Assessment method / standard of this dataset entry (e.g. `EN 15804+A2 (EF 3.1)`). */
+  readonly standard?: AssessmentStandard;
+  /** Source dataset type (e.g. `generic dataset`, `representative dataset`, `average dataset`, `specific dataset`). */
+  readonly datasetType?: string;
+  /** Full source classification path. */
+  readonly classification?: string;
+  /** Declaration owner / manufacturer or data provider. */
+  readonly owner?: string;
+  /** Programme operator or publisher (e.g. IBU, EPD International). */
+  readonly publisher?: string;
+  /** Entry-level dataset version string (e.g. `00.01.000`). */
+  readonly datasetVersion?: string;
+  /** Validity end date or year (ISO date or `YYYY`). */
+  readonly validUntil?: string;
+  /**
+   * Verified layer thickness in metres for homogeneous `m2` sheet products whose
+   * density and area mass agree. Never guessed from product names.
+   */
+  readonly referenceThicknessM?: number;
 }
 
 /**
@@ -61,6 +163,10 @@ export interface LcaDataset {
   /** Immutable edition key. Store it with every assessment. */
   readonly version: string;
   readonly attribution: string;
+  /** Capabilities declared by this source; omit for standard KBOB documents. */
+  readonly capabilities?: SourceCapabilities;
+  /** Provenance metadata for the underlying release file. */
+  readonly release?: DatasetReleaseMetadata;
   readonly materials: readonly LcaMaterial[];
 }
 
@@ -80,111 +186,4 @@ export class DatasetError extends Error {
   }
 }
 
-type Json = Record<string, unknown>;
-
-function isObject(value: unknown): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function str(obj: Json, key: string, where: string): string {
-  const value = obj[key];
-  if (typeof value !== 'string' || value.length === 0) throw new DatasetError(`${where}.${key} must be a non-empty string`);
-  return value;
-}
-
-function num(obj: Json, key: string, where: string): number {
-  const value = obj[key];
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new DatasetError(`${where}.${key} must be a finite number`);
-  return value;
-}
-
-function label(obj: Json, key: string, where: string): Label {
-  const value = obj[key];
-  if (!isObject(value)) throw new DatasetError(`${where}.${key} must be an object`);
-  return { de: str(value, 'de', `${where}.${key}`), fr: str(value, 'fr', `${where}.${key}`) };
-}
-
-function massPer(value: unknown, where: string): MassPer | undefined {
-  if (value === undefined) return undefined;
-  if (!isObject(value)) throw new DatasetError(`${where} must be an object`);
-  const u = value.unit;
-  if (typeof u !== 'string' || !Object.hasOwn(GEOMETRIC_UNIT, u)) throw new DatasetError(`${where}.unit is not a mass unit`);
-  const unit = u as MassUnit;
-  if ('value' in value) {
-    const v = num(value, 'value', where);
-    if (v <= 0) throw new DatasetError(`${where}.value must be positive`);
-    return { unit, value: v };
-  }
-  const min = num(value, 'min', where);
-  const max = num(value, 'max', where);
-  if (min <= 0 || max < min) throw new DatasetError(`${where} must be a positive ordered range`);
-  return { unit, min, max };
-}
-
-function material(value: unknown, where: string): LcaMaterial {
-  if (!isObject(value)) throw new DatasetError(`${where} must be an object`);
-  const unit = value.unit;
-  if (!(UNITS as readonly unknown[]).includes(unit)) throw new DatasetError(`${where}.unit '${String(unit)}' is not supported`);
-  const rawImpacts = value.impacts;
-  if (!isObject(rawImpacts)) throw new DatasetError(`${where}.impacts must be an object`);
-  const impacts = {} as Record<IndicatorKey, Factors>;
-  for (const key of INDICATOR_KEYS) {
-    const f = rawImpacts[key];
-    const at = `${where}.impacts.${key}`;
-    if (!isObject(f)) throw new DatasetError(`${at} is missing`);
-    impacts[key] = { total: num(f, 'total', at), production: num(f, 'production', at), disposal: num(f, 'disposal', at) };
-  }
-  const mp = massPer(value.massPer, `${where}.massPer`);
-  return {
-    code: str(value, 'code', where),
-    uuid: str(value, 'uuid', where).toLowerCase(),
-    group: label(value, 'group', where),
-    name: label(value, 'name', where),
-    unit: unit as DeclaredUnit,
-    impacts,
-    biogenicCarbon: num(value, 'biogenicCarbon', where),
-    ...(mp && { massPer: mp }),
-  };
-}
-
-/**
- * Validate a `lcadata/dataset@1` document. Unknown fields are ignored; any
- * other schema string, no materials, a duplicate code, an unsupported unit or a missing
- * or non-finite factor throws {@link DatasetError}.
- */
-export function parseDataset(json: unknown): LcaDataset {
-  if (!isObject(json)) throw new DatasetError('dataset must be an object');
-  if (json.schema !== DATASET_SCHEMA) throw new DatasetError(`unsupported schema '${String(json.schema)}', expected '${DATASET_SCHEMA}'`);
-  const rawMaterials = json.materials;
-  if (!Array.isArray(rawMaterials)) throw new DatasetError('dataset.materials must be an array');
-  // An empty edition would calculate every share as unassigned and report the totals as zero.
-  if (rawMaterials.length === 0) throw new DatasetError('dataset.materials is empty');
-  const seen = new Set<string>();
-  const materials = rawMaterials.map((m, i) => {
-    const parsed = material(m, `materials[${i}]`);
-    if (seen.has(parsed.code)) throw new DatasetError(`duplicate material code '${parsed.code}'`);
-    seen.add(parsed.code);
-    return parsed;
-  });
-  return deepFreeze({
-    schema: DATASET_SCHEMA,
-    source: str(json, 'source', 'dataset'),
-    version: str(json, 'version', 'dataset'),
-    attribution: str(json, 'attribution', 'dataset'),
-    materials,
-  });
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const v of Object.values(value)) deepFreeze(v);
-  }
-  return value;
-}
-
-/** A source over a bundled document, for tests and offline use. Validates on first load. */
-export function staticSource(json: unknown): LcaDataSource {
-  let dataset: Promise<LcaDataset> | undefined;
-  return { load: () => (dataset ??= new Promise((resolve) => resolve(parseDataset(json)))) };
-}
+export { parseDataset, staticSource } from './dataset-parse.js';

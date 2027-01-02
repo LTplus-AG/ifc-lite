@@ -10,10 +10,11 @@
  */
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
-import type { LcaDataset, LcaMaterial } from './dataset.js';
+import { datasetCapabilities, type LcaDataset, type LcaMaterial } from './dataset.js';
 import { cleanMaterialName, lexicalName, normalized } from './clean.js';
 import { isFamilyKey, undecided } from './decide.js';
 import { hintedGroups } from './hints.js';
+import { oekobaudatLexicalMatch, oekobaudatUndecided } from './oekobaudat-match.js';
 import { expandSynonyms, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 import { ABBREVIATIONS, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS } from './synonyms.js';
@@ -136,17 +137,18 @@ function indexed(dataset: LcaDataset): Indexed[] {
   let entries = index.get(dataset);
   if (!entries) {
     entries = dataset.materials.map((material) => {
-      const nameTokens = [...tokens(material.name.de), ...tokens(material.name.fr)];
-      const nameNumbers = [...numbers(material.name.de), ...numbers(material.name.fr)];
+      const en = material.name.en ?? '';
+      const nameTokens = [...tokens(material.name.de), ...tokens(material.name.fr), ...(en ? tokens(en) : [])];
+      const nameNumbers = [...numbers(material.name.de), ...numbers(material.name.fr), ...(en ? numbers(en) : [])];
       return {
         material,
         nameTokens,
         lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
         excludable: [...new Set([...nameTokens, ...nameImplies(material.name.de), ...nameImplies(material.name.fr)])],
-        groupTokens: tokens(material.group.de),
+        groupTokens: [...tokens(material.group.de), ...(material.group.en ? tokens(material.group.en) : [])],
         lengths: new Set(lengthsIn(nameNumbers)),
-        groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),
-        values: new Set([...valueGroups(material.name.de), ...valueGroups(material.name.fr)]),
+        groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true), ...(en ? valueGroups(en, true) : [])]),
+        values: new Set([...valueGroups(material.name.de), ...valueGroups(material.name.fr), ...(en ? valueGroups(en) : [])]),
         numberCount: new Set(nameNumbers.map((n) => n.value)).size,
       };
     });
@@ -154,6 +156,9 @@ function indexed(dataset: LcaDataset): Indexed[] {
   }
   return entries;
 }
+
+const isEn15804Source = (dataset: LcaDataset): boolean =>
+  dataset.source.toLowerCase() === 'oekobaudat' || datasetCapabilities(dataset).system === 'en15804';
 
 /** Dataset entries a name's negations leave: `Beton ohne Bewehrung` drops Stahlbeton. */
 export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
@@ -163,6 +168,7 @@ export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
 
 /** Rank dataset entries for one authored name. Synchronous; {@link lexicalMatcher} wraps it. */
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
+  if (isEn15804Source(dataset)) return oekobaudatLexicalMatch(query, dataset, topK);
   const authoredName = normalized(query.name);
   const cleaned = lexicalName(authoredName);
   const { excluded, swallowed } = nameNegations(authoredName);
@@ -343,6 +349,7 @@ export async function matchMaterials(
   // the signal or the abort landed after the last match resolved.
   signal.throwIfAborted();
   // Exclusions and unclear negations hold for every matcher, not only the lexical one.
+  const en15804 = isEn15804Source(dataset);
   const entries = indexed(dataset);
   const byCode = new Map(entries.map((e) => [e.material.code, e]));
   const assignments = new Map<string, Assignment>();
@@ -357,11 +364,14 @@ export async function matchMaterials(
     });
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);
+    const heldForReview = matcher === lexicalMatcher && top
+      ? (en15804 ? oekobaudatUndecided(m.materialName, top.material) : undecided(m.materialName, top))
+      : false;
     if (
       top && !unclear && best.score >= minScore &&
       !conflicts(top, valueGroups(cleanMaterialName(read))) &&
       !lacksAffirmed(top, nameAffirms(read)) &&
-      (matcher !== lexicalMatcher || !undecided(m.materialName, top))
+      !heldForReview
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

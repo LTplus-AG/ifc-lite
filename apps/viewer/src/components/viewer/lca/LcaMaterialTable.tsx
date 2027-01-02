@@ -85,7 +85,7 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                   {override && <Badge variant="secondary" className="shrink-0">{t('lcaPanel.whatIf.badge')}</Badge>}
                 </div>
                 {entry?.standard && (
-                  <span className="block truncate text-[10px] text-muted-foreground">{entry.standard}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{entry.standard}</span>
                 )}
               </td>
               {/* A quantity means at least one row was calculated; otherwise the sum is no impact, not zero. */}

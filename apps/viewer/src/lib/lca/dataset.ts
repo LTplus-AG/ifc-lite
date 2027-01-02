@@ -24,9 +24,10 @@ const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
 
 function readViteEnv(key: string): string | undefined {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const val = env?.[key]?.trim();
-  return val ? val : undefined;
+  const env = import.meta.env;
+  if (!env || typeof env !== 'object') return undefined;
+  const val: unknown = Reflect.get(env, key);
+  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
 }
 
 function sourceFor(id: LcaSourceId): LcaDataSource {

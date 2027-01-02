@@ -12,6 +12,7 @@ import type { LcaResult, ModuleKey } from '@ifc-lite/lca';
 import { useTranslation } from '@/i18n/useTranslation';
 
 const INCLUDED_MODULES: readonly ModuleKey[] = ['A1-A3', 'C3', 'C4'];
+const GWP_UNIT = 'kg CO2-eq';
 
 interface Props {
   result: LcaResult;
@@ -23,6 +24,7 @@ export function LcaEn15804Summary({ result, format }: Props) {
   const mods = result.moduleTotals ?? {};
   const modD = mods.D;
   const bio = result.biogenicCarbon;
+  const gwpText = (value: number) => `${format(value)} ${GWP_UNIT}`;
 
   return (
     <div className="space-y-1.5 rounded border border-border/70 bg-muted/30 p-2 text-xs" data-testid="lca-en15804-modules">
@@ -34,7 +36,7 @@ export function LcaEn15804Summary({ result, format }: Props) {
             <div key={key} className="flex items-baseline justify-between gap-2">
               <dt className="text-muted-foreground">{key}</dt>
               <dd className="shrink-0 whitespace-nowrap tabular-nums" data-testid={`lca-module-${key}`}>
-                {entry ? `${format(entry.total)} kg CO2-eq` : t('lcaPanel.notAvailable')}
+                {entry ? gwpText(entry.total) : t('lcaPanel.notAvailable')}
               </dd>
             </div>
           );
@@ -44,7 +46,7 @@ export function LcaEn15804Summary({ result, format }: Props) {
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-muted-foreground">{t('lcaPanel.modules.dSeparate')}</span>
           <span className="shrink-0 whitespace-nowrap tabular-nums" data-testid="lca-module-D">
-            {modD ? `${format(modD.total)} kg CO2-eq` : t('lcaPanel.notAvailable')}
+            {modD ? gwpText(modD.total) : t('lcaPanel.notAvailable')}
           </span>
         </div>
         <div className="flex items-baseline justify-between gap-2">
@@ -54,7 +56,7 @@ export function LcaEn15804Summary({ result, format }: Props) {
           </span>
         </div>
       </div>
-      <p className="text-[11px] text-muted-foreground">{t('lcaPanel.modules.unavailableIndicators')}</p>
+      <p className="text-xs text-muted-foreground">{t('lcaPanel.modules.unavailableIndicators')}</p>
     </div>
   );
 }

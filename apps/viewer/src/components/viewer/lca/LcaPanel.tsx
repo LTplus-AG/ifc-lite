@@ -106,9 +106,9 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
               <p title={dataset.attribution}>
                 {t('lcaPanel.edition', { source: sourceDisplayName(dataset.source), version: result.datasetVersion })}
               </p>
-              <p className="text-[11px] leading-snug" data-testid="lca-attribution">{dataset.attribution}</p>
+              <p className="text-xs leading-snug" data-testid="lca-attribution">{dataset.attribution}</p>
               {caps.scopeNote && (
-                <p className="text-[11px] leading-snug text-muted-foreground/90" data-testid="lca-scope-note">{caps.scopeNote}</p>
+                <p className="text-xs leading-snug text-muted-foreground/90" data-testid="lca-scope-note">{caps.scopeNote}</p>
               )}
             </div>
             {indicators.length > 1 && (

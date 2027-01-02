@@ -56,3 +56,21 @@ fn exhausted_comparison_budget_keeps_unproven_occurrences_16156() {
     assert!(seen.admit("wall".into(), Some(shift(0.0000001)), Some(&mesh)).unwrap());
     assert!(seen.admit("wall".into(), Some(shift(1.)), Some(&mesh)).unwrap());
 }
+
+#[test]
+fn aliases_meet_across_the_cell_border_at_zero_16156() {
+    // The sampled corner (1, 0, 0) lands just below zero, then just above it.
+    let mesh = source(vec![vec![0.,0.,0.], vec![1.,0.,0.], vec![0.,0.5,0.]]);
+    for (first, second) in [(-1.0000003, -0.9999997), (-0.9999997, -1.0000003)] {
+        let mut seen = Placements::default();
+        assert!(seen.admit("slat".into(), Some(shift(first)), None).unwrap());
+        assert!(!seen.admit("slat".into(), Some(shift(second)), Some(&mesh)).unwrap());
+        assert!(seen.admit("slat".into(), Some(shift(second + 0.000004)), Some(&mesh)).unwrap());
+    }
+}
+
+#[test]
+fn negative_zero_is_the_same_cell_as_zero_16156() {
+    assert_eq!(cell_key([-0., 0., -0.]), cell_key([0., -0., 0.]));
+    assert_ne!(cell_key([-1., 0., 0.]), cell_key([1., 0., 0.]));
+}

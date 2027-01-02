@@ -10,7 +10,7 @@ use std::collections::HashMap;
 type Matrix = [f64; 16];
 type Placement = Option<Box<Matrix>>;
 type Point = [f64; 3];
-type Cell = [i64; 3];
+type Cell = [u64; 3];
 const MAX_WORK: u64 = super::MAX_FRAMES * 16;
 
 #[derive(Debug, Default)]
@@ -31,6 +31,12 @@ struct Index {
     hi: Point,
     sample: Point,
     buckets: HashMap<Cell, Vec<Placement>>,
+}
+
+/// Whole cell numbers stay f64 and are hashed by their bits: wasm2js can't
+/// translate the saturating f64 to i64 cast of `as i64`. Adding zero joins -0 and 0.
+fn cell_key(cell: Point) -> Cell {
+    cell.map(|v| if v.is_nan() { 0. } else { v + 0. }.to_bits())
 }
 
 fn finite(row: &[f64]) -> Option<Point> {
@@ -65,9 +71,9 @@ impl Index {
         Some(Self { lo, hi, sample, buckets: HashMap::new() })
     }
 
-    fn cell(&self, transform: Option<&Matrix>) -> Result<Cell, ImportError> {
+    fn cell(&self, transform: Option<&Matrix>) -> Result<Point, ImportError> {
         // Four micrometres per cell. Search neighbours across boundaries.
-        Ok(mesh_point(&self.sample, transform)?.map(|v| (v * 250_000.).floor() as i64))
+        Ok(mesh_point(&self.sample, transform)?.map(|v| (v * 250_000.).floor()))
     }
 
     // Allow for rounding at both corners and interior points, including
@@ -128,16 +134,16 @@ impl Placements {
             if self.comparisons >= MAX_WORK { return Ok(true); }
             let Some(mut index) = Index::new(mesh) else { return Ok(true) };
             let cell = index.cell(first.as_deref())?;
-            index.buckets.insert(cell, vec![first.take()]);
+            index.buckets.insert(cell_key(cell), vec![first.take()]);
             *body = Body::Indexed(Box::new(index));
         }
         let Body::Indexed(index) = body else { return Ok(true) };
         let here = index.cell(current)?;
         let [x, y, z] = here;
-        for i in x.saturating_sub(1)..=x.saturating_add(1) {
-            for j in y.saturating_sub(1)..=y.saturating_add(1) {
-                for k in z.saturating_sub(1)..=z.saturating_add(1) {
-                    if let Some(bucket) = index.buckets.get(&[i, j, k]) {
+        for i in [x - 1., x, x + 1.] {
+            for j in [y - 1., y, y + 1.] {
+                for k in [z - 1., z, z + 1.] {
+                    if let Some(bucket) = index.buckets.get(&cell_key([i, j, k])) {
                         for prior in bucket {
                             if self.comparisons >= MAX_WORK { return Ok(true); }
                             if index.equivalent(mesh, current, prior.as_deref(), &mut self.comparisons)? { return Ok(false); }
@@ -146,7 +152,7 @@ impl Placements {
                 }
             }
         }
-        index.buckets.entry(here).or_default().push(transform.map(Box::new));
+        index.buckets.entry(cell_key(here)).or_default().push(transform.map(Box::new));
         Ok(true)
     }
 }

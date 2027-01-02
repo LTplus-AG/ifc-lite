@@ -124,19 +124,28 @@ function hasValidLengthSiNames(extractor: EntityExtractor, byId: Map<number, Ent
   const projectRef = byId.get(projectId);
   const assignRef = projectRef ? refAt(projectRef, 8, extractor.extractEntity(projectRef)?.attributes[8]) : undefined;
   if (!assignRef) return false;
-  const visited = new Set<number>();
   for (const unitId of extractor.referencesInList(assignRef, 0)) {
-    for (let ref = byId.get(unitId); ref && !visited.has(ref.expressId); ) {
+    const rootRef = byId.get(unitId);
+    const root = rootRef ? extractor.extractEntity(rootRef) : null;
+    if (!root) continue;
+    if (root.type === 'IFCSIUNIT') {
+      if (enumAt(root.attributes[1], root.enumAttrIndices?.includes(1)) === 'LENGTHUNIT'
+        && enumAt(root.attributes[3], root.enumAttrIndices?.includes(3)) !== 'METRE') return false;
+      continue;
+    }
+    if ((root.type !== 'IFCCONVERSIONBASEDUNIT' && root.type !== 'IFCCONVERSIONBASEDUNITWITHOFFSET')
+      || enumAt(root.attributes[1], root.enumAttrIndices?.includes(1)) !== 'LENGTHUNIT') continue;
+    const visited = new Set<number>();
+    for (let ref: EntityRef | undefined = rootRef; ; ) {
+      if (!ref || visited.has(ref.expressId)) return false;
       visited.add(ref.expressId);
       const e = extractor.extractEntity(ref);
-      if (!e) break;
+      if (!e || enumAt(e.attributes[1], e.enumAttrIndices?.includes(1)) !== 'LENGTHUNIT') return false;
       if (e.type === 'IFCSIUNIT') {
-        if (enumAt(e.attributes[1], e.enumAttrIndices?.includes(1)) === 'LENGTHUNIT'
-          && enumAt(e.attributes[3], e.enumAttrIndices?.includes(3)) !== 'METRE') return false;
+        if (enumAt(e.attributes[3], e.enumAttrIndices?.includes(3)) !== 'METRE') return false;
         break;
       }
-      if ((e.type !== 'IFCCONVERSIONBASEDUNIT' && e.type !== 'IFCCONVERSIONBASEDUNITWITHOFFSET')
-        || enumAt(e.attributes[1], e.enumAttrIndices?.includes(1)) !== 'LENGTHUNIT') break;
+      if (e.type !== 'IFCCONVERSIONBASEDUNIT' && e.type !== 'IFCCONVERSIONBASEDUNITWITHOFFSET') return false;
       const factorRef = refAt(ref, 3, e.attributes[3]);
       const factor = factorRef ? extractor.extractEntity(factorRef) : null;
       if (!factorRef || factor?.type !== 'IFCMEASUREWITHUNIT') return false;

@@ -94,16 +94,12 @@ impl CutterKind {
         if kept { Self::Cavity(min, max, dir) } else { Self::Rectangular(min, max, dir) }
     }
 
-    /// The same opening, kept as drawn or not.
-    pub(super) fn marked(&self, kept: bool) -> Self {
+    /// Say whether the opening is kept as drawn.
+    pub(super) fn mark(&mut self, kept: bool) {
         match self {
-            Self::Rectangular(min, max, dir) | Self::Cavity(min, max, dir) => Self::boxed(*min, *max, *dir, kept),
-            Self::DiagonalRectangular(mesh, frame) => {
-                let mut frame = frame.clone();
-                frame.kept = kept;
-                Self::DiagonalRectangular(mesh.clone(), frame)
-            }
-            Self::NonRectangular(..) => self.clone(),
+            Self::Rectangular(min, max, dir) | Self::Cavity(min, max, dir) => *self = Self::boxed(*min, *max, *dir, kept),
+            Self::DiagonalRectangular(_, frame) => frame.kept = kept,
+            Self::NonRectangular(..) => {}
         }
     }
 

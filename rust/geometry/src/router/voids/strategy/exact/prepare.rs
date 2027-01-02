@@ -85,22 +85,27 @@ impl<'a> PreparedCutters<'a> {
     }
 
     /// What the exact passes take over about each of the `ordered` openings.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn settled(&self, ordered: &[&CutterKind], cut_all: bool) -> Vec<Settled> {
         // Lengthened, an opening takes away what small ones beside it share with
         // it, and lies above the volume floor itself. As drawn it does neither,
         // so it is cut however small, and so is each that touches it (#16102).
-        let kept = |i: usize| self.kept.get(i).copied().unwrap_or_else(|| ordered[i].cutter().kept());
-        let bounds = |i: usize| ordered[i].cutter().world_bounds();
-        let as_drawn: Vec<_> = (0..ordered.len()).filter(|&i| kept(i)).map(bounds).collect();
-        let touches_one = |i: usize| {
-            !as_drawn.is_empty() && {
-                let (min, max) = bounds(i);
-                as_drawn.iter().any(|b| (0..3).all(|k| min[k] <= b.1[k] + SKIN_MAX && max[k] >= b.0[k] - SKIN_MAX))
+        let mut settled = Vec::with_capacity(ordered.len());
+        for (i, opening) in ordered.iter().enumerate() {
+            let kept = self.kept.get(i).copied().unwrap_or_else(|| opening.cutter().kept());
+            settled.push(Settled { small: cut_all, kept });
+        }
+        if !cut_all && settled.iter().any(|opening| opening.kept) {
+            let bounds: Vec<_> = ordered.iter().map(|opening| opening.cutter().world_bounds()).collect();
+            for (i, (from, to)) in bounds.iter().enumerate() {
+                if settled[i].kept {
+                    for (opening, (min, max)) in settled.iter_mut().zip(&bounds) {
+                        opening.small |= (0..3).all(|k| min[k] <= to[k] + SKIN_MAX && max[k] >= from[k] - SKIN_MAX);
+                    }
+                }
             }
-        };
-        (0..ordered.len())
-            .map(|i| Settled { small: cut_all || touches_one(i), kept: kept(i) })
-            .collect()
+        }
+        settled
     }
 }
 

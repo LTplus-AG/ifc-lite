@@ -24,6 +24,7 @@ use super::super::{world_host_bounds, CutterKind, VoidContext};
 use super::extend::SKIN_MAX;
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::program::openings::execute::Execution;
+use crate::shared_sort::sort_by_value_then_index;
 use crate::{GeometryRouter, Mesh, Point3, Vector3};
 
 use std::cell::LazyCell;
@@ -45,9 +46,20 @@ pub(in crate::router::voids) fn unmarked(ctx: &VoidContext) -> Option<VoidContex
     if !ctx.merged_openings.iter().any(kept) || ctx.merged_openings.iter().all(kept) {
         return None;
     }
-    let openings: Vec<_> = ctx.openings.iter().map(|opening| opening.marked(false)).collect();
-    let merged_openings = GeometryRouter::merge_rectangular_openings(&openings);
+    let (openings, merged_openings) = with_marks(&ctx.openings, &[]);
     Some(VoidContext { openings, merged_openings, param: ctx.param.clone(), bool2d: None })
+}
+
+/// The `openings`, each marked as `kept` says and the rest not, and the same
+/// merged. One copy for every list of a context.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn with_marks(openings: &[CutterKind], kept: &[bool]) -> (Vec<CutterKind>, Vec<CutterKind>) {
+    let mut openings = openings.to_vec();
+    for (n, opening) in openings.iter_mut().enumerate() {
+        opening.mark(kept.get(n) == Some(&true));
+    }
+    let merged = GeometryRouter::merge_rectangular_openings(&openings);
+    (openings, merged)
 }
 
 /// Whether the box passes the host on both sides along `k`.
@@ -164,7 +176,7 @@ impl Execution {
 /// `ctx` with the `kept` ones of its openings marked wherever it lists them.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn marked(ctx: &VoidContext, kept: &[bool]) -> VoidContext {
-    let openings: Vec<_> = ctx.openings.iter().zip(kept).map(|(opening, kept)| opening.marked(*kept)).collect();
+    let (openings, merged_openings) = with_marks(&ctx.openings, kept);
     let mut bool2d = ctx.bool2d.clone();
     // The 2D cut lists what it leaves over once more, from the same file.
     if let Some(rest) = bool2d.as_mut().and_then(|cut| cut.residual.as_mut()) {
@@ -176,23 +188,21 @@ fn marked(ctx: &VoidContext, kept: &[bool]) -> VoidContext {
                 _ => false,
             }
         };
-        for o in rest.openings.iter_mut() {
-            if openings.iter().any(|marked| marked.cutter().kept() && same(marked, o)) {
-                *o = o.marked(true);
-            }
-        }
-        rest.merged_openings = GeometryRouter::merge_rectangular_openings(&rest.openings);
+        let kept: Vec<bool> =
+            rest.openings.iter().map(|o| openings.iter().any(|marked| marked.cutter().kept() && same(marked, o))).collect();
+        (rest.openings, rest.merged_openings) = with_marks(&rest.openings, &kept);
     }
-    VoidContext {
-        merged_openings: GeometryRouter::merge_rectangular_openings(&openings),
-        openings,
-        param: ctx.param.clone(),
-        bool2d,
-    }
+    VoidContext { openings, merged_openings, param: ctx.param.clone(), bool2d }
 }
 
 /// A triangle of the host and its normal.
 type Face = ([Point3<f64>; 3], Vector3<f64>);
+
+/// The depth along `k` of the plane of a face at a place across it.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn depth((face, normal): &Face, [i, j, k]: [usize; 3], [x, y]: [f64; 2]) -> f64 {
+    face[0][k] - (normal[i] * (x - face[0][i]) + normal[j] * (y - face[0][j])) / normal[k]
+}
 
 /// The two faces of the host over the `area`, each as its depth at the four
 /// corners, or `None` if they aren't just two planes. Every face that lies over
@@ -214,13 +224,13 @@ fn flat_faces(
         }
     }
     // The largest first: a small one gives the slope of its plane less exactly.
-    faces.sort_by(|a, b| b.1.norm_squared().total_cmp(&a.1.norm_squared()));
-    let depth = |(face, normal): &Face, x: f64, y: f64| {
-        face[0][k] - (normal[i] * (x - face[0][i]) + normal[j] * (y - face[0][j])) / normal[k]
-    };
+    // Equal ones keep their order.
+    let mut order: Vec<(f64, usize)> = faces.iter().enumerate().map(|(n, face)| (-face.1.norm_squared(), n)).collect();
+    sort_by_value_then_index(&mut order);
     let (mut first, mut second): (Option<&Face>, Option<&Face>) = (None, None);
-    for face in &faces {
-        let on = |plane: &Face| face.0.iter().all(|p| (p[k] - depth(plane, p[i], p[j])).abs() <= off);
+    for (_, n) in order {
+        let face = &faces[n];
+        let on = |plane: &Face| face.0.iter().all(|p| (p[k] - depth(plane, [i, j, k], [p[i], p[j]])).abs() <= off);
         let plane = if first.is_none_or(on) { &mut first } else { &mut second };
         if !plane.is_none_or(on) {
             return None;
@@ -228,7 +238,7 @@ fn flat_faces(
         plane.get_or_insert(face);
     }
     let [[x0, x1], [y0, y1]] = *area;
-    let corners = |plane: &Face| [[x0, y0], [x0, y1], [x1, y0], [x1, y1]].map(|[x, y]| depth(plane, x, y));
+    let corners = |plane: &Face| [[x0, y0], [x0, y1], [x1, y0], [x1, y1]].map(|at| depth(plane, [i, j, k], at));
     let (a, b) = (corners(first?), corners(second?));
     let below = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(a, b)| *a < b);
     below(a, b).then_some([a, b]).or(below(b, a).then_some([b, a]))

@@ -142,6 +142,9 @@ describe('planCutLinework', () => {
 });
 
 describe('ghost footprint', () => {
+  // A plane whose local (x, y) is render (x, −z), like a storey plan.
+  const storeyPlane = { renderToLocal: (p: readonly number[]) => [p[0], -p[2], p[1]] } as unknown as Workplane;
+
   it('convexHull drops interior and collinear points', () => {
     const hull = convexHull([[0, 0], [2, 0], [1, 0], [2, 2], [0, 2], [1, 1]]);
     assert.equal(hull.length, 4);
@@ -149,12 +152,29 @@ describe('ghost footprint', () => {
   });
 
   it('maps each ghost mesh onto the workplane before wrapping it', () => {
-    // A plane whose local (x, y) is render (x, −z), like a storey plan.
-    const plane = { renderToLocal: (p: readonly number[]) => [p[0], -p[2], p[1]] } as unknown as Workplane;
     const box = new Float32Array([0, 0, 0, 3, 0, 0, 3, 0, -1, 0, 0, -1, 0, 3, 0, 3, 3, -1]);
-    const [footprint] = ghostFootprints([{ expressId: 1, positions: box, normals: box, indices: new Uint32Array(), color: [0, 0, 0, 1] }], plane);
+    const [footprint] = ghostFootprints([{ expressId: 1, positions: box, normals: box, indices: new Uint32Array(), color: [0, 0, 0, 1] }], storeyPlane);
     const tidy = footprint.map((p) => p.map((v) => v + 0)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     assert.deepEqual(tidy, [[0, 0], [0, 1], [3, 0], [3, 1]]);
+  });
+
+  it('adds MeshData.origin before mapping a local-frame ghost onto the workplane', () => {
+    const box = new Float32Array([0, 0, 0, 3, 0, 0, 3, 0, -1, 0, 0, -1, 0, 3, 0, 3, 3, -1]);
+    const [footprint] = ghostFootprints([{
+      expressId: 1, positions: box, normals: box, indices: new Uint32Array(), color: [0, 0, 0, 1],
+      origin: [10, 2, -5],
+    }], storeyPlane);
+    const tidy = footprint.map((p) => p.map((v) => v + 0)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    assert.deepEqual(tidy, [[10, 5], [10, 6], [13, 5], [13, 6]]);
+
+    // Preserves double-precision origin components alongside local f32 vertices.
+    const [far] = ghostFootprints([{
+      expressId: 2, positions: new Float32Array([0, 0, 0, 0.25, 0, 0, 0, 0, -1]),
+      normals: new Float32Array(9), indices: new Uint32Array(), color: [0, 0, 0, 1],
+      origin: [100_000.125, 0, -200_000.25],
+    }], storeyPlane);
+    const farTidy = far.map((p) => p.map((v) => v + 0)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    assert.deepEqual(farTidy, [[100_000.125, 200_000.25], [100_000.125, 200_001.25], [100_000.375, 200_000.25]]);
   });
 });
 

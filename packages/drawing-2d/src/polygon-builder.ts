@@ -17,13 +17,22 @@ import { makeEntityKey } from './types.js';
 import type { OpenSurfaceIndex } from './open-surface.js';
 import { findOpenChainSegments } from './open-chains.js';
 import { layerKey, layerStamp } from './cut-layer.js';
-import { polygonSignedArea } from './math.js';
+import { point2DDistance, polygonSignedArea } from './math.js';
 
 import { removeCollinearRingVertices } from './polygon-helpers.js';
 import { closeOpenBands, type PolygonLoop } from './polygon-open-bands.js';
-import { assembleSegmentChains, classifyLoops, type Segment2D } from './polygon-loop-assembly.js';
+import { LayerProof } from './polygon-layer-proof.js';
+import { layerClosings } from './polygon-layer-closure.js';
+import { assembleSegmentChains, classifyLoops, type SegmentChain } from './polygon-loop-assembly.js';
 
 export { simplifyPolygon, polygonBounds } from './polygon-helpers.js';
+
+/** One layer's cut segments, and its chains once they are assembled. */
+interface LayerSegments {
+  segments: CutSegment[];
+  chains?: SegmentChain[];
+  toClose?: SegmentChain[];
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // POLYGON BUILDER CLASS
@@ -168,7 +177,7 @@ export class PolygonBuilder {
       if (colors.size < 2) continue;
       // Colourless build ⇒ closed-loop path (the combined section is closed).
       const base = this.withScaleAwareTolerance(allSegments, () =>
-        this.buildColorGroupPolygons(entitySegments, undefined),
+        this.buildColorGroupPolygons(entitySegments[0], undefined, this.buildLoops(this.chainsOf({ segments: entitySegments }), false)),
       ).map((p) => ({ ...p, isLayerBase: true }));
       if (base.length > 0) out.push(base);
     }
@@ -196,6 +205,10 @@ export class PolygonBuilder {
    * polygon set per layer carrying its colour and material, even when two layers
    * share a colour. A single-material entity yields exactly one group and is built
    * as before, with no fill colour stamped (renderers keep their per-`ifcType` / per-entity fill).
+   *
+   * Each layer is first closed on its own. Only when {@link LayerProof} finds an edge that can't be right
+   * are they all closed along one direction (#16118), and that is only taken when every layer closes
+   * that way, the result is proved at every place, and everything that was right before is in it unchanged.
    */
   private buildEntityPolygons(segments: CutSegment[]): DrawingPolygon[] {
     if (segments.length === 0) return [];
@@ -214,35 +227,40 @@ export class PolygonBuilder {
     // Only a genuinely multi-layer cut (≥2 colour/material keys) gets per-layer fills;
     // ordinary elements stay colourless so existing fill rules apply.
     const multiMaterial = byColor.size > 1;
+    const groups = [...byColor.values()].map((group): LayerSegments => ({ segments: group }));
+    const fills = (loops: PolygonLoop[][]): DrawingPolygon[][] => groups.map(({ segments: [layer] }, i) =>
+      this.buildColorGroupPolygons(layer, multiMaterial ? layer.color : undefined, loops[i]).map((p) => ({ ...p, ...layerStamp(layer) })));
 
-    const out: DrawingPolygon[] = [];
-    for (const groupSegments of byColor.values()) {
-      const layer = groupSegments[0];
-      for (const p of this.buildColorGroupPolygons(groupSegments, multiMaterial ? layer.color : undefined)) out.push({ ...p, ...layerStamp(layer) });
+    const separate = fills(groups.map((group) => this.buildLoops(this.chainsOf(group), multiMaterial && group.segments[0].color !== undefined)));
+    // Layers that are closed rings already would close the same way again.
+    if (!multiMaterial || groups.every((group) => this.isClosed(group))) return separate.flat();
+    const lines = groups.map((group) => this.chainsOf(group).map((chain) => straight(chain, this.tolerance)));
+    const proof = new LayerProof(lines, this.tolerance);
+    if (proof.mayStay(separate) || proof.exhausted) return separate.flat();
+    for (const closing of layerClosings(segments, this.tolerance)) {
+      const loops: PolygonLoop[][] = [];
+      for (const group of groups) {
+        const closed = closing(this.chainsToClose(group));
+        if (!closed) break;
+        loops.push(closed);
+      }
+      if (loops.length < groups.length) continue;
+      if (!proof.affords(loops)) break;
+      const joined = fills(loops);
+      if (proof.fits(joined)) return joined.flat();
     }
-    return out;
+    return separate.flat();
   }
 
   /**
-   * Reconstruct closed polygons from one colour group's segments, stamping the
-   * given fill colour (when present) on each result.
+   * Closed polygons from the loops of one colour group, stamping the given fill colour
+   * (when present) on each result. `layer` is any segment of the group.
    */
   private buildColorGroupPolygons(
-    segments: CutSegment[],
+    { entityId, ifcType, modelIndex }: CutSegment,
     color: [number, number, number, number] | undefined,
+    closed: readonly PolygonLoop[],
   ): DrawingPolygon[] {
-    const first = segments[0];
-    const { entityId, ifcType, modelIndex } = first;
-
-    // Convert to 2D segments
-    const segments2D: Segment2D[] = segments.map((seg) => ({
-      start: seg.p0_2d,
-      end: seg.p1_2d,
-      used: false,
-    }));
-
-    // Build closed loops. Multi-material (per-layer) groups additionally STITCH
-    // disconnected open band segments at the interface chords (see `buildLoops`).
     // Tessellation splits (a triangle edge crossing the cut plane) leave
     // collinear vertices on straight faces; drop them so ring vertices are real
     // corners. The tolerance is far below the weld tolerance so finely
@@ -253,7 +271,7 @@ export class PolygonBuilder {
     // floor uses the same LOCAL magnitude as the weld floor, so an element
     // placed far away through its RTC origin is not given a looser one.
     const collinearTolerance = Math.max(this.tolerance * 0.01, this.float32NoiseFloor);
-    const loops = this.buildLoops(segments2D, color !== undefined).map((loop) => ({
+    const loops = closed.map((loop) => ({
       ...loop,
       points: removeCollinearRingVertices(loop.points, collinearTolerance),
     }));
@@ -277,8 +295,30 @@ export class PolygonBuilder {
     }));
   }
 
+  /** A group's segments joined end to end, kept for the next way of closing the group. */
+  private chainsOf(group: LayerSegments): SegmentChain[] {
+    return (group.chains ??= this.assemble(group.segments, false));
+  }
+
+  /** The same for {@link layerClosings}: segments too short for a plain assembly are joined with more care. */
+  private chainsToClose(group: LayerSegments): SegmentChain[] {
+    return (group.toClose ??= this.hasShort(group) ? this.assemble(group.segments, true) : this.chainsOf(group));
+  }
+
+  private hasShort({ segments }: LayerSegments): boolean {
+    return segments.some((s) => point2DDistance(s.p0_2d, s.p1_2d) < this.tolerance * 2);
+  }
+
+  private isClosed(group: LayerSegments): boolean {
+    return this.chainsOf(group).every(({ points, closed }) => closed && points.length >= 3) && !this.hasShort(group);
+  }
+
+  private assemble(segments: CutSegment[], nearerEnd: boolean): SegmentChain[] {
+    return assembleSegmentChains(segments.map((s) => ({ start: s.p0_2d, end: s.p1_2d, used: false })), this.tolerance, nearerEnd);
+  }
+
   /**
-   * Build closed loops from segments using a greedy chain-building algorithm.
+   * Build closed loops from the chains of a group's segments.
    *
    * `stitchOpen` (multi-material / per-layer groups only): an INTERIOR layer band
    * of a 3+ layer wall has no wall face — its plan section is two disconnected
@@ -288,11 +328,9 @@ export class PolygonBuilder {
    * (a 2-layer U-band, the finish-on-both-faces case) stay separate, preserving
    * existing per-loop behaviour.
    */
-  private buildLoops(segments: Segment2D[], stitchOpen: boolean): PolygonLoop[] {
+  private buildLoops(chains: readonly SegmentChain[], stitchOpen: boolean): PolygonLoop[] {
     const loops: PolygonLoop[] = [];
     const fragments: Point2D[][] = [];
-    const chains = assembleSegmentChains(segments, this.tolerance);
-
     for (let i = 0; i < chains.length; i++) {
       const chain = chains[i];
       const area = chain.points.length >= 3 ? polygonSignedArea(chain.points) : 0;
@@ -314,4 +352,19 @@ export class PolygonBuilder {
 
     return loops;
   }
+}
+
+/** A chain without the points that split a straight line. */
+function straight({ points, closed }: SegmentChain, tolerance: number): Point2D[] {
+  const kept: Point2D[] = [points[0]], slack = (tolerance / 10) ** 2;
+  // `a` the last corner kept, `m` the last point seen
+  let a = points[0], m = points[0];
+  for (let k = 1; k < points.length + (closed ? 1 : 0); k++) {
+    const p = k < points.length ? points[k] : points[0], dx = p.x - a.x, dy = p.y - a.y, ex = m.x - a.x, ey = m.y - a.y;
+    const long = dx * dx + dy * dy, off = ex * dy - ey * dx, along = ex * dx + ey * dy;
+    if (off * off > slack * long || along < 0 || along > long) { kept.push(m); a = m; }
+    m = p;
+  }
+  kept.push(m);
+  return kept;
 }

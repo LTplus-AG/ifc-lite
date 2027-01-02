@@ -347,6 +347,19 @@ export function polygonSignedArea(points: Point2D[]): number {
 }
 
 /**
+ * {@link polygonSignedArea} measured from the ring's own first point. Far from the origin the products of
+ * whole coordinates lose more than a small ring's area.
+ */
+export function polygonLocalArea(points: readonly Point2D[]): number {
+  let twice = 0;
+  for (let i = 2; i < points.length; i++) {
+    const o = points[0], a = points[i - 1], b = points[i];
+    twice += (a.x - o.x) * (b.y - o.y) - (b.x - o.x) * (a.y - o.y);
+  }
+  return twice / 2;
+}
+
+/**
  * Check if polygon winding is counter-clockwise
  */
 export function isCounterClockwise(points: Point2D[]): boolean {

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { PassThrough } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
-  buildDockerRunArgs, defaultRattleCacheDir, installRattleBinaries, locateRattleBinaries, parseSha256Sums,
+  buildDockerRunArgs, DEFAULT_RATTLE_DOCKER_IMAGE, defaultRattleCacheDir, installRattleBinaries, locateRattleBinaries, parseSha256Sums,
   RattleExecutionError, RattleIntegrityError, RattleUnavailableError, resolveDockerImage, runDockerProgram,
   validateDockerImageRef, validateWithRattle, verifyRattleManifest,
   type DockerSpawnFn,
@@ -300,7 +300,13 @@ describe('SHA256SUMS manifest verification and verified installer', () => {
 });
 
 describe('Docker container transport', () => {
-  const IMAGE = 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest';
+  const IMAGE = DEFAULT_RATTLE_DOCKER_IMAGE;
+
+  it('pins DEFAULT_RATTLE_DOCKER_IMAGE to an explicit v0.3.0 release tag and never :latest', () => {
+    expect(DEFAULT_RATTLE_DOCKER_IMAGE).toBe('ghcr.io/ltplus-ag/ifc-lite-rattle:v0.3.0');
+    expect(DEFAULT_RATTLE_DOCKER_IMAGE).not.toMatch(/:latest$/);
+    expect(DEFAULT_RATTLE_DOCKER_IMAGE).toMatch(/:v\d+\.\d+\.\d+$/);
+  });
 
   it('builds strictly isolated docker run arguments and rejects flag injection', () => {
     expect(buildDockerRunArgs(IMAGE, 'ifc-certify')).toEqual([

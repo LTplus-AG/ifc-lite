@@ -17,7 +17,7 @@ import { findBundles, RATTLE_BINARIES, type RattleBinaries, type RattleBinaryNam
 import { killAfter, RattleExecutionError, RattleTimeoutError, RattleUnavailableError, type ProgramResult, type ProgramRunner } from './run.js';
 
 /** Name of the OCI image with the verified Linux x64 programs. */
-export const DEFAULT_RATTLE_DOCKER_IMAGE = 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest';
+export const DEFAULT_RATTLE_DOCKER_IMAGE = 'ghcr.io/ltplus-ag/ifc-lite-rattle:v0.3.0';
 
 /** Directory inside the container image where the verified Rattle binaries live. */
 export const RATTLE_DOCKER_BIN_DIR = '/usr/local/bin';

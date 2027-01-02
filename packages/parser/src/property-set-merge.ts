@@ -59,12 +59,18 @@ function mergeInheritedNamedSets<T extends { name: string }, Item extends { name
             merged.push(inherited);
             continue;
         }
+        // A value on ANY occurrence row shadows the type across the whole
+        // group. Include earlier additions so the first type set that has the
+        // name still wins.
+        const ownNames = new Set<string>();
+        for (const index of indices) {
+            for (const item of getItems(merged[index])) ownNames.add(item.name);
+        }
+        const additions = getItems(inherited).filter((p) => !ownNames.has(p.name));
+        if (additions.length === 0) continue;
         for (const index of indices) {
             const own = merged[index];
             const ownItems = getItems(own);
-            const ownNames = new Set(ownItems.map((p) => p.name));
-            const additions = getItems(inherited).filter((p) => !ownNames.has(p.name));
-            if (additions.length === 0) continue;
             merged[index] = withItems(own, [...ownItems, ...additions]);
         }
     }
@@ -92,17 +98,17 @@ interface NamedPropertySet {
  * `Pset_CoveringCommon` holding `IsExternal`/`Reference` on the occurrence and
  * `SurfaceSpreadOfFlame`/`Combustible` on the type is a plain Revit export.
  * Dropping the whole inherited set on a name collision makes every type-only
- * property in it invisible, which is what made IDS report a present property as
- * missing (#1913). Where both define the same property name, the occurrence
- * wins — it is the more specific definition.
+ * property in it invisible (#1913). Where both define the same property name,
+ * the occurrence wins — it is the more specific definition.
  *
  * An occurrence may carry **several** sets of one name (one per
  * `IfcRelDefinesByProperties`; nothing dedupes them, and merged/federated
- * exports produce them). Inherited properties are merged into *every* one of
- * them, not just the first: IDS requires every set matching the facet's
- * `propertySet` constraint to satisfy it, so augmenting one and leaving its
- * twin bare would reintroduce the same false "not found" this rule exists to
- * prevent.
+ * exports produce them). Only properties absent across the whole group are
+ * merged into *every* one of them: a property present on any occurrence row
+ * shadows the type's default across the group so first-match readers and
+ * filters never see the shadowed type value, while missing type defaults still
+ * reach every row. (`@ifc-lite/ids` composes occurrence and type sets in its
+ * own bridge separately from this helper.)
  *
  * Neither input is mutated: a set that gains inherited properties is returned
  * as a new object, so cached extractor results stay intact.

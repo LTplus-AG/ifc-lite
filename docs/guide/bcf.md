@@ -421,34 +421,7 @@ In the IFClite viewer, BCF is integrated through the **Issues** panel. The viewe
 
      The same pair works for every preset: `VITE_BCF_APP_<PRESET>_CLIENT_ID` and `VITE_BCF_APP_<PRESET>_REDIRECT_URI`, where `<PRESET>` is the preset id upper-cased with `-` as `_` (for example `VITE_BCF_APP_ACONEX_EUROPE_CLIENT_ID`). buildagil instead reuses `VITE_BUILDAGIL_CLIENT_ID`, the client of the [buildagil cloud source](cloud-sources.md).
 
-     With the app configured, picking that server shows no client-id field: the user enters their space URL, clicks Connect and signs in with their own account in the popup. Only the public client id and redirect URI may use `VITE_*`; never put a client secret there because Vite exposes those values to browser code. PKCE and the registered redirect URI protect the authorization code. A public client exchanges the code in the browser; a confidential one goes through the token relay below. The redirect URI must be on the deployment's own origin, because the popup hands the result back over an origin-scoped `BroadcastChannel`. Without the app, the form says plainly that the vendor issues client ids to application vendors instead of asking the user to register one. To develop against BIMcollab's playground, whose published client is pinned to `http://localhost:5000/Callback`, set that as the redirect URI and run `vite --port 5000`; the dev server routes the configured path to the callback page.
-   - **Confidential vendor clients (BIMcollab).** IFClite's production BIMcollab client (`4e5649c2-6ea1-4736-8abc-8a91bbefcde3`, registered callbacks `https://www.ifclite.com/oauth/bcf/callback` and `http://localhost:5000/oauth/bcf/callback`) is a *confidential* client: the space's token endpoint answers a code exchange or a refresh without the client secret with `invalid_client`. The secret can't be in the browser, so the deployment runs a same-origin token relay at `/api/bcf/oauth/token` (`api/bcf/oauth/token.ts`, handler in `server/bcf/oauth-token-relay.ts`). The popup still does the authorization request with PKCE. The code exchange, and every later refresh of that session, go to the relay, which adds the client id and secret from server-only env and posts to the space's token endpoint. The browser stores no secret. The session records that it was relayed, so refreshes take the same route.
-
-     The relay accepts exactly two grants (`authorization_code` with `tokenUrl`, `code`, `redirectUri`, `codeVerifier`; `refresh_token` with `tokenUrl`, `refreshToken`) as same-origin `application/json` POSTs from an allowlisted `Origin`. `tokenUrl` must be `https://<space>.bimcollab.com/identity/connect/token` (one DNS label, no userinfo, port or query), and `redirectUri` must be on the server's allowlist. It caps the request body, never follows redirects, times out the upstream call, answers with `Cache-Control: no-store`, and cuts vendor errors down to `error` / `error_description`. A caller who already holds a refresh token, or a code and its verifier, can still redeem it through the relay, because that is the service it provides. Put a Vercel WAF rate-limit rule on `/api/bcf/oauth/token`.
-
-     Environment, set on the Vercel project. Both kinds take effect on the next deployment:
-
-     | Variable | Kind | Value |
-     |---|---|---|
-     | `VITE_BCF_APP_BIMCOLLAB_CLIENT_ID` | public, compiled into the bundle | the client id |
-     | `VITE_BCF_APP_BIMCOLLAB_TOKEN_RELAY` | public, compiled into the bundle | `/api/bcf/oauth/token` |
-     | `BCF_BIMCOLLAB_CLIENT_ID` | server-only | the same client id |
-     | `BCF_BIMCOLLAB_CLIENT_SECRET` | server-only, mark *Sensitive* | the client secret |
-     | `BCF_BIMCOLLAB_REDIRECT_URIS` | server-only, optional | comma-separated; defaults to the two registered callbacks |
-     | `BCF_TOKEN_RELAY_ALLOWED_ORIGINS` | server-only, optional | comma-separated; defaults to the redirect URIs' origins |
-
-     Never give the secret a `VITE_` prefix. Only `VITE_*` values reach browser code, and the bundle test fails if a secret does. If the server-only pair is missing, the relay answers `503 relay_not_configured` before contacting BIMcollab, and the viewer falls back to the direct, public-client exchange. For this confidential client that fallback ends in `invalid_client`, so set both halves.
-
-     To test locally against the production client, put all four values in `apps/viewer/.env.local` (gitignored) or your shell env:
-
-     ```
-     VITE_BCF_APP_BIMCOLLAB_CLIENT_ID=4e5649c2-6ea1-4736-8abc-8a91bbefcde3
-     VITE_BCF_APP_BIMCOLLAB_TOKEN_RELAY=/api/bcf/oauth/token
-     BCF_BIMCOLLAB_CLIENT_ID=4e5649c2-6ea1-4736-8abc-8a91bbefcde3
-     BCF_BIMCOLLAB_CLIENT_SECRET=<the secret; never commit it>
-     ```
-
-     Then build once (`pnpm build`) and run `pnpm exec vite --port 5000 --strictPort` in `apps/viewer`. Open `http://localhost:5000`, not `127.0.0.1`: the registered callback and the relay's origin allowlist both name `localhost`. The dev server serves `/api/bcf/oauth/token` with the same handler as production and reads the `BCF_*` values in the Node process. Vite exposes only `VITE_*` to the browser.
+     With the app configured, picking that server shows no client-id field: the user enters their space URL, clicks Connect and signs in with their own account in the popup. The public client ID, redirect URI and BIMcollab relay path may use `VITE_*`. Never expose the client secret. The popup uses PKCE and the registered redirect URI. A public client exchanges the code in the browser. For IFClite’s confidential BIMcollab client, configure the [BCF OAuth token relay](environment-variables.md#bcf-oauth-token-relay) for code exchange and refresh. The redirect URI must be on the deployment's own origin, because the popup hands the result back over an origin-scoped `BroadcastChannel`. Without the app, the form says plainly that the vendor issues client ids to application vendors instead of asking the user to register one. To develop against BIMcollab's playground, whose published client is pinned to `http://localhost:5000/Callback`, set that as the redirect URI and run `vite --port 5000`; the dev server routes the configured path to the callback page.
 3. **Browse Topics** - View all issues with status, priority, and labels. A topic's issue number (`#42`) stands before its title, so issues with the same name can be told apart. BIMcollab sends it as the topic `index`; a BCF API 3.0 server that sends only a `server_assigned_id` shows that id instead. Search by number (`42` or `#42`), title or description. The server assigns the number: a topic you create locally has none, and takes the server's as soon as **Create on BIMcollab** is confirmed.
 4. **Navigate Viewpoints** - Click a viewpoint to restore camera and visibility
 5. **Add Comments** - Discuss issues directly in the viewer
@@ -493,6 +466,26 @@ The viewer drafts BCF topics from reviewed clash work and publishes them through
 - **Backups.** Outbox records imported from a library backup arrive blocked: they keep their published receipts but nothing is sent until each open entry is checked against the server.
 
 The connected client refreshes the access token once when the server answers 401 and repeats that request; a 401 is a refusal before anything is applied, so the repeat cannot duplicate a write. Flow `bcf.createTopic` / `bcf.addComment` runs in the viewer use the same outbox (see [Flow](flow.md)).
+
+### Write error redaction and receipts
+
+Direct BCF create errors expose a safe failure class and valid HTTP status
+instead of remote response bodies, detail URLs or causes. Local preflight
+diagnostics and publication gateway refusal/recovery text are retained after
+actual bearer redaction. An actual non-2xx redirect response remains uncertain
+even when the HTTP client reports it as an API error; it never authorizes an
+automatic retry.
+
+BCF write receipts keep the validated primary `guid` and optional comment
+`topic_guid`, `viewpoint_guid` and `reply_to_comment_guid` values and their
+fixed protocol keys unchanged, including null optional relationships. If the
+server returns an identifier containing the actual bearer, the write reports an
+unknown outcome before owned receipt settlement or output; there is no
+automatic retry. DTO data and dynamic keys remain redacted. A short bearer
+matching part of the fixed protocol field name does not rename that key. The
+browser journal validates closed intent/payload schemas and inspects known
+credential values and dynamic keys; fixed names such as `topicGuid` are
+protocol names. Unknown fields and credential values or syntax remain refused.
 
 ## Key Types
 

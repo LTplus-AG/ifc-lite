@@ -102,7 +102,7 @@
  *    a schema bump adds one this table has not heard of. That test used to ask
  *    the question by NAME (`/Positive|NonNegative|Normalised/`), which is how
  *    `IfcPHMeasure` and `IfcHeatingValueMeasure` sat outside the table for as
- *    long as they did (#3268). String widths, which the
+ *    long as they did (#3268). For scalar regeneration, string widths, which the
  *    registry DOES carry (`IfcLabel: 'STRING(255)'`), are deliberately not
  *    gated: every fallback for a string shape is itself `IFCLABEL` /
  *    `IFCIDENTIFIER`, so rejecting an over-long label would emit the identical
@@ -114,12 +114,13 @@
  * and which of those a null means is #2472's question, not this one.
  */
 
-import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import type { IfcSchemaVersion } from './schema-converter.js';
+import { getSchemaRegistryForVersion, type SchemaRegistry } from '@ifc-lite/parser';
 import { PropertyValueType, largeIntegerDigits } from '@ifc-lite/data';
 import { ifc4Registry } from './ifc4-registry.js';
 import { getSelectDefinedLeaves } from './select-qualification.js';
 import { serializeTypedMarker, toStepInteger } from './step-serialization.js';
-import { serializePropertyValue } from './property-value-serialization.js';
+import { serializePropertyList, serializePropertyValue } from './property-value-serialization.js';
 
 /** The SELECT `IfcPropertySingleValue.NominalValue` is declared as. */
 const NOMINAL_VALUE_SELECT = 'IfcValue';
@@ -146,16 +147,18 @@ const NAMED_MEMBERS: ReadonlyMap<PropertyValueType, string> = new Map([
 ]);
 
 /** UPPERCASE STEP token → `[schema-cased type name, EXPRESS base]`. */
-let nominalValueLeaves: Map<string, readonly [string, string]> | null = null;
+const nominalValueLeaves = new WeakMap<SchemaRegistry, Map<string, readonly [string, string]>>();
 
-function lookupNominalValueLeaf(token: string): readonly [string, string] | undefined {
-  if (!nominalValueLeaves) {
-    nominalValueLeaves = new Map();
-    for (const [type, base] of getSelectDefinedLeaves(NOMINAL_VALUE_SELECT)) {
-      nominalValueLeaves.set(type.toUpperCase(), [type, base]);
+function lookupNominalValueLeaf(token: string, registry = ifc4Registry()): readonly [string, string] | undefined {
+  let leaves = nominalValueLeaves.get(registry);
+  if (!leaves) {
+    leaves = new Map();
+    for (const [type, base] of getSelectDefinedLeaves(NOMINAL_VALUE_SELECT, registry)) {
+      leaves.set(type.toUpperCase(), [type, base]);
     }
+    nominalValueLeaves.set(registry, leaves);
   }
-  return nominalValueLeaves.get(token);
+  return leaves.get(token);
 }
 
 /**
@@ -320,7 +323,10 @@ export function serializeNominalValue(
   value: unknown,
   type: PropertyValueType,
   dataType: string | undefined,
+  target: IfcSchemaVersion = 'IFC4',
+  onLabels?: () => void,
 ): string {
+  if (type === PropertyValueType.List) return listValue(value, dataType, target, onLabels);
   const declared = resolveNominalValue(value, type, dataType);
   if (declared === null) return serializePropertyValue(value, type);
   return serializeTypedMarker(declared.name, declared.value);
@@ -338,6 +344,13 @@ export function validLegacyConversionFactor(token: string, literal: string, valu
   return false;
 }
 
+function fitsWidth(value: unknown, width: RegExpMatchArray | null | undefined): boolean {
+  if (!width || typeof value !== 'string') return true;
+  let count = 0;
+  for (const _character of value) if (++count > Number(width[1])) return false;
+  return true;
+}
+
 /** Validate an explicitly authored IfcValue declaration before a mutation can be written.
  * Unlike regeneration's loss-tolerant fallback, an authored declaration must be exact and representable.
  */
@@ -350,11 +363,26 @@ export function validatePropertyDataType(value: string | number | boolean | null
   const constraint = CONSTRAINED_MEMBERS.get(name);
   if (value !== null && constraint && !constraint(Number(value))) throw new Error(`Property value violates the domain of ${name}`);
   const width = ifc4Registry().types[name]?.match(/^STRING\((\d+)\)/i);
-  if (width && typeof value === 'string') {
-    let count = 0;
-    for (const _character of value) if (++count > Number(width[1])) throw new Error(`Property value exceeds the string width of ${name}`);
-  }
+  if (!fitsWidth(value, width)) throw new Error(`Property value exceeds the string width of ${name}`);
   const valueType = base === 'STRING' ? PropertyValueType.String : base === 'INTEGER' ? PropertyValueType.Integer
     : base === 'BOOLEAN' ? PropertyValueType.Boolean : base === 'LOGICAL' ? PropertyValueType.Logical : PropertyValueType.Real;
   return { valueType, dataType: name };
+}
+
+/** A declaration may exist only in the source schema. Resolve it once in
+ * the destination, and use one string type for the entire list on a miss. */
+function listValue(value: unknown, dataType: string | undefined, target: IfcSchemaVersion, onLabels?: () => void): string {
+  const member = dataType?.trim();
+  if (!member) return serializePropertyList(value, undefined, onLabels);
+  const registry = getSchemaRegistryForVersion(target === 'IFC5' ? 'IFC4' : target);
+  const leaf = lookupNominalValueLeaf(member.toUpperCase(), registry);
+  if (!leaf) return serializePropertyList(value, () => null, onLabels);
+  const [name, base] = leaf;
+  const fits = CONSTRAINED_MEMBERS.get(name);
+  const width = registry.types[name]?.match(/^STRING\((\d+)\)/i);
+  return serializePropertyList(value, (item) => {
+    if (!valueFitsBase(item, base) || (fits && !fits(Number(item)))) return null;
+    if (!fitsWidth(item, width)) return null;
+    return serializeTypedMarker(name, item, { registry });
+  }, onLabels);
 }

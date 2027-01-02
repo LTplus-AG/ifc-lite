@@ -14,6 +14,7 @@ import { fromTransport } from './data-store-transport.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import { LazyPackedIdListMap } from './packed-id-list-map.js';
 import { defineOnFirstRead } from './packed-id-pairs.js';
+import { sharePropertyReports, type PropertyReport } from './property-reports.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import type {
   ColumnsByTypeIndex,
@@ -54,6 +55,11 @@ function deferIdListMap(store: IfcDataStore, field: typeof ON_DEMAND_MAPS[number
 /** One instance per parse request, never a federation/global cache. */
 export class WorkerIndexReceiver {
   private seed?: PackedIndex | ColumnsByTypeIndex;
+  private readonly report: PropertyReport;
+
+  constructor(onDiagnostic?: (message: string) => void) {
+    this.report = { onDiagnostic };
+  }
 
   capturePartial(payload: WorkerStorePayload): void {
     if ('format' in payload.entityIndex && (payload.entityIndex.format === 'packed-index-v1' || payload.entityIndex.format === 'columns-by-type-v1')) {
@@ -72,6 +78,7 @@ export class WorkerIndexReceiver {
         if (payload.plainOnDemand) deferIdListMap(store, field, packed);
         else store[field] = new LazyPackedIdListMap(packed);
       }
+      sharePropertyReports(store, this.report);
       return store;
     };
     if (!('format' in index)) return applyPackedMaps(fromTransport({ ...payload, entityIndex: index }, source));

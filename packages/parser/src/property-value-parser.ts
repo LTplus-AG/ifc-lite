@@ -12,13 +12,14 @@
  * module-size budget.
  */
 
-import type { MetadataReadView } from './effective-metadata-record.js';
+import type { PropertyRecordView } from './current-property-record.js';
 import type { IfcAttributeValue, IfcEntity } from './types.js';
+import { reportNominalReference } from './property-reports.js';
 import type { EntityExtractor } from './entity-extractor.js';
 import { holdsInteger, PropertyValueType } from '@ifc-lite/data';
 import type { PropertyValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { typedIntegerDigits } from './decoded-step-kind.js';
+import { nominalTargets, typedIntegerDigits } from './decoded-step-kind.js';
 import { resolvePropertyReferenceValue } from './property-reference-value.js';
 import { ComplexPropertyBudget, resolveComplexPropertyValue } from './property-complex-value.js';
 
@@ -333,13 +334,26 @@ export function copyParsedExtras(entry: ExtractedProperty, parsed: ParsedIfcProp
     if (parsed.valueDataTypes) entry.valueDataTypes = parsed.valueDataTypes;
 }
 
+/** NominalValue is an IfcValue. A STEP reference in this slot cannot stand
+ * for its numeric id, even when a record with that id exists. #16153 */
+function invalidNominalReference(
+    store: IfcDataStore, entity: IfcEntity,
+): boolean {
+    const id = entity.expressId;
+    if (!store.source?.length || !entity.attributes) return false;
+    const target = nominalTargets.get(entity.attributes);
+    if (target === undefined) return false;
+    reportNominalReference(store, id, entity.attributes[0], target);
+    return true;
+}
+
 /** Dispatch a pset member to {@link resolveComplexPropertyValue} for
  *  `IfcComplexProperty`, else the single-entity {@link parsePropertyValue}. */
 export function parsePropertyValueWithComplex(
     store: IfcDataStore,
     extractor: EntityExtractor,
     propEntity: IfcEntity,
-    budget?: ComplexPropertyBudget, view?: MetadataReadView
+    budget?: ComplexPropertyBudget, view?: PropertyRecordView
 ): ParsedIfcPropertyValue {
     const type = propEntity.type.toUpperCase();
     if (type === 'IFCCOMPLEXPROPERTY') {
@@ -347,6 +361,9 @@ export function parsePropertyValueWithComplex(
     }
     if (type === 'IFCPROPERTYREFERENCEVALUE') {
         return resolvePropertyReferenceValue(store, extractor, propEntity, view);
+    }
+    if (type === 'IFCPROPERTYSINGLEVALUE' && invalidNominalReference(store, propEntity)) {
+        return { type: PropertyValueType.Reference, value: null, structure: 'reference' };
     }
     return parsePropertyValue(propEntity);
 }

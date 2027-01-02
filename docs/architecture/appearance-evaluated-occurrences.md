@@ -198,3 +198,69 @@ IFCZIP export carries the image; reopening the export tessellates the product
 into its two face sets under one selectable product. Real-browser and
 independent-reader evidence, including a masked opening-bearing slab, is in
 [`evidence/evaluated-occurrences/face-mask-ui/`](https://github.com/LTplus-AG/ifc-lite/blob/f98785c722/docs/architecture/evidence/evaluated-occurrences/face-mask-ui/README.md).
+
+## Renderer preview and instance-lease contract
+
+Native `planAppearance` and `planPageAppearance` requests accept
+`representationPolicy: "evaluatedOccurrence"`; the omitted policy is `"preserve"`.
+Returned `conversions` identify the original item and corner provenance and the
+replacement item. Renderer integrations pass validated global original/replacement
+IDs in `AppearancePreview.begin(owner, { geometryItemRemaps })`; each pair has
+`from` and `to` fields. The renderer freezes these explicit pairs, retains exact
+triangle-corner and ownership checks, and records the pairs in `AppearanceChange`
+for reversible history. Unlisted item-ID changes remain invalid. Opening conversions
+also carry bounded `sourceRemovedMeshes` in canonical native `MeshData` form.
+After validating product/item identity and placement, renderer integrations pass
+`companionOriginals` to `AppearancePreview.begin`; the only permitted transitions
+are those exact untextured originals and an empty mesh list. `sameCompanionParts`
+compares that restoration contract. `companionHidden: true` additionally requires
+the host to prove current hidden visibility and exact canonical source inventory;
+it preserves nonresident originals without uploading or exposing them during
+preparation. Retain the source resources through command history and release them
+when that history is disposed.
+
+Renderer integrations preparing an occurrence replacement can call
+`scene.retainInstancedOccurrence(globalId, modelIndex)` after geometry is resident.
+The returned lease has `valid`, `setSuppressed(boolean)`, and `release()` members.
+Suppression removes that occurrence from drawing, picking, and CPU instance
+geometry enumeration while retaining its shared template, current placement,
+selection, and colour override state. Releasing it restores the current user
+hide/isolate state. Model removal or a scene reset invalidates the lease.
+Retained leases prevent CPU geometry release until history releases them.
+
+This resource operation does not create IFC geometry or canonical UV provenance.
+An appearance integration must separately validate the native evaluated mesh and
+its model frame, publish a replacement, and retain the lease for Undo. It must
+release the lease if preparation fails or the preview is discarded.
+
+Opted-in native occurrence plans include canonical `sourcePositions`,
+`sourceNormals`, `sourceOrigin`, `sourceColor`, and `rtcOffset` alongside
+`sourceIndices` in each `conversions` entry. Renderer integrations use that bounded
+IFC Z-up snapshot to prepare one occurrence; reconstructing a GPU instance does
+not supply equivalent source provenance.
+
+The viewer passes that canonical source in renderer Y-up coordinates through
+`scene.placeAppearanceSource(mesh)` and then
+`AppearancePreview.begin(owner, { materializedOriginals, geometryItemRemaps })`.
+`getParts(owner)` includes retained canonical originals when the GPU instance is
+visible. Before committing, each history command calls `retainSource(owner)` and
+keeps the returned release function until that command is disposed. Multiple
+commands share one original occurrence; disposing an older command cannot restore
+it beneath a newer edit. `scene.appearanceSourceMesh(mesh)` recovers model-local
+geometry for publication without applying the registered model translation twice.
+These methods are optional on custom renderer adapters; the viewer refuses
+instance conversion if its frame conversion API is unavailable.
+
+For a flat-geometry rebuild, `scene.clearFlatGeometryForRebuild(visibleGeometry,
+loadedModelIndices, sourceGeometry)` validates every retained owner against the
+full loaded source geometry before disposing GPU buffers. Pass hidden models in
+that source inventory to retain their appearance history across hide/show.
+Changed or removed owners lose their old instance lease; ordinary
+`clearFlatGeometry()` and full scene reset still invalidate all such leases.
+
+Authored annotation/captured-object `Name` values and appearance image paths
+must not consist of a reserved mutation wire token (`$`, `*`, `#123`, or
+`.ENUM.`, including surrounding whitespace). Native planners refuse these
+values before returning a plan because the current STEP mutation protocol has
+no unqualified literal-string marker. Ordinary names, including Unicode and
+punctuation, remain unchanged. Preserved page material names use the same rule.

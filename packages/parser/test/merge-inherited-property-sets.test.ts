@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { mergeInheritedPropertySets } from '../src/property-set-merge.js';
+import { mergeInheritedPropertySets, mergeInheritedQuantitySets } from '../src/property-set-merge.js';
 
 type Set_ = { name: string; properties: Array<{ name: string; value?: unknown }> };
 
@@ -58,10 +58,10 @@ describe('mergeInheritedPropertySets', () => {
   });
 
   it('augments EVERY same-named occurrence set, not just the first', () => {
-    // Nothing dedupes occurrence sets by name — `extractPsetsFromIds` emits one
-    // per IfcRelDefinesByProperties — and IDS requires every set matching the
-    // facet's propertySet constraint to satisfy it. Augmenting only the first
-    // would leave its twin bare and reintroduce the false "not found".
+    // Nothing dedupes occurrence sets by name: `extractPsetsFromIds` emits one
+    // per IfcRelDefinesByProperties. A type property that no set of the group
+    // has must reach every one of them, so a reader that looks at any of the
+    // sets finds it.
     const own = [
       set('Pset_CoveringCommon', [['IsExternal', true]]),
       set('Pset_CoveringCommon', [['Reference', 'R1']]),
@@ -138,4 +138,30 @@ describe('mergeInheritedPropertySets', () => {
     expect(merged[1].properties.map((p) => p.name)).toEqual(['Shared', 'TypeOnly']);
     expect(merged[1].properties.find((p) => p.name === 'Shared')?.value).toBe('type');
   });
+});
+
+// #1913: first-match readers must never encounter a shadowed type value.
+it('keeps the wall rating on its own row and inherits only missing properties', () => {
+  const name = 'Pset_WallCommon';
+  const type = [set(name, [['FireRating', '60'], ['IsExternal', true]])];
+  const rows: [string, string][] = [['Reference', 'W1'], ['FireRating', '90']];
+  for (const items of [rows, [...rows].reverse()]) {
+    expect(mergeInheritedPropertySets(items.map(item => set(name, [item])), type)).toEqual(
+      items.map(item => set(name, [item, ['IsExternal', true]])),
+    );
+  }
+});
+
+it('shadows type quantities across all same-named occurrence rows in either order', () => {
+  const name = 'Qto_WallBaseQuantities';
+  const length = { name: 'Length', value: 5 };
+  const net = { name: 'NetVolume', value: 0 };
+  const height = { name: 'Height', value: 3 };
+  const type = [{ name, quantities: [{ ...net, value: 12 }, height] }];
+  for (const items of [[length, net], [net, length]]) {
+    const own = items.map(item => ({ name, quantities: [item] }));
+    expect(mergeInheritedQuantitySets(own, type)).toEqual(
+      items.map(item => ({ name, quantities: [item, height] })),
+    );
+  }
 });

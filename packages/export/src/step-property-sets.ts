@@ -103,6 +103,7 @@ export function* generatePropertyAndQuantitySetEntities(
     pass.willBeEmitted(id) && !pass.withheldRefIds.has(id) && (copying || !pass.skipPropertySetIds.has(id));
   // Source sets and relations whose GlobalId a copy has already kept (#12616).
   const claimedGlobalIds = new Set<number>();
+  const listWarnings = new Map<string, number[]>();
   const freshGlobalId = freshSetGlobalIds(pass, ctx, options);
   // An element this session created, such as a copied wall, is a new object: its sets get new GlobalIds (#9296).
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
@@ -127,6 +128,11 @@ export function* generatePropertyAndQuantitySetEntities(
       sourceText,
       sourceEnums,
       pass.countSchema,
+      (id, property) => {
+        const ids = listWarnings.get(property);
+        if (ids) ids.push(id);
+        else listWarnings.set(property, [id]);
+      },
     );
     append(newEntities);
     for (const { id, type, rounded, refused } of newEntities.memberCopies) {
@@ -140,6 +146,11 @@ export function* generatePropertyAndQuantitySetEntities(
     let ownIds = generatedTypeOwnedPsetIds.get(entityId);
     if (!ownIds) generatedTypeOwnedPsetIds.set(entityId, ownIds = new Map());
     for (const [name, ids] of newEntities.generatedTypeOwnedPsetIds) ownIds.set(name, [...ownIds.get(name) ?? [], ...ids]);
+  }
+
+  for (const [property, ids] of listWarnings) {
+    warnAboutRecords(pass, ids,
+      `Wrote ${property} as strings because the list has no single compatible member type or certain source unit in ${pass.countSchema}.`);
   }
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).

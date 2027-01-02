@@ -23,7 +23,7 @@ import {
 } from './columnar-source-read.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import { extractRootAttributesFromEntity, pickLongName } from './root-attribute-indices.js';
-import { hasRepresentationSlotAt6 } from './worker-schema-facts.js';
+import { hasRepresentationSlotAt6, isRootDescendantType } from './worker-schema-facts.js';
 import { indexTypeRelationship, type SelectionRelationshipIndex } from './selection-relationship-index.js';
 
 type PreparedColumnarEntities = Awaited<ReturnType<typeof prepareColumnarEntities>>;
@@ -38,6 +38,7 @@ export interface BuildColumnarEntitiesParams {
     yieldIfNeeded: () => Promise<void>;
     onProgress?: (progress: { phase: string; percent: number }) => void;
     logPhase: (name: string) => void;
+    onDiagnostic?: (message: string) => void;
 }
 
 /**
@@ -53,6 +54,7 @@ export async function buildColumnarEntitiesAndHierarchy({
     relationshipSchemaVersion,
     yieldIfNeeded,
     onProgress,
+    onDiagnostic,
     logPhase,
 }: BuildColumnarEntitiesParams): Promise<{
     entityTable: ReturnType<EntityTableBuilder['build']>;
@@ -207,10 +209,27 @@ export async function buildColumnarEntitiesAndHierarchy({
     // (~100K-200K total). This eliminates a 200-300ms loop over 4.4M items.
     onProgress?.({ phase: 'building entities', percent: 30 });
 
+    // Both table readers fold an absent GlobalId into ''. Inspect the original
+    // token only for those rows, and only on classes with a GlobalId (#16153).
+    const missing = { count: 0, examples: [] as number[] };
+    const empty = { count: 0, examples: [] as number[] };
+    const rowFor = (ref: EntityRef) => {
+        const row = parsedEntityData.get(ref.expressId);
+        if (row?.globalId === '' && isRootDescendantType(ref.type)) {
+            const raw = extractor.extractAttribute(ref, 0);
+            if (raw === null || raw === '') {
+                const group = raw === null ? missing : empty;
+                group.count++;
+                if (group.examples.length < 10) group.examples.push(ref.expressId);
+            }
+        }
+        return row;
+    };
+
     // Helper to add entities with pre-parsed data
     const addEntityBatch = (refs: EntityRef[], hasGeometry: boolean, isType: boolean) => {
         for (const ref of refs) {
-            const entityData = parsedEntityData.get(ref.expressId);
+            const entityData = rowFor(ref);
             entityTableBuilder.add(
                 ref.expressId,
                 ref.type,
@@ -231,7 +250,7 @@ export async function buildColumnarEntitiesAndHierarchy({
     // otherRelevantRefs) rather than a named closure capturing `byteReader`
     // (see #2183 GC-liveness requirement).
     for (const ref of spatialRefs) {
-        const entityData = parsedEntityData.get(ref.expressId);
+        const entityData = rowFor(ref);
         entityTableBuilder.add(
             ref.expressId,
             ref.type,
@@ -246,7 +265,7 @@ export async function buildColumnarEntitiesAndHierarchy({
     }
     for (let i = 0; i < geometryRefs.length; i++) {
         const ref = geometryRefs[i];
-        const entityData = parsedEntityData.get(ref.expressId);
+        const entityData = rowFor(ref);
         entityTableBuilder.add(
             ref.expressId,
             ref.type,
@@ -265,7 +284,7 @@ export async function buildColumnarEntitiesAndHierarchy({
     addEntityBatch(relationshipRefs, false, false);
     for (let i = 0; i < otherRelevantRefs.length; i++) {
         const ref = otherRelevantRefs[i];
-        const entityData = parsedEntityData.get(ref.expressId);
+        const entityData = rowFor(ref);
         entityTableBuilder.add(
             ref.expressId,
             ref.type,
@@ -282,7 +301,7 @@ export async function buildColumnarEntitiesAndHierarchy({
     }
     // Groups also carry ObjectType (the system designation) for display (#1075).
     for (const ref of groupRefs) {
-        const entityData = parsedEntityData.get(ref.expressId);
+        const entityData = rowFor(ref);
         const extra = groupExtra.get(ref.expressId);
         entityTableBuilder.add(
             ref.expressId,
@@ -294,6 +313,13 @@ export async function buildColumnarEntitiesAndHierarchy({
             false,
             false
         );
+    }
+    for (const [kind, group] of [['missing', missing], ['empty', empty]] as const) {
+        if (!group.count) continue;
+        const ids = group.examples.map((id) => '#' + id).join(', ');
+        const message = `${kind} GlobalId on ${group.count} record(s): ${ids}${group.count > group.examples.length ? ', …' : ''}`;
+        console.warn(`[IfcParser] ${message}`);
+        onDiagnostic?.(message);
     }
     logPhase('add entity batches');
 

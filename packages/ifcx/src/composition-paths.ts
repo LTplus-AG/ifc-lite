@@ -172,3 +172,29 @@ function compositionTarget(
   }
   return result;
 }
+
+/**
+ * Check the winning links only after resolving aliases and removing subtrees.
+ * A deleted target was defined in the input. Conversely, a single-file reader
+ * can put an empty placeholder in the output for a target that never existed.
+ */
+export function warnMissingReferences(nodes: ReadonlyMap<string, ChildSource>, composed: ReadonlyMap<string, unknown>): void {
+  for (const field of ['children', 'inherits'] as const) {
+    let missing = 0;
+    let example = '';
+    for (const [path, node] of nodes) {
+      if (!composed.has(path)) continue;
+      const links = node[field];
+      for (const name in links) {
+        if (!Object.hasOwn(links, name)) continue;
+        const target = links[name];
+        if (target === null || nodes.has(target)) continue;
+        // Layered composition has copied a template's children into every
+        // occurrence by now. Count such a link once, at the template.
+        if (field === 'children' && Object.values(node.inherits).some(parent => parent !== null && nodes.get(parent)?.children[name] === target)) continue;
+        if (missing++ === 0) example = `“${path}” refers to “${target}” through “${name}”`;
+      }
+    }
+    if (missing) console.warn(`[ifcx] ${missing} reference(s) in ${field} unresolved in the active layers. For example, ${example}.`);
+  }
+}

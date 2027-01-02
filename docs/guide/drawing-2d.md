@@ -48,31 +48,11 @@ its built-in font does not contain `≈`.
 
 ## Construction profiles
 
-Construction projection extracts constant `IfcExtrudedAreaSolid` profiles from
-representations selected by the mesh path, including mapped geometry. It excludes
-mapped duplicates of direct geometry and follows up to 32 mapped levels; a solid
-at level 32 remains eligible. Placement and mapping transforms use the mesh
-router's unit and coordinate services, with world translations kept in f64.
-
-Before extraction or product meshing, a private source pass admits selected
-`Items` lists and mapped occurrences across the whole product. Repeated roots and
-shared DAG occurrences pay again, regardless of mesh caches or instancing. Each
-raw list, including ignored non-reference slots, is charged before its members
-are decoded. The independent default allowances are 65,536 mapped attempts and
-65,536 list members. Exhaustion withholds the entire current root and later
-roots, retaining completed roots and reporting one logical refusal. Existing
-per-controller guards separately bound actual rendering work. The dedicated
-`IfcAlignment` directrix route retains its existing behavior; ordinary
-representation fallback uses product admission.
-
-A later malformed representation retains earlier drawing profiles; strict mesh
-entrypoints return the shape error before rendering any root. A terminal resource
-stop instead ends the entire extraction scan, retaining completed profiles and
-the sticky execution stop. Rust's existing diagnostics tuple has no result-level
-typed stop: a known affected product receives an `execution-stop:` reason, while
-no product ID is invented when the stop precedes a known product. WASM currently
-exposes only skipped product IDs. Neither surface certifies completeness of a
-partial drawing.
+Construction projection extracts `IfcExtrudedAreaSolid` profiles (including
+mapped geometry) using the same unit and coordinate transforms as the 3D mesh
+path. For product admission budgets, `execution-stop:` diagnostics and WASM
+skipped-product reporting, see
+[Construction profile extraction](../architecture/geometry-pipeline.md#construction-profile-extraction).
 
 ## Drawings After Repositioning
 
@@ -525,13 +505,12 @@ before the next one is taken. Joins across chunks, occlusion and projection
 stay the same, because `generate` drives this same session.
 
 The viewer uses it for the Drawing panel and the 3D section overlay. Resident
-models are cut as before. A model whose CPU arrays were released (today only
-by the test-only release, #10264) is read back from its local backing one
-chunk at a time, and its instanced occurrences are expanded from the backed
-shards in bounded groups. A backing that is missing, incomplete or replaced
-while it is read fails the drawing instead of drawing partial geometry.
-GPU-instanced occurrences are cut like flat geometry in both cases; before,
-the drawing left them out.
+models are cut as before. When a model's CPU arrays have been released, the
+viewer reads it back from its local backing one chunk at a time, and its
+instanced occurrences are expanded from the backed shards in bounded groups. A
+backing that is missing, incomplete or replaced while it is read fails the
+drawing instead of drawing partial geometry. GPU-instanced occurrences are cut
+like flat geometry in both cases.
 
 ## Viewer Integration
 

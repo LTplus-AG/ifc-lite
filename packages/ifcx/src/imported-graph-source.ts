@@ -91,7 +91,7 @@ const TYPE_INSTANCE = '=IfcType(';
 /** Only called when Rust requests this reached node's original attributes. */
 export function writeNodeSource(
   writer: ImportWriter, { node, parent }: TraversalFrame, pathToId: Map<string, number>,
-  types: ReadonlyMap<string, unknown>, hasEvaluatedMesh = false,
+  types: ReadonlyMap<string, unknown>, hasEvaluatedMesh = false, invalidMeshes?: Set<string>,
 ): void {
   // A type node shows no geometry of its own, and no part below it is drawn at the type. The one
   // thing a type can list that is placed is an occurrence of it.
@@ -109,7 +109,10 @@ export function writeNodeSource(
   if (diffuse) writer.values([diffuse[0], diffuse[1], diffuse[2]]);
   writer.f64(opacity).u32(matrix ? 1 : 0);
   if (matrix) writer.matrix(matrix);
-  writer.u32(!isType && (hasEvaluatedMesh || isUsdMeshCore(node.attributes.get(ATTR.MESH))) ? 1 : 0);
+  const mesh = node.attributes.get(ATTR.MESH);
+  const hasMesh = !isType && (hasEvaluatedMesh || isUsdMeshCore(mesh));
+  if (!isType && !hasMesh && mesh !== undefined) invalidMeshes?.add(node.path);
+  writer.u32(hasMesh ? 1 : 0);
   writer.u32(!isType && [...POINTCLOUD_ATTR_KEYS].some(key => node.attributes.has(key)) ? 1 : 0);
 }
 

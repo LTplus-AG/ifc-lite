@@ -11,7 +11,7 @@ import { IFCLITE_ATTR, type IfcxFile, type IfcxNode, type ComposedNode } from '.
 import { applyTombstones } from './tombstones.js';
 import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLostAliases, type LostEdges } from './removed-children.js';
 import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
-import { resolveNodePaths } from './composition-paths.js';
+import { resolveNodePaths, warnMissingReferences } from './composition-paths.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {
@@ -79,6 +79,7 @@ export function composeNodes(data: readonly IfcxNode[], maxDepth?: number): Map<
   // Phase 4: Apply deletion overlays, then removed child edges
   applyTombstones(composed);
   dropRemovedChildren(composed, lostEdges);
+  warnMissingReferences(preComposed, composed);
   return composed;
 }
 

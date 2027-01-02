@@ -143,6 +143,14 @@ Call `unsubscribe()` and `renderer.destroy()` when unmounting the viewport. For 
 
 The [headless model session](scripting-sdk.md#open-a-headless-model) reports `capability(operation)` before invocation. Unavailable session operations throw `UnsupportedOperationError` with `code: 'UNSUPPORTED_OPERATION'`, `operation`, and `reason`. Calls through a closed session backend throw `HeadlessSessionClosedError` with `code: 'SESSION_CLOSED'`. These errors are exported from `@ifc-lite/sdk/headless`. They do not replace native input/schema errors or promise that a configured geometry provider will run successfully.
 
+## Sandbox network errors
+
+For native integrations, `NetworkDeniedError.dispatched` from
+`@ifc-lite/sandbox/network` is `false` for a URL, scheme or host refusal before
+network dispatch, `true` for a refused redirect response, and otherwise
+undefined. A refused redirect does not prove that a `POST` had no effect;
+preserve unresolved write intent instead of retrying automatically.
+
 ## Memory management (WASM)
 
 Memory is managed manually across the WASM boundary. Every handle, mesh,

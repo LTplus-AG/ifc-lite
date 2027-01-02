@@ -13,8 +13,10 @@ import type { BcfArchive } from './writer-archive.js';
 import { viewpointFileName, type ViewpointFileName } from './writer-viewpoint-filename.js';
 
 export interface KeptProject { files?: Map<string, JSZip.JSZipObject>; maxEntries: number; maxExpandedBytes: number; }
-export interface KeptTopic { files: Map<string, JSZip.JSZipObject>; }
+interface KeptTopic { files: Map<string, JSZip.JSZipObject>; }
 
+/** The zip format stores the length of a name in two bytes. */
+const MAX_ZIP_NAME_BYTES = 0xffff;
 const KEPT = Symbol('bcf.keptFiles');
 const keptProjects = new WeakMap<object, KeptProject>();
 const keptTopics = new WeakMap<object, KeptTopic>();
@@ -29,7 +31,6 @@ function attach<T>(obj: object, map: WeakMap<object, T>, data: T): void {
   Reflect.set(obj, KEPT, token);
 }
 export const getKeptProject = (project: BCFProject): KeptProject | undefined => getKept(project, keptProjects);
-export const getKeptTopic = (topic: BCFTopic): KeptTopic | undefined => getKept(topic, keptTopics);
 
 /** Reject absolute, backslash, colon, NUL, empty-segment, `.` or `..` paths without splitting. */
 export function isSafeRelativePath(path: string): boolean {
@@ -42,6 +43,16 @@ export function isSafeRelativePath(path: string): boolean {
     if (end === -1) return true;
     start = end + 1;
   }
+}
+
+/** Copy the packed bytes, so the entry neither pins the caller's whole archive nor changes when that buffer is reused. */
+function ownPackedBytes(entry: JSZip.JSZipObject): JSZip.JSZipObject {
+  const data: unknown = Reflect.get(entry, '_data');
+  if (typeof data === 'object' && data !== null) {
+    const packed: unknown = Reflect.get(data, 'compressedContent');
+    if (packed instanceof Uint8Array) Reflect.set(data, 'compressedContent', Uint8Array.from(packed));
+  }
+  return entry;
 }
 
 /** Attach unread zip entries to their owning topic or project without unpacking them. */
@@ -71,9 +82,9 @@ export function attachKeptFiles(
     if (owner) {
       let map = topicFiles.get(owner);
       if (!map) topicFiles.set(owner, map = new Map());
-      map.set(relPath, entry);
+      map.set(relPath, ownPackedBytes(entry));
     } else {
-      projectFiles.set(relPath, entry);
+      projectFiles.set(relPath, ownPackedBytes(entry));
     }
   }
 
@@ -84,9 +95,24 @@ export function attachKeptFiles(
   }
 }
 
+/**
+ * The topic's kept files. `snapshot.png`/`snapshot.jpg` stays out when a view has no image or there is no view:
+ * on reopening, the reader would take it for that view's image or make a new view of it.
+ */
+export function keptTopicFiles(
+  topic: BCFTopic, specs: ReadonlyArray<{ snapshotExt?: 'png' | 'jpg' }>,
+): ReadonlyMap<string, JSZip.JSZipObject> | undefined {
+  const files = getKept(topic, keptTopics)?.files;
+  if (!files || (specs.length > 0 && specs.every((spec) => spec.snapshotExt))) return files;
+  return new Map([...files].filter(([path]) => {
+    if (!/^snapshot\.(?:png|jpg)$/i.test(path)) return true;
+    console.warn(`[BCF] Skipping kept attachment "${path}": it would be read as the image of a view`);
+    return false;
+  }));
+}
+
 function wouldInferKeptSnapshot(bcfvName: string, keptImages: ReadonlySet<string>): boolean {
   if (keptImages.size === 0) return false;
-  if (bcfvName.toLowerCase() === 'viewpoint.bcfv' && keptImages.has('snapshot')) return true;
   const stem = bcfvName.replace(/\.bcfv$/i, '');
   return keptImages.has(stem.toLowerCase())
     || keptImages.has(stem.replace(/Viewpoint_/i, 'Snapshot_').toLowerCase())
@@ -106,7 +132,7 @@ export function allocateViewpointNames(
     reserved.add(lower);
     const slash = lower.indexOf('/');
     if (slash !== -1) reserved.add(lower.slice(0, slash));
-    const imgMatch = lower.match(/^([^/]+)\.(?:png|jpe?g)$/);
+    const imgMatch = lower.match(/^([^/]+)\.(?:png|jpg)$/);
     if (imgMatch) keptImages.add(imgMatch[1]);
   }
   const pick = (def: string, alt: (n?: number) => string, taken: (c: string) => boolean) => {
@@ -143,6 +169,7 @@ export async function writeKeptArchiveFiles(
   const budget: ExpansionBudget = { used: zip.totalBytes, limit: maxExpandedBytes };
   for (const { path, entry } of entries) {
     if (!isSafeRelativePath(path)) { console.warn(`[BCF] Skipping kept attachment with unsafe path "${path}"`); continue; }
+    if (new TextEncoder().encode(path).byteLength > MAX_ZIP_NAME_BYTES) { console.warn('[BCF] Skipping kept attachment: its path is too long for a zip file'); continue; }
     if (zip.entryCount + 1 > maxEntries) { console.warn(`[BCF] Skipping kept attachment "${path}": exceeds entry limit (${maxEntries})`); continue; }
     let bytes: Uint8Array | null;
     try { bytes = await readOptionalEntryCapped(entry, budget); }

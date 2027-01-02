@@ -346,6 +346,71 @@ describe('keep unread BCF topic and project files (#16140)', () => {
     expect(zip2.file(`${TOPIC_1}/snapshot.png`)).toBeNull();
   });
 
+  // Guards main: a deleted view stays deleted, even if an unread snapshot.png lies beside it.
+  it('does not turn an unread snapshot.png into a view after the only view was deleted', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const zip = new JSZip();
+    zip.file('bcf.version', versionXml('2.1'));
+    zip.file(`${TOPIC_1}/markup.bcf`, `<?xml version="1.0" encoding="UTF-8"?>
+<Markup>
+  <Topic Guid="${TOPIC_1}">
+    <Title>Default image</Title>
+    <CreationDate>2026-01-01T00:00:00Z</CreationDate>
+    <CreationAuthor>a@example.com</CreationAuthor>
+  </Topic>
+  <Viewpoints Guid="${VP_1}"><Viewpoint>a.bcfv</Viewpoint><Snapshot>shot.png</Snapshot></Viewpoints>
+</Markup>`, { createFolders: false });
+    zip.file(`${TOPIC_1}/a.bcfv`, cameraXml(VP_1, '2.1'), { createFolders: false });
+    zip.file(`${TOPIC_1}/shot.png`, PNG_A, { createFolders: false });
+    zip.file(`${TOPIC_1}/Snapshot.png`, PNG_B, { createFolders: false });
+    zip.file(`${TOPIC_1}/spec.pdf`, new Uint8Array([7, 8, 9]), { createFolders: false });
+
+    const project = await readBCF(await packZip(zip));
+    const topic = project.topics.get(TOPIC_1)!;
+    // While the view has its own image, the other image stays.
+    expect(await (await loadSavedZip(await writeBCF(project))).file(`${TOPIC_1}/Snapshot.png`)?.async('uint8array')).toEqual(PNG_B);
+
+    const edited = { ...project, topics: new Map([[TOPIC_1, { ...topic, viewpoints: [] }]]) };
+    const saved = await writeBCF(edited);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/Snapshot\.png/));
+    expect(await (await loadSavedZip(saved)).file(`${TOPIC_1}/spec.pdf`)?.async('uint8array')).toEqual(new Uint8Array([7, 8, 9]));
+    const again = await readBCF(await writeBCF(await readBCF(saved)));
+    expect(again.topics.get(TOPIC_1)?.viewpoints).toEqual([]);
+  });
+
+  // Fails on main: the file is dropped. Packed without compression, so a reused buffer would show up in the bytes.
+  it('keeps the original bytes when the caller reuses the input buffer', async () => {
+    const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const zip = new JSZip();
+    zip.file('bcf.version', versionXml('2.1'));
+    zip.file('extra.bin', payload);
+    const input = await packZip(zip, 'STORE');
+    const project = await readBCF(input);
+    input.fill(0);
+    expect(await (await loadSavedZip(await writeBCF(project))).file('extra.bin')?.async('uint8array')).toEqual(payload);
+  });
+
+  // Guards main: the topic folder gets a longer name on saving, which pushes this path over the limit of the zip format.
+  it('leaves out a kept file whose new path is too long for a zip file and still saves', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const longPath = `${'a/'.repeat(32_754)}bb`;
+    const zip = new JSZip();
+    zip.file('bcf.version', versionXml('2.1'));
+    zip.file('t/markup.bcf', `<?xml version="1.0" encoding="UTF-8"?>
+<Markup>
+  <Topic Guid="${TOPIC_1}">
+    <Title>Long path</Title>
+    <CreationDate>2026-01-01T00:00:00Z</CreationDate>
+    <CreationAuthor>a@example.com</CreationAuthor>
+  </Topic>
+</Markup>`, { createFolders: false });
+    zip.file(`t/${longPath}`, new Uint8Array([1]), { createFolders: false });
+
+    const saved = await writeBCF(await readBCF(await packZip(zip)));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/too long/));
+    expect((await readBCF(saved)).topics.get(TOPIC_1)?.title).toBe('Long path');
+  });
+
   // Guards main at tight caps (main's result still saves and reopens within limits); fails on main when within caps.
   it('leaves out kept files that exceed entry/size limits or fail to unpack on save with a warning', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});

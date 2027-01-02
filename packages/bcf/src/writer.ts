@@ -31,7 +31,7 @@ import type { ViewpointFileName } from './writer-viewpoint-filename.js';
 import { BcfArchive, sanitizeZipComponent } from './writer-archive.js';
 import { writeComponents } from './writer-components.js';
 import { isSnapshotOnlyViewpoint, resolveSnapshotBytes, snapshotExt, writeMarkupFile } from './writer-markup.js';
-import { allocateViewpointNames, getKeptProject, getKeptTopic, writeKeptArchiveFiles } from './archive-kept.js';
+import { allocateViewpointNames, getKeptProject, keptTopicFiles, writeKeptArchiveFiles } from './archive-kept.js';
 
 /**
  * Write a BCFProject to a .bcfzip file
@@ -51,18 +51,20 @@ export async function writeBCF(project: BCFProject): Promise<Blob> {
     writeProjectFile(zip, project, project.version);
   }
 
-  const usedFolderNames = new Set<string>(['bcf.version', 'project.bcfp']);
+  const usedFolderNames = new Set<string>();
+  // Lower-cased top-level names of kept project files, which no topic folder may take.
+  const reservedFolderNames = new Set<string>();
   const deferredKept: Array<{ path: string; entry: JSZip.JSZipObject }> = [];
   for (const [relPath, entry] of keptProject?.files ?? []) {
     const lower = relPath.toLowerCase();
-    usedFolderNames.add(lower.includes('/') ? lower.slice(0, lower.indexOf('/')) : lower);
+    reservedFolderNames.add(lower.includes('/') ? lower.slice(0, lower.indexOf('/')) : lower);
     deferredKept.push({ path: relPath, entry });
   }
 
   // Write topics (main entries first so kept files can never crowd them out)
   assertNoCaseOnlyGuidClashes(project.topics.values(), project.version);
   for (const topic of project.topics.values()) {
-    await writeTopicFolder(zip, topic, project.version, usedFolderNames, deferredKept);
+    await writeTopicFolder(zip, topic, project.version, usedFolderNames, reservedFolderNames, deferredKept);
   }
 
   await writeKeptArchiveFiles(zip, keptProject, deferredKept);
@@ -141,10 +143,10 @@ async function writeTopicFolder(
   topic: BCFTopic,
   version: '2.1' | '3.0',
   usedFolderNames: Set<string>,
+  reservedFolderNames: ReadonlySet<string>,
   deferredKept: Array<{ path: string; entry: JSZip.JSZipObject }>,
 ): Promise<void> {
-  const folderName = sanitizeZipComponent(bcfGuid(topic.guid, version), usedFolderNames, 'topic');
-  const keptFiles = getKeptTopic(topic)?.files;
+  const folderName = sanitizeZipComponent(bcfGuid(topic.guid, version), usedFolderNames, 'topic', reservedFolderNames);
 
   // Sanitize each viewpoint GUID once, up front, so the markup <Viewpoint>
   // reference (written below) and the zip entry (written in
@@ -165,14 +167,12 @@ async function writeTopicFolder(
   const snapshotBytes = topic.viewpoints.map((vp) => resolveSnapshotBytes(vp));
 
   // Derive archive file names ONCE, keeping main's names unless a kept file collides (#3612, #16140).
-  const viewpointFileNames = allocateViewpointNames(
-    viewpointBaseNames,
-    topic.viewpoints.map((vp, i) => ({
-      needsBcfv: !isSnapshotOnlyViewpoint(vp, snapshotBytes[i], version),
-      snapshotExt: snapshotBytes[i] !== undefined ? snapshotExt(vp) : undefined,
-    })),
-    keptFiles,
-  );
+  const specs = topic.viewpoints.map((vp, i) => ({
+    needsBcfv: !isSnapshotOnlyViewpoint(vp, snapshotBytes[i], version),
+    snapshotExt: snapshotBytes[i] !== undefined ? snapshotExt(vp) : undefined,
+  }));
+  const keptFiles = keptTopicFiles(topic, specs);
+  const viewpointFileNames = allocateViewpointNames(viewpointBaseNames, specs, keptFiles);
 
   // Write markup.bcf
   writeMarkupFile(zip, folderName, topic, version, viewpointFileNames, snapshotBytes);

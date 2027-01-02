@@ -82,17 +82,20 @@ function shortGuidHash(guid: string): string {
  * GUID exactly once and reuse the result everywhere that GUID's entry is
  * named (markup references and the zip entry itself) -- calling this twice
  * for the same GUID against a `usedNames` set that already contains the
- * first result produces a second, different name.
+ * first result produces a second, different name. `reserved` holds lower-cased
+ * names that are taken in any spelling.
  */
-export function sanitizeZipComponent(raw: string, usedNames: Set<string>, fallback: string): string {
+export function sanitizeZipComponent(
+  raw: string, usedNames: Set<string>, fallback: string, reserved?: ReadonlySet<string>,
+): string {
   const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, '_').replace(/\.\.+/g, '_');
   const base = cleaned === raw && cleaned.length > 0
     ? cleaned
     : `${cleaned.length > 0 ? cleaned : fallback}-${shortGuidHash(raw)}`;
   let candidate = base;
-  for (let n = 2; usedNames.has(candidate.toLowerCase()); n++) {
+  for (let n = 2; usedNames.has(candidate) || reserved?.has(candidate.toLowerCase()); n++) {
     candidate = `${base}-${n}`;
   }
-  usedNames.add(candidate.toLowerCase());
+  usedNames.add(candidate);
   return candidate;
 }

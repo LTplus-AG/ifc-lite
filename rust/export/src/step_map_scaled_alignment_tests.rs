@@ -300,7 +300,8 @@ fn with_utm_scale(source: &str) -> String {
 /// the file at its authored scale 1, exported at 0.9996. Every product frame,
 /// every carried representation, the physical surface of linearly placed
 /// parts, and their agreement with the rigid path modulo the map scale.
-fn assert_scaled_alignment_export(path: &str, rigid_source: &str, products: usize, linear_products: usize, sampled_types: usize) -> (ifc_lite_core::GeoReference, String) {
+/// `undrawn` names the beams that only the authored file draws (#16102).
+fn assert_scaled_alignment_export(path: &str, rigid_source: &str, products: usize, linear_products: usize, sampled_types: usize, undrawn: &[u32]) -> (ifc_lite_core::GeoReference, String) {
     let source = with_utm_scale(rigid_source);
     let plan = plan_map_conversion_normalization(source.as_bytes()).unwrap();
     assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
@@ -348,8 +349,15 @@ fn assert_scaled_alignment_export(path: &str, rigid_source: &str, products: usiz
     assert!(identifiers.keys().any(|identifier| identifier == "Axis"), "{identifiers:?}");
     eprintln!("{path}: carried representations per identifier {identifiers:?}");
 
-    let before_mesh = world_mesh(&source);
+    let mut before_mesh = world_mesh(&source);
     let after_mesh = world_mesh(&output);
+    // Each has to be drawn from the authored file. Without them the comparison stays
+    // as strict as for every file: it fails if any other product is missing, and if
+    // one of these is drawn from the exported file after all.
+    for id in undrawn {
+        let beam = before_mesh.elements.remove(id);
+        assert!(beam.is_some_and(|mesh| mesh.ifc_type == "IfcBeam"), "#{id} is drawn from the authored file");
+    }
     assert_same_meshes_except_alignment_ribbons(&before_mesh, &after_mesh, |point| {
         let p = geo.local_to_map(point[0], point[1], point[2]);
         nalgebra::Vector3::new(p.0, p.1, p.2)
@@ -385,8 +393,15 @@ fn issue_7359_linear_placement_signal_sample_exports_with_utm_scale() {
     let path = "issues/859_linear_placement_of_signal.ifc";
     let Some(bytes) = crate::test_support::fixture_opt(path) else { return };
     let original = String::from_utf8(bytes).expect("fixture is UTF-8");
-    assert_scaled_alignment_export(path, &original, 57, 25, 2);
+    assert_scaled_alignment_export(path, &original, 57, 25, 2, &[]);
 }
+
+/// #16102: the beams of the bridge whose one solid reaches 0.20 m past its line. The
+/// authored file draws them up to the end of the line. Behind the mapped item that the
+/// export with a map scale writes, such a solid is still refused.
+const BEAMS_PAST_THEIR_LINE: [u32; 12] = [
+    169_518, 169_550, 169_580, 169_610, 169_640, 169_672, 169_702, 169_732, 169_762, 169_794, 169_824, 169_854,
+];
 
 /// #7359: ACCA usBIM's public IFC4X3 bridge (rotated map, three alignments,
 /// 1,101 IfcLinearPlacements, 620 `Axis`/`FootPrint` curve representations,
@@ -397,7 +412,12 @@ fn issue_7359_real_alignment_bridge_with_utm_scale_exports_on_the_scaled_path() 
     let path = "buildingsmart/Viadotto_Acerno.ifc";
     let Some(bytes) = crate::test_support::fixture_opt(path) else { return };
     let original = String::from_utf8(bytes).expect("ACCA bridge fixture is UTF-8");
-    let (geo, output) = assert_scaled_alignment_export(path, &original, 7_051, 1_101, 6);
+    let (geo, output) = assert_scaled_alignment_export(path, &original, 7_051, 1_101, 6, &BEAMS_PAST_THEIR_LINE);
+    // Whoever opens the exported file is told: one dropped solid for each of the twelve
+    // beams, and nothing else. The report counts by type and names no beam.
+    let reopened = ifc_lite_processing::process_geometry(&output.as_bytes()).stats.geometry_diagnostics.unwrap();
+    let dropped: Vec<_> = reopened.unsupported_items_by_type.iter().map(|drop| (drop.reason.as_str(), drop.count)).collect();
+    assert_eq!(dropped, [("IfcSectionedSolidHorizontal", 12)]);
     assert!(geo.x_axis_ordinate.abs() > 0.5, "the authored map is rotated");
     // Every type map is wrapped at type level, keeping its ID and owner; the
     // authored origin and representation move unchanged into a scaled inner map.

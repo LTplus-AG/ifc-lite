@@ -2309,8 +2309,9 @@ const custom = exporter.export(store);
 
 Export only specific entities:
 
-The Rust exporters take an express-id **isolation set** (`isolated`) — empty means
-"all visible". Build it from a query and pass it through:
+The Rust exporters take an express-id **isolation set** (`isolated`) and write only
+those elements. `undefined` means no filter. An empty set writes nothing. Build it
+from a query and pass it through:
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';

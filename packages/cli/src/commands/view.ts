@@ -113,6 +113,12 @@ export async function viewCommand(args: string[]): Promise<void> {
   } catch (e: unknown) {
     fatal(`Failed to start viewer: ${(e as Error).message}`);
   }
+  const omitted = Reflect.get(viewer, Symbol.for('ifc-lite.viewer.omittedSurfaceTextures')) as
+    | { warning?: unknown }
+    | undefined;
+  if (typeof omitted?.warning === 'string') {
+    process.stderr.write(`  Warning: ${omitted.warning}\n\n`);
+  }
   // Not in onReady: that runs before startViewerServer resolves.
   setupStdinCommands(viewer);
 }

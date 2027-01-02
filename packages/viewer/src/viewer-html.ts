@@ -46,9 +46,11 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:-apple-system,Blink
 canvas{display:block;width:100%;height:100%;cursor:grab}
 canvas:active{cursor:grabbing}
 #overlay{position:absolute;top:0;left:0;right:0;pointer-events:none;padding:12px 16px;display:flex;justify-content:space-between;align-items:flex-start}
+#hud-left{display:flex;flex-direction:column;gap:8px;max-width:440px}
 #info{color:#e0e0e0;font-size:13px;background:rgba(20,20,40,0.85);padding:8px 14px;border-radius:8px;backdrop-filter:blur(8px);pointer-events:auto}
 #info h2{font-size:14px;font-weight:600;margin-bottom:2px;color:#fff}
 #info span{opacity:0.7;font-size:12px}
+#texture-notice{display:none;color:#fde68a;font-size:12px;line-height:1.4;background:rgba(66,32,6,0.92);border:1px solid rgba(251,191,36,0.55);padding:8px 12px;border-radius:8px;backdrop-filter:blur(8px);pointer-events:auto}
 #status{color:#e0e0e0;font-size:12px;background:rgba(20,20,40,0.85);padding:8px 14px;border-radius:8px;backdrop-filter:blur(8px);text-align:right;pointer-events:auto}
 #progress-wrap{position:absolute;bottom:0;left:0;right:0;height:3px;background:rgba(255,255,255,0.1)}
 #progress-bar{height:100%;width:0%;background:linear-gradient(90deg,#4f8cff,#a855f7);transition:width 0.2s}
@@ -71,7 +73,10 @@ canvas:active{cursor:grabbing}
 </div>
 <canvas id="c" tabindex="0"></canvas>
 <div id="overlay">
-  <div id="info"><h2>${safe}</h2><span id="model-stats">Loading...</span></div>
+  <div id="hud-left">
+    <div id="info"><h2>${safe}</h2><span id="model-stats">Loading...</span></div>
+    <div id="texture-notice" role="status" aria-live="polite"></div>
+  </div>
   <div id="status"><span id="fps"></span></div>
 </div>
 <div id="progress-wrap"><div id="progress-bar"></div></div>

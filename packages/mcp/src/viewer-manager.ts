@@ -47,6 +47,21 @@ export interface ViewerState {
   selection: SelectionEvent[];
 }
 
+const OMITTED_SURFACE_TEXTURES = Symbol.for('ifc-lite.viewer.omittedSurfaceTextures');
+
+function copyOmittedSurfaceTextures(from: object, to: object): void {
+  const summary = Reflect.get(from, OMITTED_SURFACE_TEXTURES);
+  if (summary) {
+    Object.defineProperty(to, OMITTED_SURFACE_TEXTURES, {
+      value: summary,
+      enumerable: false,
+      configurable: true,
+    });
+  } else {
+    Reflect.deleteProperty(to, OMITTED_SURFACE_TEXTURES);
+  }
+}
+
 export type SelectionListener = (selection: SelectionEvent[], model: LoadedModel | null) => void;
 
 export class ViewerManager {
@@ -126,6 +141,7 @@ export class ViewerManager {
     });
     this.port = resolvedPort;
     this.modelId = model.id;
+    copyOmittedSurfaceTextures(this.server, this);
     this.startedAt = Date.now();
     this.currentSelection = [];
     this.sseParseWarned = false;
@@ -147,6 +163,7 @@ export class ViewerManager {
     this.server = null;
     this.port = 0;
     this.modelId = null;
+    Reflect.deleteProperty(this, OMITTED_SURFACE_TEXTURES);
     this.currentSelection = [];
   }
 

@@ -235,6 +235,7 @@ async function loadModel() {
             normals: m.normals,
             indices: m.indices,
             color: [m.color[0], m.color[1], m.color[2], m.color[3] ?? 1],
+            hasTexture: meshHasOmittedTexture(m),
           }));
           addMeshBatch(batch);
           progressBar.style.width = progress.percent + '%';
@@ -250,6 +251,7 @@ async function loadModel() {
         onComplete: () => {
           progressBar.style.width = '100%';
           setTimeout(() => { document.getElementById('progress-wrap').style.opacity = '0'; }, 1000);
+          reportOmittedTextures(true);
         },
       });
 

@@ -191,3 +191,47 @@ describe('ViewerManager silent catches', () => {
     });
   });
 });
+
+describe('ViewerManager omitted surface texture reporting', () => {
+  const TEXTURED_MODEL = MODEL.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    [
+      "#25= IFCPIXELTEXTURE(.T.,.T.,'MODULATE',$,$,1,1,3,(\"0FF0000\"));",
+      '#26= IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));',
+      '#27= IFCINDEXEDTRIANGLETEXTUREMAP((#25),#24,#26,((1,2,3)));',
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n'),
+  );
+
+  it('keeps ViewerState free of omitted-texture fields and clears the session on close/reopen', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'viewer-manager-textures-'));
+    const vm = new ViewerManager(() => null);
+    try {
+      const texturedPath = join(dir, 'textured.ifc');
+      const plainPath = join(dir, 'plain.ifc');
+      await writeFile(texturedPath, TEXTURED_MODEL);
+      await writeFile(plainPath, MODEL);
+
+      const textured = await loadIfcModel(texturedPath);
+      const plain = await loadIfcModel(plainPath);
+
+      const texturedState = await vm.open(textured);
+      expect(Object.keys(texturedState).sort()).toEqual([
+        'clientCount', 'modelId', 'port', 'selection', 'startedAt', 'url',
+      ]);
+      expect('omittedSurfaceTextures' in texturedState).toBe(false);
+      vm.close();
+      expect(vm.state()).toBeNull();
+
+      const plainState = await vm.open(plain);
+      expect(Object.keys(plainState).sort()).toEqual([
+        'clientCount', 'modelId', 'port', 'selection', 'startedAt', 'url',
+      ]);
+      expect('omittedSurfaceTextures' in plainState).toBe(false);
+    } finally {
+      vm.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

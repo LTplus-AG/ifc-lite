@@ -993,3 +993,137 @@ describe('viewer server — startup contract', () => {
     }
   });
 });
+
+describe('viewer server — omitted surface texture reporting', () => {
+  const TEXTURED_PIXEL_IFC = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('textured.ifc','2027',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "#1=IFCPROJECT('0$aXM2u710w8JJXA1sQ$4',$,'Proj',$,$,$,$,$,$);",
+    "#25=IFCPIXELTEXTURE(.T.,.T.,'MODULATE',$,$,1,1,3,(\"0FF0000\"));",
+    '#26=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));',
+    '#27=IFCINDEXEDTRIANGLETEXTUREMAP((#25),#24,#26,((1,2,3)));',
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+  ].join('\n');
+
+  const TEXTURED_IMAGE_IFC = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "#20=IFCIMAGETEXTURE(.T.,.F.,$,$,$,'textures/wood.png');",
+    '#21=IFCTEXTUREMAP((#20),(),#14);',
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+  ].join('\n');
+
+  const UNTEXTURED_WITH_DECOYS_IFC = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "/* #98=IFCIMAGETEXTURE(.T.,.T.,$,$,$,'comment.png'); */",
+    "#72=IFCWALL('0$aXM2u710w8JJXA1sQ$5',$,'Not #99=IFCPIXELTEXTURE(',$,$,$,$,'tagA',$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+  ].join('\n');
+
+  it('serves the HUD notice element and leaves /api/status unchanged for a textured model', TEST_TIMEOUT, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'viewer-textures-'));
+    let server: ViewerServer | undefined;
+    try {
+      const filePath = join(dir, 'textured.ifc');
+      await writeFile(filePath, TEXTURED_PIXEL_IFC);
+      let port = 0;
+      server = await startViewerServer({
+        filePath,
+        fileName: 'textured.ifc',
+        port: 0,
+        onReady: (boundPort) => {
+          port = boundPort;
+        },
+      });
+      assert.equal('omittedSurfaceTextures' in server, false);
+
+      const html = await req(port, '/');
+      assert.equal(html.status, 200);
+      assert.match(html.body.toString(), /id="texture-notice"/);
+
+      const status = await json(port, '/api/status');
+      assert.equal(status.status, 200);
+      assert.deepEqual(status.json, {
+        ok: true,
+        model: 'textured.ifc',
+        clients: 0,
+        createdSegments: 0,
+      });
+    } finally {
+      server?.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('serves IfcImageTexture models without adding omittedSurfaceTextures to /api/status', TEST_TIMEOUT, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'viewer-image-textures-'));
+    let server: ViewerServer | undefined;
+    try {
+      const filePath = join(dir, 'image-textured.ifc');
+      await writeFile(filePath, TEXTURED_IMAGE_IFC);
+      let port = 0;
+      server = await startViewerServer({
+        filePath,
+        fileName: 'image-textured.ifc',
+        port: 0,
+        onReady: (boundPort) => {
+          port = boundPort;
+        },
+      });
+      assert.equal('omittedSurfaceTextures' in server, false);
+
+      const status = await json(port, '/api/status');
+      assert.equal(status.status, 200);
+      assert.equal('omittedSurfaceTextures' in status.json, false);
+    } finally {
+      server?.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not add omittedSurfaceTextures to /api/status for untextured models even with decoy comments or strings', TEST_TIMEOUT, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'viewer-untextured-'));
+    let server: ViewerServer | undefined;
+    try {
+      const filePath = join(dir, 'plain.ifc');
+      await writeFile(filePath, UNTEXTURED_WITH_DECOYS_IFC);
+      let port = 0;
+      server = await startViewerServer({
+        filePath,
+        fileName: 'plain.ifc',
+        port: 0,
+        onReady: (boundPort) => {
+          port = boundPort;
+        },
+      });
+      assert.equal('omittedSurfaceTextures' in server, false);
+
+      const status = await json(port, '/api/status');
+      assert.equal(status.status, 200);
+      assert.deepEqual(status.json, {
+        ok: true,
+        model: 'plain.ifc',
+        clients: 0,
+        createdSegments: 0,
+      });
+    } finally {
+      server?.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

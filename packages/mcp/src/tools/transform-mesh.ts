@@ -104,7 +104,7 @@ const modelLod: Tool = {
   name: 'model_lod',
   title: 'Generate LOD artifact',
   description:
-    'Generate a lightweight level-of-detail artifact. Level 0 writes JSON with one world transform and bounding box per element; level 1 writes a GLB and optional JSON mapping express ids to nodes. Partial meshing can omit failed elements. If the normal meshing pass throws, LOD1 attempts a box fallback.',
+    'Generate a lightweight level-of-detail artifact. Level 0 writes JSON with one world transform and bounding box per element; level 1 writes a GLB and optional JSON mapping express ids to nodes. Partial meshing can omit failed elements. If meshing throws, LOD1 tries fallback boxes except when a length unit is unusable. In that case it keeps valid projects or fails if no geometry remains.',
   scope: 'export',
   annotations: FILE_WRITE_ANNOTATIONS,
   inputSchema: {

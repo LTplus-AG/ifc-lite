@@ -36,7 +36,7 @@ export function modelHasGeoreference(dataStore: IfcDataStore | null | undefined,
   return resolveKmzGeoreference(dataStore, mutations) !== null;
 }
 
-function resolveKmzGeoreference(dataStore: IfcDataStore | null | undefined, mutations?: GeorefMutationData) {
+export function resolveKmzGeoreference(dataStore: IfcDataStore | null | undefined, mutations?: GeorefMutationData) {
   if (!dataStore) return null;
   const info = extractGeoreferencingOnDemand(dataStore);
   const scale = georeferenceLengthUnitScale(info, extractLengthUnitScale(dataStore.source, dataStore.entityIndex) ?? 1);

@@ -3,14 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createEpsgCrsCatalog, lookupEpsgByCode } from '@ifc-lite/data';
-import { extractWktBoundingBox, extractWktHorizontalCrs, extractWktSpatialMetadata } from './spatial-wkt.js';
-import type { CrsEngine, CrsTransformer } from './transformer.js';
+import {
+  extractWktBoundingBox,
+  extractWktHorizontalCrs,
+  extractWktSpatialMetadata,
+  resolveWktOperationAxes,
+} from './spatial-wkt.js';
+import { placementDatumShiftOf, type CrsDatumShift, type CrsEngine, type CrsTransformer } from './transformer.js';
 import type { NormalizedTransformFrame, TransformFrame, TransformRefusalReason } from './operation-types.js';
 
 interface ResolvedFrame {
   kind: 'resolved';
   frame: NormalizedTransformFrame;
   transformer: CrsTransformer;
+  placementDatumShift: CrsDatumShift;
   scale: number;
 }
 
@@ -42,20 +48,20 @@ export async function resolveOperationFrame(
       return { kind: 'refused', reason: 'unsupported-compound' };
     }
   }
-  if (wkt && /^\s*(?:COMPOUNDCRS|COMPD_CS)\s*\[/i.test(wkt)) {
+  if (verticalId && input.vertical && input.vertical.datum !== verticalId) {
+    return { kind: 'refused', reason: 'vertical-declaration-conflict' };
+  }
+  const wktAxes = wkt ? resolveWktOperationAxes(wkt) : undefined;
+  if (wktAxes?.kind === 'unsupported') {
+    return { kind: 'refused', reason: 'unsupported-axis' };
+  }
+  if (wkt && /^\s*(?:COMPOUNDCRS|COMPD_CS)\s*[[(]/i.test(wkt)) {
     const horizontal = extractWktHorizontalCrs(wkt);
     if (!horizontal) return { kind: 'refused', reason: 'unsupported-compound' };
     crs = { wkt: horizontal };
   }
-  if (verticalId && input.vertical && input.vertical.datum !== verticalId) {
-    return { kind: 'refused', reason: 'vertical-declaration-conflict' };
-  }
   const transformer = await engine.resolveCrs(crs);
   if (!transformer) return { kind: 'refused', reason: 'unsupported-crs' };
-  const axes = metadata?.axes;
-  if (axes && (axes[2] !== 'up' || !['east,north', 'north,east'].includes(axes.slice(0, 2).join(',')))) {
-    return { kind: 'refused', reason: 'unsupported-axis' };
-  }
   const nativeUnit = transformer.kind === 'geographic' ? null
     : metadata?.horizontalUnitToMetres ?? transformer.linearUnit?.toMetres ?? null;
   if (transformer.kind === 'projected' && nativeUnit === null) return { kind: 'refused', reason: 'unsupported-unit' };
@@ -70,13 +76,14 @@ export async function resolveOperationFrame(
   const area = (wkt ? extractWktBoundingBox(wkt) : undefined) ?? catalogArea;
   return {
     kind: 'resolved', transformer,
+    placementDatumShift: placementDatumShiftOf(transformer),
     scale: horizontalUnit === 'metre' || transformer.kind === 'geographic' ? 1 : nativeUnit!,
     frame: {
       horizontalCrsId: transformer.epsg === null ? metadata?.horizontalId ?? null : `EPSG:${transformer.epsg}`,
       verticalCrsId: input.vertical?.datum ?? verticalId,
       nativeUnitToMetres: nativeUnit,
       horizontalKind: transformer.kind,
-      axisOrder: input.axisOrder ?? (axes?.[0] === 'north' ? 'north-east' : 'east-north'),
+      axisOrder: input.axisOrder ?? (wktAxes?.axisOrder ?? 'east-north'),
       horizontalUnit,
       verticalUnitToMetres: verticalUnit,
       areaOfUse: area ? { west: area.west, south: area.south, east: area.east, north: area.north } : null,

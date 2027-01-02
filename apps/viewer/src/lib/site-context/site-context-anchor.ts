@@ -18,6 +18,7 @@ import type { ModelRotation } from '@/lib/model-placement/rotation';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import type { Translation } from '@/lib/model-placement/translation';
 import { mapUnitAssumedMetres } from '@/lib/geo/ifc-spatial-reference';
+import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
 import { extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
 import { siteContextHeightRefusal } from '@/hooks/ingest/ifcGeorefAssumptions';
@@ -56,6 +57,26 @@ export function modelPlacement(model: FederatedModel, mutations = useViewerStore
   return { own, frame: model.alignmentReference ?? own };
 }
 
+/** Horizontal CRS name and WKT of `modelId`'s active placement frame (stored alignment frame if aligned, else own). */
+export function modelFrameCrs(state: ViewerState, modelId: string): { name?: string; wkt?: string } {
+  const model = state.models.get(modelId);
+  if (!model) return {};
+  const mutations = state.georefMutations.get(modelId);
+  const { frame, own } = modelPlacement(model, mutations);
+  const ref = (frame ?? own)?.spatialReference;
+  if (ref) {
+    const name = ref.horizontal?.id
+      ?? (typeof ref.sourceMetadata?.projectedCrsName === 'string' ? ref.sourceMetadata.projectedCrsName : undefined);
+    const wkt = typeof ref.sourceMetadata?.wkt === 'string' ? ref.sourceMetadata.wkt : undefined;
+    return { ...(name ? { name } : {}), ...(wkt ? { wkt } : {}) };
+  }
+  const ownCrs = model.ifcDataStore
+    ? getEffectiveGeoreference(model.ifcDataStore, model.geometryResult?.coordinateInfo, mutations)?.projectedCRS
+    : undefined;
+  if (!ownCrs) return {};
+  return { ...(ownCrs.name ? { name: ownCrs.name } : {}), ...(ownCrs.wellKnownText ? { wkt: ownCrs.wellKnownText } : {}) };
+}
+
 /** The model's bounding-box centre in its frame's projected CRS. */
 function projectedCentre(model: FederatedModel, frame: ModelSpatialPlacement): readonly [number, number, number] | null {
   const bounds = model.geometryResult?.coordinateInfo?.shiftedBounds;
@@ -80,17 +101,17 @@ type Lv95ProjectionResult =
 async function projectToLv95(crs: string, e: number, n: number): Promise<Lv95ProjectionResult> {
   if (crs === 'EPSG:2056') return { kind: 'lv95', point: { x: e, y: n } };
   let proj4: typeof import('proj4');
-  let resolveProjectionId: typeof import('@/lib/geo/reproject').resolveProjectionId;
+  let contextProjection: typeof import('./context-projection').contextProjection;
   try {
-    [{ default: proj4 }, { resolveProjectionId }] = await Promise.all([
+    [{ default: proj4 }, { contextProjection }] = await Promise.all([
       import('proj4'),
-      import('@/lib/geo/reproject'),
+      import('./context-projection'),
     ]);
   } catch (error) {
     console.warn(`[site-context] projection runtime unavailable for ${crs}:`, error);
     return { kind: 'position-unknown' };
   }
-  const [from, to] = await Promise.all([resolveProjectionId(crs), resolveProjectionId('EPSG:2056')]);
+  const [from, to] = await Promise.all([contextProjection(crs), contextProjection('EPSG:2056')]);
   if (!from || !to) return { kind: 'position-unknown' };
   try {
     const [x, y] = proj4(from, to, [e, n]);

@@ -10,7 +10,7 @@ import proj4 from 'proj4';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
 import type { ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
-import { resolveProjectionId } from '@/lib/geo/reproject';
+import { contextProjection } from './context-projection';
 import { roadOutline } from './road-outline';
 import { groundRoadLayer, type PlanPoint, type StreetscapeBounds, type StreetscapeFeature, type StreetscapePlan } from './streetscape-plan';
 import { drapeLines, type DrapedLines, type DrapeMesh, type DrapeOptions, type DrapePoint } from './terrain-line-drape';
@@ -54,7 +54,7 @@ export async function terrainProjection(frame: ModelSpatialPlacement, signal: Ab
   signal.throwIfAborted();
   const { spatialReference, coordinateInfo } = canonicalRendererPlacement(frame);
   const crs = spatialReference.horizontal?.id;
-  const projection = crs ? await resolveProjectionId(crs) : null;
+  const projection = crs ? await contextProjection(crs) : null;
   if (!projection) throw new Error(`The coordinate system ${crs ?? ''} could not be resolved.`);
   const project = proj4('EPSG:4326', projection), offset = totalYupOffset(coordinateInfo);
   const toViewer = (point: PlanPoint): DrapePoint => {

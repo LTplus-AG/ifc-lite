@@ -197,6 +197,9 @@ export const propertiesEn = {
   'properties.rawStepRow.editTooltip': 'Edit',
   'properties.rawStepRow.listOrTyped': 'Lists and typed values must be edited from the script panel',
 
+  'properties.locationMap.unsupportedCoordinateSystem': "No map position: this coordinate system isn't supported.",
+  'properties.locationMap.knownDatumError': 'This position can be about {metres} m off. Check it before saving.',
+  'properties.locationMap.unknownDatumError': "We don't know how exact this position is. Check it before saving.",
   // PrecisionGridBadge
   'properties.precisionGrid.loadedBadge': 'grid',
   'properties.precisionGrid.loadedTooltip': 'Precision NTv2/GeoTIFF grid loaded for {region}.',

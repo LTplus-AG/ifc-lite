@@ -22,6 +22,9 @@ for (const control of CONTROLS.controls) {
     });
     assert.equal(resolved.kind, 'supported');
     if (resolved.kind !== 'supported') return;
+    if (control.source === 2263) {
+      assert.equal(resolved.operation.provenance.datumShifts[0], 'helmert-approximation');
+    }
     const [a, b, z] = control.coordinate;
     const result = resolved.transform([a, b, z]);
     assert.ok(result);
@@ -120,6 +123,9 @@ it('reports missing grids, unknown conversion accuracy, unsupported CRS/epochs/c
     source: frame(28992), target: frame(4326), requestedToleranceMetres: 0.1,
   }), { kind: 'refused', reason: 'required-grid-unavailable' });
   assert.deepEqual(await resolveTransformOperation({
+    source: frame(27700), target: frame(4326), requestedToleranceMetres: 0.1,
+  }), { kind: 'refused', reason: 'required-grid-unavailable' });
+  assert.deepEqual(await resolveTransformOperation({
     source: frame(2056), target: frame(4326), requestedToleranceMetres: 0.1,
   }), { kind: 'refused', reason: 'accuracy-unestablished' });
   assert.deepEqual(await resolveTransformOperation({
@@ -174,4 +180,233 @@ it('splits WKT compound metadata, preserving declared axes and refusing vertical
     source: { ...source, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },
     target: frame(28992), requestedToleranceMetres: 0,
   }), { kind: 'refused', reason: 'vertical-declaration-conflict' });
+});
+
+it('gates required-grid refusals on unmerged placement datumShift while keeping merged provenance (#16114)', async () => {
+  const nad83 = await resolveTransformOperation({
+    source: frame(26918), target: frame(4326), requestedToleranceMetres: 2,
+    accuracyPolicy: 'allow-unestablished',
+  });
+  assert.equal(nad83.kind, 'supported');
+  if (nad83.kind !== 'supported') return;
+  assert.equal(nad83.operation.provenance.datumShifts[0], 'helmert-approximation');
+  assert.equal(nad83.operation.provenance.datumShifts[1], 'as-defined');
+  const nyc = nad83.transform([583_960, 4_507_523, 15]);
+  assert.ok(nyc);
+  assert.ok(Math.abs(nyc[0] - -74.006) < 0.01 && Math.abs(nyc[1] - 40.713) < 0.01);
+  assert.equal(nyc[2], 15);
+
+  for (const gridCrs of [28992, 27700]) {
+    assert.deepEqual(await resolveTransformOperation({
+      source: frame(gridCrs), target: frame(4326), requestedToleranceMetres: 2,
+      accuracyPolicy: 'allow-unestablished',
+    }), { kind: 'refused', reason: 'required-grid-unavailable' });
+  }
+});
+
+it('refuses quoted-comma west axes and uninterpretable intercardinal WKT axes while accepting quoted-comma east/north axes (#16114)', async () => {
+  const nad83Wkt = (axesClause: string) =>
+    'PROJCRS["NAD83 / UTM zone 18N",BASEGEOGCRS["NAD83",DATUM["North American Datum 1983",'
+    + 'ELLIPSOID["GRS 1980",6378137,298.257222101]]],CONVERSION["UTM zone 18N",METHOD["Transverse Mercator"],'
+    + 'PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",-75],'
+    + 'PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],'
+    + `CS[Cartesian,2],${axesClause},LENGTHUNIT["metre",1],ID["EPSG",26918]]`;
+
+  for (const badAxes of [
+    'AXIS["Westing, local (W)",west],AXIS["N",north]',
+    'AXIS["NE",northEast],AXIS["NW",northWest]',
+  ]) {
+    assert.deepEqual(await resolveTransformOperation({
+      source: { crs: { epsg: 26918, wkt: nad83Wkt(badAxes) } },
+      target: { crs: { epsg: 4326 } },
+      requestedToleranceMetres: 2,
+      accuracyPolicy: 'allow-unestablished',
+      verticalPolicy: 'context-preview-unconverted',
+    }), { kind: 'refused', reason: 'unsupported-axis' });
+  }
+
+  const good = await resolveTransformOperation({
+    source: { crs: { epsg: 26918, wkt: nad83Wkt('AXIS["Easting, local (E)",east],AXIS["Northing, local (N)",north]') } },
+    target: { crs: { epsg: 4326 } },
+    requestedToleranceMetres: 2,
+    accuracyPolicy: 'allow-unestablished',
+    verticalPolicy: 'context-preview-unconverted',
+  });
+  assert.equal(good.kind, 'supported');
+  if (good.kind === 'supported') {
+    assert.equal(good.operation.source.axisOrder, 'east-north');
+  }
+});
+
+it('refuses partial compound unsupported axes (WKT1/WKT2) and parenthesis-delimited WKT1 west axes while preserving valid partial compounds (#16114)', async () => {
+  const projWkt2 = (axesClause: string) =>
+    'PROJCRS["NAD83 / UTM zone 18N",BASEGEOGCRS["NAD83",DATUM["North American Datum 1983",'
+    + 'ELLIPSOID["GRS 1980",6378137,298.257222101]]],CONVERSION["UTM zone 18N",METHOD["Transverse Mercator"],'
+    + 'PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",-75],'
+    + 'PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],'
+    + `CS[Cartesian,2],${axesClause ? `${axesClause},` : ''}LENGTHUNIT["metre",1],ID["EPSG",26918]]`;
+  const projWkt1 = (axesClause: string, parens = false) => {
+    const body = '"NAD83 / UTM zone 18N",GEOGCS["NAD83",DATUM["North_American_Datum_1983",'
+      + 'SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],'
+      + 'PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",-75],'
+      + 'PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],'
+      + `UNIT["metre",1],${axesClause ? `${axesClause},` : ''}AUTHORITY["EPSG","26918"]`;
+    const raw = `PROJCS[${body}]`;
+    return parens ? raw.replace(/\[/g, '(').replace(/\]/g, ')') : raw;
+  };
+  const run = (wkt: string) => resolveTransformOperation({
+    source: { crs: { epsg: 26918, wkt } },
+    target: { crs: { epsg: 4326 } },
+    requestedToleranceMetres: 2,
+    accuracyPolicy: 'allow-unestablished',
+    verticalPolicy: 'context-preview-unconverted',
+  });
+
+  // Refused: WKT2 & WKT1 partial compounds with west/north or vertical down, plus parenthesis-delimited WKT1 west/north.
+  for (const wkt of [
+    `COMPOUNDCRS["c",${projWkt2('AXIS["W",west],AXIS["N",north]')},VERTCRS["NAVD88",VDATUM["NAVD88"],CS[vertical,1],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+    `COMPD_CS["c",${projWkt1('AXIS["W",WEST],AXIS["N",NORTH]')},VERT_CS["NAVD88",VERT_DATUM["NAVD88",2005],UNIT["metre",1],AUTHORITY["EPSG","5703"]]]`,
+    `COMPOUNDCRS["c",${projWkt2('')},VERTCRS["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["D",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+    `COMPD_CS["c",${projWkt1('')},VERT_CS["Depth",VERT_DATUM["NAVD88",2005],UNIT["metre",1],AXIS["D",DOWN],AUTHORITY["EPSG","5703"]]]`,
+    projWkt1('AXIS["W",WEST],AXIS["N",NORTH]', true),
+  ]) {
+    assert.deepEqual(await run(wkt), { kind: 'refused', reason: 'unsupported-axis' });
+  }
+
+  // Accepted: parenthesis-delimited WKT1 east/north, compound north/east without vertical AXIS (preserves north-east!),
+  // compound east/north without vertical AXIS, and compound without horizontal AXIS + vertical up.
+  const parenGood = await run(projWkt1('AXIS["E",EAST],AXIS["N",NORTH]', true));
+  assert.equal(parenGood.kind, 'supported');
+  if (parenGood.kind === 'supported') assert.equal(parenGood.operation.source.axisOrder, 'east-north');
+
+  const partialNorthEast = await run(
+    `COMPOUNDCRS["c",${projWkt2('AXIS["N",north],AXIS["E",east]')},VERTCRS["NAVD88",VDATUM["NAVD88"],CS[vertical,1],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+  );
+  assert.equal(partialNorthEast.kind, 'supported');
+  if (partialNorthEast.kind === 'supported') assert.equal(partialNorthEast.operation.source.axisOrder, 'north-east');
+
+  const partialEastNorth = await run(
+    `COMPOUNDCRS["c",${projWkt2('AXIS["E",east],AXIS["N",north]')},VERTCRS["NAVD88",VDATUM["NAVD88"],CS[vertical,1],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+  );
+  assert.equal(partialEastNorth.kind, 'supported');
+  if (partialEastNorth.kind === 'supported') assert.equal(partialEastNorth.operation.source.axisOrder, 'east-north');
+
+  const partialVertUp = await run(
+    `COMPOUNDCRS["c",${projWkt2('')},VERTCRS["NAVD88",VDATUM["NAVD88"],CS[vertical,1],AXIS["H",up],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+  );
+  assert.equal(partialVertUp.kind, 'supported');
+  if (partialVertUp.kind === 'supported') assert.equal(partialVertUp.operation.source.axisOrder, 'east-north');
+
+  // B8: WKT2 VERTICALCRS / PROJECTEDCRS long-form synonyms (with and without horizontal AXIS),
+  // BOUNDCRS-wrapped vertical CRS (VERTCRS and VERTICALCRS), and parenthesized COMPD_CS(..., VERT_CS(..., AXIS("Depth",DOWN))).
+  const boundVert = (vertKeyword: 'VERTCRS' | 'VERTICALCRS') =>
+    `BOUNDCRS[SOURCECRS[${vertKeyword}["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["Depth",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]],`
+    + 'TARGETCRS[VERTCRS["Ellipsoidal",VDATUM["WGS 84"],CS[vertical,1],AXIS["h",up],LENGTHUNIT["metre",1]]],'
+    + 'ABRIDGEDTRANSFORMATION["Offset",METHOD["Vertical Offset"],PARAMETER["Vertical Offset",0,LENGTHUNIT["metre",1]]]]';
+  for (const wkt of [
+    `COMPOUNDCRS["c",${projWkt2('AXIS["E",east],AXIS["N",north]')},VERTICALCRS["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["Depth",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+    `COMPOUNDCRS["c",${projWkt2('AXIS["E",east],AXIS["N",north]').replace(/^PROJCRS/, 'PROJECTEDCRS')},VERTICALCRS["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["Depth",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+    `COMPOUNDCRS["c",${projWkt2('')},VERTICALCRS["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["Depth",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+    `COMPOUNDCRS["c",${projWkt2('AXIS["E",east],AXIS["N",north]')},${boundVert('VERTCRS')}]`,
+    `COMPOUNDCRS["c",${projWkt2('AXIS["E",east],AXIS["N",north]')},${boundVert('VERTICALCRS')}]`,
+    `COMPD_CS("c",${projWkt1('AXIS["E",EAST],AXIS["N",NORTH]', true)},VERT_CS("Depth",VERT_DATUM("NAVD88",2005),UNIT("metre",1),AXIS("Depth",DOWN),AUTHORITY("EPSG","5703")))`,
+  ]) {
+    assert.deepEqual(await run(wkt), { kind: 'refused', reason: 'unsupported-axis' });
+  }
+
+  // B8 positive control: VERTICALCRS / PROJECTEDCRS with upward gravity-related height axis is supported.
+  const longVertUp = await run(
+    `COMPOUNDCRS["c",${projWkt2('AXIS["E",east],AXIS["N",north]').replace(/^PROJCRS/, 'PROJECTEDCRS')},VERTICALCRS["NAVD88",VDATUM["NAVD88"],CS[vertical,1],AXIS["Gravity-related height",up],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+  );
+  assert.equal(longVertUp.kind, 'supported');
+  if (longVertUp.kind === 'supported') assert.equal(longVertUp.operation.source.axisOrder, 'east-north');
+
+  // B9/B10: parenthesized WKT1 preserves explicit TOWGS84(...) identically to bracketed TOWGS84[...],
+  // and unsupported axes are still refused when datumShift is as-defined (TOWGS84 or horizontal BOUNDCRS).
+  const bracketTowgs = 'PROJCS["NAD83 / UTM zone 18N",GEOGCS["NAD83",DATUM["North_American_Datum_1983",'
+    + 'SPHEROID["GRS 1980",6378137,298.257222101],TOWGS84[100,100,100,0,0,0,0]],PRIMEM["Greenwich",0],'
+    + 'UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],'
+    + 'PARAMETER["central_meridian",-75],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],'
+    + 'PARAMETER["false_northing",0],UNIT["metre",1],AXIS["E",EAST],AXIS["N",NORTH],AUTHORITY["EPSG","26918"]]';
+  const parenTowgs = bracketTowgs.replace(/\[/g, '(').replace(/\]/g, ')');
+  const [crsBracket, crsParen] = await Promise.all([
+    geo.resolveCrs({ wkt: bracketTowgs }),
+    geo.resolveCrs({ wkt: parenTowgs }),
+  ]);
+  assert.ok(crsBracket && crsParen);
+  assert.equal(crsBracket.datumShift, 'as-defined');
+  assert.equal(crsParen.datumShift, 'as-defined');
+  const ptBracket = crsBracket.toWgs84([583_960, 4_507_380]);
+  const ptParen = crsParen.toWgs84([583_960, 4_507_380]);
+  assert.deepEqual(ptParen, ptBracket);
+  assert.ok(ptParen && Math.abs(ptParen[1] - 40.7141465) < 1e-6 && Math.abs(ptParen[0] - -74.0045249) < 1e-6);
+
+  const boundHoriz = (axesClause: string) =>
+    `BOUNDCRS[SOURCECRS[${projWkt2(axesClause)}],`
+    + 'TARGETCRS[GEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],'
+    + 'CS[ellipsoidal,2],AXIS["lat",north],AXIS["lon",east],ANGLEUNIT["degree",0.0174532925199433]]],'
+    + 'ABRIDGEDTRANSFORMATION["Shift",METHOD["Geocentric translations (geog2D domain)",ID["EPSG",9603]],'
+    + 'PARAMETER["X-axis translation",100,LENGTHUNIT["metre",1]],'
+    + 'PARAMETER["Y-axis translation",100,LENGTHUNIT["metre",1]],'
+    + 'PARAMETER["Z-axis translation",100,LENGTHUNIT["metre",1]]]]';
+  const bracketCompdTowgsDown = `COMPD_CS["c",${bracketTowgs},VERT_CS["Depth",VERT_DATUM["NAVD88",2005],UNIT["metre",1],AXIS["Depth",DOWN],AUTHORITY["EPSG","5703"]]]`;
+  // B12: unsupported declared WKT axes must refuse with unsupported-axis even when
+  // horizontal WKT parsing fails (e.g. lowercase projection[ without horizontal AUTHORITY).
+  const unparseableHorizCompdDown = bracketCompdTowgsDown
+    .replace(',AUTHORITY["EPSG","26918"]', '')
+    .replace('PROJECTION[', 'projection[');
+  for (const wkt of [
+    boundHoriz('AXIS["W",west],AXIS["N",north]'),
+    parenTowgs.replace('AXIS("E",EAST)', 'AXIS("W",WEST)'),
+    bracketTowgs.replace('AXIS["E",EAST]', 'AXIS["W",WEST]'),
+    `COMPD_CS("c",${parenTowgs},VERT_CS("Depth",VERT_DATUM("NAVD88",2005),UNIT("metre",1),AXIS("Depth",DOWN),AUTHORITY("EPSG","5703")))`,
+    unparseableHorizCompdDown,
+  ]) {
+    assert.deepEqual(await run(wkt), { kind: 'refused', reason: 'unsupported-axis' });
+  }
+  assert.deepEqual(await resolveTransformOperation({
+    source: { crs: { wkt: unparseableHorizCompdDown } },
+    target: { crs: { epsg: 4326 } },
+    requestedToleranceMetres: 2,
+    accuracyPolicy: 'allow-unestablished',
+    verticalPolicy: 'context-preview-unconverted',
+  }), { kind: 'refused', reason: 'unsupported-axis' });
+  // Combined-error refusal precedence: unsupported-epoch > vertical-declaration-conflict > unsupported-axis.
+  for (const wkt of [bracketCompdTowgsDown, unparseableHorizCompdDown]) {
+    assert.deepEqual(await resolveTransformOperation({
+      source: { crs: { wkt }, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },
+      target: { crs: { epsg: 4326 } },
+      requestedToleranceMetres: 2,
+      accuracyPolicy: 'allow-unestablished',
+      verticalPolicy: 'context-preview-unconverted',
+    }), { kind: 'refused', reason: 'vertical-declaration-conflict' });
+    assert.deepEqual(await resolveTransformOperation({
+      source: { crs: { wkt }, vertical: { datum: 'EPSG:5728', unitToMetres: 1 }, coordinateEpoch: 2020 },
+      target: { crs: { epsg: 4326 } },
+      requestedToleranceMetres: 2,
+      accuracyPolicy: 'allow-unestablished',
+      verticalPolicy: 'context-preview-unconverted',
+    }), { kind: 'refused', reason: 'unsupported-epoch' });
+    assert.deepEqual(await resolveTransformOperation({
+      source: { crs: { wkt } },
+      target: { crs: { epsg: 4326 } },
+      requestedToleranceMetres: 2,
+      accuracyPolicy: 'allow-unestablished',
+      verticalPolicy: 'context-preview-unconverted',
+    }), { kind: 'refused', reason: 'unsupported-axis' });
+  }
+  const boundHorizGood = await run(boundHoriz('AXIS["E",east],AXIS["N",north]'));
+  assert.equal(boundHorizGood.kind, 'supported');
+  if (boundHorizGood.kind === 'supported') {
+    assert.equal(boundHorizGood.operation.source.axisOrder, 'east-north');
+    assert.equal(boundHorizGood.operation.provenance.datumShifts[0], 'as-defined');
+  }
+
+  // Quoted TOWGS84 text inside a datum name must not be parsed as an explicit shift.
+  const quotedFakeTowgs = bracketTowgs
+    .replace('North_American_Datum_1983', 'NAD83 TOWGS84[100,100,100,0,0,0,0]')
+    .replace(',TOWGS84[100,100,100,0,0,0,0]', '');
+  const crsQuoted = await geo.resolveCrs({ wkt: quotedFakeTowgs });
+  assert.ok(crsQuoted);
+  assert.equal(crsQuoted.datumShift, 'helmert-approximation');
 });

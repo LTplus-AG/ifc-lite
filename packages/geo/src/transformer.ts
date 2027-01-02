@@ -87,6 +87,17 @@ export interface CrsTransformer {
   gridFactors(x: number, y: number): GridPointFactors | null;
 }
 
+const placementDatumShifts = new WeakMap<CrsTransformer, CrsDatumShift>();
+
+/**
+ * The unmerged datum shift of a transformer's own operation, before map-only
+ * regional-uncertainty overlays. Falls back to `transformer.datumShift` for
+ * mock or custom `CrsTransformer` implementations.
+ */
+export function placementDatumShiftOf(transformer: CrsTransformer): CrsDatumShift {
+  return placementDatumShifts.get(transformer) ?? transformer.datumShift;
+}
+
 function epsgName(epsg: number | string): string | null {
   const code = /^(?:EPSG\s*:\s*)?(\d+)$/i.exec(String(epsg).trim())?.[1];
   return code ? `EPSG:${code}` : null;
@@ -143,16 +154,16 @@ async function resolveCrsWith(state: EngineState, input: CrsInput): Promise<CrsT
   const resolved = await resolveDefinition(descriptor, state);
   if (!resolved) return null;
 
-  const { definition, datumShift } = resolved;
+  const { definition } = resolved;
   const code = declaredEpsgCode(descriptor);
   const geographic = isGeographicProj4(definition);
   const reprojector = createPointReprojector(definition);
-  return {
+  const transformer: CrsTransformer = {
     definition,
     kind: geographic ? 'geographic' : 'projected',
     linearUnit: geographic ? null : projectedLinearUnit(definition),
     epsg: code === null ? null : Number(code),
-    datumShift,
+    datumShift: resolved.mapDatumShift ?? resolved.datumShift,
     toWgs84([x, y, z]) {
       if (z !== undefined && !Number.isFinite(z)) return null;
       const position = reprojector.toLatLon(x, y);
@@ -175,4 +186,6 @@ async function resolveCrsWith(state: EngineState, input: CrsInput): Promise<CrsT
       }
     },
   };
+  placementDatumShifts.set(transformer, resolved.datumShift);
+  return transformer;
 }

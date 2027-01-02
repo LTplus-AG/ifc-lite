@@ -18,8 +18,9 @@
  * engine may fetch EPSG definitions from epsg.io and datum grids from cdn.proj.org.
  */
 
+import { datumNote } from './datum-note.js';
 import { createEpsgCrsCatalog, loadEpsgExtentsDatasetVersion } from '@ifc-lite/data';
-import { createCrsEngine, epsgIoDefinitionLoader, projCdnGridLoader, type CrsEngine, type CrsTransformer } from '@ifc-lite/geo';
+import { createCrsEngine, epsgIoDefinitionLoader, projCdnGridLoader, resolveTransformOperation, type CrsEngine, type CrsTransformer } from '@ifc-lite/geo';
 import type { CrsCatalog, CrsRequirement, GeorefFacts, Reprojector } from '@ifc-lite/georef-check';
 import type { GeorefCrsResolution } from './types.js';
 
@@ -76,18 +77,18 @@ export interface ResolvedReprojection {
   reprojector: Reprojector;
   transformers: Map<number, CrsTransformer>;
   resolutions: GeorefCrsResolution[];
+  placementExactCodes: Set<number>;
+  unsupportedAxisCodes: Set<number>;
+  probeUnavailableCodes: Set<number>;
 }
-
-const DATUM_NOTES: Record<CrsTransformer['datumShift'], string | undefined> = {
-  'as-defined': undefined,
-  'helmert-approximation': 'datum shift by a 7-parameter Helmert approximation (no datum grid loaded); positions can be off by a few metres',
-  'grid-unavailable': 'no datum shift applied (its grid is unavailable); positions can be tens to hundreds of metres off',
-};
 
 /** Resolve each required CRS once, then answer the checker synchronously. */
 export async function resolveRequirements(engine: CrsEngine, requirements: readonly CrsRequirement[], allowNetwork: boolean): Promise<ResolvedReprojection> {
   const transformers = new Map<number, CrsTransformer>();
   const resolutions: GeorefCrsResolution[] = [];
+  const placementExactCodes = new Set<number>();
+  const unsupportedAxisCodes = new Set<number>();
+  const probeUnavailableCodes = new Set<number>();
   for (const requirement of requirements) {
     // A readable WKT defines the CRS (geo's precedence); else the EPSG code.
     const transformer = await engine.resolveCrs({ epsg: requirement.epsg, ...(requirement.wkt ? { wkt: requirement.wkt } : {}) });
@@ -95,19 +96,64 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
       resolutions.push({
         epsg: requirement.epsg,
         resolved: false,
-        note: allowNetwork
+        note: datumNote(requirement.epsg) ?? (allowNetwork
           ? `EPSG:${requirement.epsg} could not be resolved to a projected CRS, even with network access.`
-          : `EPSG:${requirement.epsg} is not in the bundled EPSG index; allow network access to fetch its definition from epsg.io.`,
+          : `EPSG:${requirement.epsg} is not in the bundled EPSG index; allow network access to fetch its definition from epsg.io.`),
       });
       continue;
     }
     transformers.set(requirement.epsg, transformer);
-    const note = DATUM_NOTES[transformer.datumShift];
+    const effectiveEpsg = transformer.epsg ?? requirement.epsg;
+    const offline = crsEngine(false);
+    // Validate declared WKT axes offline regardless of datum-shift status
+    // (including explicit `as-defined` TOWGS84 and BOUNDCRS definitions).
+    let wktOp: Awaited<ReturnType<typeof resolveTransformOperation>> | undefined;
+    if (requirement.wkt) {
+      try {
+        wktOp = await resolveTransformOperation({
+          source: { crs: { epsg: requirement.epsg, wkt: requirement.wkt } },
+          target: { crs: { epsg: 4326 } },
+          requestedToleranceMetres: 1,
+          accuracyPolicy: 'allow-unestablished',
+          verticalPolicy: 'context-preview-unconverted',
+        }, offline);
+      } catch (error) {
+        // Fail closed on WKT axis verification so a catalogue/probe error cannot
+        // bypass unsupported-axis checks while still returning a degraded report.
+        console.warn(`[georef check] Offline WKT probe failed for EPSG:${requirement.epsg}: ${error instanceof Error ? error.message : String(error)}`);
+        probeUnavailableCodes.add(requirement.epsg);
+      }
+    }
+    if (wktOp?.kind === 'refused' && wktOp.reason === 'unsupported-axis') {
+      unsupportedAxisCodes.add(requirement.epsg);
+    }
+    if (transformer.datumShift === 'helmert-approximation') {
+      // Require BOTH the offline EPSG-only check (catches missing downloadable/required
+      // grids, stripped +nadgrids, unmapped compounds, and network retry races) AND,
+      // when WKT is present, the offline actual-WKT check (catches unsupported WKT axes/units).
+      try {
+        const epsgOp = await resolveTransformOperation({
+          source: { crs: { epsg: effectiveEpsg } },
+          target: { crs: { epsg: 4326 } },
+          requestedToleranceMetres: 1,
+          accuracyPolicy: 'allow-unestablished',
+          verticalPolicy: 'context-preview-unconverted',
+        }, offline);
+        if (epsgOp.kind === 'supported' && (!requirement.wkt || wktOp?.kind === 'supported')) {
+          placementExactCodes.add(requirement.epsg);
+        }
+      } catch (error) {
+        // Fail closed on placement-exactness so a catalogue/probe error withholds
+        // automatic site derivation instead of rejecting check().
+        console.warn(`[georef check] Offline placement probe failed for EPSG:${effectiveEpsg}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    const note = datumNote(effectiveEpsg, transformer.datumShift);
     resolutions.push({
       epsg: requirement.epsg,
       resolved: true,
       datumShift: transformer.datumShift,
-      ...(note ? { note: allowNetwork ? note : `${note}; allow network access to load the grid` } : {}),
+      ...(note ? { note } : {}),
     });
   }
   const reprojector: Reprojector = {
@@ -116,5 +162,5 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
       return out ? [out[0], out[1]] : undefined;
     },
   };
-  return { reprojector, transformers, resolutions };
+  return { reprojector, transformers, resolutions, placementExactCodes, unsupportedAxisCodes, probeUnavailableCodes };
 }

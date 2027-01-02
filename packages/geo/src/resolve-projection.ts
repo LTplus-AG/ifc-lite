@@ -13,6 +13,7 @@
  */
 
 import { lookupEpsgByCode } from '@ifc-lite/data';
+import { UNCERTAIN_DATUM, ZERO_TRANSLATION } from './datum-coverage.generated.js';
 import { reportCrsDiagnostic } from './diagnostics.js';
 import { defaultEngineState, type EngineState, type ResolvedDefinition } from './engine-state.js';
 import { PRECISION_GRIDS, resolvePrecisionDef } from './precision-grids.js';
@@ -96,7 +97,7 @@ export async function resolveProjection(crs: CrsDescriptor): Promise<string | nu
  *   1. Cache hit
  *   2. Precision grid (NTv2/GeoTIFF) for codes where +towgs84 is too coarse
  *      (RD/NL, OSGB/UK, BD72/BE) — loaded once through the engine's grid
- *      loader, gives sub-decimeter accuracy. Falls through to (3) when no
+ *      loader. Falls through to (3) when no
  *      loader is installed or the load fails.
  *   3. Bundled EPSG index (7000+ codes with proj4 strings)
  *   4. UTM zone heuristic (from CRS metadata — mapZone, name, description, mapProjection)
@@ -149,6 +150,16 @@ export async function resolveDefinition(crs: CrsDescriptor, state: EngineState):
     }
   }
   const code = explicitCode ?? aliasCode ?? null;
+  // #16114. A grid cannot repair a missing projection parameter or an
+  // unsupported operation. Do not retry these definitions via the network
+  // or guess a UTM zone from the label.
+  if (Number(code) === 2000 || Number(code) === 9311) {
+    const reason = Number(code) === 2000
+      ? 'the geographic offsets of EPSG:1447 are unsupported'
+      : 'the projection lacks its sphere radius';
+    reportCrsDiagnostic(`EPSG:${code} cannot give a map position because ${reason}.`);
+    return null;
+  }
   const cache = state.definitions;
 
   // 1. Check cache
@@ -159,10 +170,9 @@ export async function resolveDefinition(crs: CrsDescriptor, state: EngineState):
   if (cached && (!PRECISION_GRIDS[code!] || cached.datumShift === 'as-defined')) return cached;
 
   // 2. Precision grid (NTv2/GeoTIFF). For Bessel-based national grids
-  // (RD/NL, BD72/BE, OSGB/UK), the +towgs84 approximation that the bundled
-  // entries carry is off by 80-200 m. proj4js can consume PROJ's GeoTIFF
+  // (RD/NL, BD72/BE, OSGB/UK), proj4js can consume PROJ's GeoTIFF
   // datum-shift grids — load and register, then use a +nadgrids-based
-  // proj4 string for sub-decimeter accuracy.
+  // proj4 string when the grid is available.
   // A listed precision grid is a required operation for placement: without
   // it, the bundled Helmert below may still serve a map preview, but is
   // never an exact result and `resolveProjectionOperation` refuses it by default.
@@ -180,16 +190,30 @@ export async function resolveDefinition(crs: CrsDescriptor, state: EngineState):
       reportCrsDiagnostic(`[reproject] precision grid resolution failed for EPSG:${code}, falling back`, error);
     }
   }
-  /** A grid-listed CRS without its grid is at best an approximation. */
-  const withoutGrid = (resolved: ResolvedDefinition): ResolvedDefinition =>
-    gridRequired && resolved.datumShift === 'as-defined' ? { ...resolved, datumShift: 'helmert-approximation' } : resolved;
+  // Placement still requires every grid the definition or grid table asks
+  // for. Regional coverage and offline verification are separate evidence
+  // for a map position, not missing projection parameters (#16114).
+  const offline = (resolved: ResolvedDefinition, unverified = false): ResolvedDefinition => {
+    if (resolved.datumShift !== 'as-defined') return resolved;
+    if (gridRequired) return { ...resolved, datumShift: 'helmert-approximation' };
+    if (!unverified && ZERO_TRANSLATION.has(Number(code))) {
+      return { ...resolved, mapDatumShift: 'helmert-approximation' };
+    }
+    if (!unverified && !UNCERTAIN_DATUM.has(Number(code))) return resolved;
+    const helmert = /\+towgs84=([^\s]+)/.exec(resolved.definition)?.[1];
+    return {
+      ...resolved,
+      mapDatumShift: helmert && helmert.split(',').some(value => Number(value) !== 0)
+        ? 'helmert-approximation' : 'grid-unavailable',
+    };
+  };
 
   // 3. Bundled EPSG index (primary source — all 7000+ codes)
   if (code) {
     try {
       const entry = await lookupEpsgByCode(code);
       if (entry?.proj4) {
-        const sanitized = withoutGrid(sanitizeProj4(entry.proj4, code, entry.datum));
+        const sanitized = offline(sanitizeProj4(entry.proj4, code, entry.datum));
         cache.set(code, sanitized);
         return sanitized;
       }
@@ -201,7 +225,7 @@ export async function resolveDefinition(crs: CrsDescriptor, state: EngineState):
   // 4. UTM zone heuristic — check mapZone, name, description, AND mapProjection
   const utm = utmDefinitionFromMetadata(crs);
   if (utm) {
-    const resolved = withoutGrid(asDefined(utm));
+    const resolved = offline(asDefined(utm));
     if (code) cache.set(code, resolved);
     return resolved;
   }
@@ -214,7 +238,7 @@ export async function resolveDefinition(crs: CrsDescriptor, state: EngineState):
     // Only positive-cache a successful result, so a transient network
     // failure (offline/CDN hiccup/timeout) can be retried later instead of
     // permanently poisoning this EPSG code for the rest of the session.
-    const fetched = raw ? withoutGrid(sanitizeProj4(raw, code, null)) : null;
+    const fetched = raw ? offline(sanitizeProj4(raw, code, null), true) : null;
     if (fetched) cache.set(code, fetched);
     return fetched;
   }

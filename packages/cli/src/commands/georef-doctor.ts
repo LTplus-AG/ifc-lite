@@ -19,7 +19,7 @@ import { readGeoreferencing, type GeorefCheckReport, type GeorefFixPlan } from '
 import { createHeadlessContext } from '../loader.js';
 import { fatal, printJson } from '../output.js';
 import { GeorefUsageError } from './georef-args.js';
-import { describeReport, writeFields } from './georef-doctor-format.js';
+import { describeReport, formatAppliedNote, writeFields } from './georef-doctor-format.js';
 import { verifySiteWrites } from './georef-doctor-verify.js';
 import { isSameFile } from '../same-file.js';
 import { verifyWritten } from './georef-format.js';
@@ -169,7 +169,9 @@ async function runFix(parsed: DoctorArgs): Promise<void> {
     printJson({ file: parsed.file, output: parsed.out, applied: result.applied, notes: result.writes.flatMap((w) => w.notes), report: report, plan, after: { report: recheck, plan: remainingPlan } });
   } else {
     const lines = ['', `  Applied ${result.applied.join(', ')}; wrote ${parsed.out}.`];
-    for (const note of result.writes.flatMap((w) => w.notes)) lines.push(`  note: ${note}`);
+    for (const note of new Set(result.writes.flatMap((w) => w.notes))) {
+      lines.push(formatAppliedNote(note));
+    }
     lines.push('', `  Check of ${parsed.out}:`);
     process.stdout.write(lines.join('\n') + '\n');
     process.stdout.write(recheck.findings.length === 0 ? '  No findings.\n' : describeReport(parsed.out as string, recheck, remainingPlan));

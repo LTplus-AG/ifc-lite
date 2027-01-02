@@ -52,6 +52,7 @@ function georeferencedModel(
   northings: number,
   orthogonalHeight: number,
   verticalDatum?: string,
+  wellKnownText?: string,
 ): FederatedModel {
   const base = fixtureModel(id);
   return {
@@ -61,7 +62,7 @@ function georeferencedModel(
     spatialReference: spatialReferenceFromIfc({
       coordinateInfo: COORD_INFO,
       lengthUnitScale: 1,
-      projectedCRS: { id: 3, name: crs, mapUnitScale: 1, verticalDatum },
+      projectedCRS: { id: 3, name: crs, mapUnitScale: 1, verticalDatum, wellKnownText },
       mapConversion: {
         id: 1,
         sourceCRS: 2,
@@ -304,6 +305,86 @@ test('a height reference is named with its code; one the index lacks keeps the c
   useViewerStore.setState({ models: new Map([[newYork.id, newYork]]) });
   const root = render(<SiteContextSection modelId={newYork.id} editable />);
   await waitFor(() => root.textContent?.includes('EPSG:32618 / EPSG:3855') === true, 'the planned site shows the code it has');
+});
+
+test('the New York surroundings preview warns about the offline NAD83 shift (#16114)', async () => {
+  // EPSG:2263 control (1,000,000 and 200,000 US survey feet) in renderer metres.
+  const ny = georeferencedModel('ny', 'EPSG:2263', 304800.609601, 60960.121920, 5, 'NAVD88');
+  useViewerStore.setState({ models: new Map([[ny.id, ny]]) });
+  const root = render(<SiteContextSection modelId={ny.id} editable />);
+  const preview = () => root.querySelector('[data-testid="worldwide-context-section"]');
+  await waitFor(() => preview()?.textContent?.includes('EPSG:2263') === true, 'the surroundings are offered');
+  assert.match(preview()?.textContent ?? '', /40\.715.*-73\.94/);
+  const warning = resolve('properties.locationMap.knownDatumError', { metres: 4 });
+  await waitFor(() => preview()?.textContent?.includes(warning) === true, 'the preview explains the approximation');
+  const notice = preview()?.querySelector('[role="alert"]');
+  assert.ok(notice, 'the datum warning renders as an alert');
+  assert.equal(notice.classList.contains('px-3'), false, 'Layers tab datum notice aligns flush left');
+});
+
+for (const [label, name, wellKnownText] of [
+  ['EPSG:2000', 'EPSG:2000', undefined],
+  ['EPSG:9311', 'EPSG:9311', undefined],
+  ['trimmed epsg:2000', ' epsg:2000 ', undefined],
+  ['space-separated EPSG 2000', 'EPSG 2000', undefined],
+  ['empty name with WKT authority 2000', '', 'PROJCRS["Grid",BASEGEOGCRS["Base",ID["EPSG",4326]],ID["EPSG",2000]]'],
+  ['display name with WKT authority 9311', 'Island', 'PROJCRS["Grid",BASEGEOGCRS["Base",ID["EPSG",4326]],ID["EPSG",9311]]'],
+] as const) {
+  test(`a refused ${label} model in Layers shows only the plain refusal without retry, connection prompt, or LV95 text`, async () => {
+    const model = georeferencedModel(`refused-${label}`, name, 450_000, 2_015_000, 10, undefined, wellKnownText);
+    useViewerStore.setState({ models: new Map([[model.id, model]]) });
+    const root = render(<SiteContextSection modelId={model.id} editable />);
+    const alert = () => root.querySelector('[data-reason="position-unknown"] [role="alert"]');
+    await waitFor(() => alert() !== null, 'the refused system notice is shown');
+    assert.equal(alert()?.textContent, "No map position: this coordinate system isn't supported.");
+    assert.equal(alert()?.classList.contains('px-3'), false, 'Layers tab refusal notice aligns flush left');
+    assert.equal(root.textContent?.includes('Check your connection'), false);
+    assert.equal(root.textContent?.includes('LV95'), false);
+    assert.equal(buttonByText(root, 'Try again'), undefined);
+    assert.equal(buttonByText(root, 'Open Location'), undefined);
+  });
+}
+
+test('an aligned model with a stored EPSG:999999 frame keeps Open Location and Try again when the reference later changes to EPSG:2000 without realignment', async (t) => {
+  const loaders = configureCrsLoaders({ epsgDefinition: async () => null });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const staleFrame = georeferencedModel('stale-frame', 'EPSG:999999', 583_960, 4_507_380, 5).spatialReference!;
+  const referenceNow2000 = { ...georeferencedModel('main', 'EPSG:2000', 450_000, 2_015_000, 10), loadedAt: 1 };
+  const aligned = {
+    ...georeferencedModel('aligned', 'EPSG:999999', 583_960, 4_507_380, 5), loadedAt: 2,
+    alignmentReference: { spatialReference: staleFrame, coordinateInfo: COORD_INFO },
+  } as FederatedModel;
+  useViewerStore.setState({ models: new Map([[referenceNow2000.id, referenceNow2000], [aligned.id, aligned]]), activeModelId: aligned.id });
+  const root = render(<SiteContextSection modelId={aligned.id} editable />);
+  const says = () => root.querySelector('[data-reason="position-unknown"] [role="alert"]')?.textContent;
+  await waitFor(() => says() !== undefined, 'the position is refused');
+  await loadEpsgIndexByCode();
+  await settle();
+  assert.equal(says(), resolve('siteContext.worldwide.unknownCrs', { crs: 'EPSG:999999' }));
+  assert.equal(root.textContent?.includes("this coordinate system isn't supported"), false);
+  assert.ok(buttonByText(root, 'Open Location'), 'Open Location stays available for the stored unknown CRS frame');
+  assert.ok(buttonByText(root, 'Try again'), 'Try again stays available for the stored unknown CRS frame');
+});
+
+test('an aligned model with a stored EPSG:2000 frame keeps the unsupported-system notice when another model becomes reference without realignment', async (t) => {
+  const loaders = configureCrsLoaders({ epsgDefinition: async () => null });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const staleRefusedFrame = georeferencedModel('stale-refused', 'EPSG:2000', 450_000, 2_015_000, 10).spatialReference!;
+  const otherReference = { ...georeferencedModel('other', 'EPSG:2218', 674_000, 6_580_000, 20), loadedAt: 1 };
+  const aligned = {
+    ...georeferencedModel('aligned', 'EPSG:2000', 450_000, 2_015_000, 10), loadedAt: 2,
+    alignmentReference: { spatialReference: staleRefusedFrame, coordinateInfo: COORD_INFO },
+  } as FederatedModel;
+  useViewerStore.setState({ models: new Map([[otherReference.id, otherReference], [aligned.id, aligned]]), activeModelId: aligned.id });
+  const root = render(<SiteContextSection modelId={aligned.id} editable />);
+  const says = () => root.querySelector('[data-reason="position-unknown"] [role="alert"]')?.textContent;
+  await waitFor(() => says() !== undefined, 'the refused system notice is shown');
+  await loadEpsgIndexByCode();
+  await settle();
+  assert.equal(says(), "No map position: this coordinate system isn't supported.");
+  assert.equal(root.textContent?.includes('Check your connection'), false);
+  assert.equal(buttonByText(root, 'Try again'), undefined);
+  assert.equal(buttonByText(root, 'Open Location'), undefined);
 });
 
 test('a known coordinate system whose definition did not arrive only offers another try', async (t) => {

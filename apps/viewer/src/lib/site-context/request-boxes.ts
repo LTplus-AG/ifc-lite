@@ -10,7 +10,7 @@
  */
 
 import proj4 from 'proj4';
-import { resolveProjectionId } from '@/lib/geo/reproject';
+import { contextProjection } from './context-projection';
 
 /** [west, south, east, north] */
 export type RequestBox = [number, number, number, number];
@@ -89,7 +89,7 @@ export const endsAtLimit = (box: Readonly<RequestBox>): boolean => box.some((val
 
 /** The same in the metres of `crs`: the box around the projected cell, widened by the radius to whole metres. */
 export async function projectedBox([west, south, east, north]: RequestBox, radius: number, crs: string): Promise<RequestBox> {
-  const projection = await resolveProjectionId(crs);
+  const projection = await contextProjection(crs);
   if (!projection) throw new Error(`No projection from EPSG:4326 to ${crs}`);
   const corners = [[west, south], [west, north], [east, south], [east, north]].map(corner => proj4('EPSG:4326', projection, corner));
   const x = corners.map(corner => corner[0]), y = corners.map(corner => corner[1]);

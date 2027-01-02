@@ -12,6 +12,7 @@
  */
 
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeoreferencingSetInput, type GeoreferencingUpdateInput, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from '../types.js';
+import { extractDatumWarning } from './datum-note.js';
 import type { GeorefFixPlan, GeorefFixResult, GeorefPlannedFix, GeorefPlannedWrite } from './types.js';
 
 export interface FixTarget {
@@ -53,7 +54,7 @@ export function applyGeorefFixPlan(target: FixTarget, plan: GeorefFixPlan): Geor
     const write = fix.write;
     if (write.via === 'georef.site') {
       if (site && site.siteId !== write.input.siteId) refuse(fix, 'it writes a different IfcSite than another fix');
-      site ??= { ...(write.input.siteId === undefined ? {} : { siteId: write.input.siteId }) };
+      site ??= write.input.siteId === undefined ? {} : { siteId: write.input.siteId };
       const { siteId: _siteId, ...values } = write.input;
       merge(site as Record<string, unknown>, values, fix, 'IfcSite');
       continue;
@@ -78,8 +79,14 @@ export function applyGeorefFixPlan(target: FixTarget, plan: GeorefFixPlan): Geor
     writes.push({ via, notes: result.notes });
   }
   if (site) {
+    const notes: string[] = [];
+    for (const fix of ready) {
+      if (fix.write?.via !== 'georef.site') continue;
+      const warning = extractDatumWarning(fix.reason);
+      if (warning && !notes.includes(warning)) notes.push(warning);
+    }
     target.writeSite(site);
-    writes.push({ via: 'georef.site', notes: [] });
+    writes.push({ via: 'georef.site', notes });
   }
   return { applied: ready.map((f) => f.id), writes };
 }

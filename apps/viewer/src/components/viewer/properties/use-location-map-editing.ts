@@ -8,12 +8,16 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { resolveCrs, type CrsTransformer } from '@ifc-lite/geo';
+import { extractWktHorizontalCrs, extractWktSpatialMetadata } from '@ifc-lite/geo/wkt';
 import type { ProjectedCRS } from '@ifc-lite/parser';
 import { useChanged } from '@/hooks/useChanged';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { resolveMapUnitToMetreScale } from '@/lib/geo/geo-scale';
 import { reprojectFromLatLon, type LatLon } from '@/lib/geo/reproject';
 import { queryGroundHeight, type GroundHeight } from '@/lib/geo/ground-height';
 import { groundInModelFrame } from '@/lib/geo/ground-in-model-frame';
+import { syncDatumNotice, useCrsNetworkEpoch } from './DatumNotice';
 import { geocodeSearch, type GeocodeResult } from './location-map-geocode';
 import { pickedPinElement } from './location-map-ink';
 import { loadMaplibre } from './location-map-lifecycle';
@@ -36,6 +40,52 @@ export interface UseLocationMapEditingParams {
   onApplyPosition: ((position: PickedPosition) => void) | undefined;
   mapRef: MutableRefObject<InstanceType<typeof import('maplibre-gl').Map> | null>;
   pickedMarkerRef: MutableRefObject<InstanceType<typeof import('maplibre-gl').Marker> | null>;
+}
+
+const DATUM_ALIAS_GEOGRAPHIC_CODES = new Set([4326, 4269, 4267, 4258]);
+
+function hasUtmMetadata(crs: ProjectedCRS): boolean {
+  return Boolean(
+    crs.mapZone?.trim()
+    || /UTM\s+zone\s+\d{1,2}[NS]/i.test(crs.description ?? '')
+    || /UTM\s+zone\s+\d{1,2}[NS]/i.test(crs.mapProjection ?? ''),
+  );
+}
+
+function projectFromTransformer(
+  latLon: LatLon,
+  crs: ProjectedCRS,
+  lengthUnitScale: number,
+  transformer: CrsTransformer | null,
+): Promise<{ easting: number; northing: number } | null> {
+  if (!transformer) {
+    return hasUtmMetadata(crs)
+      ? reprojectFromLatLon(latLon, crs, lengthUnitScale)
+      : Promise.resolve(null);
+  }
+  const horizontalWkt = crs.wellKnownText?.trim() ? extractWktHorizontalCrs(crs.wellKnownText) : undefined;
+  const resolvedFromWkt = Boolean(
+    horizontalWkt
+    && (
+      transformer.definition.startsWith('IFC-WKT:')
+      || (!/^\s*BOUNDCRS\s*[[(]/i.test(horizontalWkt) && extractWktSpatialMetadata(horizontalWkt).horizontalId !== undefined)
+    ),
+  );
+  if (
+    hasUtmMetadata(crs)
+    && !resolvedFromWkt
+    && (
+      transformer.epsg === null
+      || (transformer.kind === 'geographic' && DATUM_ALIAS_GEOGRAPHIC_CODES.has(transformer.epsg))
+    )
+  ) {
+    return reprojectFromLatLon(latLon, crs, lengthUnitScale);
+  }
+  const projected = transformer.fromWgs84([latLon.lon, latLon.lat]);
+  if (!projected) return Promise.resolve(null);
+  const mapScale = transformer.kind === 'geographic'
+    ? 1 : resolveMapUnitToMetreScale(crs.mapUnitScale, lengthUnitScale);
+  return Promise.resolve({ easting: projected[0] / mapScale, northing: projected[1] / mapScale });
 }
 
 function mapPosition({ lat, lng }: { lat: number; lng: number }): LatLon {
@@ -116,42 +166,71 @@ export function useLocationMapEditing({
     return () => { cancelled = true; };
   }, [debouncedQuery]);
 
-  if (useChanged([pickedLatLon, projectedCRS, lengthUnitScale])) {
+  const networkEpoch = useCrsNetworkEpoch();
+  const settledGroundRef = useRef<{ latLon: LatLon; crs: ProjectedCRS; scale: number } | null>(null);
+  const projectionInputChanged = useChanged([pickedLatLon, projectedCRS, lengthUnitScale]);
+  const networkRestarted = useChanged([networkEpoch]);
+
+  if (projectionInputChanged) {
     setProjectedCoords(null);
     setPickedGround(null);
     setProjectionLoading(!!pickedLatLon && !!projectedCRS);
     setElevationLoading(!!pickedLatLon && !!projectedCRS);
+  } else if (networkRestarted && pickedLatLon && projectedCRS) {
+    setProjectedCoords(null);
+    setProjectionLoading(true);
   }
 
   useEffect(() => {
     onPinChange?.(!!pickedLatLon);
-    if (!pickedLatLon || !projectedCRS) return;
+    if (!pickedLatLon || !projectedCRS) {
+      settledGroundRef.current = null;
+      return;
+    }
 
     let cancelled = false;
-    const terrainRead = new AbortController();
+    const settled = settledGroundRef.current;
+    const needsGroundQuery = !settled
+      || settled.latLon !== pickedLatLon
+      || settled.crs !== projectedCRS
+      || settled.scale !== lengthUnitScale;
+    const terrainRead = needsGroundQuery ? new AbortController() : null;
 
-    // Reverse-project to get IfcMapConversion eastings/northings
+    // Reverse-project to get IfcMapConversion eastings/northings.
     // The pin edits the declared origin, so do not subtract the mesh centre (#6677).
-    reprojectFromLatLon(pickedLatLon, projectedCRS, lengthUnitScale).then(coords => {
-      if (!cancelled) {
+    // Resolve once and share that exact transformer with DatumNotice so the
+    // warning cannot clear while Apply still holds approximate coordinates.
+    void (async () => {
+      try {
+        const transformer = await resolveCrs({
+          name: projectedCRS.name,
+          wkt: projectedCRS.wellKnownText,
+        });
+        if (cancelled) return;
+        syncDatumNotice(projectedCRS, transformer);
+        const coords = await projectFromTransformer(pickedLatLon, projectedCRS, lengthUnitScale, transformer);
+        if (cancelled) return;
         setProjectedCoords(coords);
         setProjectionLoading(false);
+      } catch (err) {
+        if (cancelled) return;
+        console.warn('[location-map] could not project the picked position:', err);
+        setProjectionLoading(false);
       }
-    }).catch(err => {
-      if (cancelled) return;
-      console.warn('[location-map] could not project the picked position:', err);
-      setProjectionLoading(false);
-    });
+    })();
 
-    queryGroundHeight(pickedLatLon, terrainRead.signal).then(ground => {
-      if (!cancelled) {
-        setPickedGround(ground);
-        setElevationLoading(false);
-      }
-    });
+    if (terrainRead) {
+      queryGroundHeight(pickedLatLon, terrainRead.signal).then(ground => {
+        if (!cancelled) {
+          settledGroundRef.current = { latLon: pickedLatLon, crs: projectedCRS, scale: lengthUnitScale };
+          setPickedGround(ground);
+          setElevationLoading(false);
+        }
+      });
+    }
 
-    return () => { cancelled = true; terrainRead.abort(); };
-  }, [pickedLatLon, projectedCRS, lengthUnitScale, onPinChange]);
+    return () => { cancelled = true; terrainRead?.abort(); };
+  }, [pickedLatLon, projectedCRS, lengthUnitScale, networkEpoch, onPinChange]);
 
   // Place or move the picked marker on the map
   const updatePickedMarker = useCallback((pos: LatLon, maplibregl: typeof import('maplibre-gl')) => {

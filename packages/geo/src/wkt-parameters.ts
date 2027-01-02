@@ -9,7 +9,8 @@
  */
 
 /** One degree in radians, as EPSG and PROJ write it. */
-const DEGREE = 'ANGLEUNIT["degree",0.0174532925199433]';
+const DEGREE_BRACKET = 'ANGLEUNIT["degree",0.0174532925199433]';
+const DEGREE_PAREN = 'ANGLEUNIT("degree",0.0174532925199433)';
 
 /**
  * PROJ's reading of a parameter name (`guessUnitForParameter` in
@@ -20,35 +21,66 @@ const SCALE_NAME = /scale|scaling factor/i;
 const ANGULAR_NAME = /latitude|longitude|meridian|parallel|azimuth|angle|heading|rotation/i;
 const UNIT_NODE = /^(?:ANGLEUNIT|LENGTHUNIT|SCALEUNIT|PARAMETRICUNIT|TIMEUNIT|UNIT)$/i;
 
-interface Node { name: string; bodyStart: number; end: number }
+interface Node { name: string; bodyStart: number; end: number; open: '[' | '(' }
 
-/** The direct child nodes (`KEYWORD[...]`) between `from` and `to`, skipping quoted text. */
+/** Advance past a double-quoted WKT string (handling `""` escaped quotes). */
+function skipQuoted(text: string, start: number, to: number): number {
+  let cursor = start + 1;
+  while (cursor < to) {
+    if (text[cursor] === '"') {
+      if (text[cursor + 1] === '"') {
+        cursor += 2;
+        continue;
+      }
+      return cursor + 1;
+    }
+    cursor += 1;
+  }
+  return to;
+}
+
+/** The direct child nodes (`KEYWORD[...]` or `KEYWORD(...)`) between `from` and `to`, skipping quoted text. */
 function childNodes(text: string, from: number, to: number): Node[] {
   const nodes: Node[] = [];
   let index = from;
   while (index < to) {
     const char = text[index];
     if (char === '"') {
-      index = text.indexOf('"', index + 1) + 1 || to;
+      index = skipQuoted(text, index, to);
       continue;
     }
-    const keyword = /^[A-Za-z_][A-Za-z0-9_]*\s*\[/.exec(text.slice(index, Math.min(to, index + 64)));
+    const keyword = /^[A-Za-z_][A-Za-z0-9_]*\s*[[(]/.exec(text.slice(index, Math.min(to, index + 64)));
     const startsWord = !/[A-Za-z0-9_]/.test(text[index - 1] ?? '');
     if (!keyword || !startsWord) {
       index += 1;
       continue;
     }
+    const open = keyword[0][keyword[0].length - 1] as '[' | '(';
+    const close = open === '[' ? ']' : ')';
     const bodyStart = index + keyword[0].length;
-    let depth = 1;
+    const stack: Array<']' | ')'> = [close];
     let cursor = bodyStart;
-    let quoted = false;
-    for (; cursor < to && depth > 0; cursor += 1) {
-      if (text[cursor] === '"') quoted = !quoted;
-      else if (!quoted && text[cursor] === '[') depth += 1;
-      else if (!quoted && text[cursor] === ']') depth -= 1;
+    let balanced = true;
+    while (cursor < to && stack.length > 0) {
+      const c = text[cursor];
+      if (c === '"') {
+        cursor = skipQuoted(text, cursor, to);
+      } else if (c === '[') {
+        stack.push(']');
+        cursor += 1;
+      } else if (c === '(') {
+        stack.push(')');
+        cursor += 1;
+      } else if (c === ']' || c === ')') {
+        if (stack[stack.length - 1] !== c) { balanced = false; break; }
+        stack.pop();
+        cursor += 1;
+      } else {
+        cursor += 1;
+      }
     }
-    if (depth !== 0) break;
-    nodes.push({ name: keyword[0].replace(/[\s[]/g, '').toUpperCase(), bodyStart, end: cursor });
+    if (!balanced || stack.length !== 0) break;
+    nodes.push({ name: keyword[0].replace(/[\s[(]/g, '').toUpperCase(), bodyStart, end: cursor, open });
     index = cursor;
   }
   return nodes;
@@ -67,7 +99,7 @@ function childNodes(text: string, from: number, to: number): Node[] {
  * alone: its reader converts degrees itself.
  */
 export function withImpliedParameterUnits(wkt: string): string {
-  const insertions: number[] = [];
+  const insertions: Array<{ position: number; unit: string }> = [];
   const visit = (from: number, to: number): void => {
     for (const node of childNodes(wkt, from, to)) {
       if (node.name !== 'CONVERSION') {
@@ -80,14 +112,17 @@ export function withImpliedParameterUnits(wkt: string): string {
         if (childNodes(body, 0, body.length).some((child) => UNIT_NODE.test(child.name))) continue;
         const head = /^\s*"((?:[^"]|"")*)"\s*,\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(body);
         if (!head || SCALE_NAME.test(head[1]) || !ANGULAR_NAME.test(head[1])) continue;
-        insertions.push(parameter.bodyStart + head[0].length);
+        insertions.push({
+          position: parameter.bodyStart + head[0].length,
+          unit: parameter.open === '(' ? DEGREE_PAREN : DEGREE_BRACKET,
+        });
       }
     }
   };
   visit(0, wkt.length);
   let result = wkt;
-  for (const position of insertions.reverse()) {
-    result = `${result.slice(0, position)},${DEGREE}${result.slice(position)}`;
+  for (const { position, unit } of insertions.reverse()) {
+    result = `${result.slice(0, position)},${unit}${result.slice(position)}`;
   }
   return result;
 }

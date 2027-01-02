@@ -67,7 +67,7 @@ export function extractModelSpatialPlacement(
   // Such models have no real georef relationship, so leave them in their own local
   // frames where they overlay correctly. hasStandardGeoreferencing() excludes
   // 'siteLocation' (see effective-georef.test.ts). (Regression from #658.)
-  if (!hasStandardGeoreferencing(georef) || !georef?.mapConversion || !georef.projectedCRS?.name) {
+  if (!hasStandardGeoreferencing(georef) || !georef?.mapConversion || !georef.projectedCRS) {
     return null;
   }
   return {
@@ -331,7 +331,7 @@ export function findReferenceSpatialModel(
         model.geometryResult.coordinateInfo,
         state.georefMutations.get(override),
       );
-      if (placement) return { modelId: override, placement: canonicalRendererPlacement(placement) };
+      if (placement?.spatialReference.horizontal?.id) return { modelId: override, placement: canonicalRendererPlacement(placement) };
     }
     // Fall through if the override no longer resolves — keeps loads
     // recoverable even if the user removed the anchor they had pinned.
@@ -350,7 +350,7 @@ export function findReferenceSpatialModel(
       model.geometryResult.coordinateInfo,
       state.georefMutations.get(modelId),
     );
-    if (placement) return { modelId, placement: canonicalRendererPlacement(placement) };
+    if (placement?.spatialReference.horizontal?.id) return { modelId, placement: canonicalRendererPlacement(placement) };
   }
   return null;
 }

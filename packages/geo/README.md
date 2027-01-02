@@ -226,31 +226,29 @@ compound CRS (`extractWktHorizontalCrs`) and its declared extent
 
 ## Accuracy
 
-The engine is proj4js with the EPSG registry, plus datum-shift grids where the
-registry's 7-parameter shift is not good enough. What that means in practice:
+- **Datum shifts.** The engine uses proj4js and the bundled EPSG definitions.
+  For EPSG:2000 it cannot apply the geographic offsets of EPSG:1447. For
+  EPSG:9311 the definition lacks the sphere radius. Neither gives a map
+  position. A diagnostics handler receives the reason.
 
-- **Datum shifts.** For the CRSs below a 7-parameter (`+towgs84`) shift is
-  about a metre or more off, and the engine uses PROJ's published grid when a
-  grid loader is installed. Without the grid it falls back to a 7-parameter
-  shift and says so in `datumShift`. The last column is the error of that
-  shift as recorded next to each entry of the grid table
-  (`src/precision-grid-table.ts`); it is a guide, not a measured bound.
+  For the systems in the following table, a grid loader can supply the published grid. When it
+  cannot, check `datumShift` before using a preview to set a position.
 
-  | Region | CRS | Grid | 7-parameter shift is off by |
-  |---|---|---|---|
-  | Switzerland | LV03 (EPSG:21781) | CHENyx06 | 0.5 to 1 m |
-  | Netherlands | RD New (EPSG:28992, 7415) | RDNAPTRANS2018 | up to about 117 m |
-  | United Kingdom | British National Grid (EPSG:27700) | OSTN15 | 1 to 20 m |
-  | Belgium | Lambert 72 (EPSG:31370) | BD72 to ETRS89 | 2 to 5 m |
-  | Germany | DHDN Gauss-Krüger zones 2 to 5 | BeTA2007 | 1 to 3 m |
-  | Austria | MGI Lambert and Gauss-Krüger | AT_GIS_GRID | 1 to 3 m |
-  | France | NTF Lambert zones | NTF to RGF93 | 1 to 3 m |
-  | Spain | ED50 / UTM 29N to 31N | SPED2ETV2 | 1 to 2 m |
-  | Portugal | Datum 73 (EPSG:27493) | D73 to ETRS89 | 1 to 3 m |
-  | USA | NAD27 / UTM 3N to 19N | NADCON5 | 5 to 50 m |
-  | Australia | AGD66, AGD84 / AMG | national grids | 1 to 5 m |
-  | Brazil | SAD69 | SAD69_003 | 5 to 10 m |
-  | New Zealand | NZGD49 / NZMG (EPSG:27200) | nzgd2kgrid0005 | not recorded |
+  | Region | CRS | Grid |
+  |---|---|---|
+  | Switzerland | LV03 (EPSG:21781) | CHENyx06 |
+  | Netherlands | RD New (EPSG:28992, 7415) | RDNAPTRANS2018 |
+  | United Kingdom | British National Grid (EPSG:27700) | OSTN15 |
+  | Belgium | Lambert 72 (EPSG:31370) | BD72 to ETRS89 |
+  | Germany | DHDN Gauss-Krüger zones 2 to 5 | BeTA2007 |
+  | Austria | MGI Lambert and Gauss-Krüger | AT_GIS_GRID |
+  | France | NTF Lambert zones | NTF to RGF93 |
+  | Spain | ED50 / UTM 29N to 31N | SPED2ETV2 |
+  | Portugal | Datum 73 (EPSG:27493) | D73 to ETRS89 |
+  | USA | NAD27 / UTM 3N to 19N | NADCON5 |
+  | Australia | AGD66, AGD84 / AMG | national grids |
+  | Brazil | SAD69 | SAD69_003 |
+  | New Zealand | NZGD49 / NZMG (EPSG:27200) | nzgd2kgrid0005 |
 
   The grids are other people's work, mostly under licences that ask for a
   credit. Show `PRECISION_GRIDS[code].attribution` (from `@ifc-lite/geo/proj4`)
@@ -266,10 +264,29 @@ registry's 7-parameter shift is not good enough. What that means in practice:
 
   `datumShift` is `'as-defined'` when the CRS's own operation is in use
   (including a `TOWGS84` the WKT states itself),
-  `'helmert-approximation'` when a 7-parameter shift stands in for a grid that
-  was not available, and `'grid-unavailable'` when the CRS needs a grid and no
-  replacement is known, in which case no shift is applied and positions can be
-  tens to hundreds of metres off. Check it before you rely on a position.
+  `'helmert-approximation'` when a shift substitutes for a grid or covers
+  several regions, and `'grid-unavailable'` when no verified shift is available
+  offline. The latter also covers systems without an independent reference.
+  The viewer warns before applying an approximate position. For an
+  approximate-datum CRS whose placement operation is supported (no missing
+  downloadable or required grid, supported WKT axes, and within the effective
+  CRS's catalogue area of use) and whose known error is at most 5 m,
+  `georef fix` derives and writes the site position automatically with a
+  warning. For datum-accuracy blockers (known error > 5 m, unknown accuracy,
+  missing downloadable or required grid, `grid-unavailable`, unmapped
+  compound CRS, or an EPSG-only placement probe failure), it withholds derived
+  site coordinates by default; these can be overridden with
+  `--accept-approximate-datum` (`acceptApproximateDatum: true` in the SDK) or
+  resolved by `--allow-network` when a grid loads.
+  Non-overridable blockers — unsupported WKT axes, WKT probe-availability
+  failures, plausibility failures (such as positions outside the effective
+  CRS's area of use), and permanently refused CRSs (`EPSG:2000`, `EPSG:9311`) —
+  remain blocking with either `--accept-approximate-datum` or `--allow-network`.
+
+  A warning about the offline comparison does not remove a projection from
+  the renderer. For example, the New York survey-foot grid still uses the
+  zero translation of EPSG:1188. A missing required grid still prevents
+  strict placement.
 
 - **Regional frames are treated as WGS84.** ETRS89, NAD83, GDA94 and similar
   frames are taken to coincide with WGS84. There is no coordinate epoch and no

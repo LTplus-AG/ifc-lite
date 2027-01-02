@@ -46,15 +46,6 @@ const DATUM_TOWGS84: Record<string, string> = {
   // Germany — DHDN (Bessel 1841)
   'deutsches hauptdreiecksnetz': '+towgs84=598.1,73.7,418.2,0.202,0.045,-2.455,6.7',
   'dhdn': '+towgs84=598.1,73.7,418.2,0.202,0.045,-2.455,6.7',
-  // Netherlands — Amersfoort (Bessel 1841). The bundled EPSG:28992 already
-  // ships with the higher-precision Kadaster +towgs84, so this fires only
-  // when a derived/compound CRS lacks it (e.g. some compound RD/NAP cases).
-  // The compound EPSG:7415 (RD + NAP height) reports its datum as "RD" rather
-  // than "Amersfoort", and its bundled proj4 carries no +towgs84 at all, so it
-  // needs the same shift under that key for the offline (no precision-grid)
-  // fallback to land in the Netherlands instead of ~117 m off.
-  'amersfoort': '+towgs84=565.4171,50.3319,465.5524,1.9342,-1.6677,9.1019,4.0725',
-  'rd': '+towgs84=565.4171,50.3319,465.5524,1.9342,-1.6677,9.1019,4.0725',
   // Austria — MGI (Bessel 1841)
   'militar-geographische institut': '+towgs84=577.326,90.129,463.919,5.137,1.474,5.297,2.4232',
   'mgi': '+towgs84=577.326,90.129,463.919,5.137,1.474,5.297,2.4232',
@@ -90,7 +81,7 @@ const DATUM_TOWGS84: Record<string, string> = {
  * required grid was dropped with nothing to replace it.
  */
 export function sanitizeProj4(def: string, code?: string | null, datumName?: string | null): ResolvedDefinition {
-  const stripNadgrids = (s: string) => s.replace(/\+nadgrids=\S+/g, '').replace(/\s+/g, ' ').trim();
+  const stripNadgrids = (s: string) => s.replace(/\+nadgrids=(?:"[^"]*"|\S+)/g, '').replace(/\s+/g, ' ').trim();
   const hasNadgrids = def.includes('+nadgrids') && !def.includes('+nadgrids=@null');
   const hasTowgs84 = /\+towgs84=/.test(def);
 

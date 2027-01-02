@@ -1309,9 +1309,27 @@ test('a position that cannot be worked out is explained, and Try again picks it 
   definition = '+proj=utm +zone=18 +datum=WGS84 +units=m +no_defs';
   tryAgain();
   await waitFor(() => canLoad(root), 'the position is known now');
-  assert.deepEqual(alerts(root), []);
+  // #16114: EPSG:99999 has no independent offline control even though the fetched definition says +datum=WGS84.
+  const warning = resolve('properties.locationMap.unknownDatumError');
+  await waitFor(() => alerts(root).includes(warning), 'the offline verification warning is shown');
+  assert.equal(failed(), false, 'the successful retry clears the location failure');
+  assert.deepEqual(alerts(root), [warning]);
   await loadAll(root);
   assert.deepEqual(contextKinds(), ['terrain', 'buildings']);
+});
+
+test('a refused EPSG:2000 model displays only the plain refusal without retry when planning fails (#16114)', async () => {
+  const { root } = open(await projectAt({ crs: 'EPSG:2000', east: 450_000, north: 2_015_000, height: 10 }));
+  const refusal = resolve('properties.locationMap.unsupportedCoordinateSystem');
+  await waitFor(
+    () => alerts(root).includes(refusal),
+    'the plain refusal notice appears',
+  );
+  assert.deepEqual(alerts(root), [refusal]);
+  assert.equal(root.querySelector('[role="alert"]')?.classList.contains('px-3'), false, 'Layers tab refusal notice aligns flush left');
+  assert.equal(button(root, 'siteContext.worldwide.retry'), undefined);
+  assert.equal(getWorldwideContextPlanSnapshot('project', state().worldwideContextChoice.radius), null);
+  assert.equal(button(root, 'siteContext.section.load'), undefined);
 });
 
 test('a building pad that cannot be cut is explained in plain words, and a later cut clears the message (#14742)', async () => {

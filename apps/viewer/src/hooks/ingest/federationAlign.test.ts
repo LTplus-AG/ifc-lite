@@ -17,9 +17,11 @@
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert';
 
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { IfcParser, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, EntityWorldAabb, GeometryResult, MeshData, PointCloudAsset } from '@ifc-lite/geometry';
-import { alignGeometryToReference, type ModelSpatialPlacement } from './federationAlign.js';
+import { alignGeometryToReference, extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from './federationAlign.js';
+import { fixtureModel } from '@/test/store-fixture.js';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { bringToLevel, heldLift } from '@/lib/held-lift';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { isReleasedMesh, meshGeometryCounts } from '@/lib/released-mesh-provenance';
@@ -571,8 +573,8 @@ describe('alignGeometryToReference — the world AABB rides with the vertices (#
     const face = [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]];
     const length = Math.hypot(...face);
     assert.ok(Math.abs(face[0] / length) < 0.2, 'the alignment turns the model by about a right angle');
-    for (let i = 0; i < mesh.normals.length; i++) assert.ok(Math.abs(mesh.normals[i] - face[i % 3] / length) < 1e-4, `normal ${[...mesh.normals.slice(0, 3)]}, face ${face.map((c) => c / length)}`);
-    assert.deepEqual([...before.slice(0, 3)], [1, 0, 0], 'the pre-alignment array is left for a re-align to restore');
+    for (let i = 0; i < mesh.normals.length; i++) assert.ok(Math.abs(mesh.normals[i] - face[i % 3] / length) < 1e-4, `normal ${Array.from(mesh.normals.slice(0, 3))}, face ${face.map((c) => c / length)}`);
+    assert.deepEqual(Array.from(before.slice(0, 3)), [1, 0, 0], 'the pre-alignment array is left for a re-align to restore');
   });
 
   it('admits a validated cross-CRS frame for a mesh-free spatial source (#5048)', async () => {
@@ -867,4 +869,62 @@ describe('alignGeometryToReference — inline point clouds ride with the meshes 
     assert.deepEqual(points.origin, [105, 205, 5]);
     assert.deepEqual(geom.coordinateInfo, frameBefore, 'the model frame and bounds are not moved');
   });
+});
+
+describe('findReferenceSpatialModel — WKT-only IFC4X3 models without a usable horizontal CRS', () => {
+  async function parseIfc4x3(crsName: string, wkt?: string) {
+    const step = [
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('wkt.ifc','2026',(''),(''),'','','');", "FILE_SCHEMA(('IFC4X3_ADD2'));", 'ENDSEC;', 'DATA;',
+      '#1=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#2=IFCAXIS2PLACEMENT3D(#1,$,$);',
+      "#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#2,$);",
+      '#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      `#5=IFCPROJECTEDCRS('${crsName}',$,$,$,$,$,#4);`,
+      '#6=IFCMAPCONVERSION(#3,#5,2600000.,1200000.,500.,1.,0.,1.);',
+      ...(wkt ? [`#7=IFCWELLKNOWNTEXT('${wkt}',#5);`] : []),
+      "#8=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,(#3),$);",
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n');
+    const bytes = new TextEncoder().encode(step);
+    return new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  }
+
+  for (const [label, wkt] of [
+    ['bounded WKT', 'PROJCRS["UTM32",BASEGEOGCRS["WGS84",DATUM["WGS84",ELLIPSOID["WGS84",6378137,298.257223563]],CS[ellipsoidal,2],AXIS["lat",north],AXIS["lon",east],ANGLEUNIT["degree",0.0174532925199433]],CONVERSION["UTM32",METHOD["Transverse Mercator"],PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",9],PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],CS[Cartesian,2],AXIS["E",east],AXIS["N",north],LENGTHUNIT["metre",1],USAGE[SCOPE["Engineering"],BBOX[46.0,6.0,48.0,11.0]]]'],
+    ['refused WKT authority 2000', 'PROJCRS["Grid",BASEGEOGCRS["Base",ID["EPSG",4326]],ID["EPSG",2000]]'],
+  ] as const) {
+    it(`does not let an empty-name ${label} model displace a valid EPSG:2056 federation anchor`, async () => {
+      const wktStore = await parseIfc4x3('', wkt);
+      const swissStore = await parseIfc4x3('EPSG:2056');
+      const wktPlacement = extractModelSpatialPlacement(wktStore, coordinateInfo());
+      assert.equal(wktPlacement?.spatialReference.horizontal, undefined);
+      assert.equal(wktPlacement?.spatialReference.sourceMetadata?.wkt, wkt);
+
+      const wktModel: FederatedModel = {
+        ...fixtureModel('wkt-only'),
+        loadedAt: 1,
+        ifcDataStore: wktStore,
+        geometryResult: geometry([boxMesh(1, [0, 0, 0], [1, 1, 1])]),
+      };
+      const swissModel: FederatedModel = {
+        ...fixtureModel('swiss'),
+        loadedAt: 2,
+        ifcDataStore: swissStore,
+        geometryResult: geometry([boxMesh(2, [0, 0, 0], [1, 1, 1])]),
+      };
+      const state = {
+        ...useViewerStore.getState(),
+        models: new Map([[wktModel.id, wktModel], [swissModel.id, swissModel]]),
+        anchorModelIdOverride: null,
+        georefMutations: new Map(),
+      };
+      const selected = findReferenceSpatialModel(state);
+      assert.equal(selected?.modelId, 'swiss');
+      assert.equal(selected?.placement.spatialReference.horizontal?.id, 'EPSG:2056');
+
+      const pinned = findReferenceSpatialModel({ ...state, anchorModelIdOverride: 'wkt-only' });
+      assert.equal(pinned?.modelId, 'swiss');
+    });
+  }
 });

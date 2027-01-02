@@ -70,8 +70,8 @@ export async function resolveTransformOperation(
   // an authorized horizontal lookup before certifying conversion accuracy.
   const sameCrs = source.transformer.definition === target.transformer.definition;
   const horizontalLookups = sameCrs ? (verticalGridApplied ? [source] : []) : [source, target];
-  if (horizontalLookups.some(({ transformer }) => transformer.datumShift === 'grid-unavailable'
-    || (transformer.datumShift === 'helmert-approximation' && !request.allowApproximate))) {
+  if (horizontalLookups.some(({ placementDatumShift }) => placementDatumShift === 'grid-unavailable'
+    || (placementDatumShift === 'helmert-approximation' && !request.allowApproximate))) {
     return refuse('required-grid-unavailable');
   }
   const conversionMetres = sameCrs

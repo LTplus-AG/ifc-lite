@@ -24,7 +24,7 @@ import proj4 from 'proj4';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { restartCrsNetwork } from '@/lib/geo/crs-network';
-import { resolveProjectionId } from '@/lib/geo/reproject';
+import { contextProjection } from './context-projection';
 import { useViewerStore } from '@/store';
 import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import { configuredContextServices, contextServiceCapabilities, elevationServiceMode, footprintGroundPolicy } from './context-services';
@@ -131,7 +131,7 @@ export async function resolveWorldwideContextPlan(
   let lon = projected[0];
   let lat = projected[1];
   if (crs !== 'EPSG:4326') {
-    const from = await resolveProjectionId(crs);
+    const from = await contextProjection(crs);
     if (!from) return null;
     try {
       const [x, y] = proj4(from, 'EPSG:4326', [projected[0], projected[1]]);

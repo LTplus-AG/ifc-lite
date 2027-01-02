@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Precision datum-shift grids for CRSs where 7-parameter Helmert
- * (`+towgs84`) gives unacceptable error (≥ ~1 m).
+ * Precision datum-shift grids for CRSs with a published regional correction.
  *
  * proj4js can't read NTv2 `.gsb` files directly, but it CAN consume the
  * GeoTIFF datum-shift grids PROJ publishes at cdn.proj.org. The engine's grid
@@ -16,8 +15,7 @@
  * remains an approximation; coordinate epochs are not represented here.
  *
  * Without the grid (no loader installed, fetch failed, CRS not in our list),
- * proj4js falls back to the `+towgs84` baked into the bundled definition,
- * which is the ~1–120 m approximation we had before.
+ * the engine reports the bundled approximation through `datumShift`.
  *
  * Filenames are taken verbatim from the OSGeo/PROJ-data repository (the
  * upstream that publishes to cdn.proj.org). Pattern lifted from

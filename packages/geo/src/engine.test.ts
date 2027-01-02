@@ -21,6 +21,7 @@ import {
   resolveCrs,
   type GridFileLoader,
 } from './index.js';
+import { resolveProjectionId } from './resolve-projection.js';
 import { hasFailedPrecisionGrid, hasLoadedPrecisionGrid } from './precision-grids.js';
 
 const UTM32 = '+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs';
@@ -244,6 +245,107 @@ describe('a grid the loader reports as not available (#10385 review)', () => {
       assert.equal(hasLoadedPrecisionGrid('28992'), true);
     } finally {
       configureCrsLoaders(previous);
+    }
+  });
+});
+
+describe('offline datum evidence (#16114)', () => {
+  it('refuses unsupported operations before trying network or guessing a zone', async () => {
+    const requests: string[] = [];
+    const messages: string[] = [];
+    const previous = configureCrsDiagnostics(message => messages.push(message));
+    try {
+      const engine = createCrsEngine({ loaders: {
+        epsgDefinition: async code => { requests.push(code); return UTM32; },
+      } });
+      for (const epsg of [2000, 9311]) {
+        assert.equal(await engine.resolveCrs({ name: `EPSG:${epsg} UTM zone 32N` }), null);
+      }
+      assert.deepEqual(requests, []);
+      assert.match(messages.join(' '), /EPSG:1447/);
+      assert.match(messages.join(' '), /sphere radius/);
+    } finally { configureCrsDiagnostics(previous); }
+  });
+
+  it('keeps unverified, regional and missing-grid previews without certifying them', async () => {
+    const engine = createCrsEngine();
+    for (const [epsg, x, y] of [
+      [2044, 18507497.545, 1754736.997], [5170, 200000, 441180.823],
+      [2978, 623616.103, 8988912.711], [27700, 304969.207, 610584.994],
+      [2263, 381751, 80229],
+    ]) {
+      const transformer = await engine.resolveCrs({ epsg });
+      assert.ok(transformer?.toWgs84([x, y]), `EPSG:${epsg}`);
+      assert.notEqual(transformer?.datumShift, 'as-defined');
+      assert.equal((await engine.resolveCrs({ epsg }))?.datumShift, transformer?.datumShift);
+    }
+  });
+
+  it('keeps defined projections usable without bypassing required grids or certifying a map write', async () => {
+    for (const epsg of [2229, 2263]) {
+      const projection = await resolveProjectionId(`EPSG:${epsg}`);
+      const map = await resolveCrs({ epsg });
+      assert.ok(projection && map);
+      assert.equal(map.definition, projection);
+      assert.equal(map.datumShift, 'helmert-approximation');
+    }
+    for (const epsg of [2000, 9311, 28992, 27700]) {
+      assert.equal(await resolveProjectionId(`EPSG:${epsg}`), null);
+    }
+  });
+
+  it('applies the Eastings and Northings of the independent Israel 1993 control in both directions', async () => {
+    const crs = await resolveCrs({ epsg: 2039 });
+    assert.equal(crs?.datumShift, 'as-defined');
+    const xy = crs?.fromWgs84([34.930693978872384, 31.365373231416484]);
+    assert.ok(xy && Math.hypot(xy[0] - 193412.215923, xy[1] - 585981.701027) < 0.001);
+    const ll = crs?.toWgs84([193412.215923, 585981.701027]);
+    assert.ok(ll && Math.hypot(ll[0] - 34.930693978872384, ll[1] - 31.365373231416484) < 1e-8);
+  });
+
+  it('keeps whole-extent operations at regional CRS centres while still marking them approximate', async () => {
+    // Independent PROJ 9.3.0 / 9.8.1 extent-centre controls (#16114):
+    // sub-regional operations outside their own area must not replace the
+    // broader shift at the CRS centre. Round-trip caps reflect measured proj4js
+    // inverse residuals on the released definitions (2978: 0.000016 m,
+    // 25395: 0.002141 m, 23029: 0.001526 m, 24877: 0.004442 m).
+    const rad = Math.PI / 180;
+    const distanceMetres = (
+      [lon1, lat1]: readonly [number, number, ...number[]],
+      [lon2, lat2]: readonly [number, number, ...number[]],
+    ) => {
+      const h = Math.sin((lat2 - lat1) * rad / 2) ** 2
+        + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin((lon2 - lon1) * rad / 2) ** 2;
+      return 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(h)));
+    };
+    const cases: ReadonlyArray<readonly [
+      epsg: number, x: number, y: number, lon: number, lat: number, maxMetres: number, roundTripMax: number,
+    ]> = [
+      // EPSG:2978 IGN72 Nuku Hiva / UTM 7S: EPSG:1914 covers all three islands; EPSG:8848 (Nuku Hiva only) was 149.20 m off here.
+      [2978, 623616.1034382964, 8988912.711398948, -139.87641362361418, -9.14450738984798, 0.01, 0.001],
+      // EPSG:25395 Luzon 1911 / Philippines zone V: EPSG:1161 (17 m acc) covers centre; EPSG:1162 (Mindanao, 44 m acc) was 20.55 m off.
+      [25395, 520841.77212147025, 1086381.904701225, 125.19139534414248, 9.823803487838891, 0.01, 0.005],
+      // EPSG:23029 ED50 / UTM 29N: EPSG:1133 is 1.14 m from EPSG:1311 here; Portugal-only EPSG:15964 was 11.43 m off.
+      [23029, 500000.0, 5457579.842747384, -9.00150870089638, 49.268967051264354, 2, 0.005],
+      // EPSG:24877 PSAD56 / UTM 17S: EPSG:1201 is 9.29 m from EPSG:1208 here; Ecuador-only EPSG:3990 was 10.35 m off.
+      [24877, 643514.9095169946, 9417887.645206926, -79.70719418441466, -5.268446526089225, 9.5, 0.01],
+    ];
+    for (const [epsg, x, y, lon, lat, maxMetres, roundTripMax] of cases) {
+      const crs = await resolveCrs({ epsg });
+      assert.ok(crs, `EPSG:${epsg} resolves`);
+      assert.equal(crs.datumShift, 'helmert-approximation', `EPSG:${epsg} stays approximate`);
+      const ll = crs.toWgs84([x, y]);
+      assert.ok(ll, `EPSG:${epsg} transforms forward`);
+      const error = distanceMetres(ll, [lon, lat]);
+      assert.ok(error < maxMetres, `EPSG:${epsg} centre error ${error.toFixed(3)} m exceeds ${maxMetres} m`);
+      const inverse = crs.fromWgs84([lon, lat]);
+      assert.ok(inverse, `EPSG:${epsg} transforms inverse`);
+      const inverseError = Math.hypot(inverse[0] - x, inverse[1] - y);
+      assert.ok(inverseError < maxMetres, `EPSG:${epsg} inverse error ${inverseError.toFixed(3)} m exceeds ${maxMetres} m`);
+      const back = crs.fromWgs84(ll);
+      assert.ok(back, `EPSG:${epsg} round-trips`);
+      const roundTripError = Math.hypot(back[0] - x, back[1] - y);
+      assert.ok(roundTripError < roundTripMax, `EPSG:${epsg} round-trip error ${roundTripError.toFixed(6)} m exceeds ${roundTripMax} m`);
     }
   });
 });

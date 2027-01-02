@@ -10,31 +10,13 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadFixtures, verifyFixture } from './verify-epsg-roundtrip.js';
 
-/**
- * Runs the curated EPSG control points as part of `pnpm test`.
- *
- * The verification itself is not new — `verify-epsg-roundtrip.ts` has always
- * done this, and does it well, reprojecting published landmark coordinates
- * (the Amersfoort tower, the Rostock control point) through the bundled proj4
- * definitions and demanding agreement within a metre. What was missing is that
- * it only ran when somebody typed `pnpm verify:epsg`, so nothing failed if
- * they didn't.
- *
- * Measured on this branch: changing EPSG:28992's `lon_0` from 5.3876 to
- * 5.2876 -- a plausible transcription slip, and about 700 metres on the
- * ground -- leaves `packages/data` at 173/173 passing and the viewer's
- * `reproject.test.ts` at 32/32. The standalone script catches it immediately
- * (`fwd=6828.75m` against a 1 m tolerance). This file is the wiring, not the
- * check.
- *
- * `epsg-index.test.ts` covers lookup and search over the same index, but
- * nothing there asks whether a definition is geodetically *correct*: a CRS can
- * be found by code and name while placing the model in the wrong country.
- *
- * The whole set runs in well under a second, so there is no reason for it to
- * be opt-in. Each fixture is its own `it` so a failure names the CRS rather
- * than reporting "17 fixtures, 1 failed".
- */
+import { loadEpsgIndex } from '../src/epsg-index.js';
+import { verifyDatumControls } from './datum-controls.js';
+
+// #16114. A forward and inverse with the same wrong rotation can round-trip perfectly.
+it('places every measured system within its own independent PROJ tolerance', async () => {
+  verifyDatumControls(await loadEpsgIndex());
+}, 30_000);
 
 const fixtures = loadFixtures();
 

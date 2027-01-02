@@ -119,6 +119,7 @@ export function spatialReferenceFromIfc(input: IfcSpatialReferenceInput): ModelS
       ...(input.projectedCRS.mapUnit ? { mapUnit: input.projectedCRS.mapUnit } : {}),
       ...(input.projectedCRS.name ? { projectedCrsName: input.projectedCRS.name } : {}),
       ...(input.projectedCRS.verticalDatum ? { verticalDatum: input.projectedCRS.verticalDatum } : {}),
+      ...(input.projectedCRS.wellKnownText ? { wkt: input.projectedCRS.wellKnownText } : {}),
     }),
   });
 }

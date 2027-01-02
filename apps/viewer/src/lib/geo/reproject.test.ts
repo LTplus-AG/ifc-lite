@@ -77,10 +77,14 @@ describe('reproject helpers', () => {
 
     const latLon = await reprojectToLatLon(conversion, crs, undefined, 0.001);
     assert.ok(latLon);
-    const roundTrip = await reprojectFromLatLon(latLon!, crs, 0.001);
+    // PROJ 9.8.1 offline, S-JTSK to WGS 84 (5), 1 January 2027 (#16114).
+    // Inverting that operation alone leaves a 1.176 mm northing residual.
+    assert.ok(Math.abs(latLon.lon - 14.46639983574571) < 1e-10);
+    assert.ok(Math.abs(latLon.lat - 50.03877991529403) < 1e-10);
+    const roundTrip = await reprojectFromLatLon(latLon, crs, 0.001);
     assert.ok(roundTrip);
-    assert.ok(Math.abs(roundTrip!.easting - conversion.eastings) < 0.001);
-    assert.ok(Math.abs(roundTrip!.northing - conversion.northings) < 0.001);
+    assert.ok(Math.abs(roundTrip.easting - (-740343.9996781035)) < 0.00001);
+    assert.ok(Math.abs(roundTrip.northing - (-1048816.9988240686)) < 0.00001);
 
     const origin = await computeCesiumModelOrigin(conversion, crs, undefined, 0.001);
     assert.ok(origin);

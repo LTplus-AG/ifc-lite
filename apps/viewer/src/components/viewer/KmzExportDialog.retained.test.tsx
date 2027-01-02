@@ -58,8 +58,9 @@ END-ISO-10303-21;`);
   useViewerStore.setState(fixtureModels(model));
   render(<KmzExportDialog surface="ribbon" />);
   click(button('Export KMZ'));
-  await waitFor(() => document.body.textContent?.includes('sphere radius') === true, 'reason before KMZ export');
-  assert.match(document.body.textContent ?? '', /EPSG:9311/);
+  const unsupported = "No map position: this coordinate system isn't supported.";
+  await waitFor(() => document.body.textContent?.includes(unsupported) === true, 'reason before KMZ export');
+  assert.doesNotMatch(document.body.textContent ?? '', /PROJ|datum shift|operation accuracy/i);
 });
 
 // #8415: disabling a ribbon trigger cannot protect a dialog that is already open.

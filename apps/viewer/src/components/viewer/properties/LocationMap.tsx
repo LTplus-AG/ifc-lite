@@ -14,7 +14,7 @@
  *   - Links to Google Maps, OpenStreetMap, and Google Earth (KMZ export)
  */
 
-import { DatumNotice } from './DatumNotice';
+import { DatumNotice, isRefusedDatumCode, useDatumNoticeCode } from './DatumNotice';
 import { useCallback, useMemo, useRef } from 'react';
 import { Map as MapIcon, MapPinOff, Search } from 'lucide-react';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
@@ -98,6 +98,7 @@ export function LocationMap({
   const { latLon, mapState, errorKey, geometryDistanceKm, locationKind, siteDistanceMetres } = useLocationGeoreference(
     pickingOrigin ? undefined : mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, siteReference,
   );
+  const datumNoticeCode = useDatumNoticeCode(projectedCRS);
 
   const editing = useLocationMapEditing({
     editable, pickingOrigin, projectedCRS, lengthUnitScale, heightsAreEllipsoidal, onApplyPosition, onPinChange, mapRef, pickedMarkerRef,
@@ -217,7 +218,7 @@ export function LocationMap({
         <LocationMapWaiting label={t('properties.locationMap.resolvingCoordinates')} />
       )}
 
-      {!pickingOrigin && mapState === 'error' && (
+      {!pickingOrigin && mapState === 'error' && !isRefusedDatumCode(datumNoticeCode) && (
         <div className="flex items-center justify-center h-15 bg-muted gap-2 px-3">
           <MapPinOff className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
           <span className="text-xs text-muted-foreground">{errorKey && t(errorKey)}</span>

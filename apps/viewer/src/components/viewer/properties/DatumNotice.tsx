@@ -23,6 +23,27 @@ function datumNoticeKey(name: string | undefined, wkt: string | undefined): stri
   return JSON.stringify([name ?? '', wkt ?? '']);
 }
 
+export function knownDatumErrorMetres(code: number): number | undefined {
+  const sample = SAMPLE_ERROR[code];
+  const accuracy = OPERATION_ACCURACY[code];
+  const validSample = typeof sample === 'number' && Number.isFinite(sample) && sample > 0 ? sample : undefined;
+  const validAccuracy = typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0 ? accuracy : undefined;
+  if (validSample === undefined && validAccuracy === undefined) return undefined;
+  return Math.max(validSample ?? 0, validAccuracy ?? 0);
+}
+
+export function isRefusedDatumCode(code: number | undefined): boolean {
+  return code === 2000 || code === 9311;
+}
+
+/** Match the engine's horizontal WKT precedence before falling back to the IFC display name. */
+export function refusedDatumCode(crs: { name?: string; wellKnownText?: string }): number | undefined {
+  const horizontal = crs.wellKnownText ? extractWktHorizontalCrs(crs.wellKnownText) : undefined;
+  const id = horizontal ? extractWktSpatialMetadata(horizontal).horizontalId : undefined;
+  const code = Number((id ?? crs.name)?.match(/EPSG[:\s]*(\d+)/i)?.[1]);
+  return isRefusedDatumCode(code) ? code : undefined;
+}
+
 function checkDatumNotice(
   key: string,
   entry: DatumNoticeEntry,
@@ -32,13 +53,11 @@ function checkDatumNotice(
   const run = ++entry.run;
   void resolveCrs({ name, wkt }).then(transform => {
     if (datumNoticeEntries.get(key) !== entry || entry.run !== run) return;
-    // A refusal has no transformer. Read the horizontal authority just
-    // as the engine does, before falling back to the IFC display name.
-    const horizontal = !transform && wkt ? extractWktHorizontalCrs(wkt) : undefined;
-    const id = horizontal ? extractWktSpatialMetadata(horizontal).horizontalId : undefined;
-    const code = transform?.epsg ?? Number((id ?? name)?.match(/EPSG[:\s]*(\d+)/i)?.[1]);
-    const warn = transform ? transform.datumShift !== 'as-defined' : code === 2000 || code === 9311;
-    const next = warn ? code : undefined;
+    const next = transform
+      ? (transform.datumShift !== 'as-defined'
+        ? (transform.epsg ?? Number(name?.match(/EPSG[:\s]*(\d+)/i)?.[1]))
+        : undefined)
+      : refusedDatumCode({ name, wellKnownText: wkt });
     if (Object.is(entry.code, next)) return;
     entry.code = next;
     for (const listener of entry.listeners) listener();
@@ -73,26 +92,34 @@ function getDatumNoticeCode(name: string | undefined, wkt: string | undefined): 
   return datumNoticeEntries.get(datumNoticeKey(name, wkt))?.code;
 }
 
+/** Subscribe to the active engine's datum-notice EPSG code for `crs` (undefined when exact or absent). */
+export function useDatumNoticeCode(
+  crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> | undefined,
+): number | undefined {
+  const name = crs?.name;
+  const wkt = crs?.wellKnownText;
+  const active = Boolean(name?.trim() || wkt?.trim());
+  const subscribe = useCallback(
+    (listener: () => void) => (active ? subscribeDatumNotice(name, wkt, listener) : () => {}),
+    [active, name, wkt],
+  );
+  const getSnapshot = useCallback(
+    () => (active ? getDatumNoticeCode(name, wkt) : undefined),
+    [active, name, wkt],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
+
 /** Show the verdict of the active engine, including a loaded grid or a WKT override. */
 export function DatumNotice({ crs }: { crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> }) {
   const { t } = useTranslation();
-  const { name, wellKnownText: wkt } = crs;
-  const subscribe = useCallback(
-    (listener: () => void) => subscribeDatumNotice(name, wkt, listener),
-    [name, wkt],
-  );
-  const getSnapshot = useCallback(
-    () => getDatumNoticeCode(name, wkt),
-    [name, wkt],
-  );
-  const code = useSyncExternalStore(subscribe, getSnapshot);
+  const code = useDatumNoticeCode(crs);
   if (code === undefined) return null;
-  const error = SAMPLE_ERROR[code];
-  const accuracy = OPERATION_ACCURACY[code];
-  const message = code === 2000 ? t('properties.locationMap.missingOffsets')
-    : code === 9311 ? t('properties.locationMap.missingRadius')
-    : error ? t('properties.locationMap.sampleError', { error })
-    : accuracy ? t('properties.locationMap.operationAccuracy', { accuracy })
-    : t('properties.locationMap.unverifiedDatum');
+  const metres = knownDatumErrorMetres(code);
+  const message = isRefusedDatumCode(code)
+    ? t('properties.locationMap.unsupportedCoordinateSystem')
+    : metres !== undefined
+      ? t('properties.locationMap.knownDatumError', { metres })
+      : t('properties.locationMap.unknownDatumError');
   return <p role="alert" className="px-3 py-1 text-xs text-warn">{message}</p>;
 }

@@ -169,7 +169,7 @@ describe('ifc-lite georef fix', () => {
       '--map-unit', 'METRE', '--eastings', '286871.689', '--northings', '2014479.544', '--height', '0'])).toBe(0);
     await run(['fix', p('offsets.ifc'), '--out', p('offsets-fixed.ifc'), '--accept-approximate-datum', '--json']);
     const out = json<FixJson>();
-    expect(out.report.capabilities.crs.find(crs => crs.epsg === 2000)?.note).toContain('EPSG:1447');
+    expect(out.report.capabilities.crs.find(crs => crs.epsg === 2000)?.note).toBe("No map position: this coordinate system isn't supported.");
     expect(out.applied).not.toContain('SITE_LOCATION_DEFAULT.1');
     expect(existsSync(p('offsets-fixed.ifc'))).toBe(false);
   });

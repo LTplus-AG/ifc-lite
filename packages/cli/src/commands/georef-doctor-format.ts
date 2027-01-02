@@ -92,7 +92,7 @@ export function describeReport(file: string, report: GeorefCheckReport, plan: Ge
     `  Level of georeferencing (LoGeoRef): ${report.level}${report.levels.length > 1 ? ` (present: ${report.levels.join(', ')})` : ''}`,
   ];
   for (const crs of report.capabilities.crs) {
-    lines.push(`  CRS:      EPSG:${crs.epsg} ${crs.resolved ? `resolved, datum shift ${crs.datumShift}` : 'not resolved'}${crs.note ? ` — ${crs.note}` : ''}`);
+    lines.push(`  CRS:      EPSG:${crs.epsg} ${crs.resolved ? 'resolved' : 'not resolved'}${crs.note ? ` — ${crs.note}` : ''}`);
   }
   lines.push(`  Network:  ${report.capabilities.network ? 'allowed' : 'off (--allow-network to fetch EPSG definitions and datum grids)'}`);
   if (report.notJudged) lines.push(`  Not judged: ${report.notJudged}`);

@@ -183,10 +183,10 @@ function classify(id: string, finding: GeorefFinding, fix: SuggestedFix, report:
     return {
       ...withWrite,
       status: 'review',
-      reason: `This site position comes from the map conversion, which cannot be relied on here: ${blockers.map((b) => b.detail).join(' ')}${blockers.some((b) => b.reason === 'approximateDatum') ? ' Accept the approximate datum shift explicitly, or supply the values.' : ''}`,
+      reason: `${blockers.map((b) => b.detail).join(' ')}${blockers.some((b) => b.reason === 'approximateDatum') ? ' Accept this approximate position explicitly, or supply the values.' : ''}`,
     };
   }
-  return { ...withWrite, status: 'ready', reason: built.derived ? `Derived from the map conversion through EPSG:${report.siteDerivation.epsg} (datum shift ${report.siteDerivation.datumShift}).` : 'Goes through the georeferencing write API with every value known.' };
+  return { ...withWrite, status: 'ready', reason: built.derived ? `Derived from the map conversion through EPSG:${report.siteDerivation.epsg}.` : 'Goes through the georeferencing write API with every value known.' };
 }
 
 export function planGeorefFixes(report: GeorefCheckReport, options: GeorefFixPlanOptions = {}): GeorefFixPlan {

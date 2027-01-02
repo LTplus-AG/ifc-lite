@@ -9,7 +9,7 @@
  * data. Nothing is fetched before the user chooses to load.
  */
 
-import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -22,12 +22,14 @@ import { crsNetworkStarts, subscribeCrsNetworkStarts } from '@/lib/geo/crs-netwo
 import { GEOREF_FOCUS_CLASS, useGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
 import {
   captureSiteContextAnchorInputs,
+  modelFrameCrs,
   resolveSiteContextAnchor,
   siteContextAnchorInputsCurrent,
   siteContextPlacementKey,
   type SiteContextAnchor,
 } from '@/lib/site-context/site-context-anchor';
 import { openGeorefSection } from '@/lib/site-context/site-context-command';
+import { DatumNotice, isRefusedDatumCode, useDatumNoticeCode } from '../properties/DatumNotice';
 import { UnknownPosition } from './UnknownPosition';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
 import { UnloadSurroundings } from './UnloadSurroundings';
@@ -90,6 +92,13 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
   const titleId = useId();
   const isContextModel = useViewerStore((s) => s.siteContextModels.has(modelId));
   const running = useViewerStore((s) => s.siteContextAbort !== null);
+  const crsName = useViewerStore((s) => modelFrameCrs(s, modelId).name);
+  const crsWkt = useViewerStore((s) => modelFrameCrs(s, modelId).wkt);
+  const projectedCRS = useMemo(
+    () => (crsName || crsWkt ? { name: crsName ?? '', ...(crsWkt ? { wellKnownText: crsWkt } : {}) } : undefined),
+    [crsName, crsWkt],
+  );
+  const datumNoticeCode = useDatumNoticeCode(projectedCRS);
   const { addModel, removeModel } = useIfc();
 
   useGeorefSectionFocus(modelId, 'siteContext', sectionRef, anchor !== null && !isContextModel);
@@ -125,6 +134,13 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
         <p className="text-xs text-muted-foreground" data-testid="site-context-waiting" data-reason={anchor.reason}>
           {t(anchor.reason === 'loading' ? 'siteContext.worldwide.planning' : 'unboundedStreaming.readOnlyReason')}
         </p>
+      ) : isRefusedDatumCode(datumNoticeCode) && (anchor.reason === 'position-unknown' || anchor.reason === 'unknown-crs') ? (
+        <>
+          <div className="space-y-1" data-testid="site-context-refusal" data-reason="position-unknown">
+            {projectedCRS && <DatumNotice crs={projectedCRS} />}
+          </div>
+          <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={running} />
+        </>
       ) : anchor.reason === 'position-unknown' ? (
         <>
           <UnknownPosition modelId={modelId} crs={anchor.detail ?? ''} />

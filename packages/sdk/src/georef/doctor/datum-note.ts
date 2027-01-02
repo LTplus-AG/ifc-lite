@@ -5,16 +5,20 @@
 import type { CrsDatumShift } from '@ifc-lite/geo';
 import { OPERATION_ACCURACY, SAMPLE_ERROR } from './datum-errors.generated.js';
 
+export function knownDatumErrorMetres(code: number): number | undefined {
+  const sample = SAMPLE_ERROR[code];
+  const accuracy = OPERATION_ACCURACY[code];
+  const validSample = typeof sample === 'number' && Number.isFinite(sample) && sample > 0 ? sample : undefined;
+  const validAccuracy = typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0 ? accuracy : undefined;
+  if (validSample === undefined && validAccuracy === undefined) return undefined;
+  return Math.max(validSample ?? 0, validAccuracy ?? 0);
+}
+
 export function datumNote(code: number, shift?: CrsDatumShift): string | undefined {
   if (shift === 'as-defined') return undefined;
-  if (code === 2000) return 'No map position. The geographic offsets of EPSG:1447 are unsupported.';
-  if (code === 9311) return 'No map position. The projection lacks its sphere radius.';
+  if (code === 2000 || code === 9311) return "No map position: this coordinate system isn't supported.";
   if (!shift) return undefined;
-  const reason = shift === 'helmert-approximation'
-    ? 'The datum shift is approximate.' : 'There is no verified offline datum shift.';
-  const error = SAMPLE_ERROR[code];
-  const accuracy = OPERATION_ACCURACY[code];
-  if (error) return `${reason} Positions differed from offline PROJ by up to ${error} m at the sample points.`;
-  if (accuracy) return `${reason} PROJ lists an operation accuracy of ${accuracy} m. Local error may be larger.`;
-  return `${reason} The map position may be off by an unknown distance.`;
+  const knownError = knownDatumErrorMetres(code);
+  if (knownError !== undefined) return `This position can be about ${knownError} m off. Check it before saving.`;
+  return "We don't know how exact this position is. Check it before saving.";
 }

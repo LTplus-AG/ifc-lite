@@ -205,19 +205,78 @@ describe('LocationMap — editing, search, and picked position bar', () => {
 
 // Independent PROJ 9.8.1 samples, 1 January 2027 (#16114).
 describe('a picked position before writing the map conversion', () => {
-  for (const [name, code, reason] of [
-    ['Island grid', 2000, 'EPSG:1447'],
-    ['EPSG:2000', 9311, 'sphere radius'],
+  const UNSUPPORTED = "No map position: this coordinate system isn't supported.";
+
+  for (const [name, code] of [
+    ['Island grid', 2000],
+    ['EPSG:2000', 9311],
   ] as const) {
     it(`explains the refusal for WKT EPSG:${code} before the display name ${name}`, async () => {
       markMapWebglUnsupported('probe_no_context');
       const wellKnownText = `PROJCRS["Grid",BASEGEOGCRS["Base",ID["EPSG",4326]],ID["EPSG",${code}]]`;
       const ui = render(<LocationMap mapConversion={CONVERSION} editable startPicking
         projectedCRS={{ ...EPSG_32632, name, wellKnownText }} />);
-      await waitFor(() => ui.textContent?.includes(reason) === true, 'the horizontal WKT operation is explained');
-      if (code === 9311) assert.doesNotMatch(ui.textContent ?? '', /EPSG:1447/);
+      await waitFor(() => ui.textContent?.includes(UNSUPPORTED) === true, 'the horizontal WKT refusal is explained');
+      assert.doesNotMatch(ui.textContent ?? '', /PROJ|datum shift|operation accuracy/i);
     });
   }
+
+  for (const code of [2000, 9311] as const) {
+    it(`shows one plain refusal without the generic projection error box for EPSG:${code}`, async () => {
+      markMapWebglUnsupported('probe_no_context');
+      const ui = render(<LocationMap mapConversion={CONVERSION}
+        projectedCRS={{ ...EPSG_32632, name: `EPSG:${code}` }} />);
+      await waitFor(() => ui.textContent?.includes(UNSUPPORTED) === true, 'refusal notice renders');
+      const alerts = [...ui.querySelectorAll('[role="alert"]')].map((el) => el.textContent);
+      assert.deepEqual(alerts, [UNSUPPORTED]);
+      assert.equal(ui.textContent?.includes(resolve('properties.locationMap.projectionUnresolved')), false);
+    });
+
+    it(`keeps the projection error visible when a valid bounded WKT overrides EPSG:${code} and coordinates are out of extent`, async () => {
+      markMapWebglUnsupported('probe_no_context');
+      const boundedWkt =
+        'PROJCRS["Bounded UTM 32N",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",'
+        + 'ELLIPSOID["WGS 84",6378137,298.257223563]]],CONVERSION["tm",METHOD["Transverse Mercator"],'
+        + 'PARAMETER["Latitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],'
+        + 'PARAMETER["Longitude of natural origin",9,ANGLEUNIT["degree",0.0174532925199433]],'
+        + 'PARAMETER["Scale factor at natural origin",0.9996,SCALEUNIT["unity",1]],'
+        + 'PARAMETER["False easting",500000,LENGTHUNIT["metre",1]],'
+        + 'PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],'
+        + 'CS[Cartesian,2],AXIS["E",east],AXIS["N",north],LENGTHUNIT["metre",1],'
+        + 'USAGE[SCOPE["Engineering"],BBOX[46.0,6.0,48.0,11.0]]]';
+      const ui = render(<LocationMap
+        mapConversion={{ ...CONVERSION, eastings: 500_000, northings: 100_000 }}
+        projectedCRS={{ ...EPSG_32632, name: `EPSG:${code}`, wellKnownText: boundedWkt }}
+      />);
+      await waitFor(
+        () => ui.textContent?.includes(resolve('properties.locationMap.projectionUnresolved')) === true,
+        'out-of-extent WKT coordinates still show the projection error instead of a blank panel',
+      );
+      assert.equal(ui.textContent?.includes(UNSUPPORTED), false);
+      assert.equal(ui.querySelector('[role="alert"]'), null);
+    });
+  }
+
+  it('keeps the generic projection error box for a genuinely unknown EPSG code', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    const ui = render(<LocationMap mapConversion={CONVERSION}
+      projectedCRS={{ ...EPSG_32632, name: 'EPSG:999999' }} />);
+    await waitFor(
+      () => ui.textContent?.includes(resolve('properties.locationMap.projectionUnresolved')) === true,
+      'unknown code still shows the generic projection error',
+    );
+    assert.equal(ui.textContent?.includes(UNSUPPORTED), false);
+  });
+
+  it('uses the larger of sample error and operation accuracy in the notice (EPSG:26902 -> 8 m)', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    const ui = render(<LocationMap mapConversion={CONVERSION} editable startPicking
+      projectedCRS={{ ...EPSG_32632, name: 'EPSG:26902' }} />);
+    await waitFor(
+      () => ui.textContent?.includes('This position can be about 8 m off. Check it before saving.') === true,
+      'larger of 0.82 m sample error and 8 m stated accuracy is shown',
+    );
+  });
 
   it('updates and clears the datum warning dynamically when the CRS changes (#16114)', async () => {
     markMapWebglUnsupported('probe_no_context');
@@ -228,18 +287,18 @@ describe('a picked position before writing the map conversion', () => {
       return <LocationMap mapConversion={CONVERSION} projectedCRS={crs} editable startPicking />;
     }
     const ui = render(<Host />);
-    await waitFor(() => ui.textContent?.includes('160.06 m') === true, 'initial regional warning renders');
+    await waitFor(() => ui.textContent?.includes('about 160.06 m off') === true, 'initial regional warning renders');
     act(() => setCrs({ ...EPSG_32632, name: 'EPSG:2039' }));
     await waitFor(() => ui.querySelector('[role="alert"]') === null, 'exact CRS clears the warning');
     act(() => setCrs({ ...EPSG_32632, name: 'EPSG:2000' }));
-    await waitFor(() => ui.textContent?.includes('EPSG:1447') === true, 'refused CRS shows its reason');
+    await waitFor(() => ui.textContent?.includes(UNSUPPORTED) === true, 'refused CRS shows its reason');
   });
 
   for (const [code, lat, lon, expected] of [
-    [2000, 18.215, -63.06878, 'EPSG:1447'],
-    [9311, 45.13479, -129.02136, 'sphere radius'],
-    [2978, -9.144507, -139.876414, '160.06 m'],
-    [2044, 15.865, 105.07, 'could not be verified'],
+    [2000, 18.215, -63.06878, UNSUPPORTED],
+    [9311, 45.13479, -129.02136, UNSUPPORTED],
+    [2978, -9.144507, -139.876414, 'This position can be about 160.06 m off. Check it before saving.'],
+    [2044, 15.865, 105.07, "We don't know how exact this position is. Check it before saving."],
     [2039, 31.365373231416484, 34.930693978872384, ''],
   ] as const) {
     it(`checks EPSG:${code} before Apply (#16114)`, async () => {

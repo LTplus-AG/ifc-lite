@@ -92,7 +92,7 @@ export function deriveSitePosition(
   if (transformer.datumShift !== 'as-defined') {
     blockedBy.push({
       reason: 'approximateDatum',
-      detail: `EPSG:${requirement.epsg} ${datumNote(transformer.epsg ?? requirement.epsg, transformer.datumShift)}`,
+      detail: `EPSG:${requirement.epsg}: ${datumNote(transformer.epsg ?? requirement.epsg, transformer.datumShift)}`,
     });
   }
   const derivation: GeorefSiteDerivation = { latitude, longitude, epsg: requirement.epsg, datumShift: transformer.datumShift, blockedBy };

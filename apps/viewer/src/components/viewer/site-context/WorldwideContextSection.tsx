@@ -8,10 +8,10 @@
  * through the canonical `addModel(file)` (`useIfcLoader.loadFile`) pipeline.
  */
 
-import { Fragment, useCallback, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { Mountain, Scissors } from 'lucide-react';
 import { FOOTPRINT_PREVIEW_ADAPTER_ID, streetscapeCredits } from '@ifc-lite/site-context';
-import { DatumNotice } from '../properties/DatumNotice';
+import { DatumNotice, isRefusedDatumCode, useDatumNoticeCode } from '../properties/DatumNotice';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -41,7 +41,7 @@ import {
 } from '@/lib/site-context/site-context-snapshot';
 import { shownIssue } from '@/lib/site-context/shown-issue';
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
-import { modelPlacement } from '@/lib/site-context/site-context-anchor';
+import { modelFrameCrs } from '@/lib/site-context/site-context-anchor';
 import { IssueList } from './IssueList';
 import { UnloadSurroundings } from './UnloadSurroundings';
 import { LabeledChoice } from './LabeledChoice';
@@ -106,10 +106,10 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const { radius, kinds, massing, sitePlan } = useViewerStore(s => s.worldwideContextChoice);
   const choose = useViewerStore(s => s.setWorldwideContextChoice);
   const key = useViewerStore(() => worldwideContextPlanKey(modelId, radius));
-  const modelCrs = useViewerStore(s => {
-    const model = s.models.get(modelId);
-    return model ? modelPlacement(model, s.georefMutations.get(modelId)).frame?.spatialReference.horizontal?.id : undefined;
-  });
+  const modelCrs = useViewerStore(s => modelFrameCrs(s, modelId).name);
+  const modelCrsWkt = useViewerStore(s => modelFrameCrs(s, modelId).wkt);
+  const modelProjectedCrs = useMemo(() => (modelCrs || modelCrsWkt ? { name: modelCrs ?? '', ...(modelCrsWkt ? { wellKnownText: modelCrsWkt } : {}) } : undefined), [modelCrs, modelCrsWkt]);
+  const modelDatumRefused = isRefusedDatumCode(useDatumNoticeCode(modelProjectedCrs));
   const { cutting, cutBuildingPad, cutFailure } = usePadCut(modelId, key, running);
   const subscribe = useCallback((listener: () => void) => subscribeWorldwideContextPlan(modelId, radius, listener, key), [modelId, radius, key]);
   const planStatus = useSyncExternalStore(subscribe, useCallback(() => getWorldwideContextPlanStatus(key), [key]));
@@ -149,9 +149,11 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
       {planStatus === 'pending' && <output className="block text-xs text-muted-foreground">{t('siteContext.worldwide.planning')}</output>}
       {planStatus === 'failed' && (
         <div className="space-y-1">
-          <p role="alert" className="text-xs text-error">{t('siteContext.worldwide.locationFailed')}</p>
-          {modelCrs && <DatumNotice crs={{ name: modelCrs }} />}
-          {retry}
+          {!modelDatumRefused && (
+            <p role="alert" className="text-xs text-error">{t('siteContext.worldwide.locationFailed')}</p>
+          )}
+          {modelProjectedCrs && <DatumNotice crs={modelProjectedCrs} />}
+          {!modelDatumRefused && retry}
         </div>
       )}
       {!plan && <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={busy} />}

@@ -116,7 +116,7 @@ rustc-hash.workspace = true
 serde.workspace = true
 
 # Small vector optimization for frequently allocated small collections
-smallvec = "1.13"
+smallvec = "2.0"
 
 # Error handling
 thiserror.workspace = true

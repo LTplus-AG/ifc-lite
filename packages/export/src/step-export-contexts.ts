@@ -90,7 +90,6 @@ export function buildOverlayEntitiesContext(
   const source = getCompleteEntityIndex(dataStore);
   return {
     mutationView,
-    source: dataStore.source,
     isSourceRecord: (id) => source.has(id),
     applyOverlayEntityOverrides,
     isGeometryEntity,

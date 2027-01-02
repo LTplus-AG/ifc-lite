@@ -452,31 +452,41 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
     expect(mapWarning).toBeDefined();
     expect('routine' in mapWarning!).toBe(false);
 
-    // Code 9: mergeRelationOverrideBlocked (IFC2X3 IfcRelOverridesProperties blocking later model's set attachment).
+    // Code 9: mergeRelationOverrideBlocked (override-first multi-set IFC4 -> IFC2X3 merge).
+    const keptSetGuid = guid('keptset');
     const sharedSetGuid = guid('sharedset');
     const { store: ovrA } = await parseStore([
       "#3=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);",
       `#20=IFCDOOR('${guid('doorA')}',#3,'Door',$,$,$,$,$,$,$);`,
-      "#21=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);",
+      "#21=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);",
       `#22=IFCPROPERTYSET('${sharedSetGuid}',#3,'Pset_B',$,(#21));`,
-      "#23=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI90'),$);",
+      "#23=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('override'),$);",
       `#24=IFCRELOVERRIDESPROPERTIES('${guid('ovrA')}',#3,'override',$,(#20),#22,(#23));`,
     ], 'IFC2X3');
     const { store: relB } = await parseStore([
       "#3=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);",
-      `#20=IFCWALL('${guid('wallB')}',#3,'Wall',$,$,$,$,$,.STANDARD.);`,
-      "#21=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);",
+      `#20=IFCWALL('${guid('wallB1')}',#3,'Wall 1',$,$,$,$,$,.STANDARD.);`,
+      `#25=IFCWALL('${guid('wallB2')}',#3,'Wall 2',$,$,$,$,$,.STANDARD.);`,
+      "#10=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);",
+      `#12=IFCPROPERTYSET('${keptSetGuid}',#3,'Pset_A',$,(#10));`,
+      "#21=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);",
       `#22=IFCPROPERTYSET('${sharedSetGuid}',#3,'Pset_B',$,(#21));`,
-      `#24=IFCRELDEFINESBYPROPERTIES('${guid('relB')}',#3,'defs',$,(#20),#22);`,
+      `#24=IFCRELDEFINESBYPROPERTIES('${guid('relB')}',#3,'defs',$,(#20,#25),IFCPROPERTYSETDEFINITIONSET((#12,#22)));`,
     ], 'IFC4');
     const mergeOvr = new MergedExporter([
       { id: 'a', name: 'A', dataStore: ovrA },
       { id: 'b', name: 'B', dataStore: relB },
     ]).export({ schema: 'IFC2X3' });
     const mergeOvrDetails = assertDetailsAlign(mergeOvr.stats.warnings, mergeOvr.stats.warningDetails);
-    const blocked = mergeOvrDetails.find((d) => d.code === 'mergeRelationOverrideBlocked');
-    expect(blocked).toBeDefined();
-    expect('routine' in blocked!).toBe(false);
+    const blockedIdx = mergeOvrDetails.findIndex((d) => d.code === 'mergeRelationOverrideBlocked');
+    expect(blockedIdx).toBeGreaterThanOrEqual(0);
+    expect(mergeOvr.stats.warnings[blockedIdx]).toBe(mergeOvrDetails[blockedIdx].message);
+    expect(mergeOvrDetails[blockedIdx].params?.count).toBe(2);
+    expect('routine' in mergeOvrDetails[blockedIdx]).toBe(false);
+    const mergeOvrText = dec(mergeOvr.content);
+    expect(mergeOvrText).toContain('=IFCRELOVERRIDESPROPERTIES(');
+    expect(mergeOvrText).toContain(`'${keptSetGuid}'`);
+    expect(mergeOvrText).toContain('=IFCRELDEFINESBYPROPERTIES(');
 
     // Identical warning texts from two separate occurrences stay separate 1-to-1 in warnings and warningDetails.
     const { store: dupWarnStore, view: dupWarnView } = await parseStore([
@@ -530,6 +540,9 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
       await expect(new StepExporter(store).exportAsync({ onProgress: progress })).rejects.toThrow(/schema/i);
       await expect(new StepExporter(store).exportAsync({ preserveSource: true, onProgress: progress })).rejects.toThrow(/schema/i);
       expect(progress).not.toHaveBeenCalled();
+      // Passing an explicit schema succeeds on the exact same unknown/missing header fixtures.
+      const explicitOut = dec(new StepExporter(store).export({ schema: 'IFC4' }).content);
+      expect(explicitOut).toContain('IFCWALL(');
     }
 
     // Stripped file-backed store (sourceKind: 'step' with empty source and no sourceHeader): refuses rather than guessing.
@@ -557,8 +570,55 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
     }
   });
 
-  it('carries routine: true through MergedExporter and exportAnonymizedSubset with valid IfcStyledItem, and lets real loss win on mixed/coalesced causes', async () => {
-    // 1. MergedExporter with a baked deleted wall (routine).
+  it('keeps mandatory-inverse surviving objects non-routine, removes hidden-geometry walking, and carries routine through MergedExporter and exportAnonymizedSubset', async () => {
+    // 1. Mandatory surviving-side inverses / WHERE rules: NEVER routine, surviving object retained in output.
+    // (a) IFC2X3 IfcGroup requires IsGroupedBy : SET [1:?] (IFC2X3_TC1.exp:4969).
+    const { store: grpStore, view: grpView } = await parseStore([
+      "#3=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);",
+      `#20=IFCGROUP('${guid('grp2x3')}',#3,'G',$,$);`,
+      `#21=IFCWALL('${guid('wgrp')}',#3,'W1',$,$,$,$,$);`,
+      `#22=IFCRELASSIGNSTOGROUP('${guid('agrp')}',#3,$,$,(#21),$,#20);`,
+    ], 'IFC2X3');
+    grpView.deleteEntity(21);
+    const grpOut = new StepExporter(grpStore, grpView).export();
+    expect(dec(grpOut.content)).toContain('#20=IFCGROUP(');
+    const grpDetails = assertDetailsAlign(grpOut.stats.warnings, grpOut.stats.warningDetails);
+    const grpWarn = grpDetails.find((d) => d.code === 'relationshipWithheld' && d.params?.id === 22);
+    expect(grpWarn).toBeDefined();
+    expect('routine' in grpWarn!).toBe(false);
+
+    // (b) IFC4 IfcMaterialLayerSetUsage requires AssociatedTo : SET [1:?] (IFC4_ADD2_TC1.exp:6752).
+    const { store: matUseStore, view: matUseView } = await parseStore([
+      "#20=IFCMATERIAL('Concrete',$,$);",
+      '#21=IFCMATERIALLAYER(#20,200.,$,$,$,$,$);',
+      "#22=IFCMATERIALLAYERSET((#21),'WallSet',$);",
+      '#23=IFCMATERIALLAYERSETUSAGE(#22,.AXIS2.,.POSITIVE.,0.,$);',
+      `#25=IFCWALL('${guid('wmat')}',$,'W1',$,$,$,$,$,.STANDARD.);`,
+      `#26=IFCRELASSOCIATESMATERIAL('${guid('rmat')}',$,$,$,(#25),#23);`,
+    ]);
+    matUseView.deleteEntity(25);
+    const matUseOut = new StepExporter(matUseStore, matUseView).export();
+    expect(dec(matUseOut.content)).toContain('#23=IFCMATERIALLAYERSETUSAGE(');
+    const matUseDetails = assertDetailsAlign(matUseOut.stats.warnings, matUseOut.stats.warningDetails);
+    const matUseWarn = matUseDetails.find((d) => d.code === 'relationshipWithheld' && d.params?.id === 26);
+    expect(matUseWarn).toBeDefined();
+    expect('routine' in matUseWarn!).toBe(false);
+
+    // (c) IFC4 IfcWallElementedCase requires HasDecomposition : HIINDEX(IsDecomposedBy) > 0 (IFC4_ADD2_TC1.exp:10603).
+    const { store: wecStore, view: wecView } = await parseStore([
+      `#20=IFCWALLELEMENTEDCASE('${guid('wec')}',$,'WEC',$,$,$,$,$,.STANDARD.);`,
+      `#21=IFCBUILDINGELEMENTPART('${guid('part')}',$,'Part',$,$,$,$,$,.NOTDEFINED.);`,
+      `#22=IFCRELAGGREGATES('${guid('agwec')}',$,$,$,#20,(#21));`,
+    ]);
+    wecView.deleteEntity(21);
+    const wecOut = new StepExporter(wecStore, wecView).export();
+    expect(dec(wecOut.content)).toContain('#20=IFCWALLELEMENTEDCASE(');
+    const wecDetails = assertDetailsAlign(wecOut.stats.warnings, wecOut.stats.warningDetails);
+    const wecWarn = wecDetails.find((d) => d.code === 'relationshipWithheld' && d.params?.id === 22);
+    expect(wecWarn).toBeDefined();
+    expect('routine' in wecWarn!).toBe(false);
+
+    // 2. MergedExporter carries routine: true from baked deleted wall and deleted styled item.
     const { store: storeA, view: viewA } = await parseStore([
       `#20=IFCBUILDINGSTOREY('${guid('storeyA')}',$,'L1',$,$,$,$,$,.ELEMENT.,0.);`,
       `#21=IFCRELAGGREGATES('${guid('aggA')}',$,$,$,#1,(#20));`,
@@ -579,66 +639,73 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
       params: { id: 26, type: 'IfcRelContainedInSpatialStructure' },
     }));
 
-    // 2. Valid IFC4 IfcStyledItem inside IfcStyledRepresentation in visibility-filtered MergedExporter & exportAnonymizedSubset.
-    const { store: styledStore } = await parseStore([
+    // 3. Valid IFC4 IfcStyledItem inside IfcStyledRepresentation:
+    //    - Deleting #27 directly -> routine: true.
+    //    - Hiding wall #25 (with or without clearing its Representation) -> #27 is NOT in hiddenProductIds,
+    //      and without a hidden-geometry walk #28 stays a real loss (no routine) in StepExporter, MergedExporter,
+    //      and exportAnonymizedSubset.
+    //    - exportAnonymizedSubset excluding wall #25 still marks #26 (IfcRelContainedInSpatialStructure naming #25 directly) routine: true.
+    const { store: styledStore, view: styledView } = await parseStore([
+      `#20=IFCBUILDINGSTOREY('${guid('stSt')}',$,'L1',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#21=IFCRELAGGREGATES('${guid('agSt')}',$,$,$,#1,(#20));`,
       '#22=IFCPOLYLINE((#10,#11));',
       "#23=IFCSHAPEREPRESENTATION(#14,'Axis','Curve2D',(#22));",
       '#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));',
       `#25=IFCWALL('${guid('wallH')}',$,'Hidden',$,$,$,#24,$,.STANDARD.);`,
-      `#26=IFCWALL('${guid('wallV')}',$,'Visible',$,$,$,$,$,.STANDARD.);`,
+      `#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('conH')}',$,$,$,(#25),#20);`,
+      `#32=IFCWALL('${guid('wallV')}',$,'Visible',$,$,$,$,$,.STANDARD.);`,
       "#31=IFCCOLOURRGB($,1.,0.,0.);",
       "#30=IFCSURFACESTYLERENDERING(#31,$,$,$,$,$,$,$,.FLAT.);",
       "#29=IFCSURFACESTYLE('Red',.BOTH.,(#30));",
       '#27=IFCSTYLEDITEM(#22,(#29),$);',
       "#28=IFCSTYLEDREPRESENTATION(#14,'Style','Style',(#27));",
     ]);
+    // Clearing #25's Representation and hiding #25: #26 (direct hidden product in IfcRelContainedInSpatialStructure)
+    // IS routine: true, while #28 (IfcStyledRepresentation naming #27) is NOT routine (no stale source-byte walk).
+    styledView.setPositionalAttribute(25, 6, null);
+    const visStep = new StepExporter(styledStore, styledView).export({ visibleOnly: true, hiddenEntityIds: new Set([25]) });
+    const visStepDetails = assertDetailsAlign(visStep.stats.warnings, visStep.stats.warningDetails);
+    expect(visStepDetails).toContainEqual(expect.objectContaining({
+      code: 'relationshipWithheld',
+      routine: true,
+      params: { id: 26, type: 'IfcRelContainedInSpatialStructure' },
+    }));
+    const visStyledWarn = visStepDetails.find((d) => d.code === 'styleWithheld' && d.params?.id === 28);
+    expect(visStyledWarn).toBeDefined();
+    expect('routine' in visStyledWarn!).toBe(false);
+
+    // Visibility-filtered MergedExporter: #28 is NOT routine without walking hidden geometry.
     const visMerger = new MergedExporter([{ id: 'm', name: 'Styled', dataStore: styledStore }]);
     const visOpts = { schema: 'IFC4' as const, visibleOnly: true, hiddenEntityIdsByModel: new Map([['m', new Set([25])]]) };
     for (const { stats } of [visMerger.export(visOpts), await visMerger.exportAsync(visOpts)]) {
       const details = assertDetailsAlign(stats.warnings, stats.warningDetails);
-      expect(details).toContainEqual(expect.objectContaining({
-        code: 'styleWithheld',
-        model: 'Styled',
-        routine: true,
-        params: { id: 28, type: 'IfcStyledRepresentation' },
-      }));
+      const styledWarn = details.find((d) => d.code === 'styleWithheld' && d.params?.id === 28);
+      expect(styledWarn).toBeDefined();
+      expect('routine' in styledWarn!).toBe(false);
     }
 
-    const anon = exportAnonymizedSubset(styledStore, new Set([1, 26]));
-    const anonDetails = assertDetailsAlign(anon.stats.warnings, anon.stats.warningDetails);
-    expect(anonDetails).toContainEqual(expect.objectContaining({
+    // Direct deletion of #27 IS routine: true.
+    const delStyledView = new MutablePropertyView(null, 'delstyled');
+    delStyledView.deleteEntity(27);
+    const delStyledOut = new StepExporter(styledStore, delStyledView).export();
+    const delStyledDetails = assertDetailsAlign(delStyledOut.stats.warnings, delStyledOut.stats.warningDetails);
+    expect(delStyledDetails).toContainEqual(expect.objectContaining({
       code: 'styleWithheld',
       routine: true,
       params: { id: 28, type: 'IfcStyledRepresentation' },
     }));
 
-    // 3. Mixed cause in visibility-filtered MergedExporter: IfcStyledRepresentation naming both hidden wall's styled item
-    //    AND an orphan/unowned styled item (not owned by any hidden product) -> NOT routine.
-    const { store: mixedStyledStore } = await parseStore([
-      '#22=IFCPOLYLINE((#10,#11));',
-      "#23=IFCSHAPEREPRESENTATION(#14,'Axis','Curve2D',(#22));",
-      '#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));',
-      `#25=IFCWALL('${guid('wallH2')}',$,'Hidden',$,$,$,#24,$,.STANDARD.);`,
-      `#26=IFCWALL('${guid('wallV2')}',$,'Visible',$,$,$,$,$,.STANDARD.);`,
-      '#35=IFCPOLYLINE((#10,#11));',
-      "#31=IFCCOLOURRGB($,1.,0.,0.);",
-      "#30=IFCSURFACESTYLERENDERING(#31,$,$,$,$,$,$,$,.FLAT.);",
-      "#29=IFCSURFACESTYLE('Red',.BOTH.,(#30));",
-      '#27=IFCSTYLEDITEM(#22,(#29),$);',
-      '#36=IFCSTYLEDITEM(#35,(#29),$);',
-      "#28=IFCSTYLEDREPRESENTATION(#14,'Style','Style',(#27,#36));",
-    ]);
-    const mixedMerger = new MergedExporter([{ id: 'm', name: 'MixedStyled', dataStore: mixedStyledStore }]);
-    const mixedMergeOut = mixedMerger.export(visOpts);
-    const mixedMergeDetails = assertDetailsAlign(mixedMergeOut.stats.warnings, mixedMergeOut.stats.warningDetails);
-    const mixedStyledWarn = mixedMergeDetails.find((d) => d.code === 'styleWithheld' && d.params?.id === 28);
-    expect(mixedStyledWarn).toBeDefined();
-    expect('routine' in mixedStyledWarn!).toBe(false);
+    // exportAnonymizedSubset propagates aligned warningDetails and keeps #28 non-routine (no hidden-geometry walk).
+    const anon = exportAnonymizedSubset(styledStore, new Set([1, 20, 32]));
+    const anonDetails = assertDetailsAlign(anon.stats.warnings, anon.stats.warningDetails);
+    const anonStyledWarn = anonDetails.find((d) => d.code === 'styleWithheld' && d.params?.id === 28);
+    expect(anonStyledWarn).toBeDefined();
+    expect('routine' in anonStyledWarn!).toBe(false);
   });
 
-  it('never fails a save when an invented warning line has no detail, never repeats another detail, and lets a real loss win on coalescing', async () => {
+  it('never fails a save when an invented warning line has no detail, never repeats another detail, and lets a real loss win on coalescing in both orders', async () => {
     const { store } = await parseStore([`#20=IFCWALL('${guid('wallD')}',$,'W1',$,$,$,$,$,.STANDARD.);`]);
-    const pass = buildExportPass({
+    const makePass = () => buildExportPass({
       dataStore: store,
       mutationView: null,
       isGeometryEntity: () => false,
@@ -670,13 +737,16 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
       params: { id: 28, type: 'IfcStyledRepresentation' },
     };
 
-    pass.warnings.push('invented line without detail', dupMsg, dupMsg, coalescedMsg);
-    pass.warningDetails.push(dupDetail, routineDetail, realLossDetail);
+    for (const pair of [[routineDetail, realLossDetail], [realLossDetail, routineDetail]] as const) {
+      const pass = makePass();
+      pass.warnings.push('invented line without detail', dupMsg, dupMsg, coalescedMsg);
+      pass.warningDetails.push(dupDetail, ...pair);
 
-    const result = finishStepWork(assembleExportResult(pass));
-    expect(dec(result.content)).toContain('ISO-10303-21;');
-    expect(result.stats.warnings).toEqual(['invented line without detail', dupMsg, dupMsg, coalescedMsg]);
-    expect(result.stats.warningDetails).toEqual([dupDetail, realLossDetail]);
-    expect('routine' in result.stats.warningDetails![1]).toBe(false);
+      const result = finishStepWork(assembleExportResult(pass));
+      expect(dec(result.content)).toContain('ISO-10303-21;');
+      expect(result.stats.warnings).toEqual(['invented line without detail', dupMsg, dupMsg, coalescedMsg]);
+      expect(result.stats.warningDetails).toEqual([dupDetail, realLossDetail]);
+      expect('routine' in result.stats.warningDetails![1]).toBe(false);
+    }
   });
 });

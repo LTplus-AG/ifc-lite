@@ -89,7 +89,7 @@ export function renderMergedEntity(
       const filtered = filterRelationshipLineDetailed(entityText, isExcluded, sourceSchema);
       if (filtered.kind === 'withheld') {
         const routine = STYLE_RESCUE_TYPES.has(entityTypeUpper) && isRoutineMergedStyleWithheld(
-          entityTypeUpper, entityText, filtered, isExcluded, source, completeIndex, hiddenProductIds, includedIds, withheldIds ?? hiddenProductIds,
+          entityTypeUpper, entityText, filtered, isExcluded, source, completeIndex, hiddenProductIds,
         );
         withheldIds?.set(localId + offset, { type: entityTypeUpper, routine });
         return null;

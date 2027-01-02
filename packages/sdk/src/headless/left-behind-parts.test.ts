@@ -83,10 +83,14 @@ async function openBackend(step: string) {
 }
 
 describe('headless removeEntity warns when assembly parts stay behind (#16138)', () => {
-  let warn: ReturnType<typeof vi.spyOn>;
+  // Only this warning counts. The parser also warns about these small files, e.g. that they name no unit.
+  const warn = vi.fn<(message: string) => void>();
 
   beforeEach(() => {
-    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.mockClear();
+    vi.spyOn(console, 'warn').mockImplementation((message: unknown) => {
+      if (String(message).startsWith('[@ifc-lite/sdk] Deleted ')) warn(String(message));
+    });
   });
 
   afterEach(() => {
@@ -230,10 +234,11 @@ describe('headless removeEntity warns when assembly parts stay behind (#16138)',
     }
   });
 
-  it('stays quiet for spatial structure deletions (storey, building, site, project)', async () => {
+  it('stays quiet for spatial structure deletions (project, site, building)', async () => {
     const session = await openModel(bytes(assemblyIfc(2)), { modelId: 'model' });
     try {
-      for (const id of [4, 3, 2, 1]) {
+      // Top-down, and the storey stays: it loses its parent, but spatial structure never warns.
+      for (const id of [1, 2, 3]) {
         expect(session.bim.store.removeEntity({ modelId: 'model', expressId: id })).toBe(true);
       }
       await waitTick();

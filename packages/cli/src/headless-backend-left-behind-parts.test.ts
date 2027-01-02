@@ -25,10 +25,14 @@ END-ISO-10303-21;
 `;
 
 describe('CLI headless removeEntity warns when assembly parts stay behind (#16138)', () => {
-  let warn: ReturnType<typeof vi.spyOn>;
+  // Only this warning counts. The parser also warns about these small files, e.g. that they name no unit.
+  const warn = vi.fn<(message: string) => void>();
 
   beforeEach(() => {
-    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.mockClear();
+    vi.spyOn(console, 'warn').mockImplementation((message: unknown) => {
+      if (String(message).startsWith('[@ifc-lite/sdk] Deleted ')) warn(String(message));
+    });
   });
 
   afterEach(() => {

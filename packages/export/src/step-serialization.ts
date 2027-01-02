@@ -25,6 +25,7 @@ import type { NoteWhole } from './rounded-records.js';
 import { serializeValue, type IfcAttributeValue, type SchemaRegistry } from '@ifc-lite/parser';
 import { ifc4Registry } from './ifc4-registry.js';
 import { QuantityType, formatStepReal, escapeStepString, isCompleteStepNumericLiteral, largeIntegerDigits } from '@ifc-lite/data';
+import { serializeBinaryInner, serializeBinarySlotValue } from './step-binary.js';
 
 /**
  * Re-exported so every existing `import { escapeStepString } from
@@ -140,8 +141,9 @@ function serializeInnerByBase(value: string | number | boolean, base: string | n
       return logical === true ? '.T.' : logical === false ? '.F.' : '.U.';
     }
     case 'STRING':
-    case 'BINARY':
       return `'${escapeStepString(String(value))}'`;
+    case 'BINARY':
+      return serializeBinaryInner(value);
     default:
       if (typeof value === 'boolean') return value ? '.T.' : '.F.';
       if (typeof value === 'number') return Number.isInteger(value) ? integralToken(value) : toStepReal(value);
@@ -226,7 +228,6 @@ export function quantityTypeToIfcType(type: QuantityType): string {
   }
 }
 
-
 /**
  * True when a STEP source token is a REAL literal — a numeric token carrying a
  * decimal point or an exponent (`0.4`, `+0.4`, `1.5E-7`, `4.`). Used to
@@ -239,10 +240,6 @@ export function tokenIsRealLiteral(token: string): boolean {
   return /^[+-]?\d+(?:\.\d*)?(?:E[+-]?\d+)?$/i.test(t) && (t.includes('.') || /E/i.test(t));
 }
 
-/**
- * Serialize a root attribute value for STEP, inferring the format from the
- * existing token (enum, boolean, number, string, etc.).
- */
 /**
  * A named-edit value the georeferencing writer has decided is TEXT, whatever it looks like (`$`, `*`, `#12`). It is a
  * distinct object, not a spelling inside a string: no user string can be one, and no string is ever inspected for a
@@ -260,6 +257,7 @@ export function textEdit(value: unknown): string {
   return text === '' ? '$' : (new TextEditValue(text) as string);
 }
 
+/** Serialize a root attribute value for STEP, inferring the format from the existing token. */
 export function serializeAttributeValue(value: string, currentToken: string, note?: NoteWhole): string {
   const trimmed = value.trim();
   const current = currentToken.trim();
@@ -325,11 +323,12 @@ export function serializeStepValue(value: IfcAttributeValue, forceReal = false):
   return serializeSlotValue(value, { real: forceReal });
 }
 
-/** How a slot is written: REAL, whole, or count numbers; `reject` is told of a non-number in a numeric slot (#15069). */
-export interface SlotForm { real?: boolean; whole?: boolean; number?: boolean; note?: NoteWhole; registry?: SchemaRegistry; reject?: (value: unknown) => void }
+/** How a slot is written: REAL, whole, count, or BINARY depth; `reject` is told of an invalid slot value (#15069). */
+export interface SlotForm { real?: boolean; whole?: boolean; number?: boolean; binaryDepth?: number; note?: NoteWhole; registry?: SchemaRegistry; reject?: (value: unknown) => void }
 
 /** Serialize one STEP value; non-finite numbers become `$` at top level and throw in lists (#5217). */
 export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inList = false): string {
+  if (form.binaryDepth !== undefined) return serializeBinarySlotValue(value, form.binaryDepth, form.reject, inList);
   const numeric = Boolean(form.real || form.whole || form.number);
   if (value === null || value === undefined) { if (numeric && inList) form.reject?.(null); return '$'; }
   if (typeof value === 'boolean') {

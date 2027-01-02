@@ -106,28 +106,37 @@ export function serializeAttributeSlot(
   const real = getRealTypedSlots(entityType, version).has(index);
   const whole = getWholeTypedSlots(entityType, version, countSchema).has(index);
   const number = !whole && !real && getWholeTypedSlots(entityType, version, 'IFC4X3').has(index);
+  const binaryDepth = !real && !whole && !number ? getBinaryTypedSlots(entityType, version).get(index) : undefined;
   const pending: Array<[unknown, string | null]> = [];
   let rejected: { value: unknown } | undefined;
+  let token: string;
   try {
-    const token = serializeSlotValue(value, {
+    token = serializeSlotValue(value, {
       ...form,
       note: note ? (given, digits) => pending.push([given, digits]) : undefined,
       real,
       whole,
       number,
+      binaryDepth,
       reject: (bad) => { if (!rejected) rejected = { value: bad }; },
     });
-    if (rejected) {
-      const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
-      onRejected?.(name, notANumberReason(rejected.value, real));
-      return '$';
-    }
-    for (const [given, digits] of pending) note?.(given, digits);
-    return token;
   } catch (error) {
     // Name the record the unwritable value came from (#5217).
     throw new Error(`${entityType} attribute ${index}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
+  if (rejected) {
+    const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
+    if (binaryDepth !== undefined) {
+      const reason = `${JSON.stringify(rejected.value)} is not a valid STEP BINARY literal`;
+      if (!onRejected) throw new Error(`${entityType}.${name}: ${reason}`);
+      onRejected(name, reason);
+      return '$';
+    }
+    onRejected?.(name, notANumberReason(rejected.value, real));
+    return '$';
+  }
+  for (const [given, digits] of pending) note?.(given, digits);
+  return token;
 }
 
 /**
@@ -285,6 +294,59 @@ export function getWholeTypedSlots(entityType: string, version: IfcSchemaVersion
     if (form) slots.set(i, form);
   });
   wholeSlotCache.set(key, slots);
+  return slots;
+}
+
+const binarySlotCache = new Map<string, ReadonlyMap<number, number>>();
+
+/** Nesting depth (`0` = scalar, `1` = 1D list, …) when `type` is BINARY in `registry`, else `null`. */
+function binaryDepthOf(type: string, isCollection: boolean, registry: SchemaRegistry): number | null {
+  const brackets = (type.match(/\[\]/g) ?? []).length;
+  const ownDepth = brackets + (isCollection ? 1 : 0);
+  const member = type.replace(/(\[\])+$/, '').replace(/\(.*$/, '').trim();
+  if (member.toUpperCase() === 'BINARY' || resolveExpressBase(member, registry) === 'BINARY') {
+    return ownDepth;
+  }
+  const aggregate = /^(?:LIST|ARRAY|SET|BAG)\b.* OF ([A-Za-z0-9_()[\]]+)$/.exec(registry.types[member] ?? '');
+  if (!aggregate) return null;
+  const inner = binaryDepthOf(aggregate[1], true, registry);
+  return inner === null ? null : ownDepth + inner;
+}
+
+/**
+ * Map of zero-based positional attribute index → nesting depth (`0` = scalar,
+ * `1` = 1D list, …) for attributes on `entityType` whose declared type in
+ * `version` is `BINARY` / `IfcBinary` (e.g. `IfcBlobTexture.RasterCode` → `0`,
+ * `IfcPixelTexture.Pixel` → `1`).
+ */
+export function getBinaryTypedSlots(entityType: string, version: IfcSchemaVersion): ReadonlyMap<number, number> {
+  const dataVersion = toDataSchemaVersion(version);
+  const upperType = entityType.toUpperCase();
+  const key = `${dataVersion}|${upperType}`;
+  const cached = binarySlotCache.get(key);
+  if (cached) return cached;
+
+  const canonical = IFC_ENTITY_NAMES[upperType] ?? entityType;
+  let registry = getSchemaRegistryForVersion(dataVersion);
+  let declared = registry.entities[canonical]?.allAttributes ?? registry.entities[canonical]?.attributes;
+  if (!declared) {
+    for (const fallback of ['IFC4X3', 'IFC4', 'IFC2X3'] as const) {
+      if (fallback === dataVersion) continue;
+      const alt = getSchemaRegistryForVersion(fallback);
+      const altAttrs = alt.entities[canonical]?.allAttributes ?? alt.entities[canonical]?.attributes;
+      if (altAttrs) {
+        registry = alt;
+        declared = altAttrs;
+        break;
+      }
+    }
+  }
+  const slots = new Map<number, number>();
+  declared?.forEach(({ type, isArray, isList, isSet }, i) => {
+    const depth = binaryDepthOf(type, Boolean(isArray || isList || isSet), registry);
+    if (depth !== null) slots.set(i, depth);
+  });
+  binarySlotCache.set(key, slots);
   return slots;
 }
 

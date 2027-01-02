@@ -22,12 +22,14 @@
  */
 
 import { isValidIfcGuid } from '@ifc-lite/encoding';
-import { getInheritanceChainAcrossSchemas, normalizeIfcTypeName } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, isInstantiable, normalizeIfcTypeName } from '@ifc-lite/parser';
 import type { Tool } from './types.js';
 import { findByGlobalId, okResult, resolveModel } from './util.js';
 import { stepText } from '@ifc-lite/sdk/headless';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { EDIT } from './annotations.js';
+import { resolveCreateEntityType, type EffectiveEntityLookup } from './entity-create-schema.js';
+import { validateAndNormalizeCreateAttributes } from './entity-create-validate.js';
 
 function invalid(message: string, details: Record<string, unknown>): ToolExecutionError {
   return new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message, details });
@@ -49,6 +51,13 @@ function withGlobalId(
   if (!getInheritanceChainAcrossSchemas(normalizeIfcTypeName(type)).includes('IfcRoot')) {
     throw invalid(`${type} is not an IfcRoot subtype, so it has no GlobalId; omit global_id.`, { type, globalId });
   }
+  const rawSlot0 = attrs.length > 0 ? attrs[0] : undefined;
+  if (typeof rawSlot0 === 'string' && rawSlot0.trim() === '*') {
+    throw invalid(
+      `Invalid ${type}.GlobalId (attribute 0): "*" is only valid on attributes redeclared as DERIVE in EXPRESS; ${type}.GlobalId is not derived.`,
+      { type, attribute: 'GlobalId', index: 0, globalId },
+    );
+  }
   const positional = attrs.length > 0 ? stepText(attrs[0]) : undefined;
   if (positional !== undefined && positional !== globalId) {
     throw invalid(
@@ -68,12 +77,33 @@ function withGlobalId(
   return out;
 }
 
+/** Overlay-aware lookup of effective entity existence and type without creating an overlay. */
+function createEffectiveLookup(m: ReturnType<typeof resolveModel>): EffectiveEntityLookup {
+  return {
+    checkRef: (expressId) => m.backend.checkEntityRef({ modelId: m.id, expressId }),
+    getEffectiveType: (expressId) => {
+      const view = m.backend.getMutationView();
+      if (view !== null) {
+        const retyped = view.getEntityTypeMutation(expressId);
+        if (retyped !== null) return retyped.newType;
+        const createdType = view.getNewEntityType(expressId);
+        if (createdType !== null) return createdType;
+      }
+      // @raw-entity-enumeration-ok point lookup of one entity's base class after checking live overlay retypes/creations; checkRef guards existence and tombstones
+      const indexed = (m.store.entityIndex.byId.get(expressId) ?? m.store.deferredEntityIndex?.get(expressId))?.type;
+      if (indexed !== undefined) return indexed;
+      const tableType = m.store.entities.getTypeName(expressId);
+      return tableType && tableType !== 'Unknown' ? tableType : undefined;
+    },
+  };
+}
+
 export const entityCreate: Tool = {
   name: 'entity_create', title: 'Create entity', annotations: EDIT,
   description:
-    'Create a new IFC entity with raw positional attributes. Returns the new expressId. ' +
-    'Optional `global_id` sets the GlobalId of an IfcRoot subtype (attribute 0); it must be a valid ' +
-    '22-character IFC GUID not already used in the model.',
+    'Create an IFC entity with schema-validated positional attributes; returns expressId. ' +
+    'Enums must be dot-wrapped (".DIFFERENCE.", ".AREA."); refs use "#N"; null/"$" omits optionals. ' +
+    'Optional `global_id` sets a unique 22-char IFC GUID at slot 0 (IfcRoot only).',
   scope: 'mutate',
   inputSchema: {
     type: 'object',
@@ -82,16 +112,14 @@ export const entityCreate: Tool = {
       type: { type: 'string', description: 'IFC entity name, e.g. IfcWall.' },
       attributes: {
         type: 'array',
-        description: 'Positional STEP attributes (strings, numbers, booleans, or refs of form "#42").',
+        description: 'Positional STEP attributes (literals, dot-wrapped enums, "#42" refs, null/"$", "*", typed SELECTs).',
         items: {},
       },
       global_id: {
         type: 'string',
         minLength: 22,
         maxLength: 22,
-        description:
-          'GlobalId for the new entity (IfcRoot subtypes only), written to attribute 0. ' +
-          'A 22-character IFC GUID; refused if invalid or already used in the model.',
+        description: 'Unique 22-char IFC GlobalId for attribute 0 (IfcRoot only).',
       },
     },
     required: ['type'],
@@ -100,12 +128,23 @@ export const entityCreate: Tool = {
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const type = input.type as string;
+    const resolved = resolveCreateEntityType(type, m.store.schemaVersion);
     let attrs = (input.attributes as unknown[] | undefined) ?? [];
     const globalId = input.global_id as string | undefined;
-    if (globalId !== undefined) attrs = withGlobalId(m, type, attrs, globalId);
-    const ref = m.backend.store.addEntity(m.id, { type, attributes: attrs });
-    return okResult(`Created ${type} as #${ref.expressId}.`, {
-      expressId: ref.expressId,
+    if (globalId !== undefined) attrs = withGlobalId(m, resolved.canonical, attrs, globalId);
+    const normalizedAttrs = validateAndNormalizeCreateAttributes(resolved, attrs, createEffectiveLookup(m));
+    let expressId: number;
+    if (isInstantiable(resolved.canonical)) {
+      expressId = m.backend.store.addEntity(m.id, { type, attributes: normalizedAttrs }).expressId;
+    } else {
+      // Concrete in the model's active schema (e.g. IFC2X3 IfcRepresentationContext)
+      // but abstract in newer schemas; StoreEditor's cross-schema normalizer would reject it.
+      const editor = m.backend.ensureEditor();
+      editor.refreshWatermark();
+      expressId = editor.getMutationView().createEntity(resolved.canonical, normalizedAttrs).expressId;
+    }
+    return okResult(`Created ${type} as #${expressId}.`, {
+      expressId,
       type,
       ...(globalId !== undefined ? { globalId } : {}),
     });

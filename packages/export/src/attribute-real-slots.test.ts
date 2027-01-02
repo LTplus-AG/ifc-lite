@@ -4,8 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { getAttributeXsdTypes } from '@ifc-lite/data';
-import { getAttributeNamesForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
-import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
+import { getAttributeNamesForSchema, getSchemaRegistryForVersion, type IfcAttributeValue } from '@ifc-lite/parser';
+import { getRealTypedSlots, serializeAttributeSlot, serializeEntityArgs } from './attribute-real-slots.js';
 import { resolveExpressBase } from './step-serialization.js';
 
 const VERSIONS = ['IFC2X3', 'IFC4', 'IFC4X3'] as const;
@@ -68,5 +68,85 @@ describe('attributes that hold a REAL (#14996)', () => {
       }
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('attributes that hold STEP BINARY literals', () => {
+  it.each(VERSIONS)('writes IfcPixelTexture.Pixel entries as ISO 10303-21 BINARY literals in %s', (version) => {
+    const pixelIndex = getAttributeNamesForSchema('IfcPixelTexture', version).indexOf('Pixel');
+    expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, ['0FF'], version)).toBe('("0FF")');
+    expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, ['"0FF"'], version)).toBe('("0FF")');
+    expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, ['0ff', '"0"', '"30"', '"31"', '"23b"'], version)).toBe('("0FF","0","30","31","23B")');
+    expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, null, version)).toBe('$');
+
+    const badPixels: IfcAttributeValue[] = [
+      ['"0FF'],
+      ['0FF"'],
+      ['*'],
+      ['4FF'],
+      ['3A'],
+      ['3a1'],
+      ['1'],
+      ['2'],
+      ['3'],
+      ['0FF', null],
+      ['0FF', '$'],
+      ['0FF', '*'],
+      [['0FF']],
+      '0FF',
+    ];
+    for (const bad of badPixels) {
+      const reasons: string[] = [];
+      const token = serializeAttributeSlot('IfcPixelTexture', pixelIndex, bad, version, undefined, undefined, (_attr, reason) => {
+        reasons.push(reason);
+      });
+      expect(token).toBe('$');
+      expect(reasons).toHaveLength(1);
+    }
+  });
+
+  it('throws from serializeEntityArgs on invalid or wrong-depth BINARY values when no onRejected callback is supplied', () => {
+    const pixelArgs = (pixel: IfcAttributeValue): IfcAttributeValue[] => [true, true, null, null, null, 1, 1, 1, pixel];
+
+    expect(serializeEntityArgs('IfcPixelTexture', pixelArgs(['0FF']), 'IFC4')).toBe('.T.,.T.,$,$,$,1,1,1,("0FF")');
+    expect(serializeEntityArgs('IfcPixelTexture', pixelArgs(null), 'IFC4')).toBe('.T.,.T.,$,$,$,1,1,1,$');
+
+    const invalidPixels: IfcAttributeValue[] = [['0FF', null], ['0FF', '$'], ['0FF', '*'], [['0FF']], '0FF'];
+    for (const badPixel of invalidPixels) {
+      expect(() => serializeEntityArgs('IfcPixelTexture', pixelArgs(badPixel), 'IFC4')).toThrow(/IfcPixelTexture\.Pixel.*STEP BINARY/);
+    }
+
+    const rejectedPixels: IfcAttributeValue[] = [[['0FF']], ['0FF', null]];
+    for (const badPixel of rejectedPixels) {
+      const rejected: Array<[string, string]> = [];
+      const body = serializeEntityArgs('IfcPixelTexture', pixelArgs(badPixel), 'IFC4', undefined, undefined, (attr, reason) => {
+        rejected.push([attr, reason]);
+      });
+      expect(body).toBe('.T.,.T.,$,$,$,1,1,1,$');
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0][0]).toBe('Pixel');
+    }
+
+    const blobArgs = (code: IfcAttributeValue): IfcAttributeValue[] => [true, true, null, null, null, 'PNG', code];
+    expect(serializeEntityArgs('IfcBlobTexture', blobArgs('0FF'), 'IFC4')).toBe(".T.,.T.,$,$,$,'PNG',\"0FF\"");
+    expect(() => serializeEntityArgs('IfcBlobTexture', blobArgs(['0FF']), 'IFC4')).toThrow(/IfcBlobTexture\.RasterCode.*STEP BINARY/);
+
+    const blobRejected: Array<[string, string]> = [];
+    expect(
+      serializeEntityArgs('IfcBlobTexture', blobArgs(['0FF']), 'IFC4', undefined, undefined, (attr, reason) => {
+        blobRejected.push([attr, reason]);
+      }),
+    ).toBe(".T.,.T.,$,$,$,'PNG',$");
+    expect(blobRejected).toHaveLength(1);
+    expect(blobRejected[0][0]).toBe('RasterCode');
+  });
+
+  it('respects schema-specific BINARY vs BOOLEAN on IfcBlobTexture.RasterCode', () => {
+    const ifc4Index = getAttributeNamesForSchema('IfcBlobTexture', 'IFC4').indexOf('RasterCode');
+    expect(serializeAttributeSlot('IfcBlobTexture', ifc4Index, '0ff', 'IFC4')).toBe('"0FF"');
+    expect(serializeAttributeSlot('IfcBlobTexture', ifc4Index, '"0FF"', 'IFC4X3')).toBe('"0FF"');
+
+    const ifc2x3Index = getAttributeNamesForSchema('IfcBlobTexture', 'IFC2X3').indexOf('RasterCode');
+    expect(serializeAttributeSlot('IfcBlobTexture', ifc2x3Index, true, 'IFC2X3')).toBe('.T.');
   });
 });

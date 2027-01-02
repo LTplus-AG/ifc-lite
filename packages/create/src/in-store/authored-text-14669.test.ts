@@ -47,7 +47,7 @@ it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('%s saves and reopens every EXPRE
   const checks: { id: number; index: number; slot: string; value: unknown }[] = [];
   for (const entity of Object.values(registry.entities)) {
     const attrs = entity.allAttributes ?? entity.attributes;
-    const strings = attrs.map(attr => {
+    const bases = attrs.map(attr => {
       // Independent of the builder's slot classification.
       let type = attr.type;
       const seen = new Set<string>();
@@ -55,8 +55,9 @@ it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('%s saves and reopens every EXPRE
         seen.add(type);
         type = registry.types[type];
       }
-      return /^STRING\b/.test(type);
+      return type;
     });
+    const strings = bases.map(type => /^STRING\b/.test(type));
     if (!strings.includes(true)) continue;
     for (const text of texts) {
       const id = lines.length + 1;
@@ -66,6 +67,8 @@ it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('%s saves and reopens every EXPRE
           const value = attr.isArray || attr.isList || attr.isSet ? [text] : text;
           values[attr.name] = value;
           checks.push({ id, index, slot: entity.name + '.' + attr.name, value });
+        } else if (/^BINARY\b/.test(bases[index])) {
+          values[attr.name] = attr.optional ? null : (attr.isArray || attr.isList || attr.isSet ? ['"00"'] : '"00"');
         } else {
           values[attr.name] = registry.enums[attr.type]?.[0] ?? (attr.optional ? null : '#1');
         }
@@ -92,6 +95,67 @@ it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('%s saves and reopens every EXPRE
   expect(checks.length).toBe({ IFC2X3: 1783, IFC4: 2595, IFC4X3: 2947 }[schema] * texts.length);
   expect(failures.slice(0, 8), failures.length + ' of ' + (3 * checks.length) + ' text writes changed').toEqual([]);
 }, 30_000);
+
+it('saves and reopens every EXPRESS BINARY attribute across IFC2X3, IFC4 and IFC4X3', () => {
+  const covered: string[] = [];
+  for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
+    const registry = getSchemaRegistryForVersion(schema);
+    for (const entity of Object.values(registry.entities)) {
+      const attrs = entity.allAttributes ?? entity.attributes;
+      const binaries = attrs.map(attr => {
+        let type = attr.type;
+        const seen = new Set<string>();
+        while (registry.types[type] && !seen.has(type)) {
+          seen.add(type);
+          type = registry.types[type];
+        }
+        return /^BINARY\b/.test(type);
+      });
+      if (!binaries.includes(true)) continue;
+      const values: Record<string, unknown> = {};
+      const expectedTokens: { index: number; slot: string; token: string }[] = [];
+      attrs.forEach((attr, index) => {
+        const isList = attr.isArray || attr.isList || attr.isSet;
+        if (binaries[index]) {
+          values[attr.name] = isList ? ['"0ff"', '"31"'] : '"0ff"';
+          expectedTokens.push({
+            index,
+            slot: `${schema}:${entity.name}.${attr.name}`,
+            token: isList ? '("0FF","31")' : '"0FF"',
+          });
+        } else {
+          values[attr.name] = registry.enums[attr.type]?.[0] ?? (attr.optional ? null : '#1');
+        }
+      });
+      const args = schemaAttributes(registry, entity.name, values, 'test') as IfcAttributeValue[];
+      const scripted = args.map((arg, i) => !binaries[i] ? arg : Array.isArray(arg) ? ['0ff', '31'] : '0ff');
+      const write = (v: IfcAttributeValue[]) => serializeEntityArgs(entity.name, v, schema);
+      const builder = write(args);
+      const script = write(scripted);
+      const copy = write(parseStepAttributeList(builder));
+      const file = parseStep([
+        'ISO-10303-21;', 'HEADER;', `FILE_SCHEMA(('${schema}'));`, 'ENDSEC;', 'DATA;',
+        `#1=${entity.name.toUpperCase()}(${builder});`,
+        `#2=${entity.name.toUpperCase()}(${script});`,
+        `#3=${entity.name.toUpperCase()}(${copy});`,
+        'ENDSEC;', 'END-ISO-10303-21;',
+      ].join('\n'));
+      for (const { index, slot, token } of expectedTokens) {
+        covered.push(slot);
+        for (const [offset, path] of ['builder', 'script', 'copy'].entries()) {
+          expect(splitStepTopLevel(file.instances.get(1 + offset)!.body)[index], `${slot} ${path}`).toBe(token);
+        }
+      }
+    }
+  }
+  expect(covered.sort()).toEqual([
+    'IFC2X3:IfcPixelTexture.Pixel',
+    'IFC4:IfcBlobTexture.RasterCode',
+    'IFC4:IfcPixelTexture.Pixel',
+    'IFC4X3:IfcBlobTexture.RasterCode',
+    'IFC4X3:IfcPixelTexture.Pixel',
+  ]);
+});
 
 const sample = readFileSync(new URL('../../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url), 'utf8');
 async function session(input = sample) {

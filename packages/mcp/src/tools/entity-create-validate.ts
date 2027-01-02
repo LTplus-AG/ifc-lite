@@ -21,7 +21,7 @@
  */
 
 import { isCompleteStepNumericLiteral, largeIntegerDigits } from '@ifc-lite/data';
-import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodeStepStringLiteral, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
 import type { SchemaRegistry } from '@ifc-lite/parser';
 import {
@@ -33,6 +33,11 @@ import {
 const AGGREGATE_TYPE_RE = /^(?:LIST|ARRAY|SET|BAG)\s*(?:\[(\d+):(\d+|\?)\])?\s+OF\s+(\w+)$/i;
 const EXACT_INT_RE = /^[+-]?\d+$/;
 const NUMERIC_BASES = new Set(['REAL', 'NUMBER', 'INTEGER']);
+function hasZeroBinaryPadding(digits: string): boolean {
+  const unused = Number.parseInt(digits[0], 16);
+  const payload = digits.slice(1);
+  return payload.length === 0 ? unused === 0 : (Number.parseInt(payload[0], 16) & ((0xf << (4 - unused)) & 0xf)) === 0;
+}
 
 const isOmitted = (v: unknown): boolean => v === null || v === undefined || (typeof v === 'string' && v.trim() === '$');
 const isDerived = (v: unknown): boolean => typeof v === 'string' && v.trim() === '*';
@@ -78,12 +83,16 @@ export function validateAndNormalizeCreateAttributes(
       if (!isDerivedAttributeForSlot(slot)) {
         throw invalidSlot(slot, `Invalid ${path}: "*" is only valid on attributes redeclared as DERIVE in EXPRESS; ${entityType}.${attr.name} is not derived.`);
       }
-      if (supplied) out.push('*');
+      out.push('*');
       continue;
     }
     if (isOmitted(value)) {
+      if (!supplied && isDerivedAttributeForSlot(slot)) {
+        out.push('*');
+        continue;
+      }
       if (!attr.optional) throw invalidSlot(slot, `Missing required attribute ${path}: ${attr.name} (${attr.type}) is mandatory and cannot be omitted.`);
-      if (supplied) out.push(value === null || value === undefined ? null : '$');
+      out.push(value === null || value === undefined ? null : '$');
       continue;
     }
     if (attr.isArray || attr.isList || attr.isSet) {
@@ -201,7 +210,7 @@ function parseExplicitTypedString(
     if (!inner.startsWith("'") || /[\r\n]/.test(inner) || stepStringLiteralEnd(inner, 0) !== inner.length) {
       throw invalidSlot(slot, `Invalid ${path}: ${JSON.stringify(raw)} must wrap a single-quoted STEP string for ${member}.`);
     }
-    parsed = inner.slice(1, -1).replace(/''/g, "'");
+    parsed = decodeStepStringLiteral(inner.slice(1, -1));
   }
   return toTypedMarker(member, validateTypeValue(parsed, member, path, slot), path, slot);
 }
@@ -332,7 +341,8 @@ function validatePrimitive(
     case 'BINARY': {
       if (typeof value === 'string') {
         const match = /^\s*(?:"([0-3][0-9A-F]*)"|([0-3][0-9A-F]*))\s*$/i.exec(value);
-        if (match) return `"${(match[1] ?? match[2]).toUpperCase()}"`;
+        const digits = match ? (match[1] ?? match[2]).toUpperCase() : null;
+        if (digits !== null && hasZeroBinaryPadding(digits)) return `"${digits}"`;
       }
       throw invalidSlot(slot, `Invalid ${path}: expected a STEP binary literal (e.g. "0FF") for ${displayType}, got ${describeValue(value)}.`);
     }

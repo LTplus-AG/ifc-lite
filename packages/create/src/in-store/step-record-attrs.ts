@@ -52,13 +52,23 @@ export function parseStepAttributeList(inner: string): IfcAttributeValue[] {
   return splitStepTopLevel(inner).map(parseStepToken);
 }
 
+function isValidStepBinaryToken(token: string): boolean {
+  const match = /^"([0-3][0-9A-F]*)"$/i.exec(token);
+  if (!match) return false;
+  const digits = match[1];
+  const unused = Number.parseInt(digits[0], 16);
+  const payload = digits.slice(1);
+  if (payload.length === 0) return unused === 0;
+  return (Number.parseInt(payload[0], 16) & ((0xf << (4 - unused)) & 0xf)) === 0;
+}
+
 function parseStepToken(token: string): IfcAttributeValue {
   const t = token.trim();
   if (t === '$') return null;
   if (t === '*') return '*';
   if (/^#\d+$/.test(t)) return t;
   if (/^\.[A-Z0-9_]+\.$/i.test(t)) return t.toUpperCase();
-  if (/^"[0-3][0-9A-F]*"$/i.test(t)) return t.toUpperCase();
+  if (isValidStepBinaryToken(t)) return t.toUpperCase();
   if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) return stepText(decodeStepStringLiteral(t.slice(1, -1)));
   if (t.startsWith('(') && t.endsWith(')')) return parseStepAttributeList(t.slice(1, -1));
   if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) {

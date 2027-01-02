@@ -14,12 +14,21 @@ import type { IfcAttributeValue } from '@ifc-lite/parser';
  */
 const STEP_BINARY_RE = /^\s*(?:"([0-3][0-9A-F]*)"|([0-3][0-9A-F]*))\s*$/i;
 
+/** True when the leading unused-bit digit matches zero padding in the payload. */
+function hasZeroPadding(digits: string): boolean {
+  const unused = Number.parseInt(digits[0], 16);
+  const payload = digits.slice(1);
+  if (payload.length === 0) return unused === 0;
+  const mask = (0xf << (4 - unused)) & 0xf;
+  return (Number.parseInt(payload[0], 16) & mask) === 0;
+}
+
 /** Format a valid STEP BINARY value (`0FF` or `"0FF"`) as `"0FF"`, or `null` when invalid. */
 export function formatStepBinary(value: string): string | null {
   const match = STEP_BINARY_RE.exec(value);
   if (!match) return null;
-  const digits = match[1] ?? match[2];
-  return `"${digits.toUpperCase()}"`;
+  const upper = (match[1] ?? match[2]).toUpperCase();
+  return hasZeroPadding(upper) ? `"${upper}"` : null;
 }
 
 /** Format the inner literal of a typed `BINARY` marker, throwing on malformed input. */

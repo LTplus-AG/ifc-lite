@@ -117,18 +117,18 @@ it('saves and reopens every EXPRESS BINARY attribute across IFC2X3, IFC4 and IFC
       attrs.forEach((attr, index) => {
         const isList = attr.isArray || attr.isList || attr.isSet;
         if (binaries[index]) {
-          values[attr.name] = isList ? ['"0ff"', '"3a"'] : '"0ff"';
+          values[attr.name] = isList ? ['"0ff"', '"31"'] : '"0ff"';
           expectedTokens.push({
             index,
             slot: `${schema}:${entity.name}.${attr.name}`,
-            token: isList ? '("0FF","3A")' : '"0FF"',
+            token: isList ? '("0FF","31")' : '"0FF"',
           });
         } else {
           values[attr.name] = registry.enums[attr.type]?.[0] ?? (attr.optional ? null : '#1');
         }
       });
       const args = schemaAttributes(registry, entity.name, values, 'test') as IfcAttributeValue[];
-      const scripted = args.map((arg, i) => !binaries[i] ? arg : Array.isArray(arg) ? ['0ff', '3a'] : '0ff');
+      const scripted = args.map((arg, i) => !binaries[i] ? arg : Array.isArray(arg) ? ['0ff', '31'] : '0ff');
       const write = (v: IfcAttributeValue[]) => serializeEntityArgs(entity.name, v, schema);
       const builder = write(args);
       const script = write(scripted);

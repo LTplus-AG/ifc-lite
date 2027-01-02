@@ -76,7 +76,7 @@ describe('attributes that hold STEP BINARY literals', () => {
     const pixelIndex = getAttributeNamesForSchema('IfcPixelTexture', version).indexOf('Pixel');
     expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, ['0FF'], version)).toBe('("0FF")');
     expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, ['"0FF"'], version)).toBe('("0FF")');
-    expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, ['0ff', '"3a1"'], version)).toBe('("0FF","3A1")');
+    expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, ['0ff', '"0"', '"30"', '"31"', '"23b"'], version)).toBe('("0FF","0","30","31","23B")');
     expect(serializeAttributeSlot('IfcPixelTexture', pixelIndex, null, version)).toBe('$');
 
     const badPixels: IfcAttributeValue[] = [
@@ -84,6 +84,11 @@ describe('attributes that hold STEP BINARY literals', () => {
       ['0FF"'],
       ['*'],
       ['4FF'],
+      ['3A'],
+      ['3a1'],
+      ['1'],
+      ['2'],
+      ['3'],
       ['0FF', null],
       ['0FF', '$'],
       ['0FF', '*'],

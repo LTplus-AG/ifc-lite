@@ -129,6 +129,25 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
     expect(concrete2x3.isError).toBeUndefined();
     expect(typeof (concrete2x3.structuredContent as { expressId: number }).expressId).toBe('number');
 
+    // Omitted trailing optional attributes pad to full EXPRESS arity with $ on the concrete-type path.
+    const empty2x3 = await call('entity_create', {
+      type: 'IfcRepresentationContext',
+      attributes: [],
+    });
+    expect(empty2x3.isError).toBeUndefined();
+    const empty2x3Id = (empty2x3.structuredContent as { expressId: number }).expressId;
+    const partial2x3 = await call('entity_create', {
+      type: 'IfcRepresentationContext',
+      attributes: ['Model'],
+    });
+    expect(partial2x3.isError).toBeUndefined();
+    const partial2x3Id = (partial2x3.structuredContent as { expressId: number }).expressId;
+    const saved2x3 = join(tmp, 'concrete-2x3-arity.ifc');
+    expect((await call('model_save', { file_path: saved2x3 })).isError).toBeUndefined();
+    const text2x3 = await readFile(saved2x3, 'utf-8');
+    expect(text2x3).toMatch(new RegExp(`#${empty2x3Id}\\s*=\\s*IFCREPRESENTATIONCONTEXT\\(\\$\\s*,\\$\\)`));
+    expect(text2x3).toMatch(new RegExp(`#${partial2x3Id}\\s*=\\s*IFCREPRESENTATIONCONTEXT\\('Model',\\$\\)`));
+
     const abstract2x3 = await call('entity_create', {
       type: 'IfcProfileDef',
       attributes: ['.AREA.', null],
@@ -273,8 +292,8 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       details: { type: 'IfcWall', attribute: 'GlobalId', index: 0 },
     });
 
-    // "*" and unbalanced-quote BINARY literals inside IfcPixelTexture.Pixel (: LIST OF IfcBinary) are refused before staging.
-    for (const badPixel of [['*'], ['"0FF'], ['0FF"']]) {
+    // "*", unbalanced quotes, and invalid ISO 10303-21 padding bits inside IfcPixelTexture.Pixel are refused before staging.
+    for (const badPixel of [['*'], ['"0FF'], ['0FF"'], ['3A'], ['1'], ['2'], ['3']]) {
       const pixelBad = await call('entity_create', {
         type: 'IfcPixelTexture',
         attributes: [true, true, null, null, null, 1, 1, 1, badPixel],
@@ -342,7 +361,7 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
 
     const goodPixel = await call('entity_create', {
       type: 'IfcPixelTexture',
-      attributes: [true, true, null, null, null, 1, 1, 1, ['0FF']],
+      attributes: [true, true, null, null, null, 1, 1, 1, ['0', '30', '31', '23b', '0FF']],
     });
     expect(goodPixel.isError).toBeUndefined();
   });
@@ -621,6 +640,20 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       type: 'IfcPropertySingleValue',
       attributes: ['Mat', null, "IFCLABEL('Steel')", null],
     })).structuredContent as { expressId: number };
+    // Typed STEP strings with ISO 10303-21 escape directives decode before staging so saving does not double backslashes.
+    const escapedLabel = (await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['Umlaut', null, "IFCLABEL('\\X2\\00E4\\X0\\')", null],
+    })).structuredContent as { expressId: number };
+    // Omitted trailing DERIVE + optional attributes pad as *, $ (never dropped or $ for DERIVE).
+    const baseProfile = (await call('entity_create', {
+      type: 'IfcCircleProfileDef',
+      attributes: ['.AREA.', null, null, 0.5],
+    })).structuredContent as { expressId: number };
+    const mirroredOmitted = (await call('entity_create', {
+      type: 'IfcMirroredProfileDef',
+      attributes: ['.AREA.', null, `#${baseProfile.expressId}`],
+    })).structuredContent as { expressId: number };
     // String-backed SELECT token looking like an enum (".AREA.") exports as IFCDESCRIPTIVEMEASURE('.AREA.'), never $.
     const textIndentDot = (await call('entity_create', {
       type: 'IfcTextStyleTextModel',
@@ -655,6 +688,8 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
     expect(text).toMatch(new RegExp(`#${bigPosTuple.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('BigPos',\\$,IFCPOSITIVEINTEGER\\(9007199254740993\\),\\$\\)`));
     expect(text).toMatch(new RegExp(`#${explicitBool.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Flag',\\$,IFCBOOLEAN\\(\\.T\\.\\),\\$\\)`));
     expect(text).toMatch(new RegExp(`#${explicitLabel.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Mat',\\$,IFCLABEL\\('Steel'\\),\\$\\)`));
+    expect(text).toContain(`#${escapedLabel.expressId}=IFCPROPERTYSINGLEVALUE('Umlaut',$,IFCLABEL('\\X2\\00E4\\X0\\'),$);`);
+    expect(text).toMatch(new RegExp(`#${mirroredOmitted.expressId}\\s*=\\s*IFCMIRROREDPROFILEDEF\\(\\.AREA\\.,\\$,#${baseProfile.expressId},\\*,\\$\\)`));
     expect(text).toMatch(new RegExp(`#${textIndentDot.expressId}\\s*=\\s*IFCTEXTSTYLETEXTMODEL\\(IFCDESCRIPTIVEMEASURE\\('\\.AREA\\.'\\),\\$,\\$,\\$,\\$,\\$,\\$\\)`));
     expect(text).toMatch(new RegExp(`#${postalStar.expressId}\\s*=\\s*IFCPOSTALADDRESS\\(\\$\\s*,\\$\\s*,\\$\\s*,\\$\\s*,\\('\\*'\\),\\$,\\$,\\$,\\$,\\$\\)`));
     expect(text).toMatch(new RegExp(`#${pixelBare.expressId}\\s*=\\s*IFCPIXELTEXTURE\\(\\.T\\.,\\.T\\.,\\$,\\$,\\$,1,1,1,\\("0FF"\\)\\)`));

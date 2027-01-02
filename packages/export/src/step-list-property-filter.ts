@@ -22,7 +22,14 @@ export function invalidPropertyListReason(value: unknown, target: IfcSchemaVersi
   return null;
 }
 
-const isEmpty = (value: unknown) => value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+/** Whether the file's own record is a list without members. Read from the record: a list of one empty text also displays as no value. */
+function sourceListIsEmpty(live: ReadonlyMap<string, readonly LiveMember[]>, setName: string, propName: string): boolean {
+  const members = (live.get(setName) ?? []).filter(m => !m.removed && m.name === propName);
+  return members.length > 0 && members.every(({ record }) => {
+    const list = record.attributes[2];
+    return record.type.toUpperCase() === 'IFCPROPERTYLISTVALUE' && (list === null || list === undefined || (Array.isArray(list) && list.length === 0));
+  });
+}
 
 /** Leave out invalid list edits in the plain case (unique set name, unrenamed); warn and keep existing output otherwise. */
 export function writableListPropertySets(
@@ -60,7 +67,7 @@ export function writableListPropertySets(
       }
       const rare = multiSet ? `the element has multiple sets named '${set.name}'`
         : bad.renamed || set.renamedFrom !== undefined ? 'the property or set was renamed or moved'
-        : old && isEmpty(old.value) && target === 'IFC2X3' ? 'the value in the file is empty, which IFC2X3 does not allow' : null;
+        : old && target === 'IFC2X3' && sourceListIsEmpty(live, set.name, prop.name) ? 'the list in the file is empty, which IFC2X3 does not allow' : null;
       if (rare !== null) {
         report?.(`Element #${entityId}, set '${set.name}': Property '${prop.name}': ${bad.reason}; wrote fallback output because ${rare}`);
         otherEdit = true;

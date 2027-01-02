@@ -634,6 +634,20 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     expect(result.stats.warnings).toContainEqual(expect.stringMatching(/Custom_B.*Layers.*nested list.*fallback output/));
   });
 
+  it.each([
+    ['a list of one empty text', "IFCPROPERTYLISTVALUE('Layers',$,(IFCLABEL('')),$)"],
+    ['a single value without a value', "IFCPROPERTYSINGLEVALUE('Layers',$,$,$)"],
+  ])('keeps %s when a bad IFC2X3 list edit is left out', async (_what, record) => {
+    const store = await parse(SHARED_PSET_IFC.replace("IFCPROPERTYLISTVALUE('Layers',$,(IFCLABEL('p'),IFCLABEL('q')),$)", record));
+    const view = liveView(store);
+    view.setProperty(WALL_A, 'Custom_B', 'Layers', [['a']], PropertyValueType.List);
+    const result = new StepExporter(store, view).export({ schema: 'IFC2X3', applyMutations: true });
+    const text = new TextDecoder().decode(result.content);
+    const kept = psetMembersOf(text, WALL_A, 'Custom_B')[0].members.get('Layers');
+    expect(`${kept?.type}(${kept?.args})`).toBe(record);
+    expect(result.stats.warnings).toContainEqual(expect.stringMatching(/Custom_B.*Layers.*nested list.*edit left out/));
+  });
+
   it('leaves out a bad IFC2X3 list edit during merge with model name while saving other edits', async () => {
     const storeA = await parse(SHARED_PSET_IFC.replace("(IFCLABEL('p'),IFCLABEL('q'))", "(IFCLABEL('a1'),IFCLABEL('a2'))"));
     const storeB = await parse(SHARED_PSET_IFC

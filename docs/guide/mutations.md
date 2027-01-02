@@ -242,7 +242,9 @@ and non-null non-array values such as `'a, b'` with `PropertyValueType.List`
 property is omitted without creating an empty set, and the edit stays pending on
 the view so you can correct it. If the property or set was renamed or moved, or
 the element has multiple sets with the same name, the exporter writes the
-existing fallback output with a warning that says so.
+existing fallback output with a warning that says so. The same applies when the
+target is `IFC2X3` and the list in the file has no members, because `IFC2X3`
+does not allow such a list.
 
 When you read an existing `IfcPropertyListValue` back with
 `extractPropertiesOnDemand`, `prop.values` holds strings (`string[]`), even for

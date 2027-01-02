@@ -78,6 +78,14 @@ fn primary(
             router.process_element_with_styled_submeshes_and_voids(job.entity, decoder, ctx.void_index)
         }
         PrimaryStrategy::TexturedSubmeshes => {
+            // Without openings or layers the entry that knows the openings returns
+            // one thing only: a solid that reaches past its line (#16102).
+            if !ctx.void_index.contains_key(&job.id) && !router.is_material_layer_sliceable(job.id) {
+                let drawn = router.process_element_with_styled_submeshes_and_voids(job.entity, decoder, ctx.void_index);
+                if let Some(sub_meshes) = drawn.ok().filter(|sub_meshes| !sub_meshes.is_empty()) {
+                    return PrimaryOutcome::Candidate(sub_meshes);
+                }
+            }
             router.process_element_with_styled_submeshes_textured(job.entity, decoder, ctx.texture_index)
         }
     };

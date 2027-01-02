@@ -164,6 +164,9 @@ impl GeometryRouter {
         void_index: &FxHashMap<u32, Vec<u32>>,
     ) -> Result<Vec<Mesh>> {
         let opening_ids = void_index.get(&element.id).map(Vec::as_slice).unwrap_or_default();
+        if let Some((_, mesh)) = self.solid_to_line_end(element, decoder, void_index) {
+            return Ok(vec![mesh]);
+        }
         crate::program::GeometryProgram::voided(element, opening_ids).drain_parts(self, decoder)
     }
 }
@@ -281,6 +284,11 @@ impl GeometryRouter {
         void_index: &FxHashMap<u32, Vec<u32>>,
     ) -> Result<crate::styled_parts::StyledParts> {
         let opening_ids = void_index.get(&element.id).map(Vec::as_slice).unwrap_or_default();
+        if let Some((solid, mesh)) = self.solid_to_line_end(element, decoder, void_index) {
+            let mut parts = crate::styled_parts::StyledParts::new();
+            parts.add(solid, mesh);
+            return Ok(parts);
+        }
         crate::program::GeometryProgram::voided_styled(element, opening_ids).drain_styled_parts(self, decoder)
     }
 }

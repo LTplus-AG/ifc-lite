@@ -14,6 +14,9 @@ import { formatCount } from './output.js';
 export const NO_DIAGNOSTICS_LINE =
   'No CSG / opening diagnostics recorded (no openings cut, no failures).';
 
+/** The engine's name for a solid that is drawn, but only as far as its line goes (#16102). */
+const LENGTH_ON_LINE = 'length in mm of a sectioned solid on its line';
+
 /**
  * Append one right-aligned `count  reason` row per entry. Shared by the
  * failures-by-reason and dropped-items sections so the column width is defined
@@ -53,14 +56,20 @@ export function formatGeometryReport(d: GeometryDiagnostics): string {
       `too-many ${rf.deferTooManyOpenings ?? 0})`,
   );
 
-  for (const refusal of (d.budgetRefusals ?? []).slice(0, 16)) {
-    lines.push(`Work budget refusal: ${refusal.budget} limit=${refusal.limit} reached=${refusal.reached} ` +
+  // Sixteen of each kind: work limits, and solids drawn shorter.
+  const isShorter = ({ budget }: { budget: string }) => budget === LENGTH_ON_LINE;
+  const refusals = [(d.budgetRefusals ?? []).filter((r) => !isShorter(r)), (d.budgetRefusals ?? []).filter(isShorter)]
+    .flatMap((kind) => kind.slice(0, 16));
+  for (const refusal of refusals) {
+    lines.push((isShorter(refusal)
+      ? `Drawn shorter than in the file: ${refusal.budget} drawn=${refusal.limit} authored=${refusal.reached} `
+      : `Work budget refusal: ${refusal.budget} limit=${refusal.limit} reached=${refusal.reached} `) +
       `product=#${refusal.productId ?? 'unknown'} ${refusal.productType ?? 'unknown'} GlobalId=${refusal.GlobalId ?? 'unavailable'} source=#${refusal.sourceId}`);
   }
   const moreRefusals = (d.totalBudgetRefusals ?? d.budgetRefusals?.length ?? 0)
-    - Math.min(16, d.budgetRefusals?.length ?? 0);
+    - refusals.length;
   if (moreRefusals > 0) {
-    lines.push(`Work budget refusals: and ${moreRefusals} more`);
+    lines.push(`And ${moreRefusals} more not listed (work budget refusals or solids drawn shorter than in the file)`);
   }
   if ((d.totalUnsupportedItems ?? 0) > 0) {
     lines.push('');

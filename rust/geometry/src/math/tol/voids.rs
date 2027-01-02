@@ -63,6 +63,18 @@ pub const MIN_PROFILE_DIMENSION: f64 = 0.001;
 /// along local Z). Unit: dimensionless.
 pub const EXTRUSION_AXIS_COMPONENT_EPS: f64 = 0.001;
 
+/// How much the opposite sides of a rectangle, and its diagonals, may differ for a
+/// sectioned solid to be drawn up to the end of its line (#16102): 1 µm. Unit: metres,
+/// after unit scaling. It covers the last written decimal of a file in metres; those
+/// of the twelve beams that the rule is for do not differ at all.
+pub(crate) const LINE_END_RECTANGLE_M: f64 = 1e-6;
+
+/// How far a corner of such a solid may be from where it belongs once the solid is
+/// placed: 0.1 mm. Unit: metres. Above the steps of f32 within 128 m, far below the
+/// 10 mm that the solid has at least. For a turned site the native engine rounds once
+/// more after the check, as for every element.
+pub(crate) const LINE_END_CORNER_M: f64 = 1e-4;
+
 // Coplanar consolidation (`csg::consolidate`)
 
 /// How far off a face plane a neighbour's seam corner may lie and still split that face's edge. Unit: model units.

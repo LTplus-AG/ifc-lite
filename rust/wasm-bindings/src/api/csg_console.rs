@@ -18,6 +18,9 @@
 
 use ifc_lite_geometry::GeometryDiagnostics;
 
+/// The engine's name for a solid that is drawn, but only as far as its line goes (#16102).
+const LENGTH_ON_LINE: &str = "length in mm of a sectioned solid on its line";
+
 /// The console method a summary line goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Level {
@@ -86,9 +89,20 @@ pub(super) fn console_summary(d: &GeometryDiagnostics) -> Vec<(Level, String)> {
     if d.total_unsupported_items > 0 {
         lines.push((Level::Warn, unsupported_line(d)));
     }
-    for refusal in d.budget_refusals.iter().take(16) {
+    // Sixteen of each kind: work limits, and solids drawn shorter.
+    let mut printed = [0u64; 2];
+    for refusal in &d.budget_refusals {
+        let shorter = refusal.budget == LENGTH_ON_LINE;
+        if printed[usize::from(shorter)] == 16 {
+            continue;
+        }
+        printed[usize::from(shorter)] += 1;
+        let (kind, limit, reached) = match shorter {
+            true => ("Drawn shorter than in the file", "drawn", "authored"),
+            false => ("Work budget refusal", "limit", "reached"),
+        };
         lines.push((Level::Warn, format!(
-            "[IFC-LITE] Work budget refusal: {} limit={} reached={} product=#{} {} GlobalId={} source=#{}",
+            "[IFC-LITE] {kind}: {} {limit}={} {reached}={} product=#{} {} GlobalId={} source=#{}",
             refusal.budget, refusal.limit, refusal.reached,
             refusal.product_id.map_or_else(|| "unknown".into(), |id| id.to_string()),
             refusal.product_type.as_deref().unwrap_or("unknown"),
@@ -96,9 +110,9 @@ pub(super) fn console_summary(d: &GeometryDiagnostics) -> Vec<(Level, String)> {
         )));
     }
     let more = d.total_budget_refusals.max(d.budget_refusals.len() as u64)
-        .saturating_sub(d.budget_refusals.len().min(16) as u64);
+        .saturating_sub(printed.iter().sum());
     if more > 0 {
-        lines.push((Level::Warn, format!("[IFC-LITE] Work budget refusals: and {more} more")));
+        lines.push((Level::Warn, format!("[IFC-LITE] And {more} more not listed (work budget refusals or solids drawn shorter than in the file)")));
     }
     lines
 }

@@ -84,6 +84,10 @@ export function buildModelLoadReportPatch(
   };
 }
 
+/** The engine's name for a solid that is drawn, but only as far as its line goes (#16102).
+ *  It travels with the work-budget refusals and is not one: nothing was given up. */
+export const LENGTH_ON_LINE = 'length in mm of a sectioned solid on its line';
+
 /** One diagnostic-contract host, promoted to a report row with an identity a
  *  viewer selection can resolve (global expressId), if the host is renderable. */
 export interface LoadReportAffectedEntity {
@@ -99,7 +103,8 @@ export interface LoadReportAffectedEntity {
   firstFailureLabel?: string;
   /** Work-budget refusals for this product, each distinct one once (#9268):
    *  the engine's meter name, its limit, the demand reached, the source id.
-   *  Absent when the product was not refused. */
+   *  Absent when the product was not refused. A `LENGTH_ON_LINE` entry is
+   *  the drawn and the authored length in mm instead. */
   budgetRefusals?: Array<{ budget: string; limit: number; reached: number; sourceId: number }>;
   /**
    * True only when the diagnostic host carried a captured `bbox` — the
@@ -130,6 +135,9 @@ export interface LoadReportSummary {
   omittedTypeRecords: number | undefined;
   /** See `ModelLoadReportFields.mixedProjectUnits`; the panel words it per locale. */
   mixedProjectUnits: MixedProjectUnits[];
+  /** Elements drawn shorter than authored because their sections reach beyond their
+   *  line, and how many entries the capped list leaves out beside them. */
+  drawnShorter: { elements: number; unlisted: number };
   /** Actionable, human-readable lines — each names what happened AND what a
    *  user can do about it. Empty when nothing diagnostic-worthy was found. */
   actions: string[];
@@ -142,6 +150,21 @@ export interface LoadReportSummary {
 /** True when this load is known to have left type geometry out (#8341). */
 export function hasOmittedTypeRecords(report: Pick<LoadReportSummary, 'omittedTypeRecords'>): boolean {
   return (report.omittedTypeRecords ?? 0) > 0;
+}
+
+/** The two kinds of `budgetRefusals`. Each keeps sixteen entries and the total is of both,
+ *  so what is not listed is known to be a work refusal only while `shorter` is not full. */
+function splitBudgetRefusals(d: GeometryDiagnostics | null): { work: number; drawnShorter: LoadReportSummary['drawnShorter'] } {
+  const listed = d?.budgetRefusals ?? [];
+  const shorter = listed.filter((r) => r.budget === LENGTH_ON_LINE);
+  const unlisted = Math.max(0, (d?.totalBudgetRefusals ?? listed.length) - listed.length);
+  const full = shorter.length >= 16;
+  // An element is one solid; an unnamed entry stands for its solid.
+  const elements = new Set(shorter.map((r) => (r.productId == null ? `source ${r.sourceId}` : r.productId))).size;
+  return {
+    work: listed.length - shorter.length + (full ? 0 : unlisted),
+    drawnShorter: { elements, unlisted: full ? unlisted : 0 },
+  };
 }
 
 function buildActions(model: FederatedModel, d: GeometryDiagnostics | null): string[] {
@@ -167,7 +190,7 @@ function buildActions(model: FederatedModel, d: GeometryDiagnostics | null): str
           'incomplete in the 3D view.',
       );
     }
-    const refusals = d.totalBudgetRefusals ?? d.budgetRefusals?.length ?? 0;
+    const refusals = splitBudgetRefusals(d).work;
     if (refusals > 0) {
       actions.push(
         `${refusals} work budget refusal(s) — elements may be missing or incomplete in the 3D view. ` +
@@ -242,6 +265,7 @@ export function buildLoadReport(model: FederatedModel): LoadReportSummary {
   const affectedEntities = buildAffectedEntities(model, d);
   const omittedTypeRecords = model.omittedTypeRecords;
   const mixedProjectUnits = model.mixedProjectUnits ?? [];
+  const { drawnShorter } = splitBudgetRefusals(d);
   const source = modelSource(model);
   return {
     modelId: model.id,
@@ -258,10 +282,11 @@ export function buildLoadReport(model: FederatedModel): LoadReportSummary {
     diagnostics: d,
     omittedTypeRecords,
     mixedProjectUnits,
+    drawnShorter,
     actions,
     affectedEntities,
     isClean: diagnosticsAvailable && actions.length === 0 && affectedEntities.length === 0
-      && !hasOmittedTypeRecords({ omittedTypeRecords }) && mixedProjectUnits.length === 0,
+      && !hasOmittedTypeRecords({ omittedTypeRecords }) && mixedProjectUnits.length === 0 && drawnShorter.elements === 0,
   };
 }
 
@@ -290,6 +315,7 @@ export function buildLoadReportJSON(reports: readonly LoadReportSummary[]): Reco
       diagnostics: r.diagnostics,
       omittedTypeRecords: r.omittedTypeRecords,
       mixedProjectUnits: r.mixedProjectUnits,
+      drawnShorter: r.drawnShorter,
       actions: r.actions,
       affectedEntities: r.affectedEntities,
       isClean: r.isClean,

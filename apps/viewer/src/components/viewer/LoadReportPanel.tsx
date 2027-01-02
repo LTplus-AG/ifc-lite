@@ -24,10 +24,11 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { focusLoadReportEntity } from '@/lib/load-report-focus';
-import { buildLoadReports, downloadLoadReportJSON, hasOmittedTypeRecords, type LoadReportAffectedEntity, type LoadReportSummary } from '@/lib/loadReport';
+import { buildLoadReports, downloadLoadReportJSON, LENGTH_ON_LINE, hasOmittedTypeRecords, type LoadReportAffectedEntity, type LoadReportSummary } from '@/lib/loadReport';
 import { mixedProjectUnitMessages } from '@/lib/units/mixed-project-units';
 import { cn } from '@/lib/utils';
 import { useAssistantAction } from './assistant/AssistantAction';
+import { formatAnalyticLength } from './properties/SweptDiskInspection';
 
 interface LoadReportPanelProps {
   onClose?: () => void;
@@ -52,6 +53,7 @@ function AffectedEntityRow({
   onSelect: (entity: LoadReportAffectedEntity) => void;
 }) {
   const { t } = useTranslation();
+  const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
   const label = t('loadReportPanel.entitySummary', {
     productId: entity.productId,
     ifcType: entity.ifcType,
@@ -63,7 +65,13 @@ function AffectedEntityRow({
   const refusals = entity.budgetRefusals?.length ? (
     <div id={refusalsId} className="pl-6 text-2xs text-muted-foreground">
       {entity.budgetRefusals.map((refusal) => {
-        const line = t('loadReportPanel.budgetRefusal', refusal);
+        const line = refusal.budget === LENGTH_ON_LINE
+          ? t('loadReportPanel.drawnShorterEntity', {
+            drawn: formatAnalyticLength(refusal.limit / 1_000, unitDisplayOverrides),
+            written: formatAnalyticLength(refusal.reached / 1_000, unitDisplayOverrides),
+            sourceId: refusal.sourceId,
+          })
+          : t('loadReportPanel.budgetRefusal', refusal);
         return <span key={`${refusal.sourceId}:${refusal.budget}:${refusal.limit}:${refusal.reached}`} className="block truncate" title={line}>{line}</span>;
       })}
     </div>
@@ -109,12 +117,18 @@ function ModelReportCard({
         {report.tessellationTier ? t('loadReportPanel.tierSuffix', { tier: report.tessellationTier }) : ''}
         {report.skipSmallCuts ? t('loadReportPanel.fastModeSuffix') : ''}
       </div>
-      {(report.actions.length > 0 || hasOmittedTypeRecords(report) || report.mixedProjectUnits.length > 0) && (
+      {(report.actions.length > 0 || hasOmittedTypeRecords(report) || report.mixedProjectUnits.length > 0 || report.drawnShorter.elements > 0) && (
         <ul className="mt-2 list-disc space-y-1 pl-4 text-2xs">
           {hasOmittedTypeRecords(report) && (
             <li>{t('loadReportPanel.omittedTypeRecords', { name: report.name, count: report.omittedTypeRecords ?? 0 })}</li>
           )}
           {mixedProjectUnitMessages(t, report.name, report.mixedProjectUnits).map((message) => <li key={message}>{message}</li>)}
+          {report.drawnShorter.elements > 0 && (
+            <li>
+              {t('loadReportPanel.drawnShorter', { name: report.name, count: report.drawnShorter.elements })}
+              {report.drawnShorter.unlisted > 0 && ` ${t('loadReportPanel.drawnShorterUnlisted', { count: report.drawnShorter.unlisted })}`}
+            </li>
+          )}
           {report.actions.map((action, i) => (
             // Actions are a fixed, stable-order list built from this report's
             // own counters — no reorderable/keyed identity beyond position.

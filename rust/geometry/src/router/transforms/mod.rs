@@ -6,7 +6,7 @@
 
 pub(crate) mod cut_frame;
 pub(crate) mod mapped;
-mod local_origin;
+pub(crate) mod local_origin;
 mod source_points;
 pub(crate) use source_points::SourcePoints;
 mod mesh_world;

@@ -1329,7 +1329,35 @@ The first limit applies to one subtraction. The second covers all cuts on the
 element. The refusal identifies the host as both product and source, and the
 cut also counts as a CSG failure.
 
-Representation work-budget diagnostics carry `totalBudgetRefusals` and at most sixteen `budgetRefusals` details. Each detail names its budget, limit, reached demand, source id and owning product (including type products and GlobalId where available). Identical refusals are counted once per router drain; suppressed representation policies remain suppressed. Retained transactions return their refusal directly rather than adding a second model-lifetime log. The Load Report marks budget-only loads as incomplete and lists known affected products.
+One entry in `budgetRefusals` is not a work limit: `length in mm of a sectioned solid on its line`. The sections of an `IfcSectionedSolidHorizontal` reach beyond its `IfcPolyline`, and the solid is drawn as an extrusion of the part that lies on the line. Every solid drawn this way is reported. `limit` is the drawn length rounded down to whole millimetres, `reached` the authored one rounded up, so the two always differ. This is done only when all of the following hold:
+
+- The solid is the only item of the element's only `Body`. Beside it the element has at most representations named `Axis`, `FootPrint` or `Box`.
+- No opening relates to the element, the element is no feature element, and it isn't drawn in slices of its material layers. A call that does not receive the openings of the model leaves the solid out.
+- Both sections are the same rectangle with sides of at least 10 mm. Its opposite sides are equal to 0.001 mm, and so are its diagonals.
+- The solid is written in exactly one form, shown below. A file that says the same in another way keeps it left out: for example a rectangle as `IfcRectangleProfileDef`, `.F.` in place of the last `$` of the curve, or the scale `1.` in place of the last `$` of the operator.
+- Every value from the element's shape to these coordinates reads. Where other elements get a default for a value that doesn't, this solid is left out.
+- The line has two points, and at least 10 mm of it lie between the sections. The section stands upright, and the line rises or falls by at most 45 degrees.
+- On each axis, every corner is nearer than 128 m to the element's own zero. From there 32-bit coordinates are as coarse as the grid on which openings are cut.
+- Each corner of the placed solid is within 0.1 mm of where the file puts it, and the solid is closed. For a turned site the native engine rounds once more after this check, as it does for every element.
+
+This is the form. `name` is a text or `$`, `offset` is `$` or the number 0, and `x`, `y`, `z` and `distance` are numbers. The two sections may be separate records, and so may the lines, if all their values are equal.
+
+```text
+solid     IFCSECTIONEDSOLIDHORIZONTAL(line,(section,section),(position,position))
+line      IFCPOLYLINE((IFCCARTESIANPOINT((x,y,z)),IFCCARTESIANPOINT((x,y,z))))
+section   IFCDERIVEDPROFILEDEF(.AREA.,name,profile,operator,name)
+profile   IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,name,curve)
+curve     IFCINDEXEDPOLYCURVE(points,(IFCLINEINDEX((1,2)),IFCLINEINDEX((2,3)),IFCLINEINDEX((3,4)),IFCLINEINDEX((4,1))),$)
+points    IFCCARTESIANPOINTLIST2D(((x,y),(x,y),(x,y),(x,y)),$)
+operator  IFCCARTESIANTRANSFORMATIONOPERATOR2D(IFCDIRECTION((1.,0.)),IFCDIRECTION((0.,1.)),IFCCARTESIANPOINT((0.,0.)),$)
+position  IFCAXIS2PLACEMENTLINEAR(IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(distance),offset,offset,offset,line),$,$)
+```
+
+The 10 mm are a choice of ifc-lite, not a number from IFC. The 10 mm of length and the two reported lengths count along the line, also where it slopes.
+
+Every other solid that reaches beyond its line is left out as before, and a full load counts it in `unsupportedItemsByType`. The viewer's load report and the CLI show the two lengths on a line of their own. Like the other diagnostics, they are missing when the viewer opens a model from its cache.
+
+Representation work-budget diagnostics carry `totalBudgetRefusals` and at most sixteen `budgetRefusals` details of each of the two kinds, work limits and solids drawn shorter. The total counts both kinds together. Each detail names its budget, limit, reached demand, source id and owning product (including type products and GlobalId where available). Identical refusals are counted once per router drain; suppressed representation policies remain suppressed. Retained transactions return their refusal directly rather than adding a second model-lifetime log. The Load Report marks budget-only loads as incomplete and lists known affected products.
 
 ## Next Steps
 

@@ -226,7 +226,7 @@ pub struct GeometryDiagnostics {
     pub unsupported_items_by_type: Vec<ReasonCount>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub budget_refusals: Vec<BudgetRefusal>,
-    /// Complete count; budget_refusals contains at most sixteen details.
+    /// Complete count; budget_refusals contains at most sixteen details of a kind.
     #[serde(default)]
     pub total_budget_refusals: u64,
 }

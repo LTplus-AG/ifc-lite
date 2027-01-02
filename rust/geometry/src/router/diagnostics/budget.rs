@@ -35,7 +35,8 @@ impl BudgetProductIdentity {
     }
 }
 
-/// Maximum retained detail records per diagnostic drain. Counts remain complete.
+/// Maximum retained detail records of a kind per diagnostic drain: work budgets are one
+/// kind, [`LENGTH_ON_LINE_MM`] the other. Counts remain complete.
 pub const BUDGET_REFUSAL_DETAILS_LIMIT: usize = 16;
 
 #[derive(Default)]
@@ -46,7 +47,20 @@ pub(super) struct BudgetRefusalLog {
     seen: rustc_hash::FxHashSet<(Option<u32>, u32, &'static str, u32, u64)>,
 }
 
+/// `limit` and `reached` of a solid drawn only as far as its line goes: the drawn and the
+/// authored length. Not a work budget. It uses this list because the list names the product
+/// and its `GlobalId`, and has places of its own there, so neither kind hides the other.
+const LENGTH_ON_LINE_MM: &str = "length in mm of a sectioned solid on its line";
+
 impl GeometryRouter {
+    /// Report that `solid`, which reaches past its line, is drawn `drawn` mm long. That is
+    /// less than `authored`, so the one rounded down and the other up never read the same.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn record_length_on_line(&self, solid: u32, drawn: f64, authored: f64, product: &DecodedEntity) {
+        self.record_budget_refusal(solid, LENGTH_ON_LINE_MM, drawn.floor() as u32, authored.ceil() as u64, Some(product));
+    }
+
     #[cold]
     #[inline(never)]
     pub(crate) fn record_budget_refusal(&self, source_id: u32, budget: &'static str, limit: u32,
@@ -64,7 +78,8 @@ impl GeometryRouter {
         if !log.seen.insert((product.map(|p| p.id), source_id, budget, limit, reached)) {
             return;
         }
-        if log.entries.len() < BUDGET_REFUSAL_DETAILS_LIMIT {
+        let line = |name: &str| name == LENGTH_ON_LINE_MM;
+        if log.entries.iter().filter(|kept| line(&kept.budget) == line(budget)).count() < BUDGET_REFUSAL_DETAILS_LIMIT {
             log.entries.push(BudgetRefusal {
                 budget: budget.into(), limit, reached, source_id,
                 product_id: product.map(|p| p.id),

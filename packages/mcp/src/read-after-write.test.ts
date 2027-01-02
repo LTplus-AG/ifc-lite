@@ -400,11 +400,11 @@ describe('model_info and count_entities after an edit', () => {
 
   it('names only attributes the schema knows, never a synthetic slot', async () => {
     await session();
-    // One attribute past the end of IfcWall's 9.
-    const created = await structured<{ expressId: number }>('entity_create', {
-      type: 'IfcWall',
-      attributes: [`'${guid('WALC')}'`, null, "'Wall C'", null, null, '#40', null, "'tagC'", null, "'overflow'"],
-    });
+    // One attribute past the end of IfcWall's 9, staged directly on the overlay
+    // (entity_create itself refuses surplus positional attributes, #16210).
+    const created = ctx.registry.get('m')!.backend.ensureEditor().addEntity('IfcWall', [
+      `'${guid('WALC')}'`, null, "'Wall C'", null, null, '#40', null, "'tagC'", null, "'overflow'",
+    ]);
     const read = await structured<EntityShape>('get_entity', {
       express_id: created.expressId, include: ['attributes'],
     });
@@ -549,9 +549,9 @@ describe('addressing a created entity in the same session', () => {
 describe('one answer per question', () => {
   it('lists a created entity that has no GlobalId, because it counts it', async () => {
     await session();
-    // `entity_create` takes `attributes` optionally, and an agent building
-    // geometry creates plenty of entities that carry no GlobalId at all.
-    const created = await structured<{ expressId: number }>('entity_create', { type: 'IfcWall' });
+    // Seed an overlay wall without a GlobalId (direct StoreEditor path;
+    // entity_create enforces mandatory GlobalId, #16210).
+    const created = ctx.registry.get('m')!.backend.ensureEditor().addEntity('IfcWall', []);
 
     const walls = await structured<QueryShape>('query_entities', { type: 'IfcWall' });
     const counted = await structured<CountShape>('count_entities', { group_by: 'type' });
@@ -570,7 +570,7 @@ describe('one answer per question', () => {
 
   it('gives every row an expressId, the only handle a GlobalId-less row has', async () => {
     await session();
-    await call('entity_create', { type: 'IfcWall' });
+    ctx.registry.get('m')!.backend.ensureEditor().addEntity('IfcWall', []);
     // `fields` spelled out, because that is the branch the server reaches: the
     // input schema defaults it to globalId/type/name and `validateInput` fills
     // it in before dispatch. Calling the handler bare leaves it undefined and
@@ -795,7 +795,23 @@ describe('created attributes are named in the model\'s schema', () => {
     // an attribute name the IFC2X3 file will never serialise.
     const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-mcp-2x3-'));
     try {
-      await writeFile(join(dir, 'm.ifc'), MODEL.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))"), 'utf-8');
+      const ifc2x3Model = MODEL
+        .replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))")
+        .replace(
+          'ENDSEC;\nEND-ISO-10303-21;',
+          [
+            "#90= IFCORGANIZATION($,'Org',$,$,$);",
+            "#91= IFCPERSON($,'Doe',$,$,$,$,$,$);",
+            '#92= IFCPERSONANDORGANIZATION(#91,#90,$);',
+            "#93= IFCAPPLICATION(#90,'1','App','App');",
+            '#94= IFCOWNERHISTORY(#92,#93,$,.NOCHANGE.,$,$,$,0);',
+            `#95= IFCSPACE('${guid('SPAC')}',#94,'Space',$,$,#40,$,$,.ELEMENT.,.INTERNAL.,$);`,
+            `#96= IFCCOVERING('${guid('COVG')}',#94,'Cover',$,$,#40,$,$,$);`,
+            'ENDSEC;',
+            'END-ISO-10303-21;',
+          ].join('\n'),
+        );
+      await writeFile(join(dir, 'm.ifc'), ifc2x3Model, 'utf-8');
       ctx = {
         registry: new InMemoryModelRegistry(),
         scope: fullScope(),
@@ -809,7 +825,7 @@ describe('created attributes are named in the model\'s schema', () => {
 
       const created = await structured<{ expressId: number }>('entity_create', {
         type: 'IfcRelCoversSpaces',
-        attributes: [`'${guid('COVR')}'`, null, null, null, '#41', ['#72']],
+        attributes: [`'${guid('COVR')}'`, '#94', null, null, '#95', ['#96']],
       });
       const read = await structured<EntityShape>('get_entity', {
         express_id: created.expressId, include: ['attributes'],
@@ -1035,29 +1051,32 @@ describe('containment over queued relationships', () => {
 
   it('keeps exact duplicate records without duplicating legacy void/fill endpoints (#5009)', async () => {
     await session();
-    for (const [type, prefix] of [
-      ['IfcRelVoidsElement', 'VOID'],
-      ['IfcRelFillsElement', 'FILL'],
-    ] as const) {
-      for (const suffix of ['A', 'B']) {
-        await call('entity_create', {
-          type,
-          attributes: [`'${guid(`${prefix}${suffix}`)}'`, null, null, null, '#72', '#73'],
-        });
-      }
+    const opening = await structured<{ expressId: number }>('entity_create', {
+      type: 'IfcOpeningElement',
+      attributes: [`'${guid('OPEN')}'`, null, "'Opening'", null, null, '#40', null, null, null],
+    });
+    for (const suffix of ['A', 'B']) {
+      await call('entity_create', {
+        type: 'IfcRelVoidsElement',
+        attributes: [`'${guid(`VOID${suffix}`)}'`, null, null, null, '#72', `#${opening.expressId}`],
+      });
+      await call('entity_create', {
+        type: 'IfcRelFillsElement',
+        attributes: [`'${guid(`FILL${suffix}`)}'`, null, null, null, `#${opening.expressId}`, '#73'],
+      });
     }
     const model = ctx.registry.get('m');
     if (!model) throw new Error('model not loaded');
 
     const hostRelationships = model.bim.relationships({ modelId: 'm', expressId: 72 });
-    expect(hostRelationships.voids.map(entity => entity.id)).toEqual([73]);
+    expect(hostRelationships.voids.map(entity => entity.id)).toEqual([opening.expressId]);
     expect(hostRelationships.relations?.filter(edge =>
-      edge.relationshipType === 'IfcRelVoidsElement' && edge.entity.id === 73)).toHaveLength(2);
+      edge.relationshipType === 'IfcRelVoidsElement' && edge.entity.id === opening.expressId)).toHaveLength(2);
 
     const fillRelationships = model.bim.relationships({ modelId: 'm', expressId: 73 });
-    expect(fillRelationships.fills.map(entity => entity.id)).toEqual([72]);
+    expect(fillRelationships.fills.map(entity => entity.id)).toEqual([opening.expressId]);
     expect(fillRelationships.relations?.filter(edge =>
-      edge.relationshipType === 'IfcRelFillsElement' && edge.entity.id === 72)).toHaveLength(2);
+      edge.relationshipType === 'IfcRelFillsElement' && edge.entity.id === opening.expressId)).toHaveLength(2);
   }, 30_000);
 
   it('keeps a session-placed entity in an in_storey query', async () => {

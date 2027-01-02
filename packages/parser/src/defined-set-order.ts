@@ -6,6 +6,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import {
   effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit,
   matchesSourceIndexScope, sourceIndexScope, viewNewEntity,
@@ -152,11 +153,9 @@ function hasInvalidDefinedTarget(store: IfcDataStore, value: unknown, view: Meta
   const single = strictRef(value);
   if (single !== null) return isDanglingTarget(store, single, view);
   if (!Array.isArray(value)) return true;
-  const wrapped = value.length === 2
-    && typeof value[0] === 'string'
+  const members: unknown[] = isDecodedTyped(value)
     && value[0].toUpperCase() === DEFINITION_SET_KEYWORD
-    && Array.isArray(value[1]);
-  const members: unknown[] = wrapped ? value[1] : value;
+    && Array.isArray(value[1]) ? value[1] : value;
   if (members.length === 0) return true;
   for (const member of members) {
     const target = strictRef(member);

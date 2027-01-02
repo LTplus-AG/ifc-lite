@@ -9,8 +9,10 @@
 
 import { inferMapUnitScaleFromLabel } from './map-unit-label.js';
 import type { IfcEntity } from './entity-extractor.js';
+import { isEntityType } from './entity-type-lookup.js';
 import type { ProjectedCRS } from './georef-extractor.js';
 import { getString, getReference } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { CONVERSION_BASED_UNIT_FACTORS, SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
 
 /**
@@ -33,7 +35,7 @@ function resolveMeasureWithUnit(
   let value: number | undefined;
   if (typeof valueAttr === 'number') {
     value = valueAttr;
-  } else if (Array.isArray(valueAttr) && valueAttr.length === 2 && typeof valueAttr[1] === 'number') {
+  } else if (isDecodedTyped(valueAttr) && typeof valueAttr[1] === 'number') {
     // Typed value, e.g. ['IFCLENGTHMEASURE', 0.3048]
     value = valueAttr[1];
   }
@@ -44,7 +46,7 @@ function resolveMeasureWithUnit(
   // FEET, which would need its own factor) leaves the factor unstated.
   const componentRef = getReference(measure.attributes?.[1]);
   const component = componentRef === undefined ? undefined : resolveEntity(componentRef);
-  if (!component || (component.type ?? '').toUpperCase() !== 'IFCSIUNIT') return undefined;
+  if (!component || !isEntityType(component, 'IfcSIUnit')) return undefined;
   if (String(component.attributes?.[1] ?? '').replace(/\./g, '').toUpperCase() !== 'LENGTHUNIT') return undefined;
   let componentScale = 1;
   const prefix = component.attributes?.[2];
@@ -82,8 +84,7 @@ export function extractProjectedCRS(
     mapUnitScale = 1;
     mapUnitResolved = false;
     const unitEntity = resolveEntity?.(mapUnitRef);
-    const unitType = (unitEntity?.type ?? '').toUpperCase();
-    if (unitEntity && (unitType === 'IFCCONVERSIONBASEDUNIT' || unitType === 'IFCCONVERSIONBASEDUNITWITHOFFSET')) {
+    if (unitEntity && (isEntityType(unitEntity, 'IfcConversionBasedUnit') || isEntityType(unitEntity, 'IfcConversionBasedUnitWithOffset'))) {
       // MapUnit is an IfcNamedUnit, which is IfcSIUnit OR
       // IfcConversionBasedUnit (or its …WithOffset subtype). Attribute 2
       // means something different in each: `Prefix` on the SI unit, `Name`
@@ -97,7 +98,7 @@ export function extractProjectedCRS(
       // [3] ConversionFactor (IfcMeasureWithUnit); …WITHOFFSET adds
       // [4] ConversionOffset. A length with a non-zero offset is not a
       // ratio scale, so it stays unresolved.
-      const offset = unitType === 'IFCCONVERSIONBASEDUNITWITHOFFSET' ? unitEntity.attributes?.[4] : 0;
+      const offset = isEntityType(unitEntity, 'IfcConversionBasedUnitWithOffset') ? unitEntity.attributes?.[4] : 0;
       const rawName = getString(unitEntity.attributes?.[2]);
       const name = rawName?.replace(/^'|'$/g, '').trim().toUpperCase();
       // The name table first (it carries the exact defined ratios, e.g.
@@ -119,7 +120,7 @@ export function extractProjectedCRS(
             && (expected === undefined || Math.abs(declared - expected) / expected <= 1e-7);
         }
       }
-    } else if (unitEntity && unitType === 'IFCSIUNIT') {
+    } else if (unitEntity && isEntityType(unitEntity, 'IfcSIUnit')) {
       // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
       const prefix = unitEntity.attributes?.[2];
       const siName = getString(unitEntity.attributes?.[3])?.replace(/\./g, '').toUpperCase();

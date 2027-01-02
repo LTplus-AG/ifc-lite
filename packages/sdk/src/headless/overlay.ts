@@ -385,7 +385,7 @@ export function stepText(value: unknown): string | undefined {
   if (text !== undefined) return text || undefined;
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  if (trimmed === '' || trimmed === '$' || trimmed === '*' || trimmed.startsWith('#')) return undefined;
+  if (trimmed === '' || trimmed === '$' || trimmed === '*' || /^#\d+$/.test(trimmed)) return undefined;
   if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
     return trimmed.slice(1, -1).replace(/''/g, "'") || undefined;
   }

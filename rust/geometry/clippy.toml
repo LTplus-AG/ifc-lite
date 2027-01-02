@@ -1,0 +1,27 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# One place builds the grid of a float overlay: `src/overlay_grid.rs`.
+# The list holds the library's one-call float overlays and its grid builders
+# that read points. Other ways to build a grid are not caught here.
+# Clippy reads the nearest file only, so this one stands in for the workspace
+# file within this crate; none of that file's settings apply here.
+disallowed-methods = [
+    { path = "i_overlay::float::single::SingleFloatOverlay::overlay", reason = "use crate::overlay_grid::overlay" },
+    { path = "i_overlay::float::single::SingleFloatOverlay::overlay_as", reason = "use crate::overlay_grid" },
+    { path = "i_overlay::float::overlay::FloatOverlay::with_subj_and_clip", reason = "use crate::overlay_grid::overlay" },
+    { path = "i_overlay::float::overlay::FloatOverlay::with_subj_and_clip_custom", reason = "use crate::overlay_grid" },
+    { path = "i_overlay::float::overlay::FloatOverlay::from_subj_and_clip", reason = "use crate::overlay_grid::overlay" },
+    { path = "i_overlay::float::overlay::FloatOverlay::from_subj_and_clip_custom", reason = "use crate::overlay_grid" },
+    { path = "i_overlay::float::overlay::FloatOverlay::with_subj", reason = "use crate::overlay_grid::overlay" },
+    { path = "i_overlay::float::overlay::FloatOverlay::with_subj_custom", reason = "use crate::overlay_grid" },
+    { path = "i_overlay::float::overlay::FloatOverlay::from_subj", reason = "use crate::overlay_grid::overlay" },
+    { path = "i_overlay::float::overlay::FloatOverlay::from_subj_custom", reason = "use crate::overlay_grid" },
+    { path = "i_overlay::float::simplify::SimplifyShape::simplify_shape", reason = "use crate::overlay_grid" },
+    { path = "i_overlay::float::simplify::SimplifyShape::simplify_shape_as", reason = "use crate::overlay_grid" },
+    { path = "i_overlay::float::simplify::SimplifyShape::simplify_shape_custom", reason = "use crate::overlay_grid" },
+    { path = "i_overlay::float::simplify::SimplifyShape::simplify_shape_custom_as", reason = "use crate::overlay_grid" },
+    { path = "i_float::adapter::FloatPointAdapter::with_iter", reason = "use crate::overlay_grid::grid" },
+    { path = "i_float::adapter::FloatPointAdapter::with_iter_conservative", reason = "use crate::overlay_grid::grid" },
+    { path = "i_float::adapter::FloatPointAdapter::with_iter_and_coordinate_bits", reason = "use crate::overlay_grid::grid" },
+]

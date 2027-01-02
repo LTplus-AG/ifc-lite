@@ -23,20 +23,35 @@ npm install @ifc-lite/export
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 
-const gp = new GeometryProcessor();
+const gp = new GeometryProcessor({ enableInstancing: false });
 await gp.init();
 await gp.ensureExtras();
 
-// From already-produced meshes (no re-mesh) …
-const glb = gp.exportGlbFromMeshes(result.meshes, /* includeMetadata */ true);
+// From already-produced meshes (no re-mesh):
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(result.meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+// Meshes of a model far from zero arrive moved close to it. The matrix puts the GLB back in its place.
+const glb = gp.exportGlbFromMeshes(
+  model,
+  /* includeMetadata */ true,
+  /* lit */ true,
+  /* emissive */ false,
+  renderFrameWorldMatrix(result.coordinateInfo),
+);
 // … or straight from IFC bytes (meshes internally):
-//   gp.exportGlb(bytes, true)
-// Omit `isolated` to disable isolation. An empty Uint32Array excludes all
+//   gp.exportGlb(bytes, true, new Uint32Array(), undefined, notBuilt.join(','))
+// Omit `isolated` to disable isolation. An empty `isolated` array excludes all
 // meshes and causes exportGlb to throw NO_RENDER_GEOMETRY.
 
 // Download
-const url = URL.createObjectURL(new Blob([new Uint8Array(glb)], { type: 'model/gltf-binary' }));
+if (glb) {
+  const url = URL.createObjectURL(new Blob([new Uint8Array(glb)], { type: 'model/gltf-binary' }));
+}
 ```
 
 ## CSV / JSON-LD / HBJSON - also via GeometryProcessor
@@ -193,7 +208,8 @@ const lod1 = await generateLod1(bytes);
 //   { glb: Uint8Array, meta: { status, failedElements, mapping, ... } }
 
 // LOD0 element IDs missing from the GLB mapping are listed in meta.failedElements.
-// A meshing or GLB assembly error triggers a fallback attempt using LOD0 boxes.
+// LOD1 tries LOD0 boxes after a meshing or GLB assembly error, except when
+// a length unit is unusable. It keeps valid projects and rejects a full refusal.
 // A successful fallback sets meta.fallback to 'boxes_from_lod0'.
 ```
 
@@ -202,6 +218,7 @@ const lod1 = await generateLod1(bytes);
 - `StepExporter` - the class behind `exportToStep`; takes an optional `MutablePropertyView`, and `exportAsync` for map-geometry normalization
 - `parseStep` / `buildSubset` / `serializeSubset` / `selectSubsetSeeds` - raw STEP subset extraction: copy a few products and their reference closure into a small standalone file
 - `DemeshSession` / `applySimplifiedGeometry` - selective mesh simplification with a deferred IFC export
+  If you pass an initialized processor with instancing enabled, the session meshes on the main thread so repeated parts stay in the export. Other loads keep their settings. To keep browser workers available, omit the processor or pass `new GeometryProcessor({ enableInstancing: false, gpuParametric: false })` after initialization.
 - `analyzeConversionLoss` / `describeConversion` - report what a schema conversion drops or changes
 - `columnsToParquet` - write plain columns as one Parquet table
 - `MergedExporter` - merge several parsed models into one STEP export (also on its own entry, `@ifc-lite/export/merged-exporter`)

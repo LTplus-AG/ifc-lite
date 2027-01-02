@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { compileSharedWasmModule } from './wasm-shared-module.js';
+import { compileSharedWasmModule, hasUnrewrittenViteAssets } from './wasm-shared-module.js';
+import { misplacedViteWorkers } from './wasm-asset-error.js';
 import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
 import { isCompactCellSize } from './compact-geometry.js';
 import { compactGeometryLoaded } from './compact-mesh.js';
@@ -13,7 +14,9 @@ export type WorkerWasm = Uint8Array<ArrayBuffer> | ArrayBuffer | WebAssembly.Mod
 
 /** The geometry worker bundle, freshly instantiated for each load. */
 export function spawnGeometryWorker(): Worker {
-  return new Worker(new URL('./geometry.worker.ts', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./geometry.worker.ts', import.meta.url), { type: 'module' });
+  if (hasUnrewrittenViteAssets()) misplacedViteWorkers.add(worker);
+  return worker;
 }
 
 /**

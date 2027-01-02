@@ -22,6 +22,7 @@
  */
 
 import type { IfcEntity } from './entity-extractor.js';
+import { getEntityIdsByType } from './entity-type-lookup.js';
 import { getString, getReference, getReferences, getStringList } from './attribute-helpers.js';
 
 export interface Classification {
@@ -71,7 +72,7 @@ export function extractClassifications(
   };
 
   // Extract IfcClassification
-  const classificationIds = entitiesByType.get('IfcClassification') || [];
+  const classificationIds = getEntityIdsByType(entitiesByType, 'IfcClassification');
   for (const id of classificationIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -80,7 +81,7 @@ export function extractClassifications(
   }
 
   // Extract IfcClassificationReference
-  const referenceIds = entitiesByType.get('IfcClassificationReference') || [];
+  const referenceIds = getEntityIdsByType(entitiesByType, 'IfcClassificationReference');
   for (const id of referenceIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -89,7 +90,7 @@ export function extractClassifications(
   }
 
   // Extract IfcRelAssociatesClassification
-  const relIds = entitiesByType.get('IfcRelAssociatesClassification') || [];
+  const relIds = getEntityIdsByType(entitiesByType, 'IfcRelAssociatesClassification');
   for (const id of relIds) {
     const entity = entities.get(id);
     if (entity) {

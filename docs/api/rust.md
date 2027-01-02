@@ -1749,6 +1749,10 @@ caller owns the following guarantees:
   is non-null is still set to null / `0`.
 - **Success (`0`).** `*out_ptr` receives a heap buffer of `*out_len` serialized
   JSON bytes. The buffer is owned by the caller from that point on.
+- **Reading a vertex.** In the JSON, the `positions` of a mesh are relative to
+  that mesh's `origin`: `vertex = origin + position`, in metres, Z up. Add the two
+  in f64, for every mesh. `origin` is `[x, y, z]` and is left out when it is zero.
+  The sum is in the frame that `mesh_coordinate_space` names.
 - **Failure.** Non-zero return codes zero the out-parameters (no
   buffer is allocated, so there is nothing to free): `1` null pointer, invalid
   path, or unsupported flag bits; `2` file could not be read, `3` geometry processing panicked

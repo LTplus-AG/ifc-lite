@@ -13,6 +13,7 @@
  */
 
 import { getReference } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { getAttributeNamesForSchema } from './ifc-schema.js';
 
 /**
@@ -21,7 +22,7 @@ import { getAttributeNamesForSchema } from './ifc-schema.js';
  * that wrapper before testing the value.
  */
 export function unwrapTyped(value: unknown): unknown {
-  if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string') {
+  if (isDecodedTyped(value)) {
     return value[1];
   }
   return value;

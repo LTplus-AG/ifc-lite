@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { collectExportMeshes, ExportGeometryError } from './export-geometry.js';
+import { EntityExtractor, resolveLengthUnit, scanIfcEntities, type EntityRef } from '@ifc-lite/parser';
 import { ifcToViewerAxes, renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 import { extractGlbMapping } from './glb.js';
 import { generateLod0 } from './lod0-generator.js';
@@ -115,39 +117,68 @@ function buildFallbackGeometryFromLod0(lod0: Lod0Json): { meshes: MeshData[]; fa
   return { meshes, failed };
 }
 
-function emptyCoordinateInfo(): GeometryResult['coordinateInfo'] {
-  const zero = { x: 0, y: 0, z: 0 };
-  return {
-    originShift: zero,
-    originalBounds: { min: { ...zero }, max: { ...zero } },
-    shiftedBounds: { min: { ...zero }, max: { ...zero } },
-    hasLargeCoordinates: false,
-  };
-}
-
-async function processGeometryAdaptive(gp: GeometryProcessor, buffer: ArrayBuffer): Promise<GeometryResult> {
-  const meshes: MeshData[] = [];
-  let coordinateInfo: GeometryResult['coordinateInfo'] | null = null;
-
-  for await (const event of gp.processAdaptive(new Uint8Array(buffer), {
-    // LOD export is not latency-sensitive UI work. Force the async streaming
-    // strategy so this path does not call the legacy sync parseMeshes API.
-    sizeThreshold: 0,
-  })) {
-    if (event.type === 'batch') {
-      meshes.push(...event.meshes);
-      coordinateInfo = event.coordinateInfo ?? coordinateInfo;
-    } else if (event.type === 'complete') {
-      coordinateInfo = event.coordinateInfo;
+function hasValidLengthSiNames(extractor: EntityExtractor, byId: Map<number, EntityRef>, projectId: number): boolean {
+  const refAt = (ref: EntityRef, i: number, v: unknown) =>
+    typeof v === 'number' && extractor.isReference(ref, i) ? byId.get(v) : undefined;
+  const enumAt = (v: unknown, ok?: boolean) => (ok && typeof v === 'string' ? v.replace(/\./g, '').toUpperCase() : undefined);
+  const projectRef = byId.get(projectId);
+  const assignRef = projectRef ? refAt(projectRef, 8, extractor.extractEntity(projectRef)?.attributes[8]) : undefined;
+  if (!assignRef) return false;
+  for (const unitId of extractor.referencesInList(assignRef, 0)) {
+    const rootRef = byId.get(unitId);
+    const root = rootRef ? extractor.extractEntity(rootRef) : null;
+    if (!root) continue;
+    if (root.type === 'IFCSIUNIT') {
+      if (enumAt(root.attributes[1], root.enumAttrIndices?.includes(1)) === 'LENGTHUNIT'
+        && enumAt(root.attributes[3], root.enumAttrIndices?.includes(3)) !== 'METRE') return false;
+      continue;
+    }
+    if ((root.type !== 'IFCCONVERSIONBASEDUNIT' && root.type !== 'IFCCONVERSIONBASEDUNITWITHOFFSET')
+      || enumAt(root.attributes[1], root.enumAttrIndices?.includes(1)) !== 'LENGTHUNIT') continue;
+    const visited = new Set<number>();
+    for (let ref: EntityRef | undefined = rootRef; ; ) {
+      if (!ref || visited.has(ref.expressId)) return false;
+      visited.add(ref.expressId);
+      const e = extractor.extractEntity(ref);
+      if (!e || enumAt(e.attributes[1], e.enumAttrIndices?.includes(1)) !== 'LENGTHUNIT') return false;
+      if (e.type === 'IFCSIUNIT') {
+        if (enumAt(e.attributes[3], e.enumAttrIndices?.includes(3)) !== 'METRE') return false;
+        break;
+      }
+      if (e.type !== 'IFCCONVERSIONBASEDUNIT' && e.type !== 'IFCCONVERSIONBASEDUNITWITHOFFSET') return false;
+      const factorRef = refAt(ref, 3, e.attributes[3]);
+      const factor = factorRef ? extractor.extractEntity(factorRef) : null;
+      if (!factorRef || factor?.type !== 'IFCMEASUREWITHUNIT') return false;
+      ref = refAt(factorRef, 1, factor.attributes[1]);
     }
   }
+  return true;
+}
 
-  return {
-    meshes,
-    totalTriangles: meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0),
-    totalVertices: meshes.reduce((sum, mesh) => sum + mesh.positions.length / 3, 0),
-    coordinateInfo: coordinateInfo ?? emptyCoordinateInfo(),
-  };
+/** Fail closed unless the parser confirms a usable length unit for every project. */
+async function everyProjectHasConfirmedLengthUnit(buffer: ArrayBuffer): Promise<boolean> {
+  try {
+    const source = new Uint8Array(buffer);
+    const { entityRefs } = await scanIfcEntities(buffer);
+    const byId = new Map<number, EntityRef>();
+    const projectIds: number[] = [];
+    for (const ref of entityRefs) {
+      const type = String(ref.type || '').toUpperCase();
+      byId.set(ref.expressId, { ...ref, type });
+      if (type === 'IFCPROJECT') projectIds.push(ref.expressId);
+    }
+    if (projectIds.length === 0) return false;
+    const index = { byId, byType: new Map([['IFCPROJECT', projectIds]]) };
+    const extractor = new EntityExtractor(source);
+    return projectIds.every((projectId) => {
+      const unit = resolveLengthUnit(source, index, projectId, undefined, () => {});
+      return unit.source === 'declared' && !unit.unusableFactor && Number.isFinite(unit.scale) && unit.scale > 0
+        && hasValidLengthSiNames(extractor, byId, projectId);
+    });
+  } catch {
+    // swallow-ok: fail closed — any unit-read error leaves length units unconfirmed.
+    return false;
+  }
 }
 
 export async function generateLod1(input: LodInput, options: GenerateLod1Options = {}): Promise<GenerateLod1Result> {
@@ -156,27 +187,31 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
   const allExpress = new Set<number>(lod0.elements.map((e) => e.expressID));
 
   const notes: string[] = [];
+  let unitRefused = false;
+  const buffer = toIfcArrayBuffer(input);
 
   try {
     if (options.__forceMeshingErrorForTest) {
       throw new Error('Forced meshing failure for test');
     }
 
-    const buffer = toIfcArrayBuffer(input);
-    const gp = new GeometryProcessor();
+    const gp = new GeometryProcessor({ enableInstancing: false });
     let glb: Uint8Array;
     let mapping: ReturnType<typeof extractGlbMapping>;
     try {
       await gp.init();
       await gp.ensureExtras();
-      const geom = await processGeometryAdaptive(gp, buffer);
+      const geom = await collectExportMeshes(gp, new Uint8Array(buffer));
+      unitRefused = geom.unitRefused;
+      if (unitRefused) notes.push('A project has an unusable length unit.');
 
       // Assemble the GLB in Rust over the meshes (no re-meshing); extractGlbMapping
       // reads node `extras.expressId`, which the from-meshes path emits.
       // The meshes are in the shifted render frame; the GLB root restores the
       // IFC world position from the frame they were meshed in (#7734).
       const result = gp.exportGlbFromMeshes(
-        geom.meshes,
+        // An early type-only batch does not imply a pure catalogue.
+        selectModelMeshes(geom.meshes),
         true,
         true,
         false,
@@ -195,8 +230,8 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
       if (!mappedIds.has(id)) failedElements.push(id);
     }
 
-    const status: Lod1MetaJson['status'] = failedElements.length > 0 ? 'degraded' : 'ok';
-    if (status === 'degraded') {
+    const status: Lod1MetaJson['status'] = unitRefused || failedElements.length > 0 ? 'degraded' : 'ok';
+    if (failedElements.length > 0) {
       notes.push('Some elements did not produce mesh output; GLB contains partial geometry.');
     }
 
@@ -211,13 +246,20 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
 
     return { glb, meta };
   } catch (e: unknown) {
+    if (e instanceof ExportGeometryError) throw e;
+    if (unitRefused) {
+      throw new ExportGeometryError('Meshing failed on a file with an unusable IFC length unit.', { cause: e });
+    }
+    if (!(await everyProjectHasConfirmedLengthUnit(buffer))) {
+      throw new ExportGeometryError('Meshing failed without a confirmed usable IFC length unit.', { cause: e });
+    }
     // Full failure => mandatory fallback GLB from LOD0 bboxes
     const errMsg = e instanceof Error ? e.message : String(e);
     notes.push(`Meshing failed; using fallback boxes from LOD0. (${errMsg})`);
 
     const { meshes } = buildFallbackGeometryFromLod0(lod0);
 
-    const gp = new GeometryProcessor();
+    const gp = new GeometryProcessor({ enableInstancing: false });
     let glb: Uint8Array | null;
     try {
       await gp.init();

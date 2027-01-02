@@ -1721,7 +1721,7 @@ evaluators. To embed a new definition, supply its `canonical` checker too.
 The writer records package digests by input table name. A catalog reference
 alone adds no package dependency. A `move` or `delete` needs no evaluator.
 
-For local evaluation, initialize `ifcx-param` 0.6.0 and
+For local evaluation, initialize `ifcx-param` 0.6.1 and
 `@ifc-lite/wasm/ifcx-param` in the calling thread. Import
 `createLocalParamHost` from `@ifc-lite/param-runtime/local` and pass the
 initialized modules as `createLocalParamHost(kernel, evaluator)`. Use a fresh

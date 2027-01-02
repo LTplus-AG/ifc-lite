@@ -145,7 +145,10 @@ console.log("Exported CSV with", slabs.length, "rows");
 const wall = bim.query.selection()[0];
 const typeProps = bim.query.typeProperties(wall);
 if (wall && typeProps) {
-  bim.mutate.setProperty(typeProps.type, "Pset_WallCommon", "Reference", "EXT");
+  const typeEntity = bim.query.entity(wall.ref.modelId, typeProps.typeId);
+  if (typeEntity) {
+    bim.mutate.setProperty(typeEntity, "Pset_WallCommon", "Reference", "EXT");
+  }
 }
 \`\`\`
 

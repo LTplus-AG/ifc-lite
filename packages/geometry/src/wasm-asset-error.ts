@@ -129,6 +129,10 @@ export function isWasmAssetUnavailableError(err: unknown): boolean {
 // `isWorkerScriptSkewMessage` below.
 const WORKER_SCRIPT_SKEW_SIGNATURE = 'worker script failed to load (possibly a stale deployment)';
 
+// A dev-server optimizer failure cannot be repaired by reloading the page.
+// Track only workers we spawned, leaving custom factories and hosts alone.
+export const misplacedViteWorkers = new WeakSet<EventTarget>();
+
 /**
  * True when `err`'s message is the worker-script version-skew signature
  * synthesized by `geometry-parallel.ts`'s pre-pass or process-worker `onerror`
@@ -213,6 +217,7 @@ export function notifyIfWorkerScriptUnavailable(
         : '';
   if (msg) return notifyIfWasmAssetUnavailable(msg);
   if (receivedAnyMessage) return false;
+  if (typeof Event !== 'undefined' && err instanceof Event && err.target && misplacedViteWorkers.has(err.target)) return false;
   dispatchAssetUnavailable(
     'worker script failed to load (no error message; likely a rotated asset after a redeploy)',
     'worker-script',

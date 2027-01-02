@@ -40,6 +40,15 @@ const isBuilt = (m: ServerMeshData) =>
 
 await client.parseParquetStream(ifcBuffer, (batch) => {
   // Draw each batch as it arrives
-  renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
+  const placed = batch.meshes.filter(isBuilt).map(toRendererMesh);
+  if (placed.length === 0) return;
+  const upload = renderer.addMeshes(placed, true);
+  if (!upload.ok) {
+    throw new Error(
+      upload.reason === 'device-lost'
+        ? 'The graphics card refused the upload.'
+        : 'The graphics card refused the upload: ' + (upload.error instanceof Error ? upload.error.message : String(upload.error)),
+    );
+  }
 });
 \`\`\``;

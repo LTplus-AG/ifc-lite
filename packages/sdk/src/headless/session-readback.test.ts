@@ -102,11 +102,11 @@ describe('live session readback of authored relationships', () => {
       const parsed = { type: 'MaterialLayerSet', layers: [{ materialName: 'CONCRETE', thickness: 0.1 }] };
       // Read-only: the store path.
       expect(bim.materials(wall)).toEqual(parsed);
-      expect(bim.typeProperties(wall)).toBeNull();
+      expect(bim.typeProperties(wall)).toMatchObject({ typeName: 'WAL100', typeId: 388, properties: [] });
       // An unrelated edit routes every read through the live view; the parsed wall must not change.
       S.addWall('m', storey, { Start: [0, 5, 0], End: [5, 5, 0], Thickness: 0.2, Height: 3 });
       expect(bim.materials(wall)).toEqual(parsed);
-      expect(bim.typeProperties(wall)).toBeNull();
+      expect(bim.typeProperties(wall)).toMatchObject({ typeName: 'WAL100', typeId: 388, properties: [] });
     } finally { model.close(); }
   });
 });
@@ -173,6 +173,39 @@ describe('text that looks like a STEP token (#14669)', () => {
     try {
       const created = S.addEntity('m', { type: 'IfcBuildingElementProxy', attributes: ['1AAAAAAAAAAAAAAAAAAAA1', null, '$', null, null, null, null, null, null] });
       expect(bim.entity(created)?.name || null).toBeNull();
+    } finally { model.close(); }
+  });
+
+  it('reads bare #-prefixed names like #Nord before and after saving, while bare #digits stays a reference (#16138)', async () => {
+    const { model, bim, S, storey } = await session();
+    try {
+      const created = S.addEntity('m', {
+        type: 'IfcWall',
+        attributes: ['1AAAAAAAAAAAAAAAAAAAA2', null, '#Nord', '#East', null, null, null, null, null],
+      });
+      expect(bim.entity(created)).toMatchObject({ name: '#Nord', description: '#East' });
+
+      const wall = S.addWall('m', storey, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.2, Height: 3, Name: 'W' });
+      S.setPositionalAttribute(wall, 2, '#1F');
+      expect(bim.entity(wall)?.name).toBe('#1F');
+      const wallGuid = bim.entity(wall)!.globalId;
+
+      const written = bim.export.ifc();
+      const file = typeof written === 'string' ? written : new TextDecoder().decode(written);
+      expect(file).toContain("IFCWALL('1AAAAAAAAAAAAAAAAAAAA2',$,'#Nord','#East',");
+      const saved = await openModel(typeof written === 'string' ? new TextEncoder().encode(written) : written, { modelId: 's', disableWorkerScan: true });
+      try {
+        const walls = saved.bim.query().byType('IfcWall').toArray();
+        expect(walls.find((w) => w.globalId === '1AAAAAAAAAAAAAAAAAAAA2')).toMatchObject({ name: '#Nord', description: '#East' });
+        expect(walls.find((w) => w.globalId === wallGuid)?.name).toBe('#1F');
+      } finally { saved.close(); }
+
+      // Bare `#` + digits is still treated as a STEP reference, not text.
+      const withRef = S.addEntity('m', {
+        type: 'IfcBuildingElementProxy',
+        attributes: ['1AAAAAAAAAAAAAAAAAAAA3', null, '#42', null, null, null, null, null, null],
+      });
+      expect(bim.entity(withRef)?.name).toBe('');
     } finally { model.close(); }
   });
 });

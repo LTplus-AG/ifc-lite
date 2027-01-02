@@ -38,15 +38,31 @@ export interface EffectiveRelationshipOverlay {
   supersededSourceIds: ReadonlySet<number>;
 }
 
-function refIds(value: unknown): number[] {
+function parseStepRef(token: string): number | null {
+  const match = /^#(\d+)$/.exec(token);
+  if (!match) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+function refIds(value: unknown, allowList = false): number[] {
   if (typeof value === 'number') return Number.isSafeInteger(value) ? [value] : [];
   if (typeof value === 'string') {
-    const match = /^#(\d+)$/.exec(value.trim());
-    if (!match) return [];
-    const id = Number(match[1]);
-    return Number.isSafeInteger(id) ? [id] : [];
+    const trimmed = value.trim();
+    const single = parseStepRef(trimmed);
+    if (single !== null) return [single];
+    if (!allowList || !trimmed.startsWith('(') || !trimmed.endsWith(')')) return [];
+    const inner = trimmed.slice(1, -1).trim();
+    if (inner === '') return [];
+    const ids: number[] = [];
+    for (const part of inner.split(',')) {
+      const id = parseStepRef(part.trim());
+      if (id === null) return [];
+      ids.push(id);
+    }
+    return ids;
   }
-  return Array.isArray(value) ? value.flatMap(refIds) : [];
+  return Array.isArray(value) ? value.flatMap((item) => refIds(item)) : [];
 }
 
 export function resolveRelationshipRecord(
@@ -63,18 +79,28 @@ export function resolveRelationshipRecord(
   const named = new Map(overlay.namedAttributes(entity.expressId));
   const positional = new Map(overlay.positionalAttributes(entity.expressId));
   // Match both STEP export pipelines: named edits resolve first, then a
-  // positional edit to the same slot wins. Querying a pending relationship
-  // must describe the file that saving that pending overlay will produce.
+  // positional edit to the same slot wins. Only a winning named edit on a list
+  // slot may parse bracketed text `(#1,#2)` as refs; positional strings are
+  // written quoted by the exporter.
+  const namedSlots = new Set<number>();
   for (const [name] of named) {
     const index = names.indexOf(name);
-    if (index >= 0) attributes[index] = named.get(name);
+    if (index >= 0) {
+      attributes[index] = named.get(name);
+      namedSlots.add(index);
+    }
   }
-  for (const [index, value] of positional) attributes[index] = value;
+  for (const [index, value] of positional) {
+    attributes[index] = value;
+    namedSlots.delete(index);
+  }
 
   const plan = getRelationshipSlotPlan(effectiveType.toUpperCase(), store.schemaVersion);
   if (!plan) return null;
-  const relating = refIds(attributes[4 + plan.relating.index]);
-  const related = refIds(attributes[4 + plan.related.index]);
+  const relatingIdx = 4 + plan.relating.index;
+  const relatedIdx = 4 + plan.related.index;
+  const relating = refIds(attributes[relatingIdx], plan.relating.isList && namedSlots.has(relatingIdx));
+  const related = refIds(attributes[relatedIdx], plan.related.isList && namedSlots.has(relatedIdx));
   if (!relating.length || !related.length) return null;
   return {
     relationshipId: entity.expressId,

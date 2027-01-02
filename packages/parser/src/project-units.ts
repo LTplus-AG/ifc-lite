@@ -7,6 +7,7 @@ import type { EntityRef } from './types.js';
 import { cleanEnum, isOtherUnit, statedUnitType } from './unit-record-type.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getReference } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import {
   conversionUnitSymbol,
@@ -212,7 +213,7 @@ function conversionFactorScale(extractor: EntityExtractor, entityIndex: EntityBy
   if (!measure || measure.type.toUpperCase() !== 'IFCMEASUREWITHUNIT') return null;
   // [0]=ValueComponent (number or [type, number]), [1]=UnitComponent
   const [valueAttr, compRef] = measure.attributes ?? [];
-  const value = Array.isArray(valueAttr) && valueAttr.length === 2 ? valueAttr[1] : valueAttr;
+  const value = isDecodedTyped(valueAttr) ? valueAttr[1] : valueAttr;
   if (typeof value !== 'number' || usableScale(value) === null) return null;
 
   // A dangling or unreadable UnitComponent leaves the factor unknown, not SI

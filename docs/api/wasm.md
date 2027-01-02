@@ -115,7 +115,7 @@ const api = new IfcAPI();
 
 In a worker, initialize the evaluator from `@ifc-lite/wasm/ifcx-param` and call
 `evaluateIfcxParamSlice(definitionJson, valuesJson, profile)`. The evaluator uses
-ifcx-param 0.6.0, and ifc-lite's kernel computes its `difference` and `union`
+ifcx-param 0.6.1, and ifc-lite's kernel computes its `difference` and `union`
 solids. Pass stored input values as a JSON object with quantities in SI units.
 The profile is an array of representation names. The evaluator includes `Body`
 automatically.

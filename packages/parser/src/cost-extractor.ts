@@ -10,6 +10,7 @@ import { asEnum, asRef, asString, CostEntityReader } from './cost-reader.js';
 import { diagnoseCostGraphs, extractCostRelationships } from './cost-relationships.js';
 import { isZeroCostNumericLexeme } from './cost-step-lexemes.js';
 import { getInheritanceChain } from './ifc-schema.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import type {
   CostAppliedValue,
   CostDiagnostic,
@@ -25,7 +26,7 @@ import { laterCostProjects, unitIds } from './cost-project-units.js';
 import { CostUnitResolver } from './cost-units.js';
 
 function scalarString(value: unknown): string | undefined {
-  if (Array.isArray(value) && value.length === 2) return scalarString(value[1]);
+  if (isDecodedTyped(value)) return scalarString(value[1]);
   if (typeof value === 'string' && value.length > 0) return value;
   return typeof value === 'number' && Number.isFinite(value) ? value.toString() : undefined;
 }
@@ -70,7 +71,7 @@ function appliedValue(
 ): CostAppliedValue | undefined {
   if (!reader.attributePresent(expressId, 2)) return undefined;
   if (value === null || value === undefined) return { Kind: 'Unsupported', Raw: value };
-  if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string') {
+  if (isDecodedTyped(value)) {
     const parsed = reader.decimalLexeme(expressId, 2);
     return parsed === undefined
       ? { Kind: 'Unsupported', Raw: value, InvalidNumber: true }

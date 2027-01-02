@@ -9,7 +9,7 @@ import { HeadlessBackend as SharedHeadlessBackend, createQueryAdapter } from '@i
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { TableAccess } from '@ifc-lite/flow-nodes';
-import { addDoorToStore, addWindowToStore, resolveSpatialAnchor, generateSpaces, listStoreys, removeProductRecorded,
+import { addDoorToStore, addWindowToStore, resolveSpatialAnchor, generateSpaces, listStoreys,
   type DoorInStoreParams, type WindowInStoreParams, type GenerateSpacesAllOptions } from '@ifc-lite/create';
 import { provideCliAlignGeometry } from './headless-align-geometry.js';
 import { createStoreAuthoring } from './headless-backend-store-authoring.js';
@@ -118,11 +118,9 @@ export class HeadlessBackend implements BimBackend {
     const assertModel = (modelId: string) => this.assertKnownModelId(modelId);
     return {
       alignElements: (...args) => this.shared.store.alignElements!(...args),
-      // Share raw-append maintenance with the SDK, including wall endpoints.
+      // Share raw-append and removal handling with the SDK, including wall endpoints and assembly-part warnings.
       addEntity: (modelId, def) => this.shared.store.addEntity(modelId, def),
-      removeEntity(ref: EntityRef): boolean {
-        return removeProductRecorded(dataStore(), get(), ref.expressId);
-      },
+      removeEntity: (ref: EntityRef): boolean => this.shared.store.removeEntity(ref),
       setPositionalAttribute(ref: EntityRef, index: number, value: unknown): void {
         get().setPositionalAttribute(ref.expressId, index, value as Parameters<StoreEditor['setPositionalAttribute']>[2]);
       },

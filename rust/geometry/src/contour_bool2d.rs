@@ -41,7 +41,6 @@
 
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
-use i_overlay::float::single::SingleFloatOverlay;
 
 /// A closed ring: 2D points in order, WITHOUT a duplicated closing vertex.
 pub type Ring2D = Vec<[f64; 2]>;
@@ -236,7 +235,12 @@ pub(crate) fn sanitize_fixed_grid(rings: &[Ring2D]) -> Result<Vec<Ring2D>, Strin
 /// dissolve into disjoint shapes without changing the covered area.
 fn resolve(subject: &[Vec<[f64; 2]>]) -> ContourSet {
     let empty: Vec<Vec<[f64; 2]>> = Vec::new();
-    collect(subject.overlay(&empty, OverlayRule::Union, FillRule::NonZero))
+    overlay(subject, &empty, OverlayRule::Union)
+}
+
+/// One NonZero overlay as a [`ContourSet`]; empty if a coordinate is invalid.
+fn overlay(subject: &[Vec<[f64; 2]>], clip: &[Vec<[f64; 2]>], rule: OverlayRule) -> ContourSet {
+    collect(crate::overlay_grid::overlay(subject, clip, rule, FillRule::NonZero).unwrap_or_default())
 }
 
 /// Apply a boolean operation to two contour sets.
@@ -262,7 +266,7 @@ pub fn boolean_2d(subject: &[Ring2D], clip: &[Ring2D], op: BooleanOp2D) -> Conto
             if clip.is_empty() {
                 return resolve(&subject);
             }
-            collect(subject.overlay(&clip, OverlayRule::Union, FillRule::NonZero))
+            overlay(&subject, &clip, OverlayRule::Union)
         }
         BooleanOp2D::Difference => {
             if subject.is_empty() {
@@ -273,13 +277,13 @@ pub fn boolean_2d(subject: &[Ring2D], clip: &[Ring2D], op: BooleanOp2D) -> Conto
             if clip.is_empty() {
                 return resolve(&subject);
             }
-            collect(subject.overlay(&clip, OverlayRule::Difference, FillRule::NonZero))
+            overlay(&subject, &clip, OverlayRule::Difference)
         }
         BooleanOp2D::Intersection => {
             if subject.is_empty() || clip.is_empty() {
                 return ContourSet::default();
             }
-            collect(subject.overlay(&clip, OverlayRule::Intersect, FillRule::NonZero))
+            overlay(&subject, &clip, OverlayRule::Intersect)
         }
     }
 }

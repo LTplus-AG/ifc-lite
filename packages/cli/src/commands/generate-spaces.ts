@@ -12,7 +12,7 @@ import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { logger } from '../logger.js';
 import { createHeadlessContext } from '../loader.js';
-import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals } from '../output.js';
+import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals, writeWarnings } from '../output.js';
 import { numericFlag, orFatal, parseNumberText } from './number-flags.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
@@ -148,10 +148,12 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
 
   // Write whenever we emitted at least one space (other storeys may have been
   // skipped for already having spaces).
+  let warnings: string[] = [];
   if (!dryRun && out && res.totalEmitted > 0) {
     const schema = (store.schemaVersion ?? 'IFC4') as Schema;
     const exporter = new StepExporter(store, view);
     const exported = exporter.export({ schema, applyMutations: true });
+    warnings = exported.stats.warnings;
     await writeFile(out, exported.content);
   }
 
@@ -177,6 +179,7 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
         areas: s.result.detected.map((d) => Number(d.area.toFixed(2))),
       })),
     });
+    writeWarnings(warnings);
     return;
   }
 
@@ -193,5 +196,8 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
     (dryRun ? ' (dry-run — nothing written)' : `, ${res.totalEmitted} IfcSpace emitted`) +
     (res.skippedExisting ? `; skipped ${res.skippedExisting} overlapping an existing space` : '') + '\n',
   );
-  if (out && !dryRun && res.totalEmitted > 0) process.stderr.write(`Written to ${out}\n`);
+  if (out && !dryRun && res.totalEmitted > 0) {
+    process.stderr.write(`Written to ${out}\n`);
+    writeWarnings(warnings);
+  }
 }

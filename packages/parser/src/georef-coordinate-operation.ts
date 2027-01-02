@@ -18,8 +18,10 @@
  */
 
 import type { IfcEntity } from './entity-extractor.js';
+import { isEntityType } from './entity-type-lookup.js';
 import type { MapConversion, ProjectedCRS } from './georef-extractor.js';
 import { getNumber, getReference, getString, isUnrepresentableNumericValue } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
 
 export type EntityResolver = (id: number) => IfcEntity | undefined;
@@ -27,12 +29,9 @@ export type EntityResolver = (id: number) => IfcEntity | undefined;
 const DEGREES_PER_RADIAN = 180 / Math.PI;
 const MAX_UNIT_DEPTH = 8;
 
-const isType = (entity: IfcEntity | undefined, upper: string): boolean =>
-  (entity?.type ?? '').toUpperCase() === upper;
-
 /** `['IFCLENGTHMEASURE', 0]` → `{ type, value }`; a bare or unrepresentable value is refused. */
 function typedMeasure(raw: unknown): { type: string; value: number } | 'unrepresentable' | null {
-  if (!Array.isArray(raw) || raw.length !== 2 || typeof raw[0] !== 'string') return null;
+  if (!isDecodedTyped(raw)) return null;
   if (isUnrepresentableNumericValue(raw[1])) return 'unrepresentable';
   const value = getNumber(raw[1]);
   return value === undefined ? null : { type: raw[0].toUpperCase(), value };
@@ -52,19 +51,19 @@ export function planeAngleUnitToDegrees(unitRef: unknown, resolve: EntityResolve
   const id = getReference(unitRef);
   const unit = id === undefined ? undefined : resolve(id);
   if (!unit || getString(unit.attributes?.[1])?.replace(/\./g, '').toUpperCase() !== 'PLANEANGLEUNIT') return undefined;
-  if (isType(unit, 'IFCSIUNIT')) {
+  if (isEntityType(unit, 'IfcSIUnit')) {
     // [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
     if (getString(unit.attributes?.[3])?.replace(/\./g, '').toUpperCase() !== 'RADIAN') return undefined;
     const prefix = getString(unit.attributes?.[2])?.replace(/\./g, '').toUpperCase();
     const multiplier = prefix ? SI_PREFIX_MULTIPLIERS[prefix] : 1;
     return multiplier === undefined ? undefined : multiplier * DEGREES_PER_RADIAN;
   }
-  if (isType(unit, 'IFCCONVERSIONBASEDUNIT')) {
+  if (isEntityType(unit, 'IfcConversionBasedUnit')) {
     // [3] ConversionFactor: IfcMeasureWithUnit([0] ValueComponent, [1] UnitComponent)
     const measureId = getReference(unit.attributes?.[3]);
     const measure = measureId === undefined ? undefined : resolve(measureId);
     const raw = measure?.attributes?.[0];
-    const value = Array.isArray(raw) ? getNumber(raw[1]) : getNumber(raw);
+    const value = isDecodedTyped(raw) ? getNumber(raw[1]) : getNumber(raw);
     const componentDegrees = planeAngleUnitToDegrees(measure?.attributes?.[1], resolve, depth + 1);
     if (value === undefined || !(value > 0) || componentDegrees === undefined) return undefined;
     return value * componentDegrees;

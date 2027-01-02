@@ -46,8 +46,8 @@ export function effectiveTypeProperties(
   if (live && liveTypeId === undefined) return null;
   // The file's sets belong to the file's type: a type assigned this session reads its own.
   const loaded = liveTypeId === undefined || fromFile?.typeId === liveTypeId ? fromFile : null;
-  // The extractor returns null when the type has no loaded sets; a user can
-  // still add its first set this session. Resolve the same native relationship.
+  // The extractor returns the type even when it has no loaded sets. Resolve
+  // the native relationship when the file read cannot name that type.
   const typeId = liveTypeId ?? loaded?.typeId ?? store.relationships?.getRelated(baseId, RelationshipType.DefinesByType, 'inverse')[0];
   if (typeId === undefined) return null;
   const created = view?.getNewEntity(typeId);

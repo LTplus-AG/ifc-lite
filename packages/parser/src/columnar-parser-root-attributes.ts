@@ -13,6 +13,7 @@
  */
 
 import { EntityExtractor } from './entity-extractor.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import {
     getAttributeNames,
     getAttributeNamesAcrossSchemas,
@@ -91,9 +92,7 @@ export function extractEntityAttributesOnDemand(
  * Returns the attributes that hold a value: strings and enumerations (`.ENUM.`
  * markers stripped), numbers, booleans and typed values (`IFCREAL(0.)` as its
  * number). A reference comes back as the referenced entity's STEP id, a
- * number. Unset, derived and logical-unknown slots are left out. A list is
- * not returned as a list: one of exactly two items reads like a typed value,
- * one of any other length is left out.
+ * number. Unset, derived, logical-unknown and list slots are left out.
  *
  * By default the attributes a display shows elsewhere (`SKIP_DISPLAY_ATTRS`:
  * GlobalId, OwnerHistory, ObjectPlacement, Representation, HasPropertySets,
@@ -185,12 +184,12 @@ export function namedAttributeValues(
             result.push({ name: attrName, value: display });
         } else if (typeof raw === 'number' || typeof raw === 'boolean') {
             result.push({ name: attrName, value: raw });
-        } else if (Array.isArray(raw) && raw.length === 2) {
+        } else if (isDecodedTyped(raw)) {
             // Typed STEP values like IFCREAL(0.0), IFCBOOLEAN(.T.) —
             // return the underlying primitive so attribute existence
-            // and value checks can compare it directly.
+            // and value checks can compare it directly (#16136).
             const inner = raw[1];
-            const tag = String(raw[0]).toUpperCase();
+            const tag = raw[0].toUpperCase();
             if (tag.includes('BOOLEAN')) {
                 result.push({ name: attrName, value: inner === '.T.' || inner === true });
             } else if (tag.includes('LOGICAL')) {

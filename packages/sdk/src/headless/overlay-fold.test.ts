@@ -21,7 +21,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IfcParser, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { foldedTypeCounts, foldedEntityCount, overlayFromView, pendingMutationsField, type PendingOverlay, type CreatedEntity } from './overlay.js';
+import { foldedTypeCounts, foldedEntityCount, overlayFromView, pendingMutationsField, stepText, type PendingOverlay, type CreatedEntity } from './overlay.js';
 import { foldRelationshipRows } from './backend-query-relationships.js';
 
 function fakeStore(byType: Record<string, number[]>, entityCount?: number): IfcDataStore {
@@ -244,4 +244,20 @@ it('enumerates schema keys once per bulk session read, not per record #8452', ()
     expect(overlayFromView(view, store)?.createdAll).toHaveLength(2000);
     expect(keys.mock.calls.filter(([object]) => object === entities).length).toBeLessThanOrEqual(4);
   } finally { keys.mockRestore(); }
+});
+
+describe('stepText (#16138)', () => {
+  it('keeps bare strings starting with # unless they are # plus digits', () => {
+    for (const name of ['#Nord', '#', '#1F', '#12A', '#-1', '#12 Nord']) {
+      expect(stepText(name)).toBe(name);
+    }
+  });
+
+  it('treats # plus digits as an entity reference, not text, unless quoted or literal', () => {
+    expect(stepText('#42')).toBeUndefined();
+    expect(stepText('  #42  ')).toBeUndefined();
+    expect(stepText('#0')).toBeUndefined();
+    expect(stepText("'#42'")).toBe('#42');
+    expect(stepText({ literal: '#42' })).toBe('#42');
+  });
 });

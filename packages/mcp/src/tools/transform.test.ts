@@ -799,6 +799,38 @@ describe('model_anonymize', () => {
     expect(res.structuredContent.seedCount).toBe(3);
   });
 
+  it('matches a storey whose Name starts with # only by exact name, never by fragment, and keeps #digits as an id (#16138)', async () => {
+    const nordPath = join(tmp, 'hash-storey.ifc');
+    await writeFile(nordPath, model('N', '#Nord'), 'utf-8');
+    ctx.registry.remove('a');
+    ctx.registry.add(await loadIfcModel(nordPath, { modelId: 'n' }));
+    const nord = await call('model_anonymize', { storey: '#Nord', file_path: join(tmp, 'anon-nord.ifc') });
+    expect(nord.structuredContent.seedCount).toBe(3);
+
+    // '#12a' must not match 'Level #12A East' by fragment, but matches an exact '#12a' Name.
+    const fragPath = join(tmp, 'hash-fragment.ifc');
+    await writeFile(fragPath, model('F', 'Level #12A East'), 'utf-8');
+    ctx.registry.remove('n');
+    ctx.registry.add(await loadIfcModel(fragPath, { modelId: 'f' }));
+    await expect(call('model_anonymize', { storey: '#12a', file_path: join(tmp, 'anon-frag.ifc') }))
+      .rejects.toMatchObject({ code: 'ENTITY_NOT_FOUND', message: expect.stringContaining('#digits') });
+
+    const exactPath = join(tmp, 'hash-exact.ifc');
+    await writeFile(exactPath, model('E', '#12a'), 'utf-8');
+    ctx.registry.remove('f');
+    ctx.registry.add(await loadIfcModel(exactPath, { modelId: 'e' }));
+    const exact = await call('model_anonymize', { storey: '#12a', file_path: join(tmp, 'anon-exact.ifc') });
+    expect(exact.structuredContent.seedCount).toBe(3);
+
+    // '#999' stays an express id even when a storey is literally named '#999'.
+    const numPath = join(tmp, 'hash-digits.ifc');
+    await writeFile(numPath, model('D', '#999'), 'utf-8');
+    ctx.registry.remove('e');
+    ctx.registry.add(await loadIfcModel(numPath, { modelId: 'd' }));
+    await expect(call('model_anonymize', { storey: '#999', file_path: join(tmp, 'anon-missing-id.ifc') }))
+      .rejects.toMatchObject({ code: 'ENTITY_NOT_FOUND', message: expect.stringContaining('#digits') });
+  });
+
   it('fails loudly on a storey that does not exist', async () => {
     await expect(call('model_anonymize', { storey: 'Level 9', file_path: join(tmp, 'x.ifc') })).rejects.toMatchObject({ code: 'ENTITY_NOT_FOUND' });
   });

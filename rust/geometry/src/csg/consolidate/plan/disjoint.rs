@@ -4,8 +4,6 @@
 
 //! Conservative independent groups in the existing projected union domain.
 
-use i_overlay::i_float::{adapter::FloatPointAdapter, float::rect::FloatRect};
-
 /// A strict gap in either integer-overlay axis proves independent operands.
 /// Use the same adaptive adapter over all original projected paths as the union:
 /// a positive floating-point gap can quantize into an edge contact.
@@ -24,10 +22,7 @@ pub(super) fn separated_groups(
     if paths.iter().any(|path| path.is_empty()) {
         return None;
     }
-    let rect = FloatRect::with_iter(paths.iter().flat_map(|path| path.iter()))
-        .ok()
-        .flatten()?;
-    let adapter = FloatPointAdapter::<[f64; 2], i32>::new_conservative(rect);
+    let adapter = crate::overlay_grid::grid(subject, clip)?;
     for axis in 0..2 {
         let mut intervals: Vec<_> = paths
             .iter()

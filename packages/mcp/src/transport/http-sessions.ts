@@ -108,7 +108,9 @@ export class SessionTable {
     const session = this.sessions.get(id);
     if (!session) return;
     this.sessions.delete(id);
-    for (const sse of session.sseClients) sse.end();
+    for (const sse of session.sseClients) {
+      if (!sse.writableEnded && !sse.destroyed) sse.end();
+    }
     release(session.server);
   }
 

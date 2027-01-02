@@ -18,6 +18,7 @@
  */
 
 import type { IfcEntity } from './entity-extractor.js';
+import { getEntityIdsByType, isEntityType } from './entity-type-lookup.js';
 import {
   extractIfc4Georeferencing,
   extractLegacySiteGeoreference,
@@ -77,7 +78,7 @@ export function extractGeoreferenceCandidates(
   const ePSet = extractEPSetMapConversion(entities, entitiesByType);
   const site = extractLegacySiteGeoreference(entities, entitiesByType);
 
-  const mapConversionIds = MAP_CONVERSION_TYPE_NAMES.flatMap((typeName) => entitiesByType.get(typeName) ?? []);
+  const mapConversionIds = MAP_CONVERSION_TYPE_NAMES.flatMap((typeName) => getEntityIdsByType(entitiesByType, typeName));
   const resolve = (id: number) => entities.get(id);
   const mapConversions: GeoreferenceCandidates['mapConversions'] = [];
   for (const id of mapConversionIds) {
@@ -85,11 +86,10 @@ export function extractGeoreferenceCandidates(
     const conversion = entity ? extractMapConversion(entity) : null;
     if (!conversion) continue;
     const target = entities.get(conversion.targetCRS);
-    const type = (target?.type ?? '').toUpperCase();
     let targetCRS: ProjectedCRS | undefined;
-    if (target && (type === 'IFCPROJECTEDCRS' || type === 'IFCGEOGRAPHICCRS')) {
-      targetCRS = type === 'IFCGEOGRAPHICCRS' ? extractGeographicCRS(target) : extractProjectedCRS(target, resolve);
-      const wellKnownText = wellKnownTextFor(target.expressId, entitiesByType.get('IfcWellKnownText') ?? [], resolve);
+    if (target && (isEntityType(target, 'IfcProjectedCRS') || isEntityType(target, 'IfcGeographicCRS'))) {
+      targetCRS = isEntityType(target, 'IfcGeographicCRS') ? extractGeographicCRS(target) : extractProjectedCRS(target, resolve);
+      const wellKnownText = wellKnownTextFor(target.expressId, getEntityIdsByType(entitiesByType, 'IfcWellKnownText'), resolve);
       if (wellKnownText) targetCRS.wellKnownText = wellKnownText;
     }
     mapConversions.push(targetCRS ? { conversion, targetCRS } : { conversion });
@@ -106,9 +106,9 @@ export function extractGeoreferenceCandidates(
     siteLocation: site,
     counts: {
       mapConversion: mapConversionIds.length,
-      rigidOperation: (entitiesByType.get('IfcRigidOperation') ?? []).length,
-      projectedCRS: (entitiesByType.get('IfcProjectedCRS') ?? []).length,
-      geographicCRS: (entitiesByType.get('IfcGeographicCRS') ?? []).length,
+      rigidOperation: getEntityIdsByType(entitiesByType, 'IfcRigidOperation').length,
+      projectedCRS: getEntityIdsByType(entitiesByType, 'IfcProjectedCRS').length,
+      geographicCRS: getEntityIdsByType(entitiesByType, 'IfcGeographicCRS').length,
     },
     winner,
   };

@@ -173,7 +173,7 @@ property name differs between schemas. See [export rules and limits](exporting.m
 
 ## Migrate a stored bake
 
-The evaluator package version is 0.6.0. A definition can still declare the
+The evaluator package version is 0.6.1. A definition can still declare the
 language `ifcx-param/1.0`. The two versions describe different things.
 
 A bake is the geometry and derived data computed for an occurrence. The

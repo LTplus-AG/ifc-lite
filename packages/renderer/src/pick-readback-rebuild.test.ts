@@ -76,7 +76,7 @@ function setup() {
     complete();
     return pending;
   };
-  return { scene, device, pipeline, during, click: () => manager.pick(128, 128), marquee: () => manager.pickRect(0, 0, 256, 256) };
+  return { renderer, scene, device, pipeline, during, click: () => manager.pick(128, 128), marquee: () => manager.pickRect(0, 0, 256, 256) };
 }
 type Setup = ReturnType<typeof setup>;
 
@@ -124,4 +124,27 @@ describe('a rebuild while a pick reads back (#15593)', () => {
       assert.deepEqual(await rect.during(rect.marquee, () => change(rect)), new Set());
     });
   }
+
+  it('keeps a perspective GPU pick when addMeshes or loadGeometry streams another batch (#16139)', async () => {
+    const click = setup();
+    assert.deepEqual(
+      await click.during(click.click, () => { assert.ok(click.renderer.addMeshes([triangle(DOOR, 9)], true).ok); }),
+      { expressId: WALL, modelIndex: 0 },
+    );
+    assert.equal(click.renderer.getCamera().getSceneBounds()?.max.x, 10);
+
+    const rect = setup();
+    assert.deepEqual(
+      await rect.during(rect.marquee, () => { assert.ok(rect.renderer.loadGeometry([triangle(DOOR, 9)]).ok); }),
+      new Set([WALL]),
+    );
+
+    // Orthographic near/far depends on sceneBounds, so a bounds update still invalidates an ortho pick.
+    const ortho = setup();
+    ortho.renderer.getCamera().setProjectionMode('orthographic');
+    assert.equal(
+      await ortho.during(ortho.click, () => { assert.ok(ortho.renderer.addMeshes([triangle(DOOR, 9)], true).ok); }),
+      null,
+    );
+  });
 });

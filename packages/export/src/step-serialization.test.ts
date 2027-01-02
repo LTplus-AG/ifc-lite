@@ -51,6 +51,9 @@ describe('serializeTypedMarker', () => {
     expect(serializeTypedMarker('IfcLengthMeasure', 3)).toBe('IFCLENGTHMEASURE(3.)');
     expect(serializeTypedMarker('IfcInteger', 5)).toBe('IFCINTEGER(5)');
     expect(serializeTypedMarker('IfcLabel', "O'Brien")).toBe("IFCLABEL('O''Brien')");
+    expect(serializeTypedMarker('IfcBinary', '0ff')).toBe('IFCBINARY("0FF")');
+    expect(serializeTypedMarker('IfcBinary', '"0FF"')).toBe('IFCBINARY("0FF")');
+    expect(() => serializeTypedMarker('IfcBinary', '"0FF')).toThrow(/STEP BINARY/);
     // subsumes { real }
     expect(serializeTypedMarker('IfcReal', 450)).toBe('IFCREAL(450.)');
   });

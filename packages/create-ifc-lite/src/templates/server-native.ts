@@ -171,7 +171,7 @@ export const DEFAULT_SERVER_URL = 'http://localhost:8080';
   // README.md
   writeFileSync(join(targetDir, 'README.md'), `# ${projectName}
 
-IFC processing server using native binary - no Docker required.
+Native-binary IFC processing server (\`npx @ifc-lite/server-bin\`, port 8080) for local trials, without Docker. For production and containerized deployments, use \`npx create-ifc-lite my-server --template server\` (Docker, port 3001).
 
 ## Quick Start
 
@@ -231,7 +231,7 @@ See \`.env.example\` for all options.
 |----------|-------------|
 | \`GET /api/v1/health\` | Health check |
 | \`POST /api/v1/parse\` | Full parse (JSON) |
-| \`POST /api/v1/parse/parquet\` | Full parse (Parquet, 15x smaller) |
+| \`POST /api/v1/parse/parquet\` | Full parse (Parquet) |
 | \`POST /api/v1/parse/parquet-stream\` | Streaming parse |
 | \`GET /api/v1/cache/check/:hash\` | Check cache |
 

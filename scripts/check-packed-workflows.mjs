@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, readFileSync, real
 import { tmpdir } from 'node:os';
 import { join, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { packClosure, run } from './consumer/packed-packages.mjs';
+import { packClosure, run, verifyBrowserReceipt } from './consumer/packed-packages.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const fixtures = [
@@ -18,10 +18,12 @@ const fixtures = [
 ].filter(({ path, required }) => {
   if (existsSync(join(root, path))) return true;
   assert.equal(required, false, `Required committed fixture ${path} is missing; restore it from the repository`);
+  assert.ok(!process.env.CI && !process.env.GITHUB_ACTIONS, `Required CI fixture ${path} is missing; run pnpm fixtures`);
   process.stderr.write(`SKIP ${path}: run pnpm fixtures\n`);
   return false;
 });
-const scratch = mkdtempSync(join(tmpdir(), 'ifclite-packed-consumer-'));
+// Keep the Vite root and resolved imports on the same real path on macOS.
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'ifclite-packed-consumer-')));
 try {
   const tarballs = join(scratch, 'tarballs');
   const consumer = join(scratch, 'consumer');
@@ -34,7 +36,7 @@ try {
   writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module', dependencies,
     overrides: dependencies, devDependencies: { typescript: rootManifest.devDependencies.typescript,
       'typescript-5': 'npm:typescript@^5.9.0',
-      '@types/node': rootManifest.devDependencies['@types/node'], vite: rootManifest.pnpm.overrides.vite } }, null, 2));
+      '@types/node': rootManifest.devDependencies['@types/node'], vite: rootManifest.pnpm.overrides.vite, vite7: 'npm:vite@7.3.8' } }, null, 2));
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], consumer);
   for (const [name, version] of Object.entries(versions)) {
     const installed = join(consumer, 'node_modules', name);
@@ -58,13 +60,20 @@ try {
     files: ['packed-renderer-types.mts'] }));
   run(process.execPath, [join(consumer, 'node_modules/typescript/bin/tsc'), '--project', 'tsconfig.renderer.json'], consumer);
   run(process.execPath, [join(consumer, 'node_modules/typescript-5/bin/tsc'), '--project', 'tsconfig.renderer.json'], consumer);
-  const browser = JSON.parse(run(process.execPath, ['packed-browser.mjs'], consumer));
+  const driver = new URL('./consumer/run-examples.mjs', import.meta.url).href;
+  const browser = JSON.parse(run(process.execPath, ['packed-browser.mjs', driver], consumer, { timeout: 300000, killSignal: 'SIGKILL' }));
+  verifyBrowserReceipt(browser);
+  run(process.execPath, [join(root, 'scripts/bundlers/check.mjs'), consumer], root, { timeout: 300000, killSignal: 'SIGKILL' });
   const receipts = [];
   for (const { path, type, count } of fixtures) {
     const fixture = join(root, path);
     const receipt = JSON.parse(run(process.execPath, ['packed-workflow.mjs', fixture, type, String(count)], consumer));
+    assert.equal(receipt.type, type);
+    assert.equal(receipt.count, count);
+    assert.ok(receipt.meshes > 0);
     receipts.push({ fixture: path, sha256: createHash('sha256').update(readFileSync(fixture)).digest('hex'), ...receipt });
   }
+  assert.ok(versions['@ifc-lite/sdk'] && versions['@ifc-lite/wasm'] && versions['@ifc-lite/renderer'] && versions['@ifc-lite/drawing-2d']);
   process.stdout.write(JSON.stringify({
     packageVersions: versions,
     declarationsChecked: true,

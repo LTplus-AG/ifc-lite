@@ -6,6 +6,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AuthScope } from '../auth/scope.js';
+import { normalizeOrigin } from '../bridge/guards.js';
 import { JsonRpcErrorCode, type JsonRpcMessage, type JsonRpcResponse } from '../protocol/index.js';
 import { errorResponse, isJsonRpcRequest } from '../protocol/jsonrpc.js';
 
@@ -224,4 +225,18 @@ function readBodyChunks(req: IncomingMessage, max: number): Promise<string> {
 export function jsonAnswer(message: JsonRpcMessage, response: JsonRpcResponse | null): JsonRpcResponse | null {
   if (response || !isJsonRpcRequest(message)) return response;
   return errorResponse(message.id, JsonRpcErrorCode.RequestCancelled, 'Request cancelled');
+}
+
+/**
+ * Browsers send an Origin in serialized form (`scheme://host[:port]`,
+ * lowercase host, default port dropped), so allowlist entries are compared in
+ * that form. Anything that is not a bare http(s) origin is a configuration error.
+ */
+export function normalizeAllowedOrigin(entry: string): string {
+  const origin = normalizeOrigin(entry);
+  // `href` keeps credentials, a path and an empty `?` or `#`; `origin` does not.
+  if (origin === null || new URL(entry).href !== `${origin}/`) {
+    throw new Error(`Invalid allowed origin "${entry}": expected http(s)://host[:port] with no path, query or credentials`);
+  }
+  return origin;
 }

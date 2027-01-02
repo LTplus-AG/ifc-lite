@@ -4,10 +4,14 @@
 
 //! #7633: remote patches sharing a rounded plane key must keep their own boundaries.
 
+// The tests compare with the library's own overlay.
+#![allow(clippy::disallowed_methods)]
+
 use super::*;
 use crate::csg::consolidate::conform::emit_plans;
 use crate::csg::ClippingProcessor;
 use crate::mesh::Mesh;
+use i_overlay::float::single::SingleFloatOverlay;
 use nalgebra::Point3;
 
 fn plan_bucket(

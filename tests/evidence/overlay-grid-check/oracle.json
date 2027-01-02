@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Without the check in overlay_grid an invalid coordinate gets a grid instead of a refusal.",
+  "key": "rust/geometry/src/overlay_grid.rs",
+  "mutation": "tests/evidence/overlay-grid-check/behaviour.oracle.patch",
+  "test": "rust/geometry/src/overlay_grid_tests.rs"
+}

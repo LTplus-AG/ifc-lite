@@ -11,7 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { request as httpRequest } from 'node:http';
+import { request as httpRequest, type Server, type ServerResponse } from 'node:http';
 import * as Y from 'yjs';
 import { createMCPServer } from '../index.js';
 import type { AuthScope } from '../auth/scope.js';
@@ -699,29 +699,181 @@ describe('HttpTransport session cap (#6943)', () => {
       expect(await ping(port, sid)).toBe(404);
     });
 
-    it('a session with an open POST SSE stream is not reclaimed however stale; the idle window starts when the stream closes', async () => {
-      const port = await start({ maxSessions: 1, sessionIdleMs: IDLE });
+    it('a POST SSE stream closes after its response so the session becomes reclaimable once idle (#16138)', async () => {
+      const g = gatedPingFactory();
+      cleanups.push(g.release);
+      const port = await start({ maxSessions: 1, sessionIdleMs: IDLE }, g.factory);
       const sid = await initSession(port, 'alice-token');
+      const server = (transport as unknown as { server: Server }).server;
+      let onClose!: () => void;
+      const resClosed = new Promise<void>((resolve) => { onClose = resolve; });
+      server.prependListener('request', (req, res) => {
+        if (req.method === 'POST' && (req.headers.accept ?? '').includes('text/event-stream')) {
+          res.once('close', onClose);
+        }
+      });
       const ac = new AbortController();
       cleanups.push(() => ac.abort());
-      const stream = await request(port, 'alice-token', {
+      const pending = request(port, 'alice-token', {
         method: 'POST', sessionId: sid, body: PING(2), headers: { Accept: 'text/event-stream' }, signal: ac.signal,
       });
-      expect(stream.status).toBe(200);
-      const first = await (stream.body as ReadableStream<Uint8Array>).getReader().read();
-      expect(new TextDecoder().decode(first.value)).toMatch(/^data: /);
-      // The ping has been answered; only the open stream keeps the session.
+      while (g.held() < 1) await sleep(5);
+      // While the call is in flight, the session is never reclaimed.
       advance(100 * IDLE);
       await expectCapacityRefusal(await initialize(port));
-      ac.abort();
-      await sleep(150); // let the server observe the close
+      g.release();
+      const stream = await pending;
+      expect(stream.status).toBe(200);
+      expect(stream.headers.get('content-type')).toContain('text/event-stream');
+      const timer = setTimeout(() => ac.abort(), 5_000);
+      let text: string;
+      try {
+        text = await stream.text();
+      } finally {
+        clearTimeout(timer);
+      }
+      const frames = text.trim().split('\n\n');
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatch(/^data: /);
+      expect(JSON.parse(frames[0].replace(/^data: /, ''))).toEqual({ jsonrpc: '2.0', id: 2, result: {} });
+      // Wait for the server response's real close event before stepping the idle clock.
+      await resClosed;
+      // The stream closed on its own: idle time starts at close without the client aborting.
       await expectCapacityRefusal(await initialize(port));
       advance(IDLE - 1);
       await expectCapacityRefusal(await initialize(port));
       advance(1);
       expect((await initialize(port)).status).toBe(200);
       expect(await ping(port, sid)).toBe(404);
-    });
+    }, 10_000);
+
+    it('a POST SSE stream that has ended but not yet closed still blocks reclaim and starts the idle window at close (#16138)', async () => {
+      const port = await start({ maxSessions: 1, sessionIdleMs: IDLE });
+      const sid = await initSession(port, 'alice-token');
+      const server = (transport as unknown as { server: Server }).server;
+      const heldCloses: Array<() => void> = [];
+      let postRes: ServerResponse | undefined;
+      cleanups.push(() => { for (const close of heldCloses.splice(0)) close(); });
+      server.prependListener('request', (req, res) => {
+        if (req.method !== 'POST' || !(req.headers.accept ?? '').includes('text/event-stream')) return;
+        postRes = res;
+        const origOn = res.on.bind(res) as unknown as (event: string | symbol, listener: (...args: unknown[]) => void) => typeof res;
+        res.on = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+          if (event === 'close') {
+            heldCloses.push(() => listener());
+            return res;
+          }
+          return origOn(event, listener);
+        }) as unknown as typeof res.on;
+      });
+      const ac = new AbortController();
+      cleanups.push(() => ac.abort());
+      const stream = await request(port, 'alice-token', {
+        method: 'POST', sessionId: sid, body: PING(2), headers: { Accept: 'text/event-stream' }, signal: ac.signal,
+      });
+      expect(stream.status).toBe(200);
+      const timer = setTimeout(() => ac.abort(), 5_000);
+      try {
+        expect(await stream.text()).toMatch(/^data: /);
+      } finally {
+        clearTimeout(timer);
+      }
+      expect(postRes?.writableEnded).toBe(true);
+      expect(heldCloses.length).toBeGreaterThan(0);
+      // Response has ended and handleMessage has settled, but close has not fired yet:
+      // capacity pressure must not reclaim the session however much time passes.
+      advance(100 * IDLE);
+      await expectCapacityRefusal(await initialize(port));
+      // Now fire the real close at T0 + 100 * IDLE: the idle window counts from here.
+      for (const close of heldCloses.splice(0)) close();
+      await expectCapacityRefusal(await initialize(port));
+      advance(IDLE - 1);
+      await expectCapacityRefusal(await initialize(port));
+      advance(1);
+      expect((await initialize(port)).status).toBe(200);
+      expect(await ping(port, sid)).toBe(404);
+    }, 10_000);
+
+    it('DELETE does not call end() a second time on a draining POST SSE stream (#16138)', async () => {
+      const port = await start({ maxSessions: 1, sessionIdleMs: IDLE });
+      const sid = await initSession(port, 'alice-token');
+      const server = (transport as unknown as { server: Server }).server;
+      const heldCloses: Array<() => void> = [];
+      let endSpy: ReturnType<typeof vi.spyOn> | undefined;
+      cleanups.push(() => { for (const close of heldCloses.splice(0)) close(); });
+      server.prependListener('request', (req, res) => {
+        if (req.method !== 'POST' || !(req.headers.accept ?? '').includes('text/event-stream')) return;
+        endSpy = vi.spyOn(res, 'end');
+        const origOn = res.on.bind(res) as unknown as (event: string | symbol, listener: (...args: unknown[]) => void) => typeof res;
+        res.on = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+          if (event === 'close') {
+            heldCloses.push(() => listener());
+            return res;
+          }
+          return origOn(event, listener);
+        }) as unknown as typeof res.on;
+      });
+      const ac = new AbortController();
+      cleanups.push(() => ac.abort());
+      const stream = await request(port, 'alice-token', {
+        method: 'POST', sessionId: sid, body: PING(2), headers: { Accept: 'text/event-stream' }, signal: ac.signal,
+      });
+      expect(stream.status).toBe(200);
+      const timer = setTimeout(() => ac.abort(), 5_000);
+      try {
+        expect(await stream.text()).toMatch(/^data: /);
+      } finally {
+        clearTimeout(timer);
+      }
+      expect(endSpy).toHaveBeenCalledTimes(1);
+      // The stream is still tracked while draining; DELETE ends the session without a second res.end().
+      const del = await request(port, 'alice-token', { method: 'DELETE', sessionId: sid });
+      expect(del.status).toBe(204);
+      expect(endSpy).toHaveBeenCalledTimes(1);
+    }, 10_000);
+
+    it('an initialize aborted while the session factory is pending releases the newly opened session on SSE and JSON paths (#16138)', async () => {
+      for (const accept of ['text/event-stream', 'application/json']) {
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+        let firstStarted!: () => void;
+        const firstBuilding = new Promise<void>((resolve) => { firstStarted = resolve; });
+        let calls = 0;
+        cleanups.push(() => releaseFirst());
+        const port = await start({ maxSessions: 1, sessionIdleMs: IDLE }, {
+          build: async (scope, sessionId) => {
+            if (++calls === 1) {
+              firstStarted();
+              await firstGate;
+            }
+            return createMCPServer({ version: VERSION, scope, sessionId });
+          },
+        });
+        const server = (transport as unknown as { server: Server }).server;
+        let closed!: () => void;
+        const clientClosed = new Promise<void>((resolve) => { closed = resolve; });
+        server.prependListener('request', (req, res) => {
+          if (req.method === 'POST' && (req.headers.accept ?? '').includes(accept)) {
+            res.once('close', closed);
+          }
+        });
+        const ac = new AbortController();
+        const aborted = request(port, 'alice-token', {
+          method: 'POST',
+          body: INITIALIZE,
+          headers: { Accept: accept },
+          signal: ac.signal,
+        }).catch(() => null);
+        await firstBuilding;
+        ac.abort();
+        await Promise.all([aborted, clientClosed]);
+        releaseFirst();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect((await initialize(port)).status).toBe(200);
+        await transport?.close();
+        transport = undefined;
+      }
+    }, 10_000);
   });
 
   describe('idle timing', () => {
@@ -862,4 +1014,229 @@ describe('HttpTransport cancelled request (#11542 lifecycle follow-up)', () => {
       await transport.close();
     }
   });
+});
+
+describe('HttpTransport POST SSE lifecycle (#16138)', () => {
+  async function readSseUntil(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    match: (accumulated: string) => boolean,
+    timeoutMs = 5_000,
+  ): Promise<string> {
+    const decoder = new TextDecoder();
+    let buf = '';
+    const deadline = Date.now() + timeoutMs;
+    while (!match(buf)) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`Timed out waiting for SSE data; got: ${JSON.stringify(buf)}`);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const next = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Timed out reading SSE chunk; got: ${JSON.stringify(buf)}`)), remaining);
+        }),
+      ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
+      if (next.done) break;
+      buf += decoder.decode(next.value, { stream: true });
+    }
+    return buf;
+  }
+
+  it('streams progress then the response, closes the POST stream, and keeps GET SSE open for server notifications (#16138)', async () => {
+    const { ToolRegistry } = await import('../tools/types.js');
+    const tools = new ToolRegistry();
+    tools.register({
+      name: 'step',
+      description: 'Reports progress then returns.',
+      scope: 'read',
+      inputSchema: { type: 'object' },
+      handler: (_input, ctx) => {
+        ctx.progress.report(1, 'half', 2);
+        return { content: [{ type: 'text', text: 'done' }] };
+      },
+    });
+    let sessionServer: ReturnType<typeof createMCPServer> | undefined;
+    const transport = makeTransport({
+      build: (scope, sessionId) => {
+        sessionServer = createMCPServer({ version: VERSION, scope, sessionId, tools });
+        return sessionServer;
+      },
+    });
+    const getAbort = new AbortController();
+    const postAbort = new AbortController();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await transport.listen();
+    try {
+      const port = transport.port() as number;
+      const sid = await initSession(port, 'alice-token');
+
+      // Open the standalone GET SSE channel first; it must stay open across POST calls.
+      const getRes = await request(port, 'alice-token', {
+        method: 'GET', sessionId: sid, headers: { Accept: 'text/event-stream' }, signal: getAbort.signal,
+      });
+      expect(getRes.status).toBe(200);
+      const getReader = (getRes.body as ReadableStream<Uint8Array>).getReader();
+      const connected = await readSseUntil(getReader, (s) => s.includes(': connected\n\n'));
+      expect(connected).toContain(': connected');
+
+      // POST with Accept: text/event-stream must stream progress, then the final response, then EOF.
+      const postRes = await request(port, 'alice-token', {
+        method: 'POST',
+        sessionId: sid,
+        headers: { Accept: 'application/json, text/event-stream' },
+        signal: postAbort.signal,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: { name: 'step', arguments: {}, _meta: { progressToken: 'p1' } },
+        }),
+      });
+      expect(postRes.status).toBe(200);
+      expect(postRes.headers.get('content-type')).toContain('text/event-stream');
+      const timer = setTimeout(() => postAbort.abort(), 5_000);
+      let postText: string;
+      try {
+        postText = await postRes.text();
+      } finally {
+        clearTimeout(timer);
+      }
+      const events = postText.trim().split('\n\n').map(
+        (frame) => JSON.parse(frame.replace(/^data: /, '')) as { id?: number; method?: string; params?: Record<string, unknown>; result?: { content?: unknown } },
+      );
+      expect(events).toHaveLength(2);
+      expect(events[0]).toMatchObject({ method: 'notifications/progress', params: { progressToken: 'p1', progress: 1, total: 2 } });
+      expect(events[1]).toMatchObject({ id: 11, result: { content: [{ type: 'text', text: 'done' }] } });
+
+      // A server-initiated notification must reach the open GET stream and never fail writing to the closed POST stream.
+      sessionServer?.notifyToolsChanged();
+      const later = await readSseUntil(getReader, (s) => s.includes('"notifications/tools/list_changed"'));
+      expect(later).toContain('"notifications/tools/list_changed"');
+      const writeErrors = errSpy.mock.calls.filter(
+        (args) => typeof args[0] === 'string' && args[0].includes('event stream write failed'),
+      );
+      expect(writeErrors).toEqual([]);
+      await getReader.cancel();
+    } finally {
+      getAbort.abort();
+      postAbort.abort();
+      errSpy.mockRestore();
+      await transport.close();
+    }
+  }, 10_000);
+
+  it('ends a POST SSE stream with a -32603 JSON-RPC error frame without leaking error details when handleMessage throws after headers are sent (#16138)', async () => {
+    const secret = 'db-secret-token-16138';
+    let allowThrow!: () => void;
+    const readyToThrow = new Promise<void>((resolve) => { allowThrow = resolve; });
+    const transport = makeTransport({
+      build: (scope, sessionId) => {
+        const server = createMCPServer({ version: VERSION, scope, sessionId });
+        const handle = server.handleMessage.bind(server);
+        server.handleMessage = async (m) => {
+          if ((m as { method?: string }).method === 'ping') {
+            server.notifyToolsChanged();
+            // Wait until the client receives the flushed 200 text/event-stream headers before throwing.
+            await readyToThrow;
+            throw new Error(secret);
+          }
+          return handle(m);
+        };
+        return server;
+      },
+    });
+    const ac = new AbortController();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await transport.listen();
+    try {
+      const port = transport.port() as number;
+      const sid = await initSession(port, 'alice-token');
+      const res = await request(port, 'alice-token', {
+        method: 'POST',
+        sessionId: sid,
+        headers: { Accept: 'text/event-stream' },
+        signal: ac.signal,
+        body: PING(15),
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      allowThrow();
+      const timer = setTimeout(() => ac.abort(), 5_000);
+      let text: string;
+      try {
+        text = await res.text();
+      } finally {
+        clearTimeout(timer);
+      }
+      expect(text).not.toContain('Internal Server Error');
+      expect(text).not.toContain(secret);
+      const frames = text.trim().split('\n\n');
+      expect(frames).toHaveLength(2);
+      for (const frame of frames) expect(frame).toMatch(/^data: /);
+      const parsed = frames.map(
+        (frame) => JSON.parse(frame.replace(/^data: /, '')) as { id?: number; method?: string; error?: { code?: number; message?: string; data?: unknown } },
+      );
+      expect(parsed[0]).toMatchObject({ method: 'notifications/tools/list_changed' });
+      expect(parsed[1]).toEqual({
+        jsonrpc: '2.0',
+        id: 15,
+        error: { code: -32603, message: 'Internal error' },
+      });
+    } finally {
+      allowThrow();
+      ac.abort();
+      errSpy.mockRestore();
+      await transport.close();
+    }
+  }, 10_000);
+
+  it('closes a cancelled POST SSE stream with an empty body (#16138)', async () => {
+    const { ToolRegistry } = await import('../tools/types.js');
+    const tools = new ToolRegistry();
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    tools.register({
+      name: 'wait',
+      description: 'Waits until cancelled.',
+      scope: 'read',
+      inputSchema: { type: 'object' },
+      handler: (_input, ctx) => new Promise((resolve) => {
+        ctx.signal.addEventListener('abort', () => resolve({ content: [{ type: 'text', text: 'aborted' }] }));
+        started();
+      }),
+    });
+    const transport = makeTransport({
+      build: (scope, sessionId) => createMCPServer({ version: VERSION, scope, sessionId, tools }),
+    });
+    const ac = new AbortController();
+    await transport.listen();
+    try {
+      const port = transport.port() as number;
+      const sessionId = await initSession(port, 'alice-token');
+      const call = request(port, 'alice-token', {
+        method: 'POST',
+        sessionId,
+        headers: { Accept: 'text/event-stream' },
+        signal: ac.signal,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'wait', arguments: {} } }),
+      });
+      await running;
+      await request(port, 'alice-token', {
+        method: 'POST',
+        sessionId,
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 13 } }),
+      });
+      const res = await call;
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const timer = setTimeout(() => ac.abort(), 5_000);
+      try {
+        expect(await res.text()).toBe('');
+      } finally {
+        clearTimeout(timer);
+      }
+    } finally {
+      ac.abort();
+      await transport.close();
+    }
+  }, 10_000);
 });

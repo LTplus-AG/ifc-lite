@@ -54,6 +54,7 @@ use serde_json::{json, Value};
 
 use crate::cityjson::footprint::{footprint, Shape};
 use crate::cityjson::georef::{try_resolve, ClaimedCrs, OutputFrame};
+use crate::cityjson::ring_check::coordinates_valid;
 use crate::error::ExportError;
 use crate::mesh_input::GEOM_CLASS_ORPHAN_TYPE;
 use crate::scene_input::{is_void_volume, mesh_emittable};
@@ -261,8 +262,12 @@ fn geo_crs(claim: ClaimedCrs, warnings: &mut Vec<String>) -> Value {
 /// winding: the resolver refuses a non-positive Scale or axis factor, so it
 /// never mirrors. `Positive` rather than `NonZero`: a hole edge that the
 /// ring simplification pushed past its exterior winds -1 outside the
-/// outline, which `NonZero` would fill.
+/// outline, which `NonZero` would fill. Rings with an invalid coordinate give
+/// no shapes.
 pub(super) fn ogc_valid(rings: &[Vec<[f64; 2]>]) -> Vec<Shape> {
+    if !coordinates_valid(rings) {
+        return Vec::new();
+    }
     rings.simplify_shape_custom(FillRule::Positive, OverlayOptions::ogc(), Solver::default())
 }
 

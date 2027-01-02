@@ -205,7 +205,7 @@ fn test_subtract_counted_subthreshold_sliver_still_multi_shape() {
     // so it keeps measuring the shapes production actually produced.
     let subject = profile_to_paths(&profile);
     let clip = ccw_paths([band.as_slice()]);
-    let result = subject.overlay(&clip, OverlayRule::Difference, FillRule::NonZero);
+    let result = overlay_grid::overlay(&subject, &clip, OverlayRule::Difference, FillRule::NonZero).unwrap();
     let mut areas: Vec<f64> = result
         .iter()
         .filter_map(|s| {
@@ -383,4 +383,23 @@ fn subtract_2d_single_void_overlapping_an_existing_hole_merges() {
 
     let result = subtract_2d(&profile, &overlapping_void_pair()[1]).unwrap();
     assert_single_merged_hole(&result, "void over an existing hole");
+}
+
+/// A profile or contour with an invalid coordinate is refused: the
+/// subtraction answers with an invalid profile, the union with no shapes.
+#[test]
+fn an_invalid_coordinate_is_refused_by_the_callers() {
+    let void = vec![
+        Point2::new(4.0, 4.0),
+        Point2::new(6.0, 4.0),
+        Point2::new(6.0, 6.0),
+        Point2::new(4.0, 6.0),
+    ];
+    let mut profile = plate_10x10();
+    profile.outer[2].x = f64::NAN;
+    assert!(matches!(subtract_2d(&profile, &void), Err(Error::InvalidProfile(_))));
+
+    let mut contour = void.clone();
+    contour[1].y = f64::NAN;
+    assert!(union_contours_to_shapes(&[void, contour]).is_empty());
 }

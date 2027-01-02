@@ -11,7 +11,7 @@
 
 import init, { type SyncInitInput } from '@ifc-lite/wasm';
 import { initWasmWithRetry } from './wasm-init-retry.js';
-import { prepareSharedWasmInit } from './wasm-shared-module.js';
+import { prepareSharedWasmInit, viteAssetError } from './wasm-shared-module.js';
 
 let pending: Promise<void> | null = null;
 
@@ -28,7 +28,9 @@ export function initMainThreadEngine(binary?: SyncInitInput): Promise<void> {
     // Acquisition remains inside the existing delayed transport retry.
     async () => { await init(binary ? { module_or_path: binary } : await prepareSharedWasmInit()); },
     { label: 'ifc-lite-bridge' },
-  ).finally(() => {
+  ).catch((error: unknown) => {
+    throw binary ? error : viteAssetError(error, 'wasm');
+  }).finally(() => {
     // Only the in-flight call is shared: once it settles, a later init runs
     // wasm-bindgen's own (then immediate) "already initialized" path again.
     if (pending === attempt) pending = null;

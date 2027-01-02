@@ -42,3 +42,16 @@ it('keeps quoted text distinct from references, enums, booleans and omissions in
   const args = "'#12',#12,'.A.',.A.,'*',*,'$',$,('#1','#2'),IFCLABEL('.T.'),IFCBOOLEAN(.T.)";
   expect(copied(args)).toBe(args);
 });
+
+it('parses ISO 10303-21 STEP BINARY literals bare, in lists, and typed', () => {
+  expect(parseStepAttributeList('"0ff",("0","30","31","23b"),IFCBINARY("0ff")')).toEqual([
+    '"0FF"',
+    ['"0"', '"30"', '"31"', '"23B"'],
+    { typed: { type: 'IFCBINARY', value: '"0FF"' } },
+  ]);
+  expect(copied('IFCBINARY("0ff")')).toBe('IFCBINARY("0FF")');
+  expect(() => parseStepAttributeList('"4FF"')).toThrow('Unreadable STEP token');
+  expect(() => parseStepAttributeList('"3A"')).toThrow('Unreadable STEP token');
+  expect(() => parseStepAttributeList('"1"')).toThrow('Unreadable STEP token');
+  expect(() => parseStepAttributeList('"0FF')).toThrow('Unreadable STEP token');
+});

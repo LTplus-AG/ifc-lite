@@ -260,4 +260,49 @@ describe('cost-estimate-generator', () => {
       assert.equal(beams.defaultBasis, 'count', 'partially-measured IfcBeam group must default to count');
     }
   });
+
+  it('preserves tiny positive SI volumes, supports high-precision rates and exponent input, and flags decomposed aggregate parents', async () => {
+    const step = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('prec.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0proj00000000000000099',$,'MM Tiny',$,$,$,$,$,#2);",
+      '#2=IFCUNITASSIGNMENT((#3));',
+      '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      "#20=IFCROOF('0roof00000000000000099',$,'Roof Assembly',$,$,$,$,$,$);",
+      "#21=IFCSLAB('0slab00000000000000099',$,'Roof Slab Part',$,$,$,$,$,$);",
+      "#22=IFCFOOTING('0foot00000000000000099',$,'Tiny Footing',$,$,$,$,$,$);",
+      "#25=IFCRELAGGREGATES('0agg000000000000000099',$,$,$,#20,(#21));",
+      "#40=IFCQUANTITYVOLUME('NetVolume',$,$,40000.,$);", // 40,000 mm³ = 0.00004 m³
+      "#41=IFCELEMENTQUANTITY('0qto000000000000000099',$,'Qto_FootingBaseQuantities',$,$,(#40));",
+      "#42=IFCRELDEFINESBYPROPERTIES('0rdp000000000000000099',$,$,$,(#22),#41);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const store = await parseStep(step);
+    const { groups } = collectCostElementGroups(store, null, 'class');
+
+    const footing = groups.find(g => g.ifcClass === 'IfcFooting')!;
+    assert.equal(footing.quantities.volume.value, 0.00004, '40,000 mm³ must stay 0.00004 m³, never rounded to 0');
+
+    const roof = groups.find(g => g.ifcClass === 'IfcRoof')!;
+    const slab = groups.find(g => g.ifcClass === 'IfcSlab')!;
+    assert.equal(roof.decomposedParentCount, 1, 'IfcRoof aggregating IfcSlab is flagged as decomposed parent');
+    assert.equal(slab.decomposedParentCount, 0, 'child IfcSlab is not flagged as decomposed parent');
+
+    // Preview handles 7-decimal rates and rejects 1e21 without throwing
+    const preview = computeEstimatePreview(groups, {
+      IfcFooting: { basis: 'volume', rateText: '100000' },
+      IfcSlab: { basis: 'count', rateText: '0.1234567' },
+      IfcRoof: { basis: 'count', rateText: '1e21' },
+    });
+    assert.equal(preview.rows.find(r => r.group.ifcClass === 'IfcFooting')!.total, '4');
+    assert.equal(preview.rows.find(r => r.group.ifcClass === 'IfcSlab')!.total, '0.1234567');
+    assert.equal(preview.rows.find(r => r.group.ifcClass === 'IfcRoof')!.rateInvalid, true);
+    assert.equal(preview.rows.find(r => r.group.ifcClass === 'IfcRoof')!.priced, false);
+  });
 });

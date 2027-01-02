@@ -41,6 +41,9 @@ export function formatDecimalAmount(locale: string, decimalText: string): string
 
 function formatQuantityNumber(locale: string, value: number, basis: CostQuantityBasis): string {
   if (basis === 'count') return formatLocaleNumber(locale, value, { maximumFractionDigits: 0 });
+  if (value > 0 && value < 0.01) {
+    return formatLocaleNumber(locale, value, { maximumFractionDigits: 6 });
+  }
   return formatLocaleNumber(locale, value, { maximumFractionDigits: 2 });
 }
 
@@ -84,6 +87,11 @@ export function CostEstimateRowsTable({
                     </span>
                   )}
                   <span className="font-mono font-medium">{row.group.ifcClass}</span>
+                  {row.group.decomposedParentCount > 0 && (
+                    <span className="block text-2xs text-muted-foreground">
+                      {t('costEstimate.dialog.decomposedPartsHint')}
+                    </span>
+                  )}
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
                   {missingQty ? (
@@ -185,6 +193,11 @@ export function CostEstimateRowsTable({
                     </span>
                   )}
                   <span className="font-mono">{row.group.ifcClass}</span>
+                  {row.group.decomposedParentCount > 0 && (
+                    <span className="block text-2xs font-normal text-muted-foreground">
+                      {t('costEstimate.dialog.decomposedPartsHint')}
+                    </span>
+                  )}
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums text-muted-foreground">
                   {formatLocaleNumber(locale, row.group.elementCount)}
@@ -271,10 +284,11 @@ export interface CostGroupChoiceProps {
   active: boolean;
   disabled?: boolean;
   disabledTitle?: string;
+  describedBy?: string;
   onSelect: () => void;
 }
 
-export function CostGroupChoice({ icon, label, description, active, disabled, disabledTitle, onSelect }: CostGroupChoiceProps) {
+export function CostGroupChoice({ icon, label, description, active, disabled, disabledTitle, describedBy, onSelect }: CostGroupChoiceProps) {
   const base = 'h-auto w-full items-start justify-start gap-2 rounded-md border p-2 text-left font-normal whitespace-normal transition-colors';
   const state = active
     ? 'border-primary bg-primary/5 text-foreground hover:bg-primary/5'
@@ -290,6 +304,7 @@ export function CostGroupChoice({ icon, label, description, active, disabled, di
       aria-pressed={active}
       disabled={disabled}
       title={disabled ? disabledTitle : undefined}
+      aria-describedby={disabled ? describedBy : undefined}
     >
       <span className={'mt-0.5 shrink-0 ' + (active ? 'text-primary' : 'text-muted-foreground')}>{icon}</span>
       <span className="grid gap-0.5">

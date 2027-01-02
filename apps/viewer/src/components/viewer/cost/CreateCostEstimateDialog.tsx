@@ -152,9 +152,10 @@ export function CreateCostEstimateDialog({
     for (const group of groups) {
       const currentBasis = drafts[group.key]?.basis ?? group.defaultBasis;
       const hasQty = group.quantities[currentBasis].value !== null;
+      const isDecomposedParent = group.decomposedParentCount > 0 && group.decomposedParentCount === group.elementCount;
       next[group.key] = {
         basis: currentBasis,
-        rateText: hasQty ? String(exampleRateForClass(group.ifcClass, currentBasis)) : '',
+        rateText: hasQty && !isDecomposedParent ? String(exampleRateForClass(group.ifcClass, currentBasis)) : '',
       };
     }
     setDrafts(next);
@@ -243,6 +244,22 @@ export function CreateCostEstimateDialog({
           <DialogDescription>{t('costEstimate.dialog.description')}</DialogDescription>
         </DialogHeader>
 
+        {modelEntries.length > 1 && (
+          <div className="grid gap-1">
+            <Label htmlFor="cost-est-model">{t('costEstimate.dialog.modelLabel')}</Label>
+            <Select value={effectiveModelId} onValueChange={handleModelChange}>
+              <SelectTrigger id="cost-est-model" className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {modelEntries.map(m => (
+                  <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
         {blockedMessage ? (
           <div role="alert" className="flex items-start gap-2.5 rounded-md border border-warn-border bg-warn-surface p-3 text-xs">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
@@ -255,24 +272,9 @@ export function CreateCostEstimateDialog({
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
-            {/* Top controls: optional model picker, schedule name, currency */}
+            {/* Top controls: schedule name, currency */}
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-              {modelEntries.length > 1 && (
-                <div className="grid gap-1 sm:col-span-4">
-                  <Label htmlFor="cost-est-model">{t('costEstimate.dialog.modelLabel')}</Label>
-                  <Select value={effectiveModelId} onValueChange={handleModelChange}>
-                    <SelectTrigger id="cost-est-model" className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {modelEntries.map(m => (
-                        <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              <div className={modelEntries.length > 1 ? 'grid gap-1 sm:col-span-5' : 'grid gap-1 sm:col-span-8'}>
+              <div className="grid gap-1 sm:col-span-8">
                 <Label htmlFor="cost-est-name">{t('costEstimate.dialog.scheduleNameLabel')}</Label>
                 <Input
                   id="cost-est-name"
@@ -282,7 +284,7 @@ export function CreateCostEstimateDialog({
                   onChange={e => setScheduleName(e.target.value)}
                 />
               </div>
-              <div className={modelEntries.length > 1 ? 'sm:col-span-3' : 'sm:col-span-4'}>
+              <div className="sm:col-span-4">
                 <CostCurrencyField
                   id="cost-est-currency"
                   currency={currency}
@@ -314,9 +316,15 @@ export function CreateCostEstimateDialog({
                     active={effectiveGrouping === 'storey-class'}
                     disabled={!hasStoreys}
                     disabledTitle={t('costEstimate.dialog.noStoreysHint')}
+                    describedBy="cost-est-no-storeys-hint"
                     onSelect={() => handleGroupingChange('storey-class')}
                   />
                 </div>
+                {!hasStoreys && (
+                  <p id="cost-est-no-storeys-hint" className="text-2xs text-muted-foreground">
+                    {t('costEstimate.dialog.noStoreysHint')}
+                  </p>
+                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">

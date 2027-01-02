@@ -148,9 +148,12 @@ export function CostCsvImportDialog({
       case 'missing-name-and-class': return t('costEstimate.csv.errMissingNameAndClass', { line: issue.line });
       case 'invalid-unit': return t('costEstimate.csv.errInvalidUnit', { line: issue.line, value: issue.value ?? '' });
       case 'invalid-quantity': return t('costEstimate.csv.errInvalidQuantity', { line: issue.line, value: issue.value ?? '' });
+      case 'invalid-count': return t('costEstimate.csv.errInvalidCount', { line: issue.line, value: issue.value ?? '' });
       case 'invalid-rate': return t('costEstimate.csv.errInvalidRate', { line: issue.line, value: issue.value ?? '' });
       case 'invalid-currency': return t('costEstimate.csv.errInvalidCurrency', { line: issue.line, value: issue.value ?? '' });
+      case 'missing-quantity': return t('costEstimate.csv.errMissingQuantity', { line: issue.line, value: issue.value ?? '' });
       case 'missing-model-quantity': return t('costEstimate.csv.warnMissingModelQuantity', { line: issue.line, value: issue.value ?? '' });
+      case 'ambiguous-storey': return t('costEstimate.csv.errAmbiguousStorey', { line: issue.line, value: issue.value ?? '' });
     }
   };
 
@@ -202,6 +205,20 @@ export function CostCsvImportDialog({
 
         <HiddenFileInput ref={fileInputRef} accept=".csv,.txt" onChange={handleFileChange} />
 
+        {modelEntries.length > 1 && (
+          <div className="grid gap-1">
+            <Label htmlFor="cost-csv-model">{t('costEstimate.dialog.modelLabel')}</Label>
+            <Select value={effectiveModelId} onValueChange={setSelectedModelId}>
+              <SelectTrigger id="cost-csv-model" className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {modelEntries.map(m => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
         {blockedMessage ? (
           <div role="alert" className="flex items-start gap-2.5 rounded-md border border-warn-border bg-warn-surface p-3 text-xs">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
@@ -221,20 +238,7 @@ export function CostCsvImportDialog({
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-              {modelEntries.length > 1 && (
-                <div className="grid gap-1 sm:col-span-4">
-                  <Label htmlFor="cost-csv-model">{t('costEstimate.dialog.modelLabel')}</Label>
-                  <Select value={effectiveModelId} onValueChange={setSelectedModelId}>
-                    <SelectTrigger id="cost-csv-model" className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {modelEntries.map(m => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              <div className={modelEntries.length > 1 ? 'grid gap-1 sm:col-span-5' : 'grid gap-1 sm:col-span-8'}>
+              <div className="grid gap-1 sm:col-span-8">
                 <Label htmlFor="cost-csv-name">{t('costEstimate.dialog.scheduleNameLabel')}</Label>
                 <Input
                   id="cost-csv-name"
@@ -244,20 +248,14 @@ export function CostCsvImportDialog({
                   onChange={e => setScheduleName(e.target.value)}
                 />
               </div>
-              <div className={modelEntries.length > 1 ? 'sm:col-span-3' : 'sm:col-span-4'}>
+              <div className="sm:col-span-4">
                 <CostCurrencyField
                   id="cost-csv-currency"
                   currency={currency}
                   customMode={currencyCustomMode}
                   valid={currencyValid}
-                  onSelectPreset={(code) => {
-                    setCurrencyCustomMode(false);
-                    setCurrency(code);
-                  }}
-                  onSelectOther={() => {
-                    setCurrencyCustomMode(true);
-                    setCurrency('');
-                  }}
+                  onSelectPreset={(code) => { setCurrencyCustomMode(false); setCurrency(code); }}
+                  onSelectOther={() => { setCurrencyCustomMode(true); setCurrency(''); }}
                   onCustomChange={setCurrency}
                 />
               </div>
@@ -342,18 +340,12 @@ export function CostCsvImportDialog({
                                 )}
                               </td>
                               <td className="px-2 py-1 text-right tabular-nums">
-                                {row.quantity !== null ? (
-                                  <>
-                                    {formatLocaleNumber(locale, row.quantity, { maximumFractionDigits: 2 })}
-                                    {sym ? ` ${sym}` : ''}
-                                    {row.quantitySource === 'model' && (
-                                      <span className="ml-1 text-2xs text-muted-foreground">
-                                        ({t('costEstimate.csv.quantityFromModel')})
-                                      </span>
-                                    )}
-                                  </>
-                                ) : (
-                                  <span className="text-warn">{t('costEstimate.dialog.quantityMissing')}</span>
+                                {formatLocaleNumber(locale, row.quantity, { maximumFractionDigits: row.quantity > 0 && row.quantity < 0.01 ? 6 : 2 })}
+                                {sym ? ` ${sym}` : ''}
+                                {row.quantitySource === 'model' && (
+                                  <span className="ml-1 text-2xs text-muted-foreground">
+                                    ({t('costEstimate.csv.quantityFromModel')})
+                                  </span>
                                 )}
                               </td>
                               <td className="px-2 py-1 text-right font-mono tabular-nums">

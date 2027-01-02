@@ -186,4 +186,23 @@ describe('CostPanel empty state and create estimate flow', () => {
     await settle();
     assert.match(container.textContent ?? '', /No cost data in this model/);
   });
+
+  it('keeps the model selector visible when switching to a blocked IFC2X3 model in a federated session', async () => {
+    const store4 = await parseStep(buildingStep('IFC4'));
+    const store2x3 = await parseStep(buildingStep('IFC2X3'));
+    federationRegistry.registerModel('m4', 1000);
+    federationRegistry.registerModel('m2x3', 1000);
+    useViewerStore.setState({
+      models: new Map([
+        ['m4', makeModel('m4', store4)],
+        ['m2x3', makeModel('m2x3', store2x3)],
+      ]),
+      activeModelId: 'm4',
+    });
+
+    const container = renderPanel();
+    const createBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Create cost estimate')!;
+    act(() => createBtn.click());
+    assert.ok(document.body.querySelector('#cost-est-model'), 'model picker rendered in federated dialog');
+  });
 });

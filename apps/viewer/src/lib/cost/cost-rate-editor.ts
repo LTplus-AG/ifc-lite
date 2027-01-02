@@ -28,6 +28,8 @@ export interface EditableCostRate {
   /** True when the rate applies per item (count or no physical quantity); false when physical basis symbol is unknown. */
   isPerItem: boolean;
   monetaryUnitId?: number;
+  /** `IfcMeasureWithUnit` expressId referenced by `AppliedValue`, when `appliedValueKind === 'Reference'`. */
+  appliedMeasureId?: number;
   appliedValueKind: 'Reference' | 'Typed';
 }
 
@@ -43,7 +45,17 @@ export function inspectEditableCostRate(
   if (!item?.CostValues || item.CostValues.length !== 1) return null;
   const valueId = item.CostValues[0].expressId;
   const value = graph.CostValues.find(v => v.ref.expressId === valueId);
-  if (!value || value.Components !== undefined || value.Condition || !value.AppliedValue) return null;
+  if (
+    !value
+    || value.Components !== undefined
+    || value.Condition
+    || value.InvalidCondition
+    || value.InvalidUnitBasis
+    || value.ArithmeticOperator !== undefined
+    || !value.AppliedValue
+  ) {
+    return null;
+  }
 
   const unitBasisId = value.UnitBasis?.expressId;
   let unitBasisSymbol: string | undefined;
@@ -51,12 +63,11 @@ export function inspectEditableCostRate(
   if (unitBasisId !== undefined) {
     const basisMeasure = graph.MeasuresWithUnit.find(m => m.ref.expressId === unitBasisId);
     const basisUnit = basisMeasure ? graph.Units.find(u => u.ref.expressId === basisMeasure.UnitComponent.expressId) : undefined;
-    if (basisMeasure && basisUnit?.Symbol) {
-      const denom = Number(basisMeasure.ValueComponent);
-      unitBasisSymbol = Number.isFinite(denom) && denom !== 1
-        ? `${basisMeasure.ValueComponent} ${basisUnit.Symbol}`
-        : basisUnit.Symbol;
-    }
+    if (!basisMeasure || !basisUnit?.Symbol) return null;
+    const denom = Number(basisMeasure.ValueComponent);
+    unitBasisSymbol = Number.isFinite(denom) && denom !== 1
+      ? `${basisMeasure.ValueComponent} ${basisUnit.Symbol}`
+      : basisUnit.Symbol;
     isPerItem = false;
   } else if (item.CostQuantities && item.CostQuantities.length > 0) {
     const qIds = new Set(item.CostQuantities.map(r => r.expressId));
@@ -64,13 +75,15 @@ export function inspectEditableCostRate(
     const physicalDims = new Set(
       itemQs.map(q => q.Dimension).filter((d): d is NonNullable<typeof d> => d !== undefined && d !== 'count' && d !== 'number'),
     );
-    if (physicalDims.size > 0) {
+    if (physicalDims.size > 1) return null;
+    if (physicalDims.size === 1) {
       isPerItem = false;
-      if (physicalDims.size === 1) {
-        const [dim] = physicalDims;
-        const unitId = itemQs.find(q => q.Unit !== undefined)?.Unit?.expressId ?? graph.ProjectUnits?.[dim]?.expressId;
-        unitBasisSymbol = unitId !== undefined ? graph.Units.find(u => u.ref.expressId === unitId)?.Symbol : undefined;
-      }
+      const [dim] = physicalDims;
+      // Implicit rates divide SI quantities by the PROJECT unit for `dim`, never by an explicit per-quantity Unit.
+      const projectUnitId = graph.ProjectUnits?.[dim]?.expressId;
+      const projectUnit = projectUnitId !== undefined ? graph.Units.find(u => u.ref.expressId === projectUnitId) : undefined;
+      if (!projectUnit?.Symbol) return null;
+      unitBasisSymbol = projectUnit.Symbol;
     }
   }
 
@@ -90,6 +103,7 @@ export function inspectEditableCostRate(
       unitBasisSymbol,
       isPerItem,
       monetaryUnitId: unit.ref.expressId,
+      appliedMeasureId: refId,
       appliedValueKind: 'Reference',
     };
   }
@@ -148,6 +162,14 @@ export function updateCostItemRate(
       }), backend);
 
       const oldValue = graph.CostValues.find(v => v.ref.expressId === editable.valueExpressId);
+      const preservedFields = {
+        ...(oldValue?.Name !== undefined ? { Name: oldValue.Name } : {}),
+        ...(oldValue?.Description !== undefined ? { Description: oldValue.Description } : {}),
+        ...(oldValue?.ApplicableDate !== undefined ? { ApplicableDate: oldValue.ApplicableDate } : {}),
+        ...(oldValue?.FixedUntilDate !== undefined ? { FixedUntilDate: oldValue.FixedUntilDate } : {}),
+        ...(oldValue?.Category !== undefined ? { Category: oldValue.Category } : {}),
+        ...(editable.unitBasisId !== undefined ? { UnitBasis: editable.unitBasisId } : {}),
+      };
       let newValueId: number;
       if (editable.appliedValueKind === 'Reference' && editable.monetaryUnitId !== undefined) {
         const measureId = draft.addEntity('IfcMeasureWithUnit', [
@@ -155,17 +177,13 @@ export function updateCostItemRate(
           `#${editable.monetaryUnitId}`,
         ]).expressId;
         newValueId = write.addCostValue(target.modelId, {
-          ...(oldValue?.Name !== undefined ? { Name: oldValue.Name } : {}),
-          ...(oldValue?.Description !== undefined ? { Description: oldValue.Description } : {}),
+          ...preservedFields,
           AppliedValueRef: measureId,
-          ...(editable.unitBasisId !== undefined ? { UnitBasis: editable.unitBasisId } : {}),
         }).expressId;
       } else {
         newValueId = write.addCostValue(target.modelId, {
-          ...(oldValue?.Name !== undefined ? { Name: oldValue.Name } : {}),
-          ...(oldValue?.Description !== undefined ? { Description: oldValue.Description } : {}),
+          ...preservedFields,
           AppliedValue: { Type: 'IfcMonetaryMeasure', Value: newRate },
-          ...(editable.unitBasisId !== undefined ? { UnitBasis: editable.unitBasisId } : {}),
         }).expressId;
       }
 
@@ -178,6 +196,19 @@ export function updateCostItemRate(
       if (!stillReferenced) {
         try {
           write.removeCostEntity(target.modelId, editable.valueExpressId);
+          if (editable.appliedMeasureId !== undefined) {
+            const oldMeasureId = editable.appliedMeasureId;
+            const measureStillReferenced = graph.CostValues.some(v => (
+              v.ref.expressId !== editable.valueExpressId
+              && (
+                (v.AppliedValue?.Kind === 'Reference' && v.AppliedValue.ref.expressId === oldMeasureId)
+                || v.UnitBasis?.expressId === oldMeasureId
+              )
+            ));
+            if (!measureStillReferenced) {
+              draft.removeEntity(oldMeasureId);
+            }
+          }
         } catch (err) {
           console.debug('[cost-rate-editor] Kept previous IfcCostValue because another record still references it', err);
         }

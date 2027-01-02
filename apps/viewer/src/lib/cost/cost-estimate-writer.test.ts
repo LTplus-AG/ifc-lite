@@ -335,4 +335,118 @@ describe('cost-estimate-writer', () => {
     assert.equal(reopenedBackend.evaluateItem(reopenedBeam.ref).Amount, '1000');
     assert.equal(reopenedBackend.evaluateItem(reopenedStorey.ref).Amount, '1600');
   });
+
+  it('preserves Category, ApplicableDate, FixedUntilDate on rate edit, removes superseded monetary measure, and uses project unit for implicit rates', async () => {
+    const categorizedStep = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('cat.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0proj00000000000000077',$,'Cat MM Project',$,$,$,$,$,#2);",
+      '#2=IFCUNITASSIGNMENT((#3,#4));',
+      '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      "#4=IFCMONETARYUNIT('EUR');",
+      '#5=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      "#10=IFCQUANTITYLENGTH('Length',$,#5,2.,$);",
+      "#11=IFCQUANTITYCOUNT('Count',$,$,1.,$);",
+      "#20=IFCCOSTVALUE('MatRate',$,IFCMONETARYMEASURE(3.),$,'2026-01-01','2026-12-31','MATERIAL',$,$,$);",
+      "#21=IFCCOSTVALUE('LabRate',$,IFCMONETARYMEASURE(15.),$,$,$,'LABOR',$,$,$);",
+      "#22=IFCCOSTVALUE('LabRollup',$,$,$,$,$,'LABOR',$,$,$);",
+      "#30=IFCCOSTITEM('0ci000000000000000001',$,'Mat Leaf',$,$,$,$,(#20),(#10));",
+      "#31=IFCCOSTITEM('0ci000000000000000002',$,'Lab Leaf',$,$,$,$,(#21),(#11));",
+      "#32=IFCCOSTITEM('0ci000000000000000003',$,'Labor Subtotal',$,$,$,$,(#22),$);",
+      "#40=IFCRELNESTS('0rn000000000000000001',$,$,$,#32,(#30,#31));",
+      "#50=IFCCOSTSCHEDULE('0cs000000000000000001',$,'Cat Schedule',$,$,$,.ESTIMATE.,$,$,$);",
+      "#51=IFCRELASSIGNSTOCONTROL('0rc000000000000000001',$,$,$,(#32),$,#50);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const store = await parseStep(categorizedStep);
+    useViewerStore.setState({
+      models: new Map([['cat', makeModel('cat', store)]]),
+      activeModelId: 'cat',
+    });
+
+    const initialBackend = createCostBackend(() => ({
+      modelId: 'cat',
+      store,
+      mutationView: useViewerStore.getState().mutationViews.get('cat'),
+    }));
+    const initialGraph = initialBackend.data('cat');
+    const matEditable = inspectEditableCostRate(initialGraph, { modelId: 'cat', expressId: 30 });
+    assert.ok(matEditable, 'MATERIAL leaf is editable');
+    // Implicit rate divides 2 m (= 2000 mm) by the PROJECT unit (mm), NOT the quantity unit (m)!
+    assert.equal(matEditable.unitBasisSymbol, 'mm');
+    assert.equal(initialBackend.evaluateItem({ modelId: 'cat', expressId: 30 }).Amount, '6000');
+    assert.equal(initialBackend.evaluateItem({ modelId: 'cat', expressId: 32 }).Amount, '15');
+
+    // Edit MATERIAL leaf from 3 -> 4: MATERIAL becomes 8000, LABOR subtotal MUST stay 15 (not 8015)!
+    updateCostItemRate(useViewerStore, 'cat', 30, 4);
+    assert.equal(initialBackend.evaluateItem({ modelId: 'cat', expressId: 30 }).Amount, '8000');
+    assert.equal(initialBackend.evaluateItem({ modelId: 'cat', expressId: 32 }).Amount, '15');
+
+    const updatedGraph = initialBackend.data('cat');
+    const updatedMatItem = updatedGraph.CostItems.find(i => i.ref.expressId === 30)!;
+    const updatedVal = updatedGraph.CostValues.find(v => v.ref.expressId === updatedMatItem.CostValues![0].expressId)!;
+    assert.equal(updatedVal.Category, 'MATERIAL');
+    assert.equal(updatedVal.ApplicableDate, '2026-01-01');
+    assert.equal(updatedVal.FixedUntilDate, '2026-12-31');
+
+    // Undo and redo preserve both amounts and Category/dates, and STEP reopen matches.
+    useViewerStore.getState().undo('cat');
+    assert.equal(initialBackend.evaluateItem({ modelId: 'cat', expressId: 30 }).Amount, '6000');
+    assert.equal(initialBackend.evaluateItem({ modelId: 'cat', expressId: 32 }).Amount, '15');
+    useViewerStore.getState().redo('cat');
+    assert.equal(initialBackend.evaluateItem({ modelId: 'cat', expressId: 30 }).Amount, '8000');
+    assert.equal(initialBackend.evaluateItem({ modelId: 'cat', expressId: 32 }).Amount, '15');
+
+    const view = useViewerStore.getState().mutationViews.get('cat')!;
+    const exported = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const reopened = await parseStep(new TextDecoder().decode(exported.content));
+    const reopenedBackend = createCostBackend(() => ({ modelId: 'cat', store: reopened }));
+    assert.equal(reopenedBackend.evaluateItem({ modelId: 'cat', expressId: 30 }).Amount, '8000');
+    assert.equal(reopenedBackend.evaluateItem({ modelId: 'cat', expressId: 32 }).Amount, '15');
+  });
+
+  it('removes superseded IfcMeasureWithUnit after repeated rate edits and returns public modelId in legacy single-model sessions', async () => {
+    const store = await parseStep(makeStep('IFC4'));
+    useViewerStore.setState({
+      models: new Map(),
+      ifcDataStore: store,
+      activeModelId: null,
+    });
+
+    const written = commitCostEstimate(useViewerStore, 'default', {
+      scheduleName: 'Legacy estimate',
+      items: [{ name: 'IfcWall', basis: 'area', quantity: 10, rate: 100, currency: 'EUR', elementIds: [10] }],
+    });
+    // Must return the public modelId ('default'), not internal '__legacy__'
+    assert.equal(written.modelId, 'default');
+
+    const view = useViewerStore.getState().mutationViews.get('__legacy__')!;
+    const backend = createCostBackend(() => ({ modelId: 'default', store, mutationView: view }));
+    const itemId = written.itemExpressIds[0];
+
+    updateCostItemRate(useViewerStore, 'default', itemId, 125);
+    updateCostItemRate(useViewerStore, 'default', itemId, 150);
+
+    const exported = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const stepText = new TextDecoder().decode(exported.content);
+    // Only the final monetary rate (150) should remain in exported STEP, not orphaned 100 or 125 measures.
+    assert.match(stepText, /IFCMONETARYMEASURE\(150\.?\)/);
+    assert.doesNotMatch(stepText, /IFCMONETARYMEASURE\(100\.?\)/);
+    assert.doesNotMatch(stepText, /IFCMONETARYMEASURE\(125\.?\)/);
+
+    // Full undo/redo across all edits restores 125 -> 100 and back to 150.
+    useViewerStore.getState().undo('__legacy__');
+    assert.equal(backend.evaluateItem({ modelId: 'default', expressId: itemId }).Amount, '1250');
+    useViewerStore.getState().undo('__legacy__');
+    assert.equal(backend.evaluateItem({ modelId: 'default', expressId: itemId }).Amount, '1000');
+    useViewerStore.getState().redo('__legacy__');
+    useViewerStore.getState().redo('__legacy__');
+    assert.equal(backend.evaluateItem({ modelId: 'default', expressId: itemId }).Amount, '1500');
+  });
 });

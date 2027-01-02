@@ -19,7 +19,7 @@
 
 import { AlertTriangle, ChevronDown, ChevronRight, Coins, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { CostBackendMethods } from '@ifc-lite/sdk';
+import type { CostEvaluationData } from '@ifc-lite/sdk';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n/useTranslation';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
@@ -59,31 +59,21 @@ function ItemRow({
   modelId,
   selectedRef,
   onSelectItem,
-  backend,
-  graphVersion,
+  evaluations,
 }: {
   node: CostTreeItemNode;
   depth: number;
   modelId: string;
   selectedRef: EntityRefLike | null;
   onSelectItem: (modelId: string, ref: EntityRefLike) => void;
-  backend: CostBackendMethods;
-  graphVersion: object;
+  evaluations: ReadonlyMap<number, CostEvaluationData>;
 }) {
   const [expanded, setExpanded] = useState(true);
   const hasChildren = node.children.length > 0;
   const selected = refEquals(selectedRef, node.ref);
   const { t, locale } = useTranslation();
-  const amountLabel = useMemo(() => {
-    try {
-      const evaluation = backend.evaluateItem(node.ref);
-      return formatCompactAmount(locale, evaluation.Amount, evaluation.Currency);
-    } catch (err) {
-      console.warn('[CostTreeView] cost item evaluation failed', err);
-      return null;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- graphVersion triggers re-evaluation when the underlying cost graph changes
-  }, [backend, node.ref, locale, graphVersion]);
+  const evaluation = evaluations.get(node.ref.expressId);
+  const amountLabel = evaluation ? formatCompactAmount(locale, evaluation.Amount, evaluation.Currency) : null;
   return (
     <div>
       <div
@@ -138,8 +128,7 @@ function ItemRow({
           modelId={modelId}
           selectedRef={selectedRef}
           onSelectItem={onSelectItem}
-          backend={backend}
-          graphVersion={graphVersion}
+          evaluations={evaluations}
         />
       ))}
     </div>
@@ -192,16 +181,34 @@ function CostGraphTree({
 }) {
   const backend = useCostBackend();
   const tree = useMemo(() => buildCostTree(graph), [graph]);
-  // MIXED_CURRENCY from arithmetic only appears in item evaluations, not in
-  // the extraction diagnostics classifyCostModel reads; evaluate once per graph.
-  const evaluationMixedCurrency = useMemo(() => {
+  // Evaluate each item at most once per graph revision and share the results
+  // across the mixed-currency badge and every visible row.
+  const { evaluations, evaluationMixedCurrency } = useMemo(() => {
+    const map = new Map<number, CostEvaluationData>();
+    const evaluateOnce = (ref: EntityRefLike): CostEvaluationData => {
+      const cached = map.get(ref.expressId);
+      if (cached) return cached;
+      const result = backend.evaluateItem(ref);
+      map.set(ref.expressId, result);
+      return result;
+    };
+    const visit = (nodes: readonly CostTreeItemNode[]) => {
+      for (const n of nodes) {
+        try { evaluateOnce(n.ref); } catch (err) { console.warn('[CostTreeView] cost item evaluation failed', err); }
+        if (n.children.length > 0) visit(n.children);
+      }
+    };
+    for (const s of tree.schedules) visit(s.items);
+    visit(tree.unassignedItems);
+    let mixed = false;
     try {
-      return treeHasMixedCurrencyEvaluation(tree, (ref) => backend.evaluateItem(ref));
+      mixed = treeHasMixedCurrencyEvaluation(tree, evaluateOnce);
     } catch (err) {
       console.warn('[CostTreeView] cost evaluation for the mixed-currency badge failed', err);
-      return false;
     }
-  }, [tree, backend]);
+    return { evaluations: map, evaluationMixedCurrency: mixed };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `graph` changes on every mutationVersion revision
+  }, [tree, backend, graph]);
   const extractionState = classifyCostModel(graph);
   const state = { ...extractionState, mixedCurrency: extractionState.mixedCurrency || evaluationMixedCurrency };
   const { t } = useTranslation();
@@ -240,8 +247,7 @@ function CostGraphTree({
                 modelId={modelId}
                 selectedRef={selectedRef}
                 onSelectItem={onSelectItem}
-                backend={backend}
-                graphVersion={graph}
+                evaluations={evaluations}
               />
             ))
           )}
@@ -258,8 +264,7 @@ function CostGraphTree({
               modelId={modelId}
               selectedRef={selectedRef}
               onSelectItem={onSelectItem}
-              backend={backend}
-              graphVersion={graph}
+              evaluations={evaluations}
             />
           ))}
         </div>

@@ -228,45 +228,47 @@ export function commitCostEstimate(
       const storeyParents = new Map<string, { parentId: number; childIds: number[] }>();
 
       for (const row of input.items) {
-        let quantityIds: number[] | undefined;
+        if (row.quantity === null || !Number.isFinite(row.quantity) || row.quantity < 0) {
+          throw new Error(`Cost item '${row.name}' requires a finite non-negative quantity`);
+        }
+        if (row.basis === 'count' && !Number.isInteger(row.quantity)) {
+          throw new Error(`Cost item '${row.name}' requires a whole-number count, got ${row.quantity}`);
+        }
+        if (!Number.isFinite(row.rate) || row.rate < 0) {
+          throw new Error(`Cost item '${row.name}' requires a finite non-negative rate`);
+        }
+        let quantityIds: number[];
         let unitBasisId: number | undefined;
-        if (row.quantity !== null) {
-          if (row.basis === 'count') {
-            const countValue = Math.round(row.quantity);
-            const qtyId = write.addCostQuantity(target.modelId, {
-              Kind: 'IfcQuantityCount',
-              Name: quantityNameForBasis('count'),
-              Value: countValue,
-            }).expressId;
-            quantityIds = [qtyId];
-          } else {
-            const phys = getPhysicalUnit(row.basis);
-            unitBasisId = phys.basisId;
-            const qtyId = write.addCostQuantity(target.modelId, {
-              Kind: quantityKindForBasis(row.basis),
-              Name: quantityNameForBasis(row.basis),
-              Value: row.quantity,
-              Unit: phys.unitId,
-            }).expressId;
-            quantityIds = [qtyId];
-          }
+        if (row.basis === 'count') {
+          const qtyId = write.addCostQuantity(target.modelId, {
+            Kind: 'IfcQuantityCount',
+            Name: quantityNameForBasis('count'),
+            Value: row.quantity,
+          }).expressId;
+          quantityIds = [qtyId];
+        } else {
+          const phys = getPhysicalUnit(row.basis);
+          unitBasisId = phys.basisId;
+          const qtyId = write.addCostQuantity(target.modelId, {
+            Kind: quantityKindForBasis(row.basis),
+            Name: quantityNameForBasis(row.basis),
+            Value: row.quantity,
+            Unit: phys.unitId,
+          }).expressId;
+          quantityIds = [qtyId];
         }
 
-        const includeRate = row.quantity !== null;
-        let valueIds: number[] | undefined;
-        if (includeRate) {
-          const monetaryUnitId = getMonetaryUnit(row.currency);
-          const rateMeasureId = draft.addEntity('IfcMeasureWithUnit', [
-            { typed: { type: 'IfcMonetaryMeasure', value: row.rate } },
-            `#${monetaryUnitId}`,
-          ]).expressId;
-          const valueId = write.addCostValue(target.modelId, {
-            Name: 'Unit rate',
-            AppliedValueRef: rateMeasureId,
-            ...(unitBasisId !== undefined ? { UnitBasis: unitBasisId } : {}),
-          }).expressId;
-          valueIds = [valueId];
-        }
+        const monetaryUnitId = getMonetaryUnit(row.currency);
+        const rateMeasureId = draft.addEntity('IfcMeasureWithUnit', [
+          { typed: { type: 'IfcMonetaryMeasure', value: row.rate } },
+          `#${monetaryUnitId}`,
+        ]).expressId;
+        const valueId = write.addCostValue(target.modelId, {
+          Name: 'Unit rate',
+          AppliedValueRef: rateMeasureId,
+          ...(unitBasisId !== undefined ? { UnitBasis: unitBasisId } : {}),
+        }).expressId;
+        const valueIds = [valueId];
 
         const itemId = write.addCostItem(target.modelId, {
           Name: row.name.trim(),
@@ -312,5 +314,5 @@ export function commitCostEstimate(
     batchId,
   );
 
-  return { modelId: target.modelId, ...result, batchId };
+  return { modelId, ...result, batchId };
 }

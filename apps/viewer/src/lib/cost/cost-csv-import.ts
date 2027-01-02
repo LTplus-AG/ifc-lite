@@ -30,9 +30,12 @@ export type CostCsvRowIssueCode =
   | 'missing-name-and-class'
   | 'invalid-unit'
   | 'invalid-quantity'
+  | 'invalid-count'
   | 'invalid-rate'
   | 'invalid-currency'
-  | 'missing-model-quantity';
+  | 'missing-quantity'
+  | 'missing-model-quantity'
+  | 'ambiguous-storey';
 
 export interface CostCsvRowIssue {
   line: number;
@@ -45,11 +48,12 @@ export interface ParsedCostCsvRow {
   name: string;
   ifcClass?: string;
   storey?: string;
+  storeyKey?: string;
   identification?: string;
   basis: CostQuantityBasis;
-  /** `null` when quantity was omitted and unavailable from the model. */
-  quantity: number | null;
-  quantitySource: 'csv' | 'model' | 'missing';
+  /** Resolved finite non-negative quantity (from CSV or model). */
+  quantity: number;
+  quantitySource: 'csv' | 'model';
   /** Coverage metadata when `quantitySource === 'model'` and some matched elements lacked the quantity. */
   partialCoverage?: { measuredCount: number; totalCount: number; missingCount: number };
   rate: number;
@@ -200,9 +204,12 @@ export function parseCostCsv(
 
   // Lazy model grouping only if the CSV actually mentions an IfcClass column.
   let classGroups: Map<string, CostElementGroup> | undefined;
-  let storeyClassGroups: Map<string, CostElementGroup> | undefined;
-  const findModelGroup = (ifcClass: string, storey?: string): CostElementGroup | undefined => {
-    if (!options.store) return undefined;
+  let storeyClassGroups: Map<string, CostElementGroup[]> | undefined;
+  const findModelGroup = (
+    ifcClass: string,
+    storey?: string,
+  ): { status: 'matched'; group: CostElementGroup } | { status: 'none' } | { status: 'ambiguous' } => {
+    if (!options.store) return { status: 'none' };
     const upperClass = ifcClass.toUpperCase();
     if (storey) {
       if (!storeyClassGroups) {
@@ -210,18 +217,24 @@ export function parseCostCsv(
         const { groups } = collectCostElementGroups(options.store, options.view, 'storey-class');
         for (const group of groups) {
           if (group.storeyName) {
-            storeyClassGroups.set(`${group.storeyName.trim().toLowerCase()}|${group.ifcClass.toUpperCase()}`, group);
+            const key = `${group.storeyName.trim().toLowerCase()}|${group.ifcClass.toUpperCase()}`;
+            const list = storeyClassGroups.get(key) ?? [];
+            list.push(group);
+            storeyClassGroups.set(key, list);
           }
         }
       }
-      return storeyClassGroups.get(`${storey.trim().toLowerCase()}|${upperClass}`);
+      const matches = storeyClassGroups.get(`${storey.trim().toLowerCase()}|${upperClass}`) ?? [];
+      if (matches.length > 1) return { status: 'ambiguous' };
+      return matches.length === 1 ? { status: 'matched', group: matches[0] } : { status: 'none' };
     }
     if (!classGroups) {
       classGroups = new Map();
       const { groups } = collectCostElementGroups(options.store, options.view, 'class');
       for (const group of groups) classGroups.set(group.ifcClass.toUpperCase(), group);
     }
-    return classGroups.get(upperClass);
+    const found = classGroups.get(upperClass);
+    return found ? { status: 'matched', group: found } : { status: 'none' };
   };
 
   const rows: ParsedCostCsvRow[] = [];
@@ -259,11 +272,16 @@ export function parseCostCsv(
     }
 
     const storeyCell = cellAt(row, 'storey');
-    const matchedGroup = classCell ? findModelGroup(classCell, storeyCell) : undefined;
+    const lookup = classCell ? findModelGroup(classCell, storeyCell) : { status: 'none' as const };
+    if (lookup.status === 'ambiguous') {
+      errors.push({ line, code: 'ambiguous-storey', value: storeyCell ?? '' });
+      continue;
+    }
+    const matchedGroup = lookup.status === 'matched' ? lookup.group : undefined;
 
     const quantityCell = cellAt(row, 'quantity');
-    let quantity: number | null = null;
-    let quantitySource: ParsedCostCsvRow['quantitySource'] = 'missing';
+    let quantity: number;
+    let quantitySource: ParsedCostCsvRow['quantitySource'];
     let partialCoverage: ParsedCostCsvRow['partialCoverage'];
     if (quantityCell !== undefined) {
       const parsedQty = parseNonNegativeNumber(quantityCell);
@@ -271,30 +289,42 @@ export function parseCostCsv(
         errors.push({ line, code: 'invalid-quantity', value: quantityCell });
         continue;
       }
+      if (basis === 'count' && !Number.isInteger(parsedQty)) {
+        errors.push({ line, code: 'invalid-count', value: quantityCell });
+        continue;
+      }
       quantity = parsedQty;
       quantitySource = 'csv';
     } else if (matchedGroup) {
       const modelSummary = matchedGroup.quantities[basis];
-      if (modelSummary.value !== null) {
-        quantity = modelSummary.value;
-        quantitySource = 'model';
-        if (modelSummary.missingCount > 0 && basis !== 'count') {
-          partialCoverage = {
-            measuredCount: modelSummary.measuredCount,
-            totalCount: matchedGroup.elementCount,
-            missingCount: modelSummary.missingCount,
-          };
-        }
-      } else {
-        warnings.push({ line, code: 'missing-model-quantity', value: `${classCell} (${basis})` });
+      if (modelSummary.value === null) {
+        errors.push({ line, code: 'missing-model-quantity', value: `${classCell} (${basis})` });
+        continue;
       }
+      quantity = modelSummary.value;
+      quantitySource = 'model';
+      if (modelSummary.missingCount > 0 && basis !== 'count') {
+        partialCoverage = {
+          measuredCount: modelSummary.measuredCount,
+          totalCount: matchedGroup.elementCount,
+          missingCount: modelSummary.missingCount,
+        };
+      }
+    } else {
+      errors.push({ line, code: 'missing-quantity', value: classCell ?? nameCell ?? '' });
+      continue;
     }
+
+    const storeyKey = storeyCell
+      ? (matchedGroup?.storeyId !== undefined ? `storey:${matchedGroup.storeyId}` : `csv-storey:${storeyCell.toLowerCase()}`)
+      : undefined;
 
     rows.push({
       line,
       name: nameCell ?? matchedGroup?.ifcClass ?? classCell!,
       ifcClass: matchedGroup?.ifcClass ?? classCell,
       storey: storeyCell,
+      ...(storeyKey ? { storeyKey } : {}),
       identification: cellAt(row, 'identification'),
       basis,
       quantity,
@@ -323,7 +353,7 @@ export function csvRowsToWriteItems(
       name: row.name,
       ...(description ? { description } : {}),
       ...(row.identification ? { identification: row.identification } : {}),
-      ...(row.storey ? { storeyKey: `csv-storey:${row.storey.toLowerCase()}`, storeyName: row.storey } : {}),
+      ...(row.storey ? { storeyKey: row.storeyKey ?? `csv-storey:${row.storey.toLowerCase()}`, storeyName: row.storey } : {}),
       basis: row.basis,
       quantity: row.quantity,
       rate: row.rate,

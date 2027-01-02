@@ -13,6 +13,7 @@
  * never coerced to `0` and never silently estimated from geometry.
  */
 
+import { edgeSurvives, RelationshipType } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { canonicalEntityType } from '@/lib/canonical-entity-type';
@@ -20,6 +21,7 @@ import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
 import { isPhysicalObjectClass } from '@/lib/ifc-class-roles';
 import { entityUnitContexts } from '@/lib/units/entity-project-units';
+import { readEffectiveMutationRelationships } from '@/store/slices/mutationRuntimeBridge.entry';
 import { addDecimalStrings } from './decimal-sum';
 import {
   makeElementQuantityReader,
@@ -61,6 +63,8 @@ export interface CostElementGroup {
   storeyElevation?: number;
   elementIds: number[];
   elementCount: number;
+  /** Number of elements in this group that decompose into live physical child parts via `IfcRelAggregates`. */
+  decomposedParentCount: number;
   quantities: Record<CostQuantityBasis, CostQuantitySummary>;
   /** Preferred basis only when every element in the group carries it; otherwise `'count'`. */
   defaultBasis: CostQuantityBasis;
@@ -127,19 +131,55 @@ function resolveStoreyMetadata(
   return { storeyByElement, hasStoreys: byStorey.size > 0 };
 }
 
+/** Find live physical elements that decompose into at least one live physical part via `IfcRelAggregates`. */
+function findDecomposedPhysicalParents(
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+  livePhysicalIds: ReadonlySet<number>,
+): Set<number> {
+  const parents = new Set<number>();
+  if (!store.relationships) return parents;
+  const activeView = view?.hasPendingChanges() ? view : undefined;
+  const overlay = activeView ? readEffectiveMutationRelationships(store, activeView) : null;
+  const superseded = (id: number) => Boolean(activeView?.isDeleted(id) || overlay?.supersededSourceIds.has(id));
+
+  for (const parentId of livePhysicalIds) {
+    for (const edge of store.relationships.forward.getEdges(parentId, RelationshipType.Aggregates)) {
+      if (!edgeSurvives(edge, superseded)) continue;
+      if (livePhysicalIds.has(edge.target)) {
+        parents.add(parentId);
+        break;
+      }
+    }
+  }
+  if (overlay) {
+    for (const rel of overlay.relationships) {
+      if (rel.relationshipType.toUpperCase() !== 'IFCRELAGGREGATES') continue;
+      for (const p of rel.relating) {
+        if (!livePhysicalIds.has(p)) continue;
+        if (rel.related.some(child => livePhysicalIds.has(child))) parents.add(p);
+      }
+    }
+  }
+  return parents;
+}
+
 function buildGroup(
   key: string,
   ifcClass: string,
   elementIds: number[],
   readQsets: (id: number) => ReadonlyArray<QuantitySetLike>,
   unitContexts: ReturnType<typeof entityUnitContexts>,
+  decomposedParents: ReadonlySet<number>,
   storey?: { id: number; name: string; elevation: number },
 ): CostElementGroup {
   let areaSum = 0; let areaCount = 0;
   let volumeSum = 0; let volumeCount = 0;
   let lengthSum = 0; let lengthCount = 0;
+  let decomposedParentCount = 0;
 
   for (const id of elementIds) {
+    if (decomposedParents.has(id)) decomposedParentCount += 1;
     const qsets = readQsets(id);
     if (qsets.length === 0) continue;
     const units = unitContexts.of(id);
@@ -166,9 +206,9 @@ function buildGroup(
   const total = elementIds.length;
   const quantities: Record<CostQuantityBasis, CostQuantitySummary> = {
     count: { value: total, measuredCount: total, missingCount: 0 },
-    area: { value: areaCount > 0 ? roundQuantity(areaSum) : null, measuredCount: areaCount, missingCount: total - areaCount },
-    volume: { value: volumeCount > 0 ? roundQuantity(volumeSum) : null, measuredCount: volumeCount, missingCount: total - volumeCount },
-    length: { value: lengthCount > 0 ? roundQuantity(lengthSum) : null, measuredCount: lengthCount, missingCount: total - lengthCount },
+    area: { value: areaCount > 0 ? cleanQuantityPrecision(areaSum) : null, measuredCount: areaCount, missingCount: total - areaCount },
+    volume: { value: volumeCount > 0 ? cleanQuantityPrecision(volumeSum) : null, measuredCount: volumeCount, missingCount: total - volumeCount },
+    length: { value: lengthCount > 0 ? cleanQuantityPrecision(lengthSum) : null, measuredCount: lengthCount, missingCount: total - lengthCount },
   };
 
   const preferred = preferredBasisForClass(ifcClass);
@@ -183,13 +223,15 @@ function buildGroup(
     ...(storey ? { storeyId: storey.id, storeyName: storey.name, storeyElevation: storey.elevation } : {}),
     elementIds,
     elementCount: total,
+    decomposedParentCount,
     quantities,
     defaultBasis,
   };
 }
 
-function roundQuantity(value: number): number {
-  return Math.round(value * 10000) / 10000;
+/** Preserve full calculation precision while stripping binary float dust (never zeroes tiny positive values like 0.00004 m³). */
+function cleanQuantityPrecision(value: number): number {
+  return value === 0 ? 0 : Number(value.toPrecision(12));
 }
 
 /**
@@ -226,12 +268,13 @@ export function collectCostElementGroups(
     bucket.elementIds.push(expressId);
   }
 
+  const decomposedParents = findDecomposedPhysicalParents(store, view, seenIds);
   const readQsets = makeElementQuantityReader(store, view);
   const unitContexts = entityUnitContexts(store, view);
   const groups: CostElementGroup[] = [];
   for (const [key, bucket] of buckets) {
     bucket.elementIds.sort((a, b) => a - b);
-    groups.push(buildGroup(key, bucket.ifcClass, bucket.elementIds, readQsets, unitContexts, bucket.storey));
+    groups.push(buildGroup(key, bucket.ifcClass, bucket.elementIds, readQsets, unitContexts, decomposedParents, bucket.storey));
   }
 
   groups.sort((a, b) => {
@@ -257,26 +300,39 @@ export function collectCostElementGroups(
   return { groups, hasStoreys, hasAnyPhysicalQuantity };
 }
 
+const MAX_RATE_VALUE = 1e15;
+
 /** Parse a user-typed non-negative finite rate. Blank string returns `null`. */
 export function parseRateInput(raw: string): { value: number | null; invalid: boolean } {
   const trimmed = raw.trim().replace(',', '.');
   if (trimmed === '') return { value: null, invalid: false };
   const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed < 0) return { value: null, invalid: true };
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_RATE_VALUE) return { value: null, invalid: true };
   return { value: parsed, invalid: false };
 }
 
-/** Exact decimal multiplication of two finite non-negative JS numbers as string. */
+/** Expand a non-negative finite JS number (including scientific notation) into exact integer digits + decimal scale. */
+function numberToExactDecimal(n: number): { value: bigint; scale: number } {
+  if (n === 0) return { value: 0n, scale: 0 };
+  const raw = n.toString().toLowerCase();
+  const [mantissa, expPart] = raw.split('e');
+  const exp = expPart ? Number.parseInt(expPart, 10) : 0;
+  const dot = mantissa.indexOf('.');
+  const fracLen = dot === -1 ? 0 : mantissa.length - dot - 1;
+  const digits = (dot === -1 ? mantissa : mantissa.slice(0, dot) + mantissa.slice(dot + 1)).replace(/^0+/, '') || '0';
+  const netShift = exp - fracLen;
+  if (netShift >= 0) {
+    return { value: BigInt(digits + '0'.repeat(netShift)), scale: 0 };
+  }
+  return { value: BigInt(digits), scale: -netShift };
+}
+
+/** Exact decimal multiplication of two finite non-negative JS numbers as string (supports scientific notation and arbitrary precision). */
 function multiplyDecimals(a: number, b: number): string {
-  const toInt = (n: number): { value: bigint; scale: number } => {
-    const text = n.toFixed(6).replace(/\.?0+$/, '');
-    const dot = text.indexOf('.');
-    if (dot === -1) return { value: BigInt(text), scale: 0 };
-    return { value: BigInt(text.slice(0, dot) + text.slice(dot + 1)), scale: text.length - dot - 1 };
-  };
-  const left = toInt(a);
-  const right = toInt(b);
+  const left = numberToExactDecimal(a);
+  const right = numberToExactDecimal(b);
   const product = left.value * right.value;
+  if (product === 0n) return '0';
   const scale = left.scale + right.scale;
   const digits = product.toString().padStart(scale + 1, '0');
   const whole = digits.slice(0, digits.length - scale);

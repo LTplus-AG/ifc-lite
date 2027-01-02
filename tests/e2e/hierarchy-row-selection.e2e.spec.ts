@@ -12,6 +12,20 @@ declare global {
 }
 
 const SECOND_MODEL = 'apps/viewer/public/samples/building-architecture-rev-b.ifc';
+// Under SwiftShader CI, switching into a lazy-loaded hierarchy grouping right
+// after first paint shares the software GPU process with deferred quantized
+// pipeline compilation and LocationMap WebGL setup, which can pause React's
+// commit past Playwright's 5 s default expect timeout.
+const TREE_READY_TIMEOUT = 30_000;
+
+async function waitForTreeReady(
+  page: Page,
+  name: 'Hierarchy' | 'By Class' | 'By Material' | 'By Group',
+): Promise<void> {
+  await expect(page.getByRole('tree', { name, exact: true })).toHaveAttribute('aria-busy', 'false', {
+    timeout: TREE_READY_TIMEOUT,
+  });
+}
 
 async function waitForModels(page: Page, count: number): Promise<void> {
   await page.waitForFunction((n) => {
@@ -47,8 +61,9 @@ test('authored IFC hierarchy rows select across 1/N models; actions alone change
   await waitForModels(page, 1);
 
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setHierarchyMode('type'));
+  await waitForTreeReady(page, 'By Class');
   const classRow = page.locator('[data-hierarchy-node-type="type-group"]').filter({ hasText: 'IfcWall' }).first();
-  await expect(classRow).toBeVisible();
+  await expect(classRow).toBeVisible({ timeout: TREE_READY_TIMEOUT });
   const beforeClass = await selectionState(page);
   await classRow.click();
   const afterClass = await selectionState(page);
@@ -64,8 +79,9 @@ test('authored IFC hierarchy rows select across 1/N models; actions alone change
   await page.screenshot({ path: info.outputPath('hierarchy-class-one-model.png') });
 
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setHierarchyMode('material'));
+  await waitForTreeReady(page, 'By Material');
   const materialRow = page.locator('[data-hierarchy-node-type="material-group"]').first();
-  await expect(materialRow).toBeVisible();
+  await expect(materialRow).toBeVisible({ timeout: TREE_READY_TIMEOUT });
   const beforeMaterial = await selectionState(page);
   await materialRow.click();
   const afterMaterial = await selectionState(page);
@@ -79,13 +95,14 @@ test('authored IFC hierarchy rows select across 1/N models; actions alone change
 
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().clearIsolation());
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setHierarchyMode('spatial'));
+  await waitForTreeReady(page, 'Hierarchy');
   const oneModelStorey = page.locator('[data-hierarchy-node-type="IfcBuildingStorey"]').first();
   for (let depth = 0; depth < 3 && await oneModelStorey.count() === 0; depth++) {
     const parent = page.locator('[data-hierarchy-node-type="IfcProject"], [data-hierarchy-node-type="IfcSite"], [data-hierarchy-node-type="IfcBuilding"]')
       .filter({ has: page.locator('button[aria-expanded="false"]') }).first();
     await parent.locator('button[aria-expanded="false"]').first().click();
   }
-  await expect(oneModelStorey).toBeVisible();
+  await expect(oneModelStorey).toBeVisible({ timeout: TREE_READY_TIMEOUT });
   await oneModelStorey.hover();
   await oneModelStorey.getByRole('button', { name: /^Solo storey / }).click();
   const oneModelSolo = await selectionState(page);
@@ -101,8 +118,9 @@ test('authored IFC hierarchy rows select across 1/N models; actions alone change
   await page.locator('#file-input-add').setInputFiles(SECOND_MODEL);
   await waitForModels(page, 2);
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setHierarchyMode('spatial'));
+  await expect(page.getByRole('tree', { name: 'Building Storeys', exact: true })).toBeVisible({ timeout: TREE_READY_TIMEOUT });
   const storeyRow = page.locator('[data-hierarchy-node-type="unified-storey"]').first();
-  await expect(storeyRow).toBeVisible();
+  await expect(storeyRow).toBeVisible({ timeout: TREE_READY_TIMEOUT });
   const beforeStorey = await selectionState(page);
   await storeyRow.click();
   const afterStorey = await selectionState(page);
@@ -127,8 +145,9 @@ test('authored IFC hierarchy rows select across 1/N models; actions alone change
   // Radix renders its menu outside the hierarchy row. React still bubbles
   // the item click through the row's owner, so filtering must not select it.
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setHierarchyMode('type'));
+  await waitForTreeReady(page, 'By Class');
   const filterSource = page.locator('[data-hierarchy-node-type="type-group"]').filter({ hasText: 'IfcWall' }).first();
-  await expect(filterSource).toBeVisible();
+  await expect(filterSource).toBeVisible({ timeout: TREE_READY_TIMEOUT });
   await filterSource.hover();
   await filterSource.getByRole('button', { name: /^Actions for IfcWall/ }).click();
   const portaledFilter = page.getByRole('menuitem', { name: 'Filter by this' });
@@ -165,8 +184,9 @@ END-ISO-10303-21;`);
     const model = [...state.models.values()][0];
     return [89, 203].map(id => state.toGlobalId(model.id, id));
   });
+  await waitForTreeReady(page, 'By Group');
   const parent = page.locator('[data-hierarchy-node-type="group"]').filter({ hasText: 'Rental units' });
-  await expect(parent).toHaveCount(1);
+  await expect(parent).toHaveCount(1, { timeout: TREE_READY_TIMEOUT });
   await parent.getByRole('button', { name: 'Expand Rental units', exact: true }).click();
   const child = page.getByRole('button', { name: 'Expand house - living space', exact: true });
   await expect(child).toHaveCount(1);

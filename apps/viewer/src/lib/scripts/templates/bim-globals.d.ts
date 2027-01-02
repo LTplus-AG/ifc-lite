@@ -898,6 +898,8 @@ declare namespace BimIds {
     passedSpecifications: number;
     /** Specifications that failed */
     failedSpecifications: number;
+    /** Subset of failures without a definite violation because a check was unreadable. */
+    notEvaluatedSpecifications?: number;
     /** Total entities checked across all specifications */
     totalEntitiesChecked: number;
     /** Entities that passed all requirements */
@@ -928,6 +930,8 @@ declare namespace BimIds {
     cardinalityResult?: IDSCardinalityResult;
     /** Set when unevaluable (e.g. a ReDoS-rejected pattern) — `status` is `'fail'` */
     error?: string;
+    /** Unreadable inputs, also retained alongside a definite failure. Null identifies a file-wide concern. */
+    notEvaluated?: ReadonlyArray<{ expressId: number | null; reason: string }>;
     /** Set-level (uniqueness/aggregate) check results (PR 3 onward; never set by IDS) */
     setResults?: SetResult[];
     /** True when `setResults` was capped before every set was evaluated */

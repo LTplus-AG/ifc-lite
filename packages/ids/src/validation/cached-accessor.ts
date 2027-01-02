@@ -7,6 +7,7 @@
  */
 
 import type { IFCDataAccessor, PartOfRelation } from '../types.js';
+import { evidence } from './evaluation-gaps.js';
 import { BoundedCache } from '../bounded-cache.js';
 
 /** Memoize a lookup over the whole model. A call that throws keeps nothing, so the next one tries again. */
@@ -135,5 +136,7 @@ export function createCachedAccessor(accessor: IFCDataAccessor): IFCDataAccessor
     };
   }
 
+  const source = evidence.get(accessor.getPropertySets);
+  if (source) evidence.set(cached.getPropertySets, source);
   return cached;
 }

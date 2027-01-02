@@ -228,10 +228,13 @@ export class CoordinateHandler {
         };
     }
 
-    /** Convert local (shifted) coordinates back to world coordinates */
+    /**
+     * Undo only the JavaScript shift in Y-up metres. For IFC world coordinates,
+     * use `viewerToIfcAxes(localPos)` plus `renderFrameWorldOffset(info)` instead.
+     */
     toWorldCoordinates(localPos: Vec3): Vec3 { return offsetVec3(localPos, this.originShift, 1); }
 
-    /** Convert world coordinates to local (shifted) coordinates */
+    /** Apply only the JavaScript shift in Y-up metres. */
     toLocalCoordinates(worldPos: Vec3): Vec3 { return offsetVec3(worldPos, this.originShift, -1); }
 
     /** Get current origin shift */

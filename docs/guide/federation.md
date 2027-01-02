@@ -334,42 +334,35 @@ For internal viewer store, allocator, headroom, and server-hydration rules, see
 
 ## Coordinates in a Federation
 
-Federated models share one **RTC frame** so their meshes align pixel-for-pixel
-instead of each model floating in its own re-based origin (see [Geometry
-Guide → Coordinate Handling](geometry.md#coordinate-handling) for what an RTC
-offset is and why the mesher applies one). One rule decides which frame that
-is, and it does not depend on load order:
+The viewer chooses one **RTC anchor** for IFC models that share a coordinate
+system. The anchor is a translation in IFC Z-up metres. To follow the same
+steps in another viewer, use the helpers below.
 
-- **The anchor is the earliest-loaded model that has a `wasmRtcOffset`.**
-  Models without one (small, near-origin coordinates) are skipped. If no model
-  has one, every model is in the raw frame and there is nothing to share.
-- **At load**, the viewer passes that anchor to the new model as
-  `sharedRtcOffset`, so it is meshed against it
-  (`apps/viewer/src/hooks/useIfcFederation.ts`, `chooseSharedRtcOffset` in
-  `@ifc-lite/geometry/world-frame`).
-- **After every federated load settles**, the viewer converges every other
-  loaded model onto the anchor (`apps/viewer/src/hooks/ingest/federationRtcRebase.ts`,
-  `convergeGeometryOntoRtcAnchor` in `@ifc-lite/geometry/rtc-rebase`). This is
-  what covers a near-origin model loaded *before* the first anchored one, and
-  loads that overlap and finish in either order. The move is a translation of
-  each mesh's double-precision `origin` plus the model's `coordinateInfo`
-  (`wasmRtcOffset`, `wasmRtcFrame`, `originalBounds`, `shiftedBounds`); the
-  float32 vertex `positions` are never touched, so no precision is lost at
-  map-coordinate magnitudes. A model's `coordinateInfo` can therefore change
-  after it has loaded: read it when you need it rather than caching it.
-- **The frame reported to consumers.** `federationFrameInfo`
-  (`@ifc-lite/geometry/world-frame`) applies the same rule: the
-  `coordinateInfo` of the earliest-loaded model with a `wasmRtcOffset`, or,
-  when no model has one, of the earliest-loaded model with any
-  `coordinateInfo`. `renderFrameWorldOffset`, BCF viewpoint export and the
-  other world-coordinate readouts use it as the federation's frame.
+1. Before loading a model, call `chooseSharedRtcOffset` from
+   `@ifc-lite/geometry/world-frame` with an iterable of records shaped like
+   `{ loadedAt, geometryResult }`, one per existing model. Among models with a
+   `geometryResult.coordinateInfo.wasmRtcOffset`, the helper picks the offset
+   with the smallest `loadedAt` timestamp. Pass the result as `sharedRtcOffset`
+   to `processAdaptive()`. Leave it `undefined` when
+   there is no anchor yet. Even an explicit zero overrides detection.
+   Keep the anchor separate from `mesh.origin`, which belongs to one mesh.
+2. After each load settles, check again. A model loaded first may have no
+   anchor, or two loads may have overlapped. Once you have an anchor, call
+   `convergeGeometryOntoRtcAnchor` from `@ifc-lite/geometry/rtc-rebase`
+   with the loaded geometry results and that anchor. Check `refused` before
+   treating them as aligned. The helper moves double-precision mesh origins
+   and updates `coordinateInfo` without rewriting float32 `positions`.
+3. For a camera or BCF viewpoint, `federationFrameInfo` from
+   `@ifc-lite/geometry/world-frame` prefers settled models. It chooses the
+   earliest anchored model, or the earliest one with frame information if
+   none has an anchor.
 
-For every model that can be converged (see the two exceptions below),
-loading a near-origin model and a georeferenced model in either order gives
-the same scene and the same reported frame. A model that is still streaming
-does not define the reported frame until its load settles.
+Rebasing preserves each model's JavaScript `originShift`. If these shifts
+differ, sharing an RTC anchor alone leaves a translation between the render
+frames. For [a vertex in IFC coordinates](geometry.md#from-a-mesh-vertex-to-ifc-coordinates),
+always use the mesh's current origin and its own model's current `coordinateInfo`.
 
-Two kinds of model stay outside the shared frame:
+Two kinds of model need special handling:
 
 - **Point clouds** (LAS/LAZ and the other scan formats) are never meshed
   against an RTC anchor in any load order. A compatible georeference aligns

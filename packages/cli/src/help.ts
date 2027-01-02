@@ -60,7 +60,8 @@ export function buildHelp(version: string): string {
                       [--no-rel-fills-element] [--no-rel-defines-by-type]
                       [--no-rel-associates-material] [--no-rel-aggregates] [--no-rel-nests]
                       [--connect-depth N] [--guid-map F] [--json]
-    ids       <file.ifc> <rules.ids>              Validate a model against IDS rules; audit, lint, format, diff and explain IDS files
+    ids       <file.ifc> <rules.ids>              Validate a model against IDS rules (exit 0 pass / 1 fail / 2 not evaluated); audit, lint, format, diff and explain IDS files
+              [--json] [--locale en|de|fr]        Full JSON report (with summary.notEvaluatedSpecifications) or localized text
               audit <rules.ids> [--json]          IDS 1.0 conformance audit (exit 1 on errors)
               lint <rules.ids> [--json] [--rules C,...] [--severity C=error|warning|info|off,...] [--fail-on error|warning|info|never]
               fmt <rules.ids> [--check|--write]   Canonical formatting (--check exits 1 when the file would change)

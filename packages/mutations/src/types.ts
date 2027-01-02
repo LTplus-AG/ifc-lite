@@ -327,18 +327,23 @@ export interface EffectiveChange {
 
 export type { MutationEntityRef, MutationEntityByIdIndex, MutationStoreShape } from './mutation-store-shape.js';
 
+let nextMutationIdCounter = 0;
+let nextChangeSetIdCounter = 0;
+
 /**
  * Generate a unique ID for mutations
  */
 export function generateMutationId(): string {
-  return `mut_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+  nextMutationIdCounter += 1;
+  return `mut_${Date.now()}_${nextMutationIdCounter.toString(36)}_${Math.random().toString(36).substring(2, 9)}`;
 }
 
 /**
  * Generate a unique ID for change sets
  */
 export function generateChangeSetId(): string {
-  return `cs_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+  nextChangeSetIdCounter += 1;
+  return `cs_${Date.now()}_${nextChangeSetIdCounter.toString(36)}_${Math.random().toString(36).substring(2, 9)}`;
 }
 
 /**

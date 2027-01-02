@@ -168,6 +168,9 @@ for (const result of report.specificationResults) {
   console.log(result.specification.name, result.status,
     `${checked} checked of ${result.applicableCount} applicable`);
   if (result.error) console.error(result.error);
+  for (const gap of result.notEvaluated ?? []) {
+    console.warn(gap.expressId ?? 'file', gap.reason);
+  }
   if (result.cardinalityResult?.passed === false) {
     console.warn(result.cardinalityResult.message);
   }
@@ -176,11 +179,26 @@ for (const result of report.specificationResults) {
 
 ### Read the verdict before counting failures
 
-A specification can fail with **zero failing entities**. Check `error` for
-an evaluation problem and `cardinalityResult` for a missing or excessive
-number of matches. For example, a rule requiring at least one door fails
-when the model has no applicable doors. Look for `Expected at least 1, found 0`.
-Check the model and applicability filters before editing door properties.
+A specification can fail with **zero failing entities**. Check `error` and
+`notEvaluated` for an evaluation problem, and `cardinalityResult` for a
+missing or excessive number of matches. For example, a rule requiring at
+least one door fails when the model has no applicable doors. Look for
+`Expected at least 1, found 0`. Check the model and applicability filters
+before editing door properties.
+
+When a specification cannot be evaluated — because of a dangling STEP
+reference, unresolved `UnitsInContext`, unverifiable restriction bound, or
+refused search pattern — the engine still reports `status: 'fail'` so
+existing callers fail closed, lists the affected elements (or `expressId: null`
+for file- or rule-wide gaps) in `result.notEvaluated`, sets `result.error`,
+and counts the specification in `report.summary.notEvaluatedSpecifications`
+(a subset of `failedSpecifications`). When the same specification also has a
+proven violation, the definite failure takes precedence (`error` is left
+unset and the specification is not counted in `notEvaluatedSpecifications`),
+while unreadable inputs remain listed in `result.notEvaluated`. In the CLI,
+`ifc-lite ids` exits `1` on any definite failure and `2` when only
+not-evaluated specifications remain (whereas `ifc-lite check` exits `2`
+whenever any rule errors).
 
 A positive `maxEntities` checks only the first matches **per specification**.
 With 80 matches and a limit of 10, `applicableCount` is 80 while

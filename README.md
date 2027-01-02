@@ -128,6 +128,8 @@ vertices once. See [Three.js](https://ifclite.dev/docs/tutorials/threejs-integra
 [shared multi-file scene](https://ifclite.dev/docs/guide/federation/#draw-several-files-in-one-scene)
 (restoring render offsets alone cannot align different map conversions).
 
+For measurements or export, [convert a mesh vertex to IFC world coordinates](https://ifclite.dev/docs/guide/geometry/#from-a-mesh-vertex-to-ifc-coordinates) using the model’s `coordinateInfo`.
+
 ## Query entities
 
 Use `bim.query().byType(...)` as the default: it includes subtypes automatically.

@@ -23,6 +23,7 @@ import {
   STREAM_ENDED_WITHOUT_TERMINAL_EVENT,
 } from './parquet-stream-events.js';
 import type { ClientTransport } from './client-parquet.js';
+import { reviveJsonMeshTypedArrays } from './json-mesh-typed-arrays.js';
 
 /**
  * How long the hash-only cache probe may take to answer with its HEADERS
@@ -181,12 +182,15 @@ export async function* executeParseStream(
   // were a malformed frame.
   const decodeFrame = (frame: string): StreamEvent | undefined => {
     if (!frame.startsWith('data: ')) return undefined;
+    let event: StreamEvent;
     try {
-      return JSON.parse(frame.slice(6)) as StreamEvent;
+      event = JSON.parse(frame.slice(6)) as StreamEvent;
     } catch (err) {
       console.warn('[client] Skipping malformed SSE event:', frame, err);
       return undefined;
     }
+    reviveJsonMeshTypedArrays(event);
+    return event;
   };
 
   try {

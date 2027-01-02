@@ -49,7 +49,7 @@ try {
 if (!meshes.length) throw new Error('No placed parts');
 console.log(`${meshes.length} placed meshes`, coordinateInfo);
 // Each mesh: { expressId, origin, positions: Float32Array, normals, indices: Uint32Array, color, ifcType }
-// Positions are relative to `origin`: render-frame position = (origin ?? [0, 0, 0]) + position (Y up, metres)
+// Render position (Y-up, metres) = origin + position. An absent origin means zero.
 ```
 
 `processAdaptive()` returns an async generator; meshing starts only when you consume it. It meshes files under 2 MB (`sizeThreshold`) in one batch. Larger files go to the worker pool when workers can run here, and otherwise stream on the main thread. With `{ enableInstancing: false }`, every part arrives as an ordinary flat mesh in `event.meshes`. Models with many repeats can then need more memory and draw calls.
@@ -80,30 +80,15 @@ Unset / `'medium'` reproduces the engine's historical densities byte-for-byte. L
 
 ## Coordinate handling
 
-Meshes are produced in a Y-up, RTC-shifted render frame to keep `Float32Array` precision on large-coordinate models. To convert a render-frame position back into IFC Z-up world metres, combine `viewerToIfcAxes` with `renderFrameWorldOffset` from `@ifc-lite/geometry/world-frame` (never read `originShift` alone, which misses `wasmRtcOffset`):
-
-```typescript
-import { renderFrameWorldOffset, viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
-import type { CoordinateInfo } from '@ifc-lite/geometry';
-
-function renderPointToIfcWorld(
-  point: { x: number; y: number; z: number },
-  coordinateInfo: CoordinateInfo,
-) {
-  const localIfc = viewerToIfcAxes(point);
-  const offset = renderFrameWorldOffset(coordinateInfo);
-  return {
-    x: localIfc.x + offset.x,
-    y: localIfc.y + offset.y,
-    z: localIfc.z + offset.z,
-  };
-}
-```
+To [recover IFC world coordinates from a mesh vertex](https://ifclite.dev/docs/guide/geometry/#from-a-mesh-vertex-to-ifc-coordinates), add the mesh origin, rotate to IFC Z-up with `viewerToIfcAxes`, then add `renderFrameWorldOffset(result.coordinateInfo)`.
 
 The mesh pre-pass also publishes its exact IFC Z-up, metre-based `RtcFrame` as
 `coordinateInfo.wasmRtcFrame`. Pass that frame to auxiliary parsers for the
-same loaded model so grids, alignments, and symbolic geometry use the mesh
-origin exactly:
+same loaded model so grids, alignments, and symbolic geometry use the same
+RTC offset. If `originShift` is nonzero, subtract it from each Y-up grid
+and alignment point. Symbols store plan positions as `(renderX, renderZ)`
+pairs with a separate elevation. Subtract `originShift.x` from the first
+coordinate, `originShift.z` from the second and `originShift.y` from `worldY`.
 
 ```typescript
 import { GeometryProcessor, type CoordinateInfo } from '@ifc-lite/geometry';

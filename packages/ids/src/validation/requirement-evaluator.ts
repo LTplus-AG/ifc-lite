@@ -18,8 +18,11 @@ import type {
   TranslationService,
   SpecificationResult,
 } from '../types.js';
+import { formatConstraint } from '../constraints/index.js';
+import { unverifiableBounds } from '../facets/unverifiable-bounds.js';
 import { checkFacet } from '../facets/index.js';
 import { formatFailureReason, formatRequirementDescription } from './format-failure-reason.js';
+import type { EvaluationGaps } from './evaluation-gaps.js';
 import { boundedPassRate } from './pass-rate.js';
 
 /**
@@ -28,7 +31,10 @@ import { boundedPassRate } from './pass-rate.js';
  * every entity result — for enumeration constraints that meant building
  * the same multi-KB string thousands of times.
  */
-export type DescriptionCache = Map<IDSRequirement, string>;
+export type DescriptionCache = Map<IDSRequirement, {
+  checkedDescription: string;
+  boundsFailure?: { type: 'UNVERIFIABLE_BOUNDS'; reason: string };
+}>;
 
 /**
  * Validate requirements for a single entity
@@ -39,6 +45,7 @@ export function validateEntityRequirements(
   modelId: string,
   accessor: IFCDataAccessor,
   descriptionCache: DescriptionCache,
+  gaps: EvaluationGaps,
   translator?: TranslationService
 ): IDSEntityResult {
   const requirementResults: IDSRequirementResult[] = [];
@@ -47,6 +54,15 @@ export function validateEntityRequirements(
   // A prohibited specification adds a failing check per element (#7403).
   for (const requirement of checks) {
     const result = checkRequirement(requirement, expressId, accessor, descriptionCache, translator);
+    const gap = gaps.inspect(expressId, requirement.facet);
+    if (gap) {
+      const reason = descriptionCache.get(requirement)?.boundsFailure?.reason ?? gap.reason;
+      gaps.record({ expressId: gap.expressId, reason });
+      result.status = 'fail';
+      result.failureReason = reason;
+    } else if (result.status === 'fail') {
+      gaps.definiteFailure = true;
+    }
     requirementResults.push(result);
     if (result.status === 'fail') allPassed = false;
   }
@@ -63,7 +79,9 @@ export function validateEntityRequirements(
 }
 
 /** Failures meaning "could not be verified", never a prohibition's pass. */
-const UNVERIFIABLE_FAILURES: ReadonlySet<string> = new Set(['CLASSIFICATION_UNRESOLVED', 'MATERIAL_UNRESOLVED', 'PROPERTY_DATATYPE_UNKNOWN']);
+const UNVERIFIABLE_FAILURES: ReadonlySet<string> = new Set([
+  'CLASSIFICATION_UNRESOLVED', 'MATERIAL_UNRESOLVED', 'PROPERTY_DATATYPE_UNKNOWN', 'UNVERIFIABLE_BOUNDS',
+]);
 
 /**
  * Check a single requirement against an entity
@@ -75,14 +93,40 @@ function checkRequirement(
   descriptionCache: DescriptionCache,
   translator?: TranslationService
 ): IDSRequirementResult {
+  // Both the description and restriction validity are fixed for this run.
+  // Keep the internal failure separate from the public facet mismatch (#15686).
+  let cached = descriptionCache.get(requirement);
+  if (!cached) {
+    const checkedDescription = translator
+      ? translator.describeRequirement(requirement)
+      : formatRequirementDescription(requirement);
+    cached = { checkedDescription };
+    const bounds = unverifiableBounds(requirement.facet);
+    if (bounds) {
+      const reason = translator && bounds.unparseableFacets?.length
+        ? translator.describeConstraint(bounds)
+        : formatConstraint(bounds);
+      cached.boundsFailure = {
+        type: 'UNVERIFIABLE_BOUNDS',
+        reason: translator ? translator.t('failures.unknown', { reason }) : `Cannot verify ${reason}`,
+      };
+    }
+    descriptionCache.set(requirement, cached);
+  }
+  const { checkedDescription, boundsFailure } = cached;
   const facetResult = checkFacet(requirement.facet, expressId, accessor);
 
   // What cannot be verified fails even a prohibition, keeping its reason (#3996, #5224, #5227).
   let status: 'pass' | 'fail' | 'not_applicable';
   let failureReason: string | undefined;
-  const unverifiable = UNVERIFIABLE_FAILURES.has(facetResult.failure?.type ?? '');
+  const unverifiable = UNVERIFIABLE_FAILURES.has(boundsFailure?.type ?? facetResult.failure?.type ?? '');
   switch (unverifiable ? 'required' : requirement.optionality) {
     case 'required':
+      if (boundsFailure) {
+        status = 'fail';
+        failureReason = boundsFailure.reason;
+        break;
+      }
       status = facetResult.passed ? 'pass' : 'fail';
       if (!facetResult.passed) {
         failureReason = translator
@@ -160,16 +204,6 @@ function checkRequirement(
       status = facetResult.passed ? 'pass' : 'fail';
   }
 
-  // Generate checked description. It is entity-independent, so format
-  // it once per requirement per run — not once per entity result.
-  let checkedDescription = descriptionCache.get(requirement);
-  if (checkedDescription === undefined) {
-    checkedDescription = translator
-      ? translator.describeRequirement(requirement)
-      : formatRequirementDescription(requirement);
-    descriptionCache.set(requirement, checkedDescription);
-  }
-
   return {
     // `IDSRequirement` has no `label` of its own (#5138 §5) — the
     // generalised `RequirementResult.requirement: RequirementSummary`
@@ -237,6 +271,7 @@ export function calculateSummary(
   let totalSpecifications = specificationResults.length;
   let passedSpecifications = 0;
   let failedSpecifications = 0;
+  let notEvaluatedSpecifications = 0;
   let totalEntitiesChecked = 0;
   let totalEntitiesPassed = 0;
   let totalEntitiesFailed = 0;
@@ -246,6 +281,7 @@ export function calculateSummary(
       passedSpecifications++;
     } else if (result.status === 'fail') {
       failedSpecifications++;
+      if (result.notEvaluated?.length && result.error) notEvaluatedSpecifications++;
     }
 
     totalEntitiesChecked += result.applicableCount;
@@ -270,6 +306,7 @@ export function calculateSummary(
     totalSpecifications,
     passedSpecifications,
     failedSpecifications,
+    ...(notEvaluatedSpecifications && { notEvaluatedSpecifications }),
     totalEntitiesChecked,
     totalEntitiesPassed,
     totalEntitiesFailed,

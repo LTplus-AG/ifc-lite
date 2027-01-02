@@ -92,7 +92,7 @@ Shifted:   (234.567, -108.766, 0.0)  ← GPU-friendly!
 | Constant | Value | Purpose |
 |----------|-------|---------|
 | `LARGE_COORD_THRESHOLD_METERS` | 1,000m (1km, was 10km before #4934) | Triggers RTC shift detection. Rust-side; ask `coord_is_large` rather than comparing against it, so the comparison (strictly greater, any axis, absolute value) stays in one place. One live exception, `ModelBounds::has_large_coordinates`, compares the six scaled bbox extents directly; it uses the same `>` so it agrees today, and routing it through the predicate is the obvious follow-up |
-| `NORMAL_COORD_THRESHOLD_M` | 10,000m | Above it, geometry that WASM did not move is shifted in TypeScript (TS, `packages/geometry/src/coordinate-bounds.ts`) |
+| `NORMAL_COORD_THRESHOLD_M` | 10,000m | Threshold for the [JavaScript shift](#limits-for-the-model-bounds). Batch and whole-model checks differ. |
 | `RTC_LOCAL_LIMIT_M` | 100,000m | Vertices of a moved model at or beyond it are left out of the model bounds (TS, `packages/geometry/src/coordinate-bounds.ts`) |
 | `MAX_REASONABLE_COORD` | 10,000,000m | Reject obviously corrupt values (TS, `CoordinateHandler`) |
 
@@ -311,7 +311,7 @@ RTC removes the model-wide offset, but a building placement of a few hundred met
 
 ```typescript
 // MeshData (packages/geometry/src/types.ts)
-// Per-element local-frame origin (metres): world position of vertex i =
+// Per-element origin in metres. Y-up render position of vertex i =
 // origin + positions[3i..3i+3].
 origin?: [number, number, number];
 ```
@@ -322,11 +322,13 @@ The framed transform path (`mesh_world.rs`) transforms every vertex in f64, trac
 
 `ifc_lite_geometry::math::frame` is the one definition of the IFC Z-up to WebGL Y-up conversion `(x, y, z) -> (x, z, -y)`: point and vertex swaps (`zup_to_yup`, `yup_to_zup`, `zup_to_yup_in_place`), the AABB min/max reversal on the negated axis (`aabb_zup_to_yup`), and matrix conjugation `S·M·Sᵀ` (`conjugate_zup_to_yup`, an exact signed permutation that folds the sign of zero to `+0.0`). Point swaps never fold `-0.0`.
 
-## TypeScript Layer (Fallback)
+## TypeScript Layer
 
 ### CoordinateHandler
 
-`packages/geometry/src/coordinate-handler.ts` provides TypeScript-side coordinate handling as a fallback when WASM doesn't apply RTC:
+`CoordinateHandler` in `packages/geometry/src/coordinate-handler.ts` computes
+the bounds and applies the [additional JavaScript shift](#limits-for-the-model-bounds)
+when needed.
 
 ```typescript
 export const NORMAL_COORD_THRESHOLD_M = 10000;
@@ -422,13 +424,20 @@ dimension: rounding decides whether a vertex exactly on it counts.
 The limit applies to the bounds only. When the handler shifts vertices itself, it cleans up
 against `MAX_REASONABLE_COORD`.
 
-The handler decides that shift from the first batch with usable flat geometry: it shifts by
+Streaming, the worker pool and small adaptive loads use incremental bounds.
+The handler decides the shift from the first batch with usable flat geometry. It shifts by
 the centre of that batch when WASM did not move the model and the centre distance or the
 size exceeds `NORMAL_COORD_THRESHOLD_M` (10 km). The shift therefore depends on which batch
 arrives first. The occurrences in instanced shards and GPU-parametric blobs never cause a
 shift, but they take it: their transforms move by the same amount as the flat meshes. If a
 batch of them comes before the decision, they have gone out unshifted, and the model is not
 shifted at all.
+
+`GeometryProcessor.process()` checks the complete mesh bounds. If any absolute
+bound exceeds 10 km, it subtracts the box centre **even if WASM already applied
+RTC**. For example, a model spanning X = −2 to 10,003 m after RTC gets another
+5,000.5 m subtracted from X here. The incremental paths keep those X coordinates.
+Both results describe the same geometry in different render frames.
 
 Native buffer streaming and adaptive native processing have no pre-pass decision and
 retain the legacy first-vertex vote; WASM callers set their authoritative frame first
@@ -499,25 +508,27 @@ handler.reset();
 
 #### CoordinateInfo Structure
 
-```typescript
-interface CoordinateInfo {
-    originShift: Vec3;        // Shift applied to vertices
-    originalBounds: AABB;     // Bounds in original coordinates
-    shiftedBounds: AABB;      // Bounds after shift (GPU coordinates)
-    hasLargeCoordinates: boolean; // True if RTC shift was needed
-}
-```
-
-**Note**: `hasLargeCoordinates` indicates the model had coordinates requiring RTC shift. This is NOT the same as being georeferenced - proper georeferencing uses `IfcMapConversion`.
+| Field | Meaning for WASM meshes |
+| --- | --- |
+| `wasmRtcFrame` | Selected IFC Z-up frame in metres, including an explicit `needsShift: false` decision. Absence means the producer supplied no frame metadata. |
+| `wasmRtcOffset` | IFC Z-up translation subtracted by WASM, present only when applied. |
+| `originShift` | Additional Y-up translation in metres. JavaScript subtracts it from the mesh origin, or from the positions if there is no origin. |
+| `hasLargeCoordinates` | Whether the JavaScript shift ran. It says nothing about WASM RTC or georeferencing. |
+| `originalBounds`, `shiftedBounds` | Y-up bounds before and after the JavaScript shift. Both already reflect WASM RTC. |
+| `lengthUnitScale` | Metres per project length unit when available. One value cannot describe mixed units. |
 
 ## Usage Patterns
 
 ### Pattern 1: Streaming via GeometryProcessor
 
-The high-level `@ifc-lite/geometry` processor surfaces the RTC offset as a
-stream event before the first batch, then yields RTC-shifted meshes:
+`processStreaming()` and the worker pool announce the RTC decision before
+meshes arrive. On an `rtcOffset` event, `hasRtc` tells you whether WASM used
+the offset. The pool can correct that decision before the first jobs.
+Small `processAdaptive()` loads skip this event. Keep the final
+`coordinateInfo` for world coordinates on all three paths.
 
 ```typescript
+import { GeometryProcessor } from '@ifc-lite/geometry';
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
@@ -527,15 +538,13 @@ const geometry = new GeometryProcessor();
 await geometry.init();
 
 for await (const event of geometry.processStreaming(buffer)) {
-    if (event.type === 'rtcOffset') {
-        // Store for coordinate conversion back to world space
-        setRtcOffset(event.rtcOffset);
-    } else if (event.type === 'batch') {
-        // Meshes already have RTC applied
-        // (class 1 and 2 meshes are type geometry, without a place in the building)
+    if (event.type === 'batch') {
         renderer.addMeshes(event.meshes.filter(
           (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
         ));
+    } else if (event.type === 'complete') {
+        const info = event.coordinateInfo;
+        console.log('WASM offset (Z-up)', info.wasmRtcOffset, 'JS shift (Y-up)', info.originShift);
     }
 }
 ```
@@ -567,30 +576,12 @@ const rtcOffset = { x, y, z };
 
 ### Pattern 3: Converting Back to World Coordinates
 
-For measurements, export, or display:
-
-```typescript
-function toWorldCoordinates(localPoint: Vec3, rtcOffset: Vec3): Vec3 {
-    return {
-        x: localPoint.x + rtcOffset.x,
-        y: localPoint.y + rtcOffset.y,
-        z: localPoint.z + rtcOffset.z
-    };
-}
-
-// Example: Display measurement in world coordinates
-const localStart = getMeasurementStart();
-const localEnd = getMeasurementEnd();
-
-const worldStart = toWorldCoordinates(localStart, rtcOffset);
-const worldEnd = toWorldCoordinates(localEnd, rtcOffset);
-
-const distance = Math.sqrt(
-    Math.pow(worldEnd.x - worldStart.x, 2) +
-    Math.pow(worldEnd.y - worldStart.y, 2) +
-    Math.pow(worldEnd.z - worldStart.z, 2)
-);
-```
+Use the [mesh vertex recipe](../guide/geometry.md#from-a-mesh-vertex-to-ifc-coordinates)
+for WASM output. For a pick already in the render frame, skip the mesh origin.
+Rotate the Y-up point with `viewerToIfcAxes` and add `renderFrameWorldOffset(info)`.
+Adding the IFC Z-up RTC directly to a Y-up point gives the wrong position.
+A distance check can miss this mistake because a common translation cancels
+when you subtract the endpoints.
 
 ## Debugging
 
@@ -601,7 +592,7 @@ const distance = Math.sqrt(
 | Meshes at wrong position | RTC offset not applied consistently | Ensure all paths use same RTC offset |
 | Vertices scattered wildly | Per-vertex RTC decision | Fix to per-mesh decision |
 | Some meshes at origin | Only part of the model was moved | Apply one shift to every mesh; see [Limits for the Model Bounds](#limits-for-the-model-bounds) |
-| Jittery rendering | RTC not applied | Check if `hasRtcOffset` returns true |
+| Jittery rendering | RTC not applied | Check `coordinateInfo.wasmRtcOffset` and `originShift` |
 
 ### Logging RTC Status
 

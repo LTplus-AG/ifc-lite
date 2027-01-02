@@ -15,6 +15,7 @@ export function unevaluableSpecificationResult(
   spec: IDSSpecification,
   err: unknown
 ): IDSSpecificationResult {
+  const reason = `Specification could not be evaluated: ${describeThrown(err)}`;
   return {
     specification: spec,
     status: 'fail',
@@ -23,7 +24,8 @@ export function unevaluableSpecificationResult(
     failedCount: 0,
     passRate: 0,
     entityResults: [],
-    error: `Specification could not be evaluated: ${describeThrown(err)}`,
+    error: reason,
+    notEvaluated: [{ expressId: null, reason }],
   };
 }
 

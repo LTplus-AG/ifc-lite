@@ -6,8 +6,9 @@ Guide to geometry extraction and processing in IFClite.
 
 All geometry is produced by a single Rust pipeline (`produce_element_meshes`
 in the processing crate), whether it runs through the browser WASM build, the
-worker pool, or a native host. Every consumer therefore gets identical
-per-element meshes, and fixes to the mesher land once for all paths.
+worker pool, or a native host. Fixes to the mesher apply across paths.
+The same element can have different render coordinates depending on how
+the model was loaded.
 
 Flat batches can reuse the local mesh of an `IfcMappedItem` source item across
 occurrences. Each occurrence still resolves its own mapping, placement, styles
@@ -236,6 +237,64 @@ Format v25 also keeps the optional per-mesh `shadingColor`, `localBounds`
 (pre-placement object-space AABB) and `localToWorld` (placement matrix), so
 a cache hit carries the same values as the fresh load. Older entries read
 these fields as absent; nothing is inferred from `origin` or chunk bounds.
+
+### From a mesh vertex to IFC coordinates
+
+Set `enableInstancing: false` on `GeometryProcessor` so repeated parts arrive
+as meshes. Keep only placed geometry with `isPlacedGeometryClass(geometryClassOf(mesh))`
+using both helpers from `@ifc-lite/geometry/geometry-class`. Type geometry has
+no placement in the building.
+
+For a placed WASM mesh, add `mesh.origin` once to the vertex in `mesh.positions`.
+An absent origin means zero. The result is a Y-up render point in metres.
+You can measure distances between points in that frame directly. To recover
+IFC world coordinates, rotate the point to Z-up and restore the model translation.
+Keep the sums in JavaScript numbers so large coordinates retain their precision.
+
+Use `result.coordinateInfo` from `process()`. For `processAdaptive()`,
+`processStreaming()` or `processParallel()`, keep `event.coordinateInfo` from
+`complete`. A batch may lack it, and small adaptive loads skip the `rtcOffset`
+event. That event describes only the WASM part of the translation.
+
+```typescript
+import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
+import { renderFrameWorldOffset, viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
+
+function ifcVertex(mesh: MeshData, i: number, info: CoordinateInfo, scale = info.lengthUnitScale) {
+  const [x, y, z] = mesh.origin ?? [0, 0, 0];
+  const p = mesh.positions, k = 3 * i;
+  const v = viewerToIfcAxes({ x: x + p[k]!, y: y + p[k + 1]!, z: z + p[k + 2]! });
+  const d = renderFrameWorldOffset(info);
+  const metres = [v.x + d.x, v.y + d.y, v.z + d.z];
+  const projectUnits = scale !== undefined && Number.isFinite(scale) && scale > 0
+    ? metres.map(n => n / scale) : undefined;
+  return { metres, projectUnits };
+}
+```
+
+For a single project, `ifcVertex(mesh, 0, info)` uses `info.lengthUnitScale`
+directly. The ownership lookup returns `undefined` for single-project files.
+
+For example, a Y-up render point `(2, 0, 1)` becomes `(2, −1, 0)` in Z-up.
+With a combined IFC offset of `(2600123.456, 1200345.678, 432.1)` metres, the
+result is `(2600125.456, 1200344.678, 432.1)` metres. For a millimetre project,
+divide the **whole point** by 0.001 to get `(2600125456, 1200344678, 432100)` mm.
+If the scale is missing or invalid, `projectUnits` is `undefined`.
+
+Check ownership **only for files with several projects**. The load reports
+one scale even when their units differ. Call
+`resolveOwningIfcProjectId(store.entityIndex, store.relationships, mesh.expressId)`
+from `@ifc-lite/parser`. If it returns `undefined`, use only `metres`.
+The scale alone cannot confirm ownership because `resolveEntityLengthUnitScale`
+silently falls back to the first project's scale when the owner is unknown.
+Trust project units only when the owner's length unit can be resolved.
+An unreadable declaration can also yield a fallback scale, so use only
+`metres` in that case. For a known owner with a resolved unit, pass
+`resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, mesh.expressId)`
+as the fourth argument to `ifcVertex`. Resolve the scale once per element.
+
+Mapping IFC world coordinates to a projected coordinate system is a separate
+step using `IfcMapConversion`.
 
 ### Exact extrusion source definitions
 
@@ -725,75 +784,25 @@ flowchart LR
 
 ### Auto Origin Shift
 
-For a georeferenced or otherwise far-from-origin model, the large offset is
-usually removed by the WASM mesh pass itself and reported as
-`coordinateInfo.wasmRtcOffset` — an **IFC Z-up** translation, not yet in the
-mesh's Y-up axes. `originShift` (already Y-up) is a second, JS-side shift that
-only fires when WASM did *not* re-base the model and it is still more than
-`NORMAL_COORD_THRESHOLD_M` (10&nbsp;km) from the origin
-(`packages/geometry/src/coordinate-handler.ts`). For most real georeferenced
-models `wasmRtcOffset` is the one that is set and `originShift` stays
-`{ x: 0, y: 0, z: 0 }` — reading only `originShift`, as the previous version of
-this example did, silently drops the WASM offset and hands back render-frame
-coordinates while presenting them as world coordinates.
+The [vertex conversion](#from-a-mesh-vertex-to-ifc-coordinates) uses
+`renderFrameWorldOffset` to combine two translations in metres.
 
-`hasLargeCoordinates` tracks only the JS `originShift` path, so it is `false`
-whenever WASM already re-based the model. `wasmRtcOffset !== undefined` alone
-is not enough either, because a model shifted only by `originShift` has
-`hasLargeCoordinates: true` and no `wasmRtcOffset`. To ask "was this model
-shifted at all?", check both:
-`coordinateInfo.hasLargeCoordinates || coordinateInfo.wasmRtcOffset !== undefined`.
+- `wasmRtcOffset` is the IFC Z-up offset subtracted by WASM. It is absent
+  when WASM applies no offset. The full `wasmRtcFrame` also records a
+  `needsShift: false` decision for auxiliary parsers.
+- `originShift` is the subsequent Y-up translation subtracted by JavaScript.
+  `hasLargeCoordinates` describes only this step. It can be false for a model
+  that WASM moved hundreds of kilometres.
 
-`@ifc-lite/geometry/world-frame` is the one place that combines both offsets
-and applies the Y-up/Z-up axis swap (`scripts/check-rtc-frame-copies.mjs`
-fails CI on any hand-rolled copy of this arithmetic outside that module):
+Streaming, the worker pool and small adaptive loads skip the JavaScript shift
+when WASM applied RTC. Otherwise the first eligible batch can trigger it.
+`process()` checks all mesh bounds even after RTC, so **both offsets can apply**.
+See [how the bounds determine the shift](../architecture/coordinate-handling.md#limits-for-the-model-bounds).
 
-```typescript
-import { GeometryProcessor, type Vec3 } from '@ifc-lite/geometry';
-import { renderFrameWorldOffset, viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
-
-const geometry = new GeometryProcessor();
-await geometry.init();
-
-const result = await geometry.process(new Uint8Array(buffer));
-
-// Render-frame -> IFC world translation, in IFC Z-up metres. Folds in both
-// wasmRtcOffset (Z-up) and originShift (Y-up) and performs the axis swap.
-const offset = renderFrameWorldOffset(result.coordinateInfo);
-
-// A point read off a mesh (positions + origin) is in the Y-up render frame.
-// Convert it to IFC Z-up first, then add the offset, to get IFC world
-// coordinates:
-function toWorldCoords(renderFramePointYup: Vec3): Vec3 {
-  const zUp = viewerToIfcAxes(renderFramePointYup);
-  return {
-    x: zUp.x + offset.x,
-    y: zUp.y + offset.y,
-    z: zUp.z + offset.z,
-  };
-}
-```
-
-For `coordinateInfo` `{ originShift: { x: 0, y: 0, z: 0 }, wasmRtcOffset: {
-x: 2000031.105, y: 1000012, z: 500 } }` (the WASM-shifted case above),
-`renderFrameWorldOffset` returns `{ x: 2000031.105, y: 1000012, z: 500 }`.
-Converting a render-frame point `{ x: 12.5, y: 3.2, z: -8.1 }` (Y-up) with the
-code above gives the Z-up point `{ x: 12.5, y: 8.1, z: 3.2 }` and then the
-IFC world point `{ x: 2000043.605, y: 1000020.1, z: 503.2 }` (Z-up) — verified by running `world-frame.ts`'s `renderFrameWorldOffset`
-and `viewerToIfcAxes` directly against this `coordinateInfo`.
-
-The viewer, `ifc-lite clash --bcf` and `bim.bcf` in the SDK already apply this
-conversion for you; see [BCF Collaboration → Coordinate
-frames](bcf.md#coordinate-frames) for the equivalent viewpoint-export path.
-
-In a federation, every model is drawn against one shared `wasmRtcOffset`, and
-a model loaded before that anchor was known is moved onto it after the fact:
-each mesh's `origin` and the model's `coordinateInfo` change, while its
-`positions` do not. Point clouds and models with GPU-instanced geometry are
-the exceptions and keep their own frame. Use `federationFrameInfo` from
-`@ifc-lite/geometry/world-frame` for the federation's frame instead of any one
-model's load-time `coordinateInfo`; see [Federation → Coordinates in a
-Federation](federation.md#coordinates-in-a-federation).
+For a mesh in a [federation](federation.md#coordinates-in-a-federation), read
+its current origin and model metadata after any rebase. For a shared camera,
+use `federationFrameInfo` from `@ifc-lite/geometry/world-frame`. The viewer,
+`ifc-lite clash --bcf` and `bim.bcf` already handle [BCF coordinate frames](bcf.md#coordinate-frames).
 
 ## Geometry Processors
 

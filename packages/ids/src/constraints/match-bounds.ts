@@ -79,6 +79,11 @@ function matchTemporalBounds(
   );
 }
 
+/** A broken restriction rejects every value, but proves no value is outside it. */
+export function hasUnverifiableBounds(constraint: IDSBoundsConstraint): boolean {
+  return (constraint.unparseableFacets?.length ?? 0) > 0 || firstUnsafeIntegerBound(constraint) !== undefined;
+}
+
 /**
  * Match against bounds.
  */
@@ -86,22 +91,7 @@ export function matchBounds(
   constraint: IDSBoundsConstraint,
   actualValue: string | number | boolean
 ): boolean {
-  // A facet element was present in the source `<xs:restriction>` but
-  // its `@value` is not in the lexical space it needs (a typo, a wrong
-  // decimal separator, a date under a numeric base, a negative
-  // digit-count, …). `parseRestriction` left it unset, the same as a
-  // facet that was never present — which would otherwise make this an
-  // unconditional pass. Fail closed instead: we cannot verify
-  // compliance against a restriction we could not fully parse, so no
-  // value passes until the IDS is corrected. See
-  // `getBoundsMismatchReason` for the author-facing explanation and
-  // `audit/coherence` for the corresponding lint diagnostic.
-  if (constraint.unparseableFacets !== undefined && constraint.unparseableFacets.length > 0) {
-    return false;
-  }
-  if (firstUnsafeIntegerBound(constraint) !== undefined) {
-    return false;
-  }
+  if (hasUnverifiableBounds(constraint)) return false;
 
   // String-length facets (xs:length / xs:minLength / xs:maxLength)
   // operate on Unicode character count (code points), not UTF-16 code units.

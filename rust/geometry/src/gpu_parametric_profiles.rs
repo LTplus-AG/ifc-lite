@@ -181,8 +181,12 @@ fn extract_i_profile(
         }
         IfcType::IfcAsymmetricIShapeProfileDef => {
             let section = crate::profiles::asymmetric_i::AsymmetricI::read(profile, decoder).ok()?;
-            // The six-dimension GPU descriptor has no lanes for root fillets.
-            if section.bottom_radius != 0.0 || section.top_radius != 0.0 {
+            // The six-dimension GPU descriptor has no lanes for radii or slopes.
+            let extra = [
+                section.bottom_radius, section.bottom_edge, section.bottom_slope?,
+                section.top_radius, section.top_edge, section.top_slope?,
+            ];
+            if extra.iter().any(|v| *v != 0.0) {
                 return None;
             }
             let bw = f32_val(section.bottom_width);
@@ -346,6 +350,9 @@ pub(super) fn extract_parametric_spec(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
 ) -> Option<ParametricProfileSpec> {
+    if crate::profiles::flange::needs_cpu_outline(profile, quality) {
+        return None;
+    }
     let seg_circle = quality.circle_profile_segments(36) as f64;
     let seg_arc = quality.profile_arc_segments(6, 2) as f64;
     let mut p = [0.0f64; 8];

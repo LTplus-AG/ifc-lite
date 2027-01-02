@@ -20,6 +20,7 @@ mod curves_2d;
 pub(crate) use curves_2d::indexed_segment;
 mod curves_3d;
 pub(crate) mod directrix;
+pub(crate) mod flange;
 pub(crate) mod indexed_3d;
 mod outline;
 mod placement;
@@ -211,15 +212,17 @@ impl ProfileProcessor {
             IfcType::IfcEllipseProfileDef => self.process_ellipse(profile),
             IfcType::IfcTrapeziumProfileDef => self.process_trapezium(profile),
             IfcType::IfcRectangleHollowProfileDef => self.process_rectangle_hollow(profile),
-            IfcType::IfcIShapeProfileDef => self.process_i_shape(profile),
+            IfcType::IfcIShapeProfileDef => self.process_i_shape(profile, decoder),
             IfcType::IfcAsymmetricIShapeProfileDef => {
                 self.process_asymmetric_i_shape(profile, decoder)
             }
             IfcType::IfcLShapeProfileDef => self.process_l_shape(profile),
-            IfcType::IfcUShapeProfileDef => self.process_u_shape(profile),
-            IfcType::IfcTShapeProfileDef => self.process_t_shape(profile),
+            IfcType::IfcUShapeProfileDef => self.process_u_shape(profile, decoder),
+            IfcType::IfcTShapeProfileDef => self.process_t_shape(profile, decoder),
             IfcType::IfcCShapeProfileDef => self.process_c_shape(profile),
-            IfcType::IfcZShapeProfileDef => self.process_z_shape(profile),
+            IfcType::IfcZShapeProfileDef => self.process_z_shape(profile).inspect_err(|_| {
+                let _counted = decoder.refuse_malformed(profile.id);
+            }),
             IfcType::IfcCraneRailAShapeProfileDef => self.process_crane_rail_a(profile),
             IfcType::IfcCraneRailFShapeProfileDef => self.process_crane_rail_f(profile),
             _ => Err(Error::geometry(format!(
@@ -230,7 +233,7 @@ impl ProfileProcessor {
 
         // Parameterised profiles are defined centred on their bounding box (the
         // Position placement below is relative to that origin), yet several
-        // builders (L/U/T/C) emit from a corner, and T/Z listed their points
+        // builders (L/U/T/C) emit from a corner, and T lists its points
         // clockwise: centre and pin the outer loop's CCW contract here, once.
         base_profile.center_on_bbox();
         base_profile.make_outer_ccw();

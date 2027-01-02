@@ -74,7 +74,7 @@ export const IDENTITY_3X4: Affine3x4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
  * - `UShape (9)`: `[depth, flangeWidth, webThickness, flangeThickness, filletRadius?, edgeRadius?, filletSegs?]`
  * - `TShape (10)`: `[depth, flangeWidth, webThickness, flangeThickness, filletRadius?, flangeEdgeRadius?, webEdgeRadius?, filletSegs?]`
  * - `CShape (11)`: `[depth, width, wallThickness, girth]`
- * - `ZShape (12)`: routes to CPU fallback (Rust CPU `process_z_shape` emits a distinct 12-vertex outline)
+ * - `ZShape (12)`: routes to CPU fallback (the shader has no Z outline)
  * - `Trapezium (13)`: `[bottomXDim, topXDim, yDim, topXOffset]`
  */
 export interface ParametricExtrusionInput {

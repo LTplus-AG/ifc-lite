@@ -95,7 +95,7 @@ FILE_NAME('export.ifc','${TIME}',(''),(''),'ifc-lite','ifc-lite','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
-#1=IFCPROJECT('${guid('project')}',$,'P',$,$,$,$,(#14),#9);
+#1=IFCPROJECT('${guid('project')}',$,'P',$,$,$,$,$,#9);
 #2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #9=IFCUNITASSIGNMENT((#2));
 #20=IFCWALL('${guid('wall')}',$,'W1',$,$,$,$,$,.STANDARD.);

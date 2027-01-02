@@ -233,7 +233,8 @@ export function extractPsetsFromIds(
  * Finds the element's type via IfcRelDefinesByType, then extracts property sets from:
  * 1. The type entity's HasPropertySets attribute (IFC2X3/IFC4: index 5 on IfcTypeObject)
  * 2. The onDemandPropertyMap for the type entity (IFC4 IFCRELDEFINESBYPROPERTIES → type)
- * Returns null if no type relationship exists.
+ * Returns null only when the element has no type. A type that owns no
+ * property sets still returns its name and id with an empty `properties` list.
  */
 export function extractTypePropertiesOnDemand(
     store: IfcDataStore,
@@ -244,8 +245,7 @@ export function extractTypePropertiesOnDemand(
     if (view) {
         const info = readTypeProperties(store, entityId, view);
         if (!info || includePredefined) return info;
-        const properties = info.properties.filter((s) => !s.predefined);
-        return properties.length > 0 ? { ...info, properties } : null;
+        return { ...info, properties: info.properties.filter((s) => !s.predefined) };
     }
     if (!store.relationships) return null;
 
@@ -290,8 +290,6 @@ export function extractTypePropertiesOnDemand(
         appendSetsFromSecondSource(allPsets, ownPsetIds, seenPsetKeys, typePsetIds,
             (ids) => extractPsetsFromIds(store, extractor, ids, undefined, includePredefined));
     }
-
-    if (allPsets.length === 0) return null;
 
     return {
         typeName,

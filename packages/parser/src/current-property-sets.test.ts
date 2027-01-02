@@ -1030,14 +1030,14 @@ ENDSEC;END-ISO-10303-21;`;
   const removedById = new Map(propStore.entityIndex.byId);
   removedById.delete(50);
   propStore.entityIndex = { ...propStore.entityIndex, byId: removedById };
-  expect(extractTypePropertiesOnDemand(propStore, 40, propView)).toBeNull();
+  expect(extractTypePropertiesOnDemand(propStore, 40, propView)).toEqual({ typeId: 41, typeName: 'WT1', properties: [] });
 
   propStore.deferredEntityIndex = new Map([[50, ref50]]);
   expect(extractTypePropertiesOnDemand(propStore, 40, propView)?.properties[0]?.properties[0]).toMatchObject({ name: 'B', value: 'typeB' });
   propStore.deferredEntityIndex = new Map([[50, ref51]]);
   expect(extractTypePropertiesOnDemand(propStore, 40, propView)?.properties[0]?.properties[0]).toMatchObject({ name: 'B', value: 'typeZ' });
   delete propStore.deferredEntityIndex;
-  expect(extractTypePropertiesOnDemand(propStore, 40, propView)).toBeNull();
+  expect(extractTypePropertiesOnDemand(propStore, 40, propView)).toEqual({ typeId: 41, typeName: 'WT1', properties: [] });
 
   const relText = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;

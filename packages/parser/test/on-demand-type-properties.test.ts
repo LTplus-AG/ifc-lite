@@ -241,7 +241,7 @@ describe('extractTypePropertiesOnDemand', () => {
     expect(result!.properties[0].properties[1].value).toBe(3.0);
   });
 
-  it('should return null when type entity has no property sets', () => {
+  it('returns the type name and id with empty lists when the type owns no property sets', () => {
     const lines = [
       `#100=IFCWALL('guid1',$,'My Wall',$,$,$,$,$);`,
       // Type with empty HasPropertySets ($)
@@ -255,7 +255,7 @@ describe('extractTypePropertiesOnDemand', () => {
     });
 
     const result = extractTypePropertiesOnDemand(store, 100);
-    expect(result).toBeNull();
+    expect(result).toEqual({ typeName: 'Wall Type F', typeId: 200, properties: [] });
   });
 
   // #3530 made an unnamed IfcPropertySet report `name: ''` instead of a

@@ -118,7 +118,7 @@ export function SpecificationCard({
     );
   }, [requirementGroups, filterMode]);
   const applicableChecks = checkStats.passedChecks + checkStats.failedChecks;
-  const gaps = isIDS ? result.notEvaluated : undefined;
+  const gaps = result.notEvaluated;
   const incomplete = !!gaps?.length && !!result.error;
   const notChecked = isIDS && !gaps?.length && isUnmatchedSpecification(result.applicableCount, result.error);
   // Only use retained checks when all entities are present. Partial reports
@@ -197,7 +197,7 @@ export function SpecificationCard({
                   <PassRateBar passRate={displayRate} />
                   {notChecked && <span className="text-xs text-muted-foreground">{t('manualValidation.verdict.unanswered')}</span>}
                 </div>
-                {isIDS && result.error !== undefined && <p className="mt-1 text-xs text-danger">{result.error}</p>}
+                {result.error !== undefined && <p className="mt-1 text-xs text-danger">{result.error}</p>}
                 {isIDS && result.cardinalityResult?.passed === false && (
                   <p className="mt-1 text-xs text-danger">{result.cardinalityResult.message}</p>
                 )}

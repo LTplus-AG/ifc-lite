@@ -12,6 +12,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { printJson, hasFlag, getFlag, fatal } from '../output.js';
+import { IfcInputError } from '@ifc-lite/parser/step-input';
 import { auditIDSStructure, type IDSValidationReport } from '@ifc-lite/ids';
 import { createDataAccessor } from '@ifc-lite/ids/bridge';
 import { idsAuditCommand, idsLintCommand } from './ids-audit-lint.js';
@@ -65,32 +66,45 @@ export async function idsCommand(args: string[]): Promise<void> {
   // Loaded on demand: the model loader pulls in the geometry/wasm stack,
   // which the IDS-only subcommands above never need.
   const { createHeadlessContext } = await import('../loader.js');
-  const { bim, store } = await createHeadlessContext(ifcPath);
+  let bim: Awaited<ReturnType<typeof createHeadlessContext>>['bim'];
+  let report: IDSValidationReport;
+  try {
+    const context = await createHeadlessContext(ifcPath, { throwOnInputError: true });
+    bim = context.bim;
+    const { store } = context;
 
-  // Read IDS file
-  const idsContent = await readFile(idsPath, 'utf-8');
+    // Read IDS file
+    const idsContent = await readFile(idsPath, 'utf-8');
 
-  // Parse and validate
-  const idsDoc = await bim.ids.parse(idsContent);
+    // Parse and validate
+    const idsDoc = await bim.ids.parse(idsContent);
 
-  // The shared bridge accessor is the canonical IfcDataStore →
-  // IFCDataAccessor projection (same one the viewer and MCP server use).
-  const accessor = createDataAccessor(store);
+    // The shared bridge accessor is the canonical IfcDataStore →
+    // IFCDataAccessor projection (same one the viewer and MCP server use).
+    const accessor = createDataAccessor(store);
 
-  const report = (await bim.ids.validate(idsDoc, {
-    accessor,
-    modelInfo: { schemaVersion: store.schemaVersion },
-    locale,
-    // For human-readable output only the failures matter; dropping
-    // passing entity results keeps the report bounded on large models.
-    includePassingEntities: jsonOutput,
-    onProgress: (p) => {
-      if (!jsonOutput && p.phase !== 'complete') {
-        const spec = Math.min(p.specificationIndex + 1, p.totalSpecifications);
-        process.stderr.write(`\r  Validating: spec ${spec}/${p.totalSpecifications} (${p.percentage}%)`);
-      }
-    },
-  })) as IDSValidationReport;
+    report = (await bim.ids.validate(idsDoc, {
+      accessor,
+      modelInfo: { schemaVersion: store.schemaVersion },
+      locale,
+      // For human-readable output only the failures matter; dropping
+      // passing entity results keeps the report bounded on large models.
+      includePassingEntities: jsonOutput,
+      onProgress: (p) => {
+        if (!jsonOutput && p.phase !== 'complete') {
+          const spec = Math.min(p.specificationIndex + 1, p.totalSpecifications);
+          process.stderr.write(`\r  Validating: spec ${spec}/${p.totalSpecifications} (${p.percentage}%)`);
+        }
+      },
+    })) as IDSValidationReport;
+  } catch (error: unknown) {
+    if (!(error instanceof IfcInputError)) throw error;
+    const message = error.message.startsWith('NOT EVALUATED:') ? error.message : `NOT EVALUATED: ${error.message}`;
+    if (jsonOutput) printJson({ error: message });
+    else process.stdout.write(`${message}\n`);
+    process.exitCode = 2;
+    return;
+  }
 
   if (!jsonOutput) process.stderr.write('\n');
   const { summary } = report;

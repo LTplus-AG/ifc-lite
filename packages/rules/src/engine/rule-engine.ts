@@ -40,6 +40,7 @@ import { checkCompare } from './rule-engine-compare.js';
 import { checkUnit } from './rule-engine-unit.js';
 import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-engine-chunk.js';
 import { applicabilityCacheKey, createRunCache, didScanYield, replayApplicabilityProgress, RUN_CACHE_MIN_RULES, type CachedApplicability, type RunCache } from './run-cache.js';
+import { applyUnreadRecordsToRuleResult, assertModelsReadable, collectModelUnreadRecords } from './unread-records.js';
 
 export type { RuleEngineProgress };
 
@@ -265,6 +266,8 @@ function finalizeSpecification(
 export async function runRuleSet(options: RunRuleSetOptions): Promise<ValidationReport> {
   const { ruleSet, models, definedModelTagIds, signal, onProgress } = options;
   const targetModels = resolveTargetModels(models, ruleSet.targets);
+  assertModelsReadable(targetModels);
+  const unreadRecords = collectModelUnreadRecords(targetModels);
   const modelsById = new Map(targetModels.map((model) => [model.id, model]));
   const storesById = new Map<string, IfcDataStore>();
   for (const m of targetModels) if (m.store) storesById.set(m.id, m.store);
@@ -305,8 +308,9 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
     const opts: ValidationOpts = { caseSensitive: rule.caseSensitive ?? true, tolerance: rule.tolerance ?? 1e-6 };
 
     if (targetsUnresolved) {
-      specificationResults.push(finalizeSpecification(
-        rule, 0, undefined, { entityResults: [] }, 'no loaded model matches the rule set targets',
+      specificationResults.push(applyUnreadRecordsToRuleResult(
+        finalizeSpecification(rule, 0, undefined, { entityResults: [] }, 'no loaded model matches the rule set targets'),
+        unreadRecords, rule, opts,
       ));
       continue;
     }
@@ -364,11 +368,17 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
           break;
       }
 
-      specificationResults.push(finalizeSpecification(rule, applicableCount, cardinalityResult, outcome));
+      specificationResults.push(applyUnreadRecordsToRuleResult(
+        finalizeSpecification(rule, applicableCount, cardinalityResult, outcome),
+        unreadRecords, rule, opts,
+      ));
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') throw err;
       const message = err instanceof Error ? err.message : String(err);
-      specificationResults.push(finalizeSpecification(rule, applicableCount, undefined, { entityResults: [] }, message));
+      specificationResults.push(applyUnreadRecordsToRuleResult(
+        finalizeSpecification(rule, applicableCount, undefined, { entityResults: [] }, message),
+        unreadRecords, rule, opts,
+      ));
     } finally {
       if (appKey !== null && appCache) {
         const rem = (appRemaining.get(appKey) ?? 1) - 1;

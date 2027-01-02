@@ -24,7 +24,7 @@ describe('unresolved classification cardinality through validateIDS (#3954 / #39
     for (const sourceEmpty of [false, true]) {
       it(`${optionality}: ${sourceEmpty ? 'unknown presence never passes' : 'real classified material obeys cardinality'}`, async () => {
         const store = sourceEmpty
-          ? { ...full, source: EMPTY_SOURCE_BYTES, onDemandClassificationMap: undefined }
+          ? { ...full, sourceKind: 'tabular' as const, source: EMPTY_SOURCE_BYTES, onDemandClassificationMap: undefined }
           : full;
         const requirement: IDSRequirement = { id: 'classification', facet: { type: 'classification' }, optionality };
         const document: IDSDocument = {

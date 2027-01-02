@@ -244,3 +244,65 @@ it('check keeps exit 2 for evaluation errors even alongside a violation (#5138)'
   expect(out).toContain('1 not evaluated');
   expect(process.exitCode).toBe(2);
 });
+
+it('check handles readable unread records gently and keeps exit 2 beating exit 1', async () => {
+  const model = `ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n`
+    + `#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n`
+    + `#10=IFCWALL('0Wall00000000000000001',$,'Wall A',$,$,$,$,$,$);\n`
+    + `#20=IFCDOOR('0Door00000000000000001',$,'Door A',$,$,$,$,$,$);\n`
+    + `#999999999999=IFCDOOR('0Door00000000000000002',$,'Oversized',$,$,$,$,$,$);\n`
+    + `ENDSEC;\nEND-ISO-10303-21;\n`;
+
+  const wallPass: RuleSetFile = {
+    version: 1,
+    name: 'wall-only',
+    rules: [{
+      id: 'wall-named',
+      name: 'Walls named',
+      applicability: { groups: [{ rules: [{ kind: 'ifcType', values: ['IfcWall'], op: 'in' }], combinator: 'AND' }], authoredAs: 'chips' },
+      requirement: { kind: 'element', block: { groups: [{ rules: [{ kind: 'name', op: 'ne', value: '' }], combinator: 'AND' }], authoredAs: 'chips' } },
+    }],
+  };
+  const doorAndFailingWall: RuleSetFile = {
+    version: 1,
+    name: 'mixed',
+    rules: [
+      {
+        id: 'wall-fail',
+        name: 'Walls impossible',
+        applicability: { groups: [{ rules: [{ kind: 'ifcType', values: ['IfcWall'], op: 'in' }], combinator: 'AND' }], authoredAs: 'chips' },
+        requirement: { kind: 'element', block: { groups: [{ rules: [{ kind: 'name', op: 'eq', value: 'NOPE' }], combinator: 'AND' }], authoredAs: 'chips' } },
+      },
+      {
+        id: 'door-named',
+        name: 'Doors named',
+        applicability: { groups: [{ rules: [{ kind: 'ifcType', values: ['IfcDoor'], op: 'in' }], combinator: 'AND' }], authoredAs: 'chips' },
+        requirement: { kind: 'element', block: { groups: [{ rules: [{ kind: 'name', op: 'ne', value: '' }], combinator: 'AND' }], authoredAs: 'chips' } },
+      },
+    ],
+  };
+
+  const write = silenceOutput();
+  {
+    const { modelPath, rulesPath } = writeFixtures(tmpDir(), model, wallPass);
+    await checkCommand([modelPath, '--rules', rulesPath, '--format', 'json']);
+    expect(process.exitCode).toBe(0);
+  }
+  {
+    write.mockClear();
+    const { modelPath, rulesPath } = writeFixtures(tmpDir(), model, doorAndFailingWall);
+    await checkCommand([modelPath, '--rules', rulesPath, '--format', 'json']);
+    const report = jsonWritten(write);
+    expect(report.specificationResults[0].status).toBe('fail');
+    expect(report.specificationResults[0].error).toBeUndefined();
+    expect(report.specificationResults[1].error).toContain('Specification could not be checked');
+    expect(process.exitCode).toBe(2);
+  }
+  {
+    write.mockClear();
+    const unreadable = model.replace('#999999999999=IFCDOOR', '/*\0*/\n#99=IFCDOOR');
+    const { modelPath, rulesPath } = writeFixtures(tmpDir(), unreadable, wallPass);
+    await checkCommand([modelPath, '--rules', rulesPath, '--format', 'json']);
+    expect(process.exitCode).toBe(2);
+  }
+});

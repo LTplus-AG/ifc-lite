@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createTranslationService, validateIDS, type IDSDocument, type IDSValidationReport, type SupportedLocale, type ValidationProgress } from '@ifc-lite/ids';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, IfcInputError, type IfcDataStore } from '@ifc-lite/parser';
+import { captureValidationRefusal } from '@/lib/capture-validation-refusals';
+import { RefusalError } from '@/lib/refusal';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { scopedIdsAccessor } from '@/lib/ids/scoped-accessor';
 import { createDataAccessor } from '@/hooks/ids/idsDataAccessor';
@@ -31,8 +33,16 @@ export interface RunIdsCheckOptions extends EvaluateIdsCheckOptions {
   snapshotId?: string;
 }
 
-export function throwIfCheckAborted(signal?: AbortSignal): void {
+export function throwIfCheckAborted(signal?: AbortSignal, original?: IfcDataStore): void {
   if (signal?.aborted) throw new DOMException('Validation cancelled', 'AbortError');
+  // A worker or an edited export will parse its own copy. Check the original before handing it off.
+  if (!original) return;
+  try {
+    assertParsedEntities(original, 'check');
+  } catch (error) {
+    if (!(error instanceof IfcInputError)) throw error;
+    throw new RefusalError(captureValidationRefusal('validation.modelInput'));
+  }
 }
 
 /** Execute one native IDS check without publishing UI state or recoloring.
@@ -59,6 +69,7 @@ export async function evaluateIdsCheck(options: EvaluateIdsCheckOptions) {
   };
   let report: IDSValidationReport | undefined;
   if (canUseIdsWorker(dataStore)) {
+    throwIfCheckAborted(signal, dataStore);
     try {
       const editedView = mutationView?.hasPendingChanges() ? mutationView : undefined;
       report = await runValidationInWorker({
@@ -87,6 +98,9 @@ export async function evaluateIdsCheck(options: EvaluateIdsCheckOptions) {
         onProgress(progress);
       },
       includePassingEntities,
+    }).catch((error: unknown) => {
+      if (!(error instanceof IfcInputError)) throw error;
+      throw new RefusalError(captureValidationRefusal('validation.modelInput'));
     });
   }
   throwIfCheckAborted(signal);

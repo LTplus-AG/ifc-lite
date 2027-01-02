@@ -22,6 +22,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
+import { IfcInputError } from '@ifc-lite/parser/step-input';
 import { getFlag, fatal, printJson } from '../output.js';
 import { loadModelForDelivery } from './delivery-checks.js';
 import { parseRuleSetFile, runRuleSet, type EvaluatorModel } from '@ifc-lite/rules';
@@ -90,7 +91,17 @@ export async function checkCommand(args: string[]): Promise<void> {
     models.push({ id: modelPath, filterIdentity: loaded.sourceFingerprint, store: loaded.store });
   }
 
-  const report = await runRuleSet({ ruleSet: parsed.file, models });
+  let report: ValidationReport;
+  try {
+    report = await runRuleSet({ ruleSet: parsed.file, models });
+  } catch (error: unknown) {
+    if (!(error instanceof IfcInputError)) throw error;
+    const message = error.message.startsWith('NOT EVALUATED:') ? error.message : `NOT EVALUATED: ${error.message}`;
+    if (format === 'json') printJson({ error: message });
+    else process.stdout.write(`${message}\n`);
+    process.exitCode = 2;
+    return;
+  }
 
   if (format === 'json') {
     printJson(report);
@@ -106,7 +117,7 @@ function exitCodeFor(
   report: ValidationReport,
   failOn: FailOn,
 ): 0 | 1 | 2 {
-  if (report.specificationResults.some((r) => r.error !== undefined)) return 2;
+  if (report.specificationResults.some((r) => r.error !== undefined || (r.notEvaluated?.length ?? 0) > 0)) return 2;
 
   const hardFail = report.specificationResults.some((r) => {
     if (r.status !== 'fail') return false;

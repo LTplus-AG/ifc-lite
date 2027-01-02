@@ -15,16 +15,16 @@ export function validationReportSummary(report: ValidationReport): ReportSummary
   const summary = calculateSummary(report.specificationResults);
   const totals = { checked: summary.totalEntitiesChecked, passed: summary.totalEntitiesPassed,
     failed: summary.totalEntitiesFailed, passRate: summary.overallPassRate };
+  // Unreadable requirements fail closed in the engine. The ring reserves
+  // its neutral segment for them, including in frozen report snapshots.
+  const incomplete = report.specificationResults.reduce((sum, result) =>
+    sum + (result.error && result.notEvaluated?.length ? result.failedCount : 0), 0);
   if (report.source.kind !== 'rules') {
-    // Unreadable requirements fail closed in the engine. The ring reserves
-    // its neutral segment for them, including in frozen report snapshots.
-    const incomplete = report.specificationResults.reduce((sum, result) =>
-      sum + (result.error && result.notEvaluated?.length ? result.failedCount : 0), 0);
     return { ...totals, failed: totals.failed - incomplete, passRate: totals.checked === 0 ? 0 : totals.passRate };
   }
   const warnings = report.specificationResults.reduce((sum, check) =>
-    sum + (check.specification.severity === 'warning' ? check.failedCount : 0), 0);
-  return { ...totals, failed: totals.failed - warnings, warnings };
+    sum + (!(check.error && check.notEvaluated?.length) && check.specification.severity === 'warning' ? check.failedCount : 0), 0);
+  return { ...totals, failed: totals.failed - incomplete - warnings, warnings };
 }
 
 /** Unevaluated outcomes keep the neutral segment; the percentage remains

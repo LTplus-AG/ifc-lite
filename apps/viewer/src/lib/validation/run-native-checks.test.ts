@@ -14,6 +14,7 @@ import { scopedIdsAccessor } from '@/lib/ids/scoped-accessor';
 import { createDataAccessor } from '@/hooks/ids/idsDataAccessor';
 import { validateIdsReportBlock } from '@ifc-lite/sdk/review';
 import { buildReportJSON, buildReportHTML } from '@/hooks/ids/idsExportService';
+import { RefusalError } from '@/lib/refusal';
 import { runIdsCheck } from './run-ids-check';
 import { runInformationCheck } from './run-information-check';
 
@@ -189,4 +190,27 @@ it('keeps missing STEP references visible in a scoped IDS run (#15686)', async (
   assert.equal(gap?.expressId, 100);
   assert.match(gap.reason, /#994/);
   assert.equal(snapshot.summary.failed, 0);
+});
+
+it('refuses unreadable STEP files with validation.modelInput and handles unread records gently', async () => {
+  const unreadableBytes = new TextEncoder().encode(IFC.replace('DATA;', 'DATA;\n/*\0*/'));
+  const unreadableStore = await new IfcParser().parseColumnar(unreadableBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+  const refusal = (error: unknown) => error instanceof RefusalError
+    && error.refusal.message?.labelKey === 'captureValidationRefusal.validation.modelInput';
+  await assert.rejects(runIdsCheck({ document, modelId: 'M', dataStore: unreadableStore, locale: 'en', models }), refusal);
+  await assert.rejects(runInformationCheck({ ruleSet, models: [{ id: 'M', store: unreadableStore }], reportModels: models }), refusal);
+
+  const unreadWallBytes = new TextEncoder().encode(
+    IFC.replace('DATA;', "DATA;\n#999999999999=IFCWALL('0wall00000000000000009',$,'Oversized',$,$,$,$,$,$);"),
+  );
+  const unreadStore = await new IfcParser().parseColumnar(unreadWallBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+  const { mutationView } = await fixture();
+  mutationView.setProperty(100, 'Pset_WallCommon', 'FireRating', 'F90', PropertyValueType.String);
+  const idsOut = await runIdsCheck({ document, modelId: 'M', dataStore: unreadStore, mutationView, locale: 'en', models });
+  assert.equal(idsOut.report.summary.notEvaluatedSpecifications, 1);
+  assert.ok(idsOut.report.specificationResults[0].notEvaluated?.length);
+
+  const ruleOut = await runInformationCheck({ ruleSet, models: [{ id: 'M', store: unreadStore, mutationView }], reportModels: models });
+  assert.equal(ruleOut.report.summary.notEvaluatedSpecifications, 1);
+  assert.ok(ruleOut.report.specificationResults[0].notEvaluated?.length);
 });

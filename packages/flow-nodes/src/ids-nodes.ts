@@ -178,8 +178,9 @@ export const idsNodes: FlowNodeDef[] = [
         throw error;
       }
       const rows = failureRows(report);
+      const failed = rows.length > 0 ? rows.length : report.summary.failedSpecifications;
       ctx.log('info', `${report.summary.failedSpecifications}/${report.summary.totalSpecifications} specification(s) failed, ${rows.length} failing element(s)`);
-      return { failures: { columns: FAILURE_COLUMNS, rows, key: 'globalId' } satisfies Table, report, failed: rows.length };
+      return { failures: { columns: FAILURE_COLUMNS, rows, key: 'globalId' } satisfies Table, report, failed };
     },
   },
 ];

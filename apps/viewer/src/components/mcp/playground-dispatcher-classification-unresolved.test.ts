@@ -72,7 +72,8 @@ const SYSTEM_IDS_XML = `<ids xmlns="http://standards.buildingsmart.org/IDS">
  *  (`IfcRelAssociatesClassification`) is genuine — built by the real parser
  *  from the fixture above — not fabricated. */
 function toServerParsedShape(model: LoadedPlaygroundModel): void {
-  const store = model.store as unknown as { source?: Uint8Array; onDemandClassificationMap?: unknown };
+  const store = model.store as unknown as { source?: Uint8Array; sourceKind?: 'step' | 'tabular'; onDemandClassificationMap?: unknown };
+  store.sourceKind = 'tabular';
   store.source = new Uint8Array(0);
   store.onDemandClassificationMap = undefined;
 }

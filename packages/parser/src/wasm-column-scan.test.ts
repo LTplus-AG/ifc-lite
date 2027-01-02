@@ -15,7 +15,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IfcParser, type IfcDataStore, type ParseOptions, type WasmScanApi } from './index.js';
-import { scanColumnsWithWasm } from './wasm-column-scan.js';
 
 const gid = (n: number) => String(n).padStart(22, '0');
 /** Ids descend, a property atom stands first, and one keyword has two spellings. */
@@ -58,28 +57,27 @@ function standIn(change: (block: Record<string, unknown>) => unknown = (block) =
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('scanColumnsWithWasm', () => {
+describe('parseColumnar column scan with stand-in engine', () => {
   const bytes = encode(fileOf(RECORDS));
 
-  it('keeps the file order and names one type for two spellings', () => {
-    const columns = scanColumnsWithWasm(standIn(), bytes);
-    expect([...columns!.expressIds]).toEqual(RECORDS.map((r) => Number(r.slice(1, r.indexOf('=')))));
-    expect(RECORDS.map((_, i) => new TextDecoder().decode(bytes.subarray(columns!.byteOffsets[i], columns!.byteOffsets[i] + columns!.byteLengths[i])))).toEqual(RECORDS);
-    expect([...columns!.typeIndices].map((i) => columns!.typeStrings[i])).toEqual(RECORDS.map((r) => r.slice(r.indexOf('=') + 1, r.indexOf('(')).toUpperCase()));
-    expect(new Set(columns!.typeStrings).size).toBe(columns!.typeStrings.length);
+  it('keeps the file order and names one type for two spellings', async () => {
+    const old = await read(bytes);
+    const fast = await read(bytes, standIn() as WasmScanApi);
+    expect(fast.path).toBe('wasm');
+    expect(fast.facts).toEqual(old.facts);
+    expect(fast.facts.byType.find(([t]) => t === 'IFCWALL')?.[1]).toEqual([70, 71]);
   });
 
-  it('reads the same columns in blocks, wherever a border falls', () => {
-    const whole = scanColumnsWithWasm(standIn(), bytes);
-    const firstEnd = HEAD.length + RECORDS[0].length;
-    for (let block = firstEnd; block < bytes.length + 3; block++) {
-      expect(scanColumnsWithWasm(standIn(), bytes, block, 7), `block of ${block} bytes`).toEqual(whole);
-    }
-  });
-
-  it('reads on for the next record when a gap is longer than the margin', () => {
-    const gap = encode(fileOf(RECORDS, `\n${' '.repeat(600)}\n`));
-    expect(scanColumnsWithWasm(standIn(), gap, HEAD.length + RECORDS[0].length + 50, 16)?.expressIds.length).toBe(RECORDS.length);
+  it('reads across a 16 MiB block border and grows the margin past a long gap', async () => {
+    // Pad the first wall so the block boundary (16 MiB) lands mid-record, and put a >256 KiB gap before the next record.
+    const longWall = `#70=IFCWALL('${gid(70)}',$,'Wall 70','${'x'.repeat((16 << 20) + 1024)}',$,$,$,$,$);`;
+    const big = encode(fileOf([RECORDS[0], RECORDS[1], longWall, ...RECORDS.slice(3)], `\n${' '.repeat((1 << 18) + 4096)}\n`));
+    const api = standIn();
+    const calls = vi.spyOn(api, 'scanEntityIndexShard');
+    const fast = await read(big, api as WasmScanApi);
+    expect(fast.path).toBe('wasm');
+    expect(calls.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(fast.facts).toEqual((await read(big)).facts);
   });
 
   it.each([
@@ -88,17 +86,24 @@ describe('scanColumnsWithWasm', () => {
     ['no refusal columns (an older engine)', { malformedStarts: undefined }],
     ['no type names (too many keywords)', { typeStrings: undefined }],
     ['columns of different length', { starts: new Uint32Array(1) }],
-  ])('answers nothing for %s', (_, change) => {
-    expect(scanColumnsWithWasm(standIn((block) => ({ ...block, ...change })), bytes)).toBeNull();
+  ])('falls back to the tokenizer for %s', async (_, change) => {
+    const result = await read(bytes, standIn((block) => ({ ...block, ...change })) as WasmScanApi);
+    expect(result.path).toBe('tokenizer');
+    expect(result.facts).toEqual((await read(bytes)).facts);
   });
 
-  it('answers nothing without the method, and says so when the engine throws', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(scanColumnsWithWasm(undefined, bytes)).toBeNull();
-    expect(scanColumnsWithWasm({}, bytes)).toBeNull();
-    expect(warn).not.toHaveBeenCalled();
-    expect(scanColumnsWithWasm(standIn(() => { throw new Error('trap'); }), bytes)).toBeNull();
-    expect(warn).toHaveBeenCalledOnce();
+  it('falls back without the method, and warns once when the engine throws', async () => {
+    const withoutApi = await read(bytes, undefined);
+    const emptyApi = await read(bytes, {});
+    expect(withoutApi.path).toBe('tokenizer');
+    expect(emptyApi.path).toBe('tokenizer');
+    expect(emptyApi.said).toEqual(withoutApi.said);
+    expect(withoutApi.said.filter((line) => line.includes('WASM column scan'))).toEqual([]);
+
+    const thrown = await read(bytes, standIn(() => { throw new Error('trap'); }) as WasmScanApi);
+    expect(thrown.path).toBe('tokenizer');
+    expect(thrown.facts).toEqual(withoutApi.facts);
+    expect(thrown.said.filter((line) => line.includes('WASM column scan failed'))).toHaveLength(1);
   });
 });
 

@@ -13,8 +13,9 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { COLUMN_SCAN_MIN_BYTES } from './column-scan.js';
 import { loadIfcModelFromBytes } from './loader.js';
+
+const COLUMN_SCAN_MIN_BYTES = 2 * 1024 * 1024;
 
 const engine = vi.hoisted(() => ({ starts: true }));
 vi.mock('@ifc-lite/wasm', async (original) => {
@@ -57,7 +58,11 @@ async function engineSpies() {
 function output(): string[] {
   const lines: string[] = [];
   for (const stream of [process.stdout, process.stderr]) {
-    vi.spyOn(stream, 'write').mockImplementation((chunk) => { lines.push(String(chunk)); return true; });
+    vi.spyOn(stream, 'write').mockImplementation((chunk) => {
+      const text = String(chunk);
+      if (!/^\(node:\d+\) ExperimentalWarning:/.test(text)) lines.push(text);
+      return true;
+    });
   }
   return lines;
 }

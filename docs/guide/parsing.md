@@ -173,6 +173,45 @@ console.log(`Entities: ${store.entityCount}`);
 console.log(`Parse time: ${store.parseTime}ms`);
 ```
 
+### Passing `wasmApi` in Node
+
+Without `wasmApi`, `parseColumnar()` scans STEP records with the JavaScript
+tokenizer. For large files in Node, initialize `@ifc-lite/wasm` and pass an
+`IfcAPI` instance as `wasmApi` so `parseColumnar()` reads record IDs, byte
+offsets, lengths, and types as typed-array columns instead of building one
+JavaScript object per record:
+
+```typescript
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { IfcParser } from '@ifc-lite/parser';
+import { IfcAPI, initSync } from '@ifc-lite/wasm';
+
+const require = createRequire(import.meta.url);
+initSync({ module: await readFile(require.resolve('@ifc-lite/wasm/ifc-lite_bg.wasm')) });
+
+const bytes = await readFile('large-model.ifc');
+const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+
+const wasmApi = new IfcAPI();
+try {
+  const store = await new IfcParser().parseColumnar(buffer, { wasmApi });
+  console.log(store.schemaVersion, store.entityCount);
+} finally {
+  wasmApi.free();
+}
+```
+
+The column scan is used only when the file's records are proven to match the
+JavaScript record scan in file order with no refused or malformed records;
+otherwise `parseColumnar()` falls back to the record scan automatically with the
+same model and diagnostics. Always call `wasmApi.free()` when finished to
+release the WebAssembly handle.
+
+The CLI (`@ifc-lite/cli`) and MCP server (`@ifc-lite/mcp`) enable this
+automatically for files at or above 2 MiB and keep smaller files on the
+JavaScript tokenizer so WASM startup does not outweigh the scan savings.
+
 ### Browser Worker Mode
 
 For non-blocking parsing in the browser, `WorkerParser` runs the columnar

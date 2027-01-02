@@ -111,6 +111,8 @@ try {
 
 `IfcInputError.code` distinguishes `EMPTY_INPUT`, `INVALID_STEP`, `TRUNCATED_STEP`, `MISSING_DATA`, and `INVALID_ARCHIVE`. `MISSING_DATA` covers both a file with no DATA section and one whose DATA section has content but no record the parser can read; an empty DATA section is an empty model, not an error. `assertParsedEntities(store, bytes, label)` applies that second check to a store from the tolerant parser. The CLI uses the same complete-envelope validation. The existing MCP recovery loader uses `validateStepInput(bytes, label, { envelope: 'signature' })`, which only requires the legacy signature probe and preserves partial-file recovery. A terminator inside a string or comment is not a footer; unterminated lexical input is refused. These checks validate the STEP envelope, not IFC schema conformance. IFCX uses `parseAuto` or `parseIfcx` instead.
 
+Before issuing a check result for a loaded model, call `assertParsedEntities(store, 'check')`. It throws an `IfcInputError` when nothing reliable can be read from the STEP source (whole-file ambiguity, missing or truncated envelope, non-empty `DATA` with zero parsed entities, or missing retained STEP source bytes). Individual skipped, duplicated, or refused records do not throw; the store retains them in `scanWarnings` and structured `unreadRecords` (readable via `getUnreadRecords(store)` and `getModelNotEvaluated(store)`), so downstream checks can report affected results as `notEvaluated` gently.
+
 A program that only passes the bytes on, for example to an exporter in WebAssembly, can load these checks without the parser from the small entry point `@ifc-lite/parser/step-input`. It exports `validateStepInput`, `assertParsedEntities` and `plainStepModelBytes`:
 
 ```ts

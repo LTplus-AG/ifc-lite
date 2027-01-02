@@ -815,7 +815,7 @@ ifc-lite ids model.ifc requirements.ids --locale de
 Exit codes:
 - `0` — all specifications passed (or were not applicable) and every check could be evaluated.
 - `1` — at least one specification had a definite failure (or the IDS file declared zero specifications, or an input file could not be read).
-- `2` — no specification had a definite failure, and at least one could not be evaluated (for example a dangling STEP reference, unresolved `UnitsInContext`, refused search pattern, or unverifiable restriction bound).
+- `2` — no specification had a definite failure, and at least one could not be evaluated (for example an unread STEP record, an unreadable STEP model, a dangling STEP reference, unresolved `UnitsInContext`, refused search pattern, or unverifiable restriction bound). On an unreadable file, text output says `NOT EVALUATED` and JSON output contains an `error` field.
 
 With `--json`, the output includes `summary.notEvaluatedSpecifications`, per-specification `notEvaluated` entries, and `warnings` when an IDS rule names an unknown IFC entity class or standard property.
 

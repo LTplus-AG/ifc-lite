@@ -28,7 +28,11 @@ fn project(n: u32, unit: &str, elevation: &str, walls: u32) -> String {
 }
 
 fn hierarchy(extra: &str) -> SpatialHierarchyData {
-    let (first, second) = (project(1, "$", "3.", 2), project(2, ".MILLI.", "4000.", 3));
+    hierarchy_with(&project(2, ".MILLI.", "4000.", 3), extra)
+}
+
+fn hierarchy_with(second: &str, extra: &str) -> SpatialHierarchyData {
+    let first = project(1, "$", "3.", 2);
     let file = format!(
         "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('m','2027',(''),(''),'','','');\n\
          FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{first}{second}{extra}ENDSEC;\nEND-ISO-10303-21;\n"
@@ -78,4 +82,25 @@ fn every_project_has_its_storeys_and_walls_in_its_own_unit() {
 fn a_project_that_another_one_aggregates_is_still_a_root() {
     let aggregated = hierarchy("#300=IFCRELAGGREGATES('0000000000000000000300',$,$,$,#101,(#201));\n");
     assert_eq!(nodes(&aggregated), both());
+}
+
+/// The parser's test of the same file gives the same elevations.
+#[test]
+fn a_later_project_has_elevations_only_in_a_unit_geometry_draws_it_in() {
+    let second = project(2, ".MILLI.", "4000.", 3);
+    let unit = "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)";
+    let factor = "#300=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.001),#109);\n";
+    for (name, from, to, metres) in [
+        ("unknown", unit, "IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'ODD',$)", None),
+        ("offset", unit, "IFCCONVERSIONBASEDUNITWITHOFFSET($,.LENGTHUNIT.,'LOCAL',#300,1.)", None),
+        ("no offset", unit, "IFCCONVERSIONBASEDUNITWITHOFFSET($,.LENGTHUNIT.,'LOCAL',#300,0.)", Some(4.0)),
+        ("left out", "$,#202);", "$,$);", Some(4000.0)),
+    ] {
+        assert!(second.contains(from), "{name}");
+        let hierarchy = hierarchy_with(&second.replace(from, to), factor);
+        assert_eq!(nodes(&hierarchy), both(), "{name}");
+        let elevation = |id: u32| hierarchy.nodes.iter().find(|node| node.entity_id == id).and_then(|node| node.elevation);
+        assert_eq!(elevation(204), metres, "{name}");
+        assert_eq!(elevation(104), Some(3.0), "{name}");
+    }
 }

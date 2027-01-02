@@ -6,13 +6,15 @@
 
 use super::types::Relationship;
 use crate::project_units::ProjectUnitPlan;
-use ifc_lite_core::{EntityDecoder, ProjectUnits};
+use ifc_lite_core::{EntityDecoder, LengthUnit, ProjectUnits};
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct MaterialUnitContext {
     default_scale: Option<f64>,
     pub(super) unreadable_project: Option<u32>,
     project_scales: HashMap<u32, Option<f64>>,
+    /// Later projects that state a length unit geometry refuses to draw in.
+    refused_projects: HashSet<u32>,
     containment: HashMap<u32, u32>,
     aggregation: HashMap<u32, u32>,
     type_objects: HashMap<u32, Vec<u32>>,
@@ -42,6 +44,11 @@ impl MaterialUnitContext {
         context.project_scales.insert(first, default_scale);
         for &project_id in &project_ids[1..] {
             let units = ProjectUnits::resolve(decoder, project_id);
+            // One that states no unit takes the file's, as its contents are read.
+            let inherited = LengthUnit { scale: 1.0, unusable_factor: None };
+            if units.length_unit_or_inherit(inherited).unusable_factor.is_some() {
+                context.refused_projects.insert(project_id);
+            }
             let scale = if units.scales().unreadable_length_project().is_some() {
                 context.unreadable_project.get_or_insert(project_id);
                 None
@@ -99,6 +106,7 @@ impl MaterialUnitContext {
             default_scale: scale,
             unreadable_project: None,
             project_scales: HashMap::new(),
+            refused_projects: HashSet::new(),
             containment: HashMap::new(),
             aggregation: HashMap::new(),
             type_objects: HashMap::new(),
@@ -110,6 +118,13 @@ impl MaterialUnitContext {
     /// Every element in the length unit the geometry pass draws it in.
     pub(super) fn from_plan(plan: &ProjectUnitPlan) -> Self {
         Self { plan: Some(plan.clone()), ..Self::uniform(None) }
+    }
+
+    /// Metres per length unit for the storey elevations of a project. `None`
+    /// also for a later project in a unit geometry refuses (#16085), whose
+    /// material layers keep the value of [`Self::scale_for`] (#15025).
+    pub(super) fn storey_scale(&self, project_id: u32) -> Option<f64> {
+        if self.refused_projects.contains(&project_id) { None } else { self.scale_for(project_id) }
     }
 
     pub(super) fn has_mixed_type_scales(&self, entity_id: u32) -> bool {

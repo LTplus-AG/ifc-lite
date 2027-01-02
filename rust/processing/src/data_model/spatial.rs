@@ -86,7 +86,7 @@ pub(super) fn build_spatial_hierarchy(
             &mut decoder,
             &mut nodes_map,
             &mut visited,
-            units.scale_for(project_id),
+            units.storey_scale(project_id),
         );
     }
 

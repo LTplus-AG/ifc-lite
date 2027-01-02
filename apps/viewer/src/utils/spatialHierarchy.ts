@@ -201,7 +201,8 @@ export function buildSpatialAncestryIndex(
   return {
     projectName,
     projectOf(elementId: number): string {
-      const c = containerFor(elementId);
+      // A part under a container that is no storey is in `elementToContainer` only.
+      const c = containerFor(elementId) ?? hierarchy?.elementToContainer?.get(elementId);
       return (c === undefined ? undefined : ancestry.get(c)?.project) ?? projectName;
     },
     siteOf(elementId: number): string {

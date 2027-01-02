@@ -106,6 +106,23 @@ describe('a file with two projects (#16085)', () => {
     const provider = createListDataProvider(store);
     const places = (id: number) => [provider.getProjectName?.(id), provider.getBuildingName?.(id), provider.getStoreyName?.(id)];
     assert.deepEqual([places(110), places(210)], [['P1', 'B1', 'S104'], ['P2', 'B2', 'S204']]);
+    assert.equal(provider.getProjectName?.(), 'P1', 'without an element: the first project');
+  });
+
+  it('names the project of a part whose assembly is in a bridge part, which is on no storey', async () => {
+    const bridge = `#220=IFCBRIDGE(${guid(220)},$,'Bridge',$,$,$,$,$,.ELEMENT.,$);
+#221=IFCBRIDGEPART(${guid(221)},$,'Deck',$,$,$,$,$,.ELEMENT.,.LONGITUDINAL.,.DECK.);
+#222=IFCELEMENTASSEMBLY(${guid(222)},$,'Assembly',$,$,$,$,$,$,$);
+#223=IFCBEAM(${guid(223)},$,'Beam',$,$,$,$,$,$);
+#224=IFCRELAGGREGATES(${guid(224)},$,$,$,#201,(#220));
+#225=IFCRELAGGREGATES(${guid(225)},$,$,$,#220,(#221));
+#226=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(226)},$,$,$,(#222),#221);
+#227=IFCRELAGGREGATES(${guid(227)},$,$,$,#222,(#223));
+ENDSEC;END-ISO`;
+    const text = SOURCE.replace("'IFC4'", "'IFC4X3_ADD2'").replace('ENDSEC;END-ISO', bridge);
+    const provider = createListDataProvider(
+      await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true }));
+    assert.deepEqual([222, 223].map((id) => [provider.getProjectName?.(id), provider.getContainerName?.(id)]), [['P2', 'Deck'], ['P2', 'Deck']]);
   });
 
   it('comes back whole from a saved snapshot', () => {

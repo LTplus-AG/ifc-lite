@@ -128,8 +128,8 @@ export interface ListDataProvider {
   getSiteName?(expressId: number): string;
   /** Name of the IfcProject the element is in; a file can hold several
    *  (#16085). Used by the `spatial` column at `Project` level. '' when that
-   *  project has no name. */
-  getProjectName?(expressId: number): string;
+   *  project has no name. Without an element: the first project. */
+  getProjectName?(expressId?: number): string;
   /** Source model / file display name — constant for every element the
    *  provider serves. Used by the `model` column to identify which federated
    *  file a row comes from. '' when unknown (e.g. single-model legacy path). */

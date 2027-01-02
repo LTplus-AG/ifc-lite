@@ -88,6 +88,14 @@ describe('every IfcProject of a file is in the spatial hierarchy (#16085)', () =
     expect(spatialHierarchy!.storeyElevations.get(104)).toBeCloseTo(3, 9);
   });
 
+  it.each([['0.', 4], ['1.', undefined]])('reads a later project in a unit with offset %s as the geometry does', async (offset, metres) => {
+    const { spatialHierarchy } = await parse([FIRST, { unit: `IFCCONVERSIONBASEDUNITWITHOFFSET($,.LENGTHUNIT.,'LOCAL',#300,${offset})`, elevation: '4000.', walls: 1 }], [
+      '#300=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.001),#109);',
+    ]);
+    expect(spatialHierarchy!.byStorey.get(204)).toEqual([210]);
+    expect(spatialHierarchy!.storeyElevations.get(204)).toBe(metres);
+  });
+
   it('keeps every project across the worker transport and a rebuild from the cache', async () => {
     const store = await parse([FIRST, { unit: METRE, elevation: '4.', walls: 3 }]);
     const sent = structuredClone(spatialHierarchyToColumns(store.spatialHierarchy!, true));

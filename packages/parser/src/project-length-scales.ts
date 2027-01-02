@@ -7,7 +7,7 @@
 import { extractProjectUnits } from './project-units.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import type { EntityRef } from './types.js';
-import { extractLengthUnitScale } from './unit-extractor.js';
+import { resolveLengthUnit } from './unit-extractor.js';
 
 interface ProjectIndex {
   byId: { get(expressId: number): EntityRef | undefined };
@@ -21,8 +21,8 @@ export function projectLengthScale(
   const units = extractProjectUnits(source, entityIndex, projectId);
   if (units.isUnreadable('LENGTHUNIT')) return null;
   if (units.resolvedForUnitType('LENGTHUNIT') === undefined) return undefined;
-  const scale = extractLengthUnitScale(source, entityIndex, projectId);
-  return Number.isFinite(scale) && scale > 0 ? scale : null;
+  const { scale, unusableFactor } = resolveLengthUnit(source, entityIndex, projectId);
+  return !unusableFactor && Number.isFinite(scale) && scale > 0 ? scale : null;
 }
 
 /**

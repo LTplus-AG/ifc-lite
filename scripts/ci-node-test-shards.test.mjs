@@ -82,6 +82,12 @@ test('the CLI prints one filter per line and exits non-zero on a bad shard', () 
  * against the base parent contains exactly `prFiles`, then run
  * `ci-node-test-shards.mjs` against it.
  */
+function packageSpec(entry) {
+  return typeof entry === 'string'
+    ? { key: entry, dir: join('packages', entry), name: `@ifc-lite/${entry}` }
+    : { key: entry.key ?? entry.name, dir: entry.dir ?? join('packages', entry.name), name: entry.name };
+}
+
 // `dependencies`: a list every other package depends on, or `{ package: [its dependencies] }`.
 function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], baseFiles = {}, dependencies = [], turboConfig = { globalDependencies: ['rust/**', 'scripts/build-wasm.sh', 'pnpm-lock.yaml'] } } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ci-node-shadow-'));
@@ -99,12 +105,20 @@ function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], ba
     }).trim();
 
     git(['init', '-q', '-b', 'main']);
-    for (const pkg of packages) {
-      const dir = join(root, 'packages', pkg);
+    const specs = packages.map(packageSpec);
+    const nameByKey = new Map(specs.map((spec) => [spec.key, spec.name]));
+    for (const spec of specs) {
+      const dir = join(root, spec.dir);
       mkdirSync(dir, { recursive: true });
+      const rawDeps = Array.isArray(dependencies) ? dependencies : dependencies[spec.key] ?? [];
       writeFileSync(
         join(dir, 'package.json'),
-        JSON.stringify({ name: `@ifc-lite/${pkg}`, version: '0.0.0', scripts: { test: 'echo ok' }, dependencies: Object.fromEntries((Array.isArray(dependencies) ? dependencies : dependencies[pkg] ?? []).filter((d) => d !== pkg).map((d) => [`@ifc-lite/${d}`, '0.0.0'])) }, null, 2) + '\n',
+        JSON.stringify({
+          name: spec.name,
+          version: '0.0.0',
+          scripts: { test: 'echo ok' },
+          dependencies: Object.fromEntries(rawDeps.filter((d) => d !== spec.key).map((d) => [nameByKey.get(d) ?? `@ifc-lite/${d}`, '0.0.0'])),
+        }, null, 2) + '\n',
       );
     }
     if (turboConfig === 'real') {
@@ -500,6 +514,47 @@ test('shadow run: executes changed packages first, then direct dependents and re
   assert.deepEqual(callPackages(failTier2.execCalls[0]), ['@ifc-lite/sdk']);
 });
 
+test('shadow run: direct readers execute in the direct tier while transitive readers execute in the transitive tier', () => {
+  const packages = ['ai', 'cache', 'ifcx', 'sdk'];
+  const all = packages.map((name) => `@ifc-lite/${name}`);
+  const run = runShadowWithStubPnpm({
+    'packages/sdk/src/api.ts': 'export const api = 2;\n',
+    'scripts/lib/vitest-workers.mjs': 'export function cgroupCpuLimit() { return 2; }\n',
+  }, { allPackages: all, affectedPackages: all }, {
+    packages,
+    dependencies: { cache: ['sdk'] },
+    baseFiles: {
+      'packages/ai/vitest.config.ts': "import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';\n",
+      'packages/ifcx/package.json': JSON.stringify({
+        name: '@ifc-lite/ifcx',
+        version: '0.0.0',
+        scripts: { test: 'node ../../scripts/run-node-test.mjs tsx --test src/*.test.ts' },
+      }, null, 2) + '\n',
+      'scripts/run-node-test.mjs': "import { buildNodeTestArgs } from './lib/node-test-workers.mjs';\n",
+      'scripts/lib/node-test-workers.mjs': "import { cgroupCpuLimit } from './vitest-workers.mjs';\n",
+      'scripts/lib/vitest-workers.mjs': 'export function cgroupCpuLimit() { return undefined; }\n',
+    },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.execCalls.length, 3, `expected 3 ordered tier invocations, got ${JSON.stringify(run.execCalls)}`);
+  assert.deepEqual(callPackages(run.execCalls[0]), ['@ifc-lite/sdk'], 'changed package runs in tier 1');
+  assert.deepEqual(
+    callPackages(run.execCalls[1]).sort(),
+    ['@ifc-lite/ai', '@ifc-lite/cache'],
+    'direct dependent and direct reader run in tier 2, without transitive readers',
+  );
+  assert.deepEqual(
+    callPackages(run.execCalls[2]),
+    ['@ifc-lite/ifcx'],
+    'transitive reader reached via run-node-test -> node-test-workers -> vitest-workers runs in tier 3',
+  );
+  assert.deepEqual(run.record.tiers, [
+    { name: 'changed', packages: ['@ifc-lite/sdk'] },
+    { name: 'direct', packages: ['@ifc-lite/cache', '@ifc-lite/ai'] },
+    { name: 'transitive', packages: ['@ifc-lite/ifcx'] },
+  ]);
+});
+
 test('shadow run: #16253 and #16255 fit safely inside the 25-minute job limit with updated timings, run changed packages first, and report overflowing direct dependents', () => {
   const cases = [
     {
@@ -512,6 +567,7 @@ test('shadow run: #16253 and #16255 fit safely inside the 25-minute job limit wi
       changed: ['export', 'parser', 'query'],
       direct: ['ai', 'cache', 'charts', 'clash', 'cli', 'create', 'flood-check', 'flow-nodes', 'georef-check', 'ids', 'ids-authoring', 'landing', 'mcp', 'rules', 'sandbox', 'sdk', 'validate', 'viewer-embed'],
       transitive: ['certify-service', 'ids-agent', 'lens', 'lists', 'semantic', 'viewer-core'],
+      expectedEstimatedSeconds: 869,
       expectedDirectOverflow: '@ifc-lite/cli',
     },
     {
@@ -522,22 +578,32 @@ test('shadow run: #16253 and #16255 fit safely inside the 25-minute job limit wi
         'packages/sdk/src/c.ts': 'export const c = 2;\n',
       },
       changed: ['cli', 'parser', 'sdk'],
-      direct: ['cache', 'charts', 'clash', 'create', 'export', 'flood-check', 'flow-nodes', 'georef-check', 'ids', 'ids-authoring', 'landing', 'mcp', 'query', 'rules', 'sandbox', 'validate', 'viewer-core', 'viewer-embed'],
+      direct: [
+        'cache', 'charts', 'clash', 'create', 'export', 'flood-check', 'flow-nodes', 'georef-check',
+        'ids', 'ids-authoring', 'landing', 'mcp', 'query', 'rules', 'sandbox', 'validate', 'viewer-core', 'viewer-embed',
+        { dir: 'examples/headless-workflows', name: 'ifc-lite-headless-workflows', deps: ['sdk'] },
+      ],
       transitive: ['ai', 'certify-service', 'ids-agent', 'lens', 'lists', 'semantic'],
+      expectedEstimatedSeconds: 900,
+      expectedDirectRan: ['ifc-lite-headless-workflows'],
       expectedDirectOverflow: '@ifc-lite/create',
     },
   ];
 
   for (const scenario of cases) {
     const packages = [...scenario.changed, ...scenario.direct, ...scenario.transitive];
-    const affected = packages.map((name) => `@ifc-lite/${name}`);
+    const affected = packages.map((entry) => packageSpec(entry).name);
     const dependencies = Object.fromEntries([
-      ...scenario.direct.map((name) => [name, ['parser']]),
-      ...scenario.transitive.map((name) => [name, ['ids']]),
+      ...scenario.direct.map((entry) => {
+        const spec = packageSpec(entry);
+        return [spec.key, typeof entry === 'string' ? ['parser'] : entry.deps];
+      }),
+      ...scenario.transitive.map((entry) => [packageSpec(entry).key, ['ids']]),
     ]);
     const run = runShadowWithStubPnpm(scenario.prFiles, { allPackages: affected, affectedPackages: affected }, { packages, dependencies });
     assert.equal(run.status, 1, `${scenario.label}: overflowing direct dependent must fail the check`);
-    assert.ok(!run.record.untimed.includes('@ifc-lite/landing'), `${scenario.label}: @ifc-lite/landing must have a recorded duration`);
+    assert.deepEqual(run.record.untimed, [], `${scenario.label}: every incident package must have a recorded duration`);
+    assert.equal(run.record.estimatedSeconds, scenario.expectedEstimatedSeconds, `${scenario.label}: replay estimate must match recorded durations`);
     assert.ok(run.record.directBudgetSeconds <= 950, `${scenario.label}: direct cap ${run.record.directBudgetSeconds} s must leave slow-runner + setup headroom under 1500 s`);
     assert.ok(
       run.record.estimatedSeconds * 1.4 + 100 <= 1500,
@@ -546,9 +612,12 @@ test('shadow run: #16253 and #16255 fit safely inside the 25-minute job limit wi
     assert.equal(run.execCalls.length, 2, `${scenario.label}: expected changed tier then direct tier`);
     assert.deepEqual(
       callPackages(run.execCalls[0]).sort(),
-      scenario.changed.map((name) => `@ifc-lite/${name}`).sort(),
+      scenario.changed.map((entry) => packageSpec(entry).name).sort(),
       `${scenario.label}: all directly changed packages must run first and never be dropped`,
     );
+    for (const name of scenario.expectedDirectRan ?? []) {
+      assert.ok(callPackages(run.execCalls[1]).includes(name), `${scenario.label}: expected ${name} in direct tier`);
+    }
     assert.ok(run.record.directLeftOut.includes(scenario.expectedDirectOverflow), `${scenario.label}: expected ${scenario.expectedDirectOverflow} in directLeftOut, got ${run.record.directLeftOut}`);
     assert.ok(run.record.leftOut.includes(scenario.expectedDirectOverflow), `${scenario.label}: leftOut must name ${scenario.expectedDirectOverflow}`);
     assert.ok(run.stdout.includes('NOT TESTED'), `${scenario.label}: summary must list left-out packages`);

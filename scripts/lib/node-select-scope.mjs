@@ -106,19 +106,27 @@ export function namedPaths(lines) {
  * A package that does not fit is skipped and a shorter, later one may still run.
  *
  * @param {{ affected: string[], changed: string[], always: Set<string>, dependencies: Map<string, string[]>,
- *   seconds: Record<string, number>, budget: number, directBudget: number }} input
+ *   readerDistances?: Map<string, number>, seconds: Record<string, number>, budget: number, directBudget: number }} input
  *   `changed` starts the distances, `always` runs whatever it costs.
  * @returns {{ ran: string[], leftOut: string[], directLeftOut: string[], estimatedSeconds: number, untimed: string[] }}
  */
-export function withinBudget({ affected, changed, always, dependencies, seconds, budget, directBudget }) {
+export function withinBudget({ affected, changed, always, dependencies, readerDistances = new Map(), seconds, budget, directBudget }) {
   const distance = new Map(changed.map((name) => [name, 0]));
   for (let near = changed, d = 1; near.length > 0; d++) {
     const next = [...dependencies].filter(([name, deps]) => !distance.has(name) && deps.some((dep) => near.includes(dep)));
     for (const [name] of next) distance.set(name, d);
     near = next.map(([name]) => name);
   }
-  // A package that only reads a changed file is not a dependent: before the dependents of tier 3.
-  const far = (name) => distance.get(name) ?? 0.5;
+  // A package that reads a changed file uses its shortest import hop distance
+  // (`hops - 0.5`: 0.5 for direct readers, 1.5+ for transitive readers). When
+  // no reader distance map is supplied, unknown non-dependents default to 0.5.
+  const far = (name) => {
+    const dep = distance.get(name);
+    const hops = readerDistances.get(name);
+    const read = hops === undefined ? undefined : hops - 0.5;
+    if (dep !== undefined && read !== undefined) return Math.min(dep, read);
+    return dep ?? read ?? 0.5;
+  };
   const known = Object.values(seconds).sort((a, b) => a - b);
   const cost = (name) => seconds[name] ?? known[known.length >> 1] ?? 0;
   const direct = new Set(affected.filter((name) => !always.has(name) && (dependencies.get(name) ?? []).some((dep) => always.has(dep))));
@@ -149,17 +157,22 @@ export function withinBudget({ affected, changed, always, dependencies, seconds,
  * completes in its own Turbo invocation before the next begins:
  *   1. `changed`: directly changed packages (`always`);
  *   2. `direct`: direct dependents of `always` plus direct readers of changed
- *      outside files;
- *   3. `transitive`: remaining selected packages (Rust fan-out, transitive rest).
+ *      outside files (hop distance <= 1);
+ *   3. `transitive`: remaining selected packages (Rust fan-out, transitive
+ *      readers reached through intermediate imports, transitive dependents).
  * Empty tiers are omitted; every element of `ran` appears in exactly one tier.
  *
- * @param {{ ran: string[], always: Set<string>, dependencies: Map<string, string[]>, readers?: Iterable<string> }} input
+ * @param {{ ran: string[], always: Set<string>, dependencies: Map<string, string[]>,
+ *   readers?: Iterable<string>, readerDistances?: Map<string, number> }} input
  * @returns {{ name: 'changed' | 'direct' | 'transitive', packages: string[] }[]}
  */
-export function executionTiers({ ran, always, dependencies, readers = [] }) {
-  const readerSet = new Set(readers);
+export function executionTiers({ ran, always, dependencies, readers = [], readerDistances = new Map() }) {
+  const directReaders = new Set(readers);
+  for (const [name, hops] of readerDistances) {
+    if (hops <= 1) directReaders.add(name);
+  }
   const direct = new Set(
-    ran.filter((name) => !always.has(name) && ((dependencies.get(name) ?? []).some((dep) => always.has(dep)) || readerSet.has(name))),
+    ran.filter((name) => !always.has(name) && ((dependencies.get(name) ?? []).some((dep) => always.has(dep)) || directReaders.has(name))),
   );
   return [
     { name: 'changed', packages: ran.filter((name) => always.has(name)) },
@@ -172,12 +185,19 @@ const names = (name, path) => (name.endsWith('${')
   ? path.startsWith(name.slice(0, -2))
   : path === name || extensionless(path) === extensionless(name) || path.startsWith(name.replace(/\/?$/, '/')));
 
+function recordMinDistance(distances, dir, hops) {
+  const prev = distances.get(dir);
+  if (prev === undefined || hops < prev) distances.set(dir, hops);
+}
+
 /**
- * The workspace dirs that read each outside path.
+ * The workspace dirs that read each outside path, with shortest hop distance
+ * from the package (`1` when directly named/matched, `1 + importDepth` when
+ * reached through intermediate imported files).
  * @param {{ outside: string[], named: Map<string, Set<string>>, files: Set<string>, read: (path: string) => string }} input
- * @returns {Map<string, string[]>} outside path -> sorted dirs (empty: none; Rust source lists `packages/wasm`)
+ * @returns {Map<string, Map<string, number>>} outside path -> sorted dir -> hop distance
  */
-export function readersOf({ outside, named, files, read }) {
+export function readerDistancesOf({ outside, named, files, read }) {
   const resolve = createResolver({ files });
   const entries = new Map();
   for (const [name, dirs] of named) {
@@ -186,9 +206,21 @@ export function readersOf({ outside, named, files, read }) {
   }
   const graph = buildGraph({ tests: [...entries.keys()], read, resolve });
   return new Map(outside.map((path) => {
-    const dirs = new Set(RUST_SOURCE.test(path) ? ['packages/wasm'] : []);
-    for (const [name, by] of named) if (names(name, path)) for (const dir of by) dirs.add(dir);
-    for (const entry of affectedTests(graph, [path]).keys()) for (const dir of entries.get(entry)) dirs.add(dir);
-    return [path, [...dirs].sort()];
+    const distances = new Map();
+    if (RUST_SOURCE.test(path)) recordMinDistance(distances, 'packages/wasm', 1);
+    for (const [name, by] of named) if (names(name, path)) for (const dir of by) recordMinDistance(distances, dir, 1);
+    for (const [entry, depth] of affectedTests(graph, [path])) {
+      for (const dir of entries.get(entry)) recordMinDistance(distances, dir, depth + 1);
+    }
+    return [path, new Map([...distances.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))];
   }));
+}
+
+/**
+ * The workspace dirs that read each outside path.
+ * @param {{ outside: string[], named: Map<string, Set<string>>, files: Set<string>, read: (path: string) => string }} input
+ * @returns {Map<string, string[]>} outside path -> sorted dirs (empty: none; Rust source lists `packages/wasm`)
+ */
+export function readersOf(input) {
+  return new Map([...readerDistancesOf(input)].map(([path, distances]) => [path, [...distances.keys()]]));
 }

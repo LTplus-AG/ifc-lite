@@ -28,7 +28,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { NAMES_OUTSIDE, classifyPaths, executionTiers, globalDependency, namedPaths, readersOf, withinBudget } from './lib/node-select-scope.mjs';
+import { NAMES_OUTSIDE, classifyPaths, executionTiers, globalDependency, namedPaths, readerDistancesOf, withinBudget } from './lib/node-select-scope.mjs';
 import { isQueueRef } from './lib/queue-ref.mjs';
 
 /** Packages whose suites run in their own jobs (viewer-tests, provenance-tests). */
@@ -151,6 +151,7 @@ function shadowScope(paths) {
   if (!scope.packageDirs.length) return { reason: 'no mapped package paths' };
 
   const outside = new Map();
+  const readerDistances = new Map([...scope.readers].map((dir) => [dir, 1]));
   if (scope.outside.length) {
     // Exit 1 is "no match"; anything else is a real failure.
     const found = spawnSync('git', ['grep', '-I', '-z', '-E', NAMES_OUTSIDE, '--', 'packages', 'examples', 'apps', ':!apps/viewer', ':!*.md'],
@@ -163,13 +164,21 @@ function shadowScope(paths) {
     const files = new Set(capture('git', ['ls-files', '-z']).split('\0'));
     // A Rust crate such as apps/server names files too, but has no Node tests.
     const packages = new Set(listWorkspacePackages('.', fail, WORKSPACE_PARENTS).packages.map(({ rel }) => rel));
-    for (const [path, readers] of readersOf({ outside: scope.outside, named: namedPaths(lines), files, read: (path) => readFileSync(path, 'utf8') })) {
-      const dirs = readers.filter((dir) => packages.has(dir));
-      outside.set(path, dirs);
-      for (const dir of dirs) scope.readers.add(dir);
+    for (const [path, distances] of readerDistancesOf({ outside: scope.outside, named: namedPaths(lines), files, read: (path) => readFileSync(path, 'utf8') })) {
+      const dirs = [];
+      for (const [dir, hops] of distances) {
+        if (!packages.has(dir)) continue;
+        dirs.push(dir);
+        scope.readers.add(dir);
+        const prev = readerDistances.get(dir);
+        if (prev === undefined || hops < prev) readerDistances.set(dir, hops);
+      }
+      outside.set(path, dirs.sort());
     }
   }
-  return { changed: [...scope.changed], always: scope.packageDirs, readers: [...scope.readers].filter((dir) => !scope.changed.has(dir)), outside };
+  const readers = [...scope.readers].filter((dir) => !scope.changed.has(dir));
+  const filteredDistances = new Map(readers.map((dir) => [dir, readerDistances.get(dir) ?? 1]));
+  return { changed: [...scope.changed], always: scope.packageDirs, readers, readerDistances: filteredDistances, outside };
 }
 
 function capture(command, args) {
@@ -255,18 +264,19 @@ function runShadow() {
   const allTests = packageTests(full);
   const { packages } = listWorkspacePackages(process.cwd(), fail, WORKSPACE_PARENTS);
   const alwaysNames = new Set(input.always.map(nameOf));
-  const readerNames = input.readers.map(nameOf);
+  const readerDistances = new Map([...input.readerDistances].map(([dir, hops]) => [nameOf(dir), hops]));
   const dependencies = new Map(packages.map(({ pkgJson: p }) => [p.name, Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.peerDependencies, ...p.optionalDependencies })]));
   const plan = withinBudget({
     affected: allTests.filter((name) => affectedTests.has(name)),
     changed: input.changed.map(nameOf),
     always: alwaysNames,
     dependencies,
+    readerDistances,
     seconds: JSON.parse(readFileSync(SHADOW_DURATIONS, 'utf8')),
     budget: SHADOW_BUDGET_SECONDS,
     directBudget: SHADOW_DIRECT_BUDGET_SECONDS,
   });
-  const tiers = executionTiers({ ran: plan.ran, always: alwaysNames, dependencies, readers: readerNames });
+  const tiers = executionTiers({ ran: plan.ran, always: alwaysNames, dependencies, readerDistances });
   const ordered = tiers.flatMap((tier) => tier.packages);
   const selected = [...ordered].sort();
   const filters = selected.map((name) => '--filter=' + name);

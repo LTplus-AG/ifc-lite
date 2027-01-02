@@ -65,6 +65,8 @@ function numericEpsilon(castValue: number, actual?: number): number {
   return relative + ulp;
 }
 
+const INTEGER_LITERAL_RE = /^[+-]?\d+$/;
+
 /**
  * Compare an IDS literal `expected` (always a string from the XML) to
  * `actual` as numbers. Returns:
@@ -76,6 +78,10 @@ function numericEpsilon(castValue: number, actual?: number): number {
  * Strictness is the whole point: `parseFloat('2022-01-01')` returns
  * `2022`, which would silently equate dates with their year. Requiring
  * `isWhollyNumeric(...)` on both sides keeps date-like strings opaque.
+ *
+ * When both sides are integer literals, compare exact `BigInt` values
+ * so integers beyond `Number.MAX_SAFE_INTEGER` (2^53 - 1) never collide
+ * through IEEE-754 double rounding or floating-point tolerance.
  */
 export function compareNumeric(
   expected: string,
@@ -88,6 +94,10 @@ export function compareNumeric(
   const actualIsNumeric =
     typeof actual === 'number' || isWhollyNumeric(actualStr);
   if (!expectedIsNumeric || !actualIsNumeric) return undefined;
+
+  if (INTEGER_LITERAL_RE.test(expected) && INTEGER_LITERAL_RE.test(actualStr)) {
+    return BigInt(expected) === BigInt(actualStr);
+  }
 
   const expectedNum = parseFloat(expected);
   const actualNum = typeof actual === 'number' ? actual : parseFloat(actualStr);

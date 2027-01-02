@@ -16,7 +16,7 @@ import { declareLengthUnitScale } from './declared-length-unit.js';
 /** The tables a reader built. Carried into the store as they are. */
 export type TabularStoreTables =
   Pick<IfcDataStore, 'strings' | 'entities' | 'properties' | 'quantities' | 'relationships'>
-  & Partial<Pick<IfcDataStore, 'spatialHierarchy' | 'derivedEntities'>>;
+  & Partial<Pick<IfcDataStore, 'spatialHierarchy' | 'derivedEntities' | 'resolvedClassifications'>>;
 
 /** What the tables cannot say about the file they came from. */
 export interface TabularStoreMeta {
@@ -68,6 +68,7 @@ export function buildTabularDataStore(tables: TabularStoreTables, meta: TabularS
     properties: tables.properties,
     quantities: tables.quantities,
     relationships: tables.relationships,
+    resolvedClassifications: tables.resolvedClassifications,
     spatialHierarchy: tables.spatialHierarchy,
     georeferencing: meta.georeferencing,
   };

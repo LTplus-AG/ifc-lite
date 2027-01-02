@@ -21,6 +21,7 @@ import { extractEntities } from './entity-extractor.js';
 import { guessQuantityType } from './quantity-type-guess.js';
 import { bindOrigins } from './property-origins.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
+import { addClassificationEdges, extractClassifications, type ExtractedClassification } from './classification-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
 import { IFCX_LENGTH_UNIT_SCALE } from './units.js';
@@ -103,7 +104,8 @@ export async function finalizeIfcx(
 
   // Phase 7: Build relationships
   options.onProgress?.({ phase: 'relationships', percent: 0 });
-  const relationships = buildRelationships(composed, pathToId, types);
+  const classifications = extractClassifications(composed, pathToId);
+  const relationships = buildRelationships(composed, pathToId, types, classifications);
   options.onProgress?.({ phase: 'relationships', percent: 100 });
 
   // Phase 8: Build quantities (from properties that look like quantities)
@@ -119,6 +121,7 @@ export async function finalizeIfcx(
     properties,
     quantities,
     relationships,
+    ...(classifications ? { classifications } : {}),
     spatialHierarchy,
     strings,
     meshes,
@@ -209,6 +212,7 @@ function buildRelationships(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
   types: ReadonlyMap<string, string>,
+  classifications?: ReadonlyMap<number, readonly ExtractedClassification[]>,
 ): RelationshipGraph {
   const builder = new RelationshipGraphBuilder();
   let relId = 1;
@@ -255,6 +259,7 @@ function buildRelationships(
     const objectId = pathToId.get(objectPath);
     if (typeId !== undefined && objectId !== undefined) builder.addEdge(typeId, objectId, RelationshipType.DefinesByType, relId++);
   }
+  addClassificationEdges(builder, pathToId, classifications, relId);
 
   return builder.build();
 }

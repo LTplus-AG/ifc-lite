@@ -25,6 +25,7 @@ import { getReference, getString } from './attribute-helpers.js';
 import { mayContainGeorefName } from './georef-name-filter.js';
 import { contextOwnerProject, georeferenceOwnerProject, needsProjectAngleUnit, planeAngleUnitProject, propertySetOwnerProject, propertySetsShareLengthUnit, refusedForOwnerUnits, withOwnerLengthUnit } from './georef-owner.js';
 import { projectPlaneAngleUnitToDegrees } from './georef-coordinate-operation.js';
+import { orderIdsByByteOffset } from './file-order.js';
 
 /**
  * Extract georeferencing info from on-demand store (source buffer + entityIndex).
@@ -227,6 +228,10 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
         }
     }
 
+    for (const [displayName, ids] of typeMap) {
+        if (ids.length > 1) typeMap.set(displayName, orderIdsByByteOffset(ids, byId));
+    }
+
     const loaded: LoadedGeorefEntities = {
         extractor,
         entities: entityMap as LoadedGeorefEntities['entities'], // same shape as IfcEntity
@@ -253,7 +258,7 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
  */
 function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEntities, owner: number | undefined): void {
     // @raw-entity-enumeration-ok the on-demand georef reading is of the immutable source, like loadGeorefEntities
-    const projectIds = store.entityIndex?.byType.get('IFCPROJECT') ?? [];
+    const projectIds = orderIdsByByteOffset(store.entityIndex?.byType.get('IFCPROJECT') ?? [], store.entityIndex?.byId);
     const { project, unreadable } = planeAngleUnitProject(store, owner);
     if (project === undefined) return;
     if (loaded.typeMap.get('IfcProject')?.[0] !== project) {
@@ -348,7 +353,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         const key = georefPsetKey(getString(entity.attributes[2]));
         if (key === undefined) continue;
         entityMap.set(id, entity);
-        matchedGeoref.push({ order: origIdx, id, key });
+        matchedGeoref.push({ order: range.byteOffset, id, key });
         const props = entity.attributes[4];
         if (Array.isArray(props)) {
             for (const propRef of props) {
@@ -367,7 +372,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         }
     }
     if (matchedGeoref.length) {
-        if (scanOrder && matchedGeoref.length > 1) matchedGeoref.sort((a, b) => a.order - b.order);
+        if (matchedGeoref.length > 1) matchedGeoref.sort((a, b) => a.order - b.order);
         for (const { key, id } of matchedGeoref) firstOf[key] ??= id;
         // The scaled set completes the plain one, unless it is in the length unit of another project (#14634).
         const { mapConversion, mapConversionScaled } = firstOf;

@@ -18,6 +18,7 @@ import { materialAssignmentState, materialRecordReader, type MaterialReadView, t
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
+import { firstIdByByteOffset } from './file-order.js';
 import { ProjectUnits } from './project-units.js';
 import { missingMeasurements, projectUnitSiScale, quantitySiScale, type CollectedQuantity, type CollectedQuantitySet, type ComplexVisitor } from './quantity-collect.js';
 
@@ -150,9 +151,10 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     const cached = cache.units.get(project);
     if (cached) return cached;
     let result = readMaterialUnits(store, project, view);
-    const own = project ?? index.byType.get('IFCPROJECT')?.[0];
+    // @raw-entity-enumeration-ok source byteOffset of IfcProject ids already selected for this volume read; overlay membership is not inferred here
+    const own = project ?? firstIdByByteOffset(index.byType.get('IFCPROJECT'), store.entityIndex.byId);
     // @raw-entity-enumeration-ok the first project of the file as loaded; when it is deleted now, its units are refused
-    const first = store.entityIndex.byType.get('IFCPROJECT')?.[0] ?? own;
+    const first = firstIdByByteOffset(store.entityIndex.byType.get('IFCPROJECT'), store.entityIndex.byId) ?? own;
     if (own !== first && result.lengthUnits?.isOmitted('LENGTHUNIT')) {
         // A project without a length unit is read in the units of the file, as in `ProjectUnits.withFileUnits`.
         const file = readMaterialUnits(store, first, view);

@@ -18,6 +18,7 @@ import {
 } from './project-units-symbols.js';
 import { ProjectUnits, declaredProjectUnits, type ResolvedUnit } from './project-unit-set.js';
 import { CONVERSION_BASED_UNIT_FACTORS } from './unit-extractor.js';
+import { firstIdByByteOffset } from './file-order.js';
 import { unitRecordText } from './unit-record-text.js';
 import { chargeRead, composeWithinLimit, enterDerived, enterUnit, leaveDerived, newUnitWalk, once, type UnitPlace, type UnitWalk } from './project-unit-walk.js';
 
@@ -269,7 +270,7 @@ export function extractProjectUnits(
   let monetary: ResolvedUnit | null = null;
 
   // @raw-entity-enumeration-ok project units come from the parsed IfcProject, not a live session overlay
-  const resolvedId = projectId ?? entityIndex.byType.get('IFCPROJECT')?.[0];
+  const resolvedId = projectId ?? firstIdByByteOffset(entityIndex.byType.get('IFCPROJECT'), entityIndex.byId);
   if (resolvedId === undefined) return new ProjectUnits(byType, monetary);
   // @raw-entity-enumeration-ok dereference the parsed project whose unit assignment is being read
   const projectRef = entityIndex.byId.get(resolvedId);

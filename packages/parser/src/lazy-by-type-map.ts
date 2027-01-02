@@ -35,9 +35,11 @@ const COLD_SCANS_BEFORE_GROUPING = 8;
  */
 
 import type { CompactEntityIndexColumns } from './compact-entity-index-columns.js';
+import { rowOrderByByteOffsets, sortIdsByRowOffsets } from './file-order.js';
 
 export type LazyByTypeColumns = Pick<CompactEntityIndexColumns, 'expressIds' | 'typeStrings'> & {
   typeIndices: Uint16Array | Uint32Array;
+  byteOffsets?: Uint32Array;
 };
 
 export class LazyByTypeMap extends Map<string, number[]> {
@@ -58,6 +60,14 @@ export class LazyByTypeMap extends Map<string, number[]> {
   }
   /** Still-cold ids grouped by key in row order; dropped once every key is materialized. */
   private grouped: { slots: Map<string, number>; offsets: Uint32Array; ids: Uint32Array } | null = null;
+  /** Lazily cached file-order permutation when `byteOffsets` is non-monotonic; null when monotonic or absent. */
+  private rowOrderCache: Uint32Array | null | undefined;
+  private fileRowOrder(): Uint32Array | null {
+    if (this.rowOrderCache === undefined) {
+      this.rowOrderCache = this.columns.byteOffsets ? (rowOrderByByteOffsets(this.columns.byteOffsets) ?? null) : null;
+    }
+    return this.rowOrderCache;
+  }
 
   /**
    * When `orderedTypeKeys` is omitted, keys are discovered from
@@ -119,7 +129,9 @@ export class LazyByTypeMap extends Map<string, number[]> {
       const entry = { arr, pos: 0 };
       for (let g = 0; g < group.length; g++) checks[group[g]] = entry;
     }
-    for (let i = 0; i < typeIndices.length; i++) {
+    const rowOrder = this.fileRowOrder();
+    for (let step = 0; step < typeIndices.length; step++) {
+      const i = rowOrder ? rowOrder[step] : step;
       const entry = checks[typeIndices[i]];
       if (!entry) continue;
       if (entry.pos >= entry.arr.length || !Object.is(entry.arr[entry.pos++], expressIds[i])) return false;
@@ -146,7 +158,9 @@ export class LazyByTypeMap extends Map<string, number[]> {
     }
     this.unmaterialized.clear();
     this.grouped = null;
-    for (let i = 0; i < expressIds.length; i++) {
+    const rowOrder = this.fileRowOrder();
+    for (let step = 0; step < expressIds.length; step++) {
+      const i = rowOrder ? rowOrder[step] : step;
       const slot = writeSlots[typeIndices[i]];
       if (slot) slot.arr[slot.pos++] = expressIds[i];
     }
@@ -252,20 +266,24 @@ export class LazyByTypeMap extends Map<string, number[]> {
 
   private scanRows(group: readonly number[]): number[] {
     const ids: number[] = [];
-    const { expressIds, typeIndices } = this.columns;
+    const { expressIds, byteOffsets, typeIndices } = this.columns;
     const n = expressIds.length;
-    if (group.length === 1) {
-      const target = group[0];
-      for (let i = 0; i < n; i++) {
-        if (typeIndices[i] === target) ids.push(expressIds[i]);
-      }
-    } else {
-      const targets = new Set(group);
-      for (let i = 0; i < n; i++) {
-        if (targets.has(typeIndices[i])) ids.push(expressIds[i]);
+    let prevOffset = -1;
+    let outOfOrder = false;
+    const target = group.length === 1 ? group[0] : -1;
+    const targets = group.length === 1 ? null : new Set(group);
+    for (let i = 0; i < n; i++) {
+      const ti = typeIndices[i];
+      if (targets ? targets.has(ti) : ti === target) {
+        ids.push(expressIds[i]);
+        if (byteOffsets) {
+          const off = byteOffsets[i];
+          if (off < prevOffset) outOfOrder = true;
+          prevOffset = off;
+        }
       }
     }
-    return ids;
+    return outOfOrder && byteOffsets ? sortIdsByRowOffsets(expressIds, byteOffsets, typeIndices, target, targets) : ids;
   }
 
   /** One count pass (cached) plus one fill pass: every still-cold key's ids, grouped by key in row order. */
@@ -286,7 +304,9 @@ export class LazyByTypeMap extends Map<string, number[]> {
     offsets[slots.size] = total;
     const cursor = offsets.slice(0, slots.size);
     const ids = new Uint32Array(total);
-    for (let i = 0; i < typeIndices.length; i++) {
+    const rowOrder = this.fileRowOrder();
+    for (let step = 0; step < typeIndices.length; step++) {
+      const i = rowOrder ? rowOrder[step] : step;
       const typeIndex = typeIndices[i];
       const slot = typeIndex < slotOfType.length ? slotOfType[typeIndex] : -1;
       if (slot >= 0) ids[cursor[slot]++] = expressIds[i];

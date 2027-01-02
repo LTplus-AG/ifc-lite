@@ -14,6 +14,7 @@
 
 import type { EntityRef } from './types.js';
 import { RelationshipType } from '@ifc-lite/data';
+import { orderIdsByByteOffset } from './file-order.js';
 
 /** The edges whose relating end places the related one. IfcRelNests is filed under Aggregates. */
 const PLACING_EDGES = [
@@ -77,9 +78,11 @@ export function resolveOwningIfcProjectId(
   expressId: number
 ): number | undefined {
   // @raw-entity-enumeration-ok file-level unit resolution checks the source projects; live entity membership is not inferred from this count
-  const projectIds = entityIndex.byType.get('IFCPROJECT') || [];
-  if (projectIds.length <= 1) return undefined;
+  const rawProjectIds = entityIndex.byType.get('IFCPROJECT') || [];
+  if (rawProjectIds.length <= 1) return undefined;
   if (!relationships) return undefined;
+  // @raw-entity-enumeration-ok byId supplies immutable source byteOffset so source IfcProject ids are ordered by file position
+  const projectIds = orderIdsByByteOffset(rawProjectIds, entityIndex.byId);
 
   // Terminates on any input: an id joins `climbed` once, and `hop` only grows.
   let visited = new Set([expressId]);

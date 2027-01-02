@@ -27,6 +27,7 @@ import {
 import { reportedRecords } from './record-width.js';
 import { buildDropCensus, type DropCensus, type DropCategory } from './drop-census.js';
 import { collectPrimaryRowIndices, createDeferredRowPredicate, findReplacedEntityRows } from './repeated-express-ids.js';
+import { rowOrderByByteOffsetInput } from './file-order.js';
 
 export type ColumnarEntityInput = EntityRef[] | ScannedEntityColumns;
 
@@ -260,8 +261,12 @@ export async function prepareColumnarEntities(
     return bucket;
   }
 
-  for (let i = 0; i < count; i++) {
-    if ((i & 0x3FF) === 0) await yieldIfNeeded();
+  // Walk rows in file order (`byteOffset`) so categorized refs and plain `byType`
+  // buckets match the JS scan even when a pre-pass hands over ID-sorted columns (#16096).
+  const rowOrder = rowOrderByByteOffsetInput(input);
+  for (let step = 0; step < count; step++) {
+    if ((step & 0x3FF) === 0) await yieldIfNeeded();
+    const i = rowOrder ? rowOrder[step] : step;
     if (replacedRows?.has(i)) {
       if (deferPropertyAtomIndex && isDeferredRow!(i)) {
         propertyAtomCount++;
@@ -334,6 +339,7 @@ export async function prepareColumnarEntities(
     else if (cat === CAT_GROUP) groupRefs.push(ref);
     else if (cat === CAT_RELEVANT) otherRelevantRefs.push(ref);
   }
+  if (rowOrder && deferredRows.length > 1) deferredRows.sort((a, b) => a - b);
 
   const isPrimary = (type: string) => { const u = getTypeUpper(type); const b = buckets.get(u); return b ? !b.atom : !isPropertyAtom(u); };
   const censusScannedByType = new Map<string, number>();

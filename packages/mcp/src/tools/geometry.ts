@@ -53,11 +53,24 @@ function projectUnit(store: IfcDataStore, unitType: string, fallback: string): R
  * the first (#14634): `NaN` when that project's unit cannot be read. Undefined when it is in the reported unit already,
  * which also goes for a kind left out by a project without a length unit, as in `ProjectUnits.withFileUnits`.
  */
+function firstProjectId(store: IfcDataStore): number | undefined {
+  // @raw-entity-enumeration-ok the first project of the parsed file is the one whose unit is reported
+  const ids = store.entityIndex.byType.get('IFCPROJECT') ?? [];
+  if (ids.length <= 1) return ids[0];
+  // @raw-entity-enumeration-ok immutable source byteOffset of a parsed IfcProject; file position is not a live-session mutation
+  let best = ids[0], bestOff = store.entityIndex.byId.get(best)?.byteOffset ?? Infinity;
+  for (let i = 1; i < ids.length; i++) {
+    // @raw-entity-enumeration-ok immutable source byteOffset while choosing the earliest IfcProject in the file
+    const off = store.entityIndex.byId.get(ids[i])?.byteOffset ?? Infinity;
+    if (off < bestOff) { bestOff = off; best = ids[i]; }
+  }
+  return best;
+}
+
 function otherProjectScale(store: IfcDataStore, unitType: string, fallback: string, expressId: number): number | undefined {
   if (!store.source?.length || !store.entityIndex) return undefined;
   const owner = resolveOwningIfcProjectId(store.entityIndex, store.relationships, expressId);
-  // @raw-entity-enumeration-ok the first project of the parsed file is the one whose unit is reported
-  if (owner === undefined || owner === store.entityIndex.byType.get('IFCPROJECT')?.[0]) return undefined;
+  if (owner === undefined || owner === firstProjectId(store)) return undefined;
   const units = unitsOfProject(store, owner);
   if (units.isOmitted('LENGTHUNIT') && units.isOmitted(unitType)) return undefined;
   return units.unitForType(unitType, fallback)?.siScale ?? Number.NaN;

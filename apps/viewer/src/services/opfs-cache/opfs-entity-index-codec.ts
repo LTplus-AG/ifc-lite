@@ -27,6 +27,7 @@ function packByTypeCsr(
   typeIndices: Uint16Array,
   typeNames: string[],
   packer: PayloadPacker,
+  byteOffsets?: Uint32Array,
 ): { offsets: PayloadRef; ids: PayloadRef } {
   const numTypes = typeNames.length;
   const counts = new Uint32Array(numTypes);
@@ -35,7 +36,18 @@ function packByTypeCsr(
   for (let t = 0; t < numTypes; t++) offsets[t + 1] = offsets[t] + counts[t];
   const grouped = new Uint32Array(ids.length);
   const cursor = new Uint32Array(offsets.subarray(0, numTypes));
-  for (let i = 0; i < ids.length; i++) {
+  let rowOrder: Uint32Array | undefined;
+  if (byteOffsets && byteOffsets.length === ids.length) {
+    for (let i = 1; i < byteOffsets.length; i++) {
+      if (byteOffsets[i] < byteOffsets[i - 1]) {
+        rowOrder = Uint32Array.from({ length: ids.length }, (_, idx) => idx);
+        rowOrder.sort((a, b) => byteOffsets[a] - byteOffsets[b] || a - b);
+        break;
+      }
+    }
+  }
+  for (let step = 0; step < ids.length; step++) {
+    const i = rowOrder ? rowOrder[step] : step;
     const t = typeIndices[i];
     grouped[cursor[t]++] = ids[i];
   }
@@ -67,7 +79,7 @@ export function packEntityIndex(
       typeIndices = new Uint16Array(cols.typeIndices.length);
       for (let i = 0; i < cols.typeIndices.length; i++) typeIndices[i] = remap[cols.typeIndices[i]];
     }
-    const byType = packByTypeCsr(cols.expressIds, typeIndices, typeNames, packer);
+    const byType = packByTypeCsr(cols.expressIds, typeIndices, typeNames, packer, cols.byteOffsets);
     return {
       ids: packer.place(cols.expressIds),
       byteOffsets: packer.place(cols.byteOffsets),
@@ -108,7 +120,7 @@ export function packEntityIndex(
     }
     typeIndices[i] = ti;
   }
-  const byType = packByTypeCsr(ids, typeIndices, typeNames, packer);
+  const byType = packByTypeCsr(ids, typeIndices, typeNames, packer, byteOffsets);
   return {
     ids: packer.place(ids),
     byteOffsets: packer.place(byteOffsets),

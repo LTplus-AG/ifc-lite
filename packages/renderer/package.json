@@ -13,6 +13,15 @@
     "<6.0": {
       "dist/index.d.ts": [
         "types-ts5/index.d.ts"
+      ],
+      "core": [
+        "types-ts5/core.d.ts"
+      ],
+      "gpu-tessellation": [
+        "types-ts5/gpu-tessellation.d.ts"
+      ],
+      "unbounded": [
+        "types-ts5/unbounded.d.ts"
       ]
     }
   },

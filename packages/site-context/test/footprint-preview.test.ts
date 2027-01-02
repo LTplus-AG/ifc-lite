@@ -78,6 +78,19 @@ it('refuses a national grid target whose datum grid is not loaded', async () => 
   await expect(prepare(intermediate(), source, 'EPSG:28992')).rejects.toThrow(/datum grid that EPSG:28992 needs is not available/);
 });
 
+it('places footprints into metre-based NAD83 targets while still refusing missing precision grids offline (#16114)', async () => {
+  const model = intermediate();
+  model.features[0]!.origin = [-74.006, 40.7128, 0];
+  const snapshot = await prepare(model, source, 'EPSG:26918');
+  const feature = snapshot.layers[0]!.features[0]!;
+  expect(snapshot.frame.crs).toBe('EPSG:26918');
+  expect(feature.origin[0]).toBeGreaterThan(580_000);
+  expect(feature.origin[0]).toBeLessThan(590_000);
+  expect(feature.origin[1]).toBeGreaterThan(4_500_000);
+  expect(feature.origin[1]).toBeLessThan(4_520_000);
+  await expect(prepare(intermediate(), source, 'EPSG:28992')).rejects.toThrow(/datum grid that EPSG:28992 needs is not available/);
+});
+
 it('keeps declared credits and release visible without treating licence text as permission', async () => {
   const model = intermediate();
   model.metadata.attribution = '© Control source';

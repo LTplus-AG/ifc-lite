@@ -4,13 +4,14 @@
 
 import { createEpsgCrsCatalog, lookupEpsgByCode } from '@ifc-lite/data';
 import { extractWktBoundingBox, extractWktHorizontalCrs, extractWktSpatialMetadata } from './spatial-wkt.js';
-import type { CrsEngine, CrsTransformer } from './transformer.js';
+import { placementDatumShiftOf, type CrsDatumShift, type CrsEngine, type CrsTransformer } from './transformer.js';
 import type { NormalizedTransformFrame, TransformFrame, TransformRefusalReason } from './operation-types.js';
 
 interface ResolvedFrame {
   kind: 'resolved';
   frame: NormalizedTransformFrame;
   transformer: CrsTransformer;
+  placementDatumShift: CrsDatumShift;
   scale: number;
 }
 
@@ -70,6 +71,7 @@ export async function resolveOperationFrame(
   const area = (wkt ? extractWktBoundingBox(wkt) : undefined) ?? catalogArea;
   return {
     kind: 'resolved', transformer,
+    placementDatumShift: placementDatumShiftOf(transformer),
     scale: horizontalUnit === 'metre' || transformer.kind === 'geographic' ? 1 : nativeUnit!,
     frame: {
       horizontalCrsId: transformer.epsg === null ? metadata?.horizontalId ?? null : `EPSG:${transformer.epsg}`,

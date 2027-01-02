@@ -19,17 +19,11 @@ for (const control of CONTROLS.controls) {
     const resolved = await resolveTransformOperation({
       source: frame(control.source), target: frame(4326), requestedToleranceMetres: control.sampleToleranceMetres,
       accuracyPolicy: 'allow-unestablished',
-      // NAD83 uses the documented zero translation without the local grid (#16114).
-      allowApproximate: control.source === 2263,
     });
     assert.equal(resolved.kind, 'supported');
     if (resolved.kind !== 'supported') return;
     if (control.source === 2263) {
       assert.equal(resolved.operation.provenance.datumShifts[0], 'helmert-approximation');
-      assert.deepEqual(await resolveTransformOperation({
-        source: frame(2263), target: frame(4326), requestedToleranceMetres: control.sampleToleranceMetres,
-        accuracyPolicy: 'allow-unestablished',
-      }), { kind: 'refused', reason: 'required-grid-unavailable' });
     }
     const [a, b, z] = control.coordinate;
     const result = resolved.transform([a, b, z]);
@@ -129,6 +123,9 @@ it('reports missing grids, unknown conversion accuracy, unsupported CRS/epochs/c
     source: frame(28992), target: frame(4326), requestedToleranceMetres: 0.1,
   }), { kind: 'refused', reason: 'required-grid-unavailable' });
   assert.deepEqual(await resolveTransformOperation({
+    source: frame(27700), target: frame(4326), requestedToleranceMetres: 0.1,
+  }), { kind: 'refused', reason: 'required-grid-unavailable' });
+  assert.deepEqual(await resolveTransformOperation({
     source: frame(2056), target: frame(4326), requestedToleranceMetres: 0.1,
   }), { kind: 'refused', reason: 'accuracy-unestablished' });
   assert.deepEqual(await resolveTransformOperation({
@@ -183,4 +180,26 @@ it('splits WKT compound metadata, preserving declared axes and refusing vertical
     source: { ...source, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },
     target: frame(28992), requestedToleranceMetres: 0,
   }), { kind: 'refused', reason: 'vertical-declaration-conflict' });
+});
+
+it('gates required-grid refusals on unmerged placement datumShift while keeping merged provenance (#16114)', async () => {
+  const nad83 = await resolveTransformOperation({
+    source: frame(26918), target: frame(4326), requestedToleranceMetres: 2,
+    accuracyPolicy: 'allow-unestablished',
+  });
+  assert.equal(nad83.kind, 'supported');
+  if (nad83.kind !== 'supported') return;
+  assert.equal(nad83.operation.provenance.datumShifts[0], 'helmert-approximation');
+  assert.equal(nad83.operation.provenance.datumShifts[1], 'as-defined');
+  const nyc = nad83.transform([583_960, 4_507_523, 15]);
+  assert.ok(nyc);
+  assert.ok(Math.abs(nyc[0] - -74.006) < 0.01 && Math.abs(nyc[1] - 40.713) < 0.01);
+  assert.equal(nyc[2], 15);
+
+  for (const gridCrs of [28992, 27700]) {
+    assert.deepEqual(await resolveTransformOperation({
+      source: frame(gridCrs), target: frame(4326), requestedToleranceMetres: 2,
+      accuracyPolicy: 'allow-unestablished',
+    }), { kind: 'refused', reason: 'required-grid-unavailable' });
+  }
 });

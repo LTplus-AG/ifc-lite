@@ -41,6 +41,7 @@ import {
 } from '@/lib/site-context/site-context-snapshot';
 import { shownIssue } from '@/lib/site-context/shown-issue';
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
+import { modelPlacement } from '@/lib/site-context/site-context-anchor';
 import { IssueList } from './IssueList';
 import { UnloadSurroundings } from './UnloadSurroundings';
 import { LabeledChoice } from './LabeledChoice';
@@ -105,6 +106,10 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const { radius, kinds, massing, sitePlan } = useViewerStore(s => s.worldwideContextChoice);
   const choose = useViewerStore(s => s.setWorldwideContextChoice);
   const key = useViewerStore(() => worldwideContextPlanKey(modelId, radius));
+  const modelCrs = useViewerStore(s => {
+    const model = s.models.get(modelId);
+    return model ? modelPlacement(model, s.georefMutations.get(modelId)).frame?.spatialReference.horizontal?.id : undefined;
+  });
   const { cutting, cutBuildingPad, cutFailure } = usePadCut(modelId, key, running);
   const subscribe = useCallback((listener: () => void) => subscribeWorldwideContextPlan(modelId, radius, listener, key), [modelId, radius, key]);
   const planStatus = useSyncExternalStore(subscribe, useCallback(() => getWorldwideContextPlanStatus(key), [key]));
@@ -145,6 +150,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
       {planStatus === 'failed' && (
         <div className="space-y-1">
           <p role="alert" className="text-xs text-error">{t('siteContext.worldwide.locationFailed')}</p>
+          {modelCrs && <DatumNotice crs={{ name: modelCrs }} />}
           {retry}
         </div>
       )}

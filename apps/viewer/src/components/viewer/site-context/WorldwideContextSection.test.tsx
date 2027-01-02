@@ -1318,6 +1318,17 @@ test('a position that cannot be worked out is explained, and Try again picks it 
   assert.deepEqual(contextKinds(), ['terrain', 'buildings']);
 });
 
+test('a refused EPSG:2000 model still displays its EPSG:1447 datum notice when planning fails (#16114)', async () => {
+  const { root } = open(await projectAt({ crs: 'EPSG:2000', east: 450_000, north: 2_015_000, height: 10 }));
+  await waitFor(
+    () => alerts(root).includes(resolve('siteContext.worldwide.locationFailed'))
+      && alerts(root).some(text => text?.includes('EPSG:1447')),
+    'both the location failure and the EPSG:1447 datum notice appear',
+  );
+  assert.equal(getWorldwideContextPlanSnapshot('project', state().worldwideContextChoice.radius), null);
+  assert.equal(button(root, 'siteContext.section.load'), undefined);
+});
+
 test('a building pad that cannot be cut is explained in plain words, and a later cut clears the message (#14742)', async () => {
   const { root } = await openReady(await projectAt(TOKYO));
   await loadAll(root);

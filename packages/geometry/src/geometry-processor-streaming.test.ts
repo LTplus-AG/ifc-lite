@@ -699,6 +699,7 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
         const complete = events.find(
           (e): e is Extract<StreamingGeometryEvent, { type: 'complete' }> => e.type === 'complete',
         );
+        expect(complete).toBeDefined();
         expect(complete?.diagnostics).toBeUndefined();
         expect('diagnostics' in (complete ?? {})).toBe(false);
       }

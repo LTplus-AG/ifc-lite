@@ -97,21 +97,16 @@ export function attachKeptFiles(
 
 /**
  * The topic's kept files. When a view has no image or there is no view, an image stays out if the reader could take
- * it for that view's image or make a new view of it, whatever the view's file is called: `snapshot`,
- * `Snapshot_<guid>` and `<guid>_snapshot`.
+ * it for that view's image or make a new view of it, whatever the view's file is called. Those are `snapshot`,
+ * `Snapshot_<guid>` and `<guid>_snapshot`; any Guid counts, since the reader also cleans up malformed ones.
  */
 export function keptTopicFiles(
-  topic: BCFTopic, specs: ReadonlyArray<{ guid: string; snapshotExt?: 'png' | 'jpg' }>,
+  topic: BCFTopic, specs: ReadonlyArray<{ snapshotExt?: 'png' | 'jpg' }>,
 ): ReadonlyMap<string, JSZip.JSZipObject> | undefined {
   const files = getKept(topic, keptTopics)?.files;
   if (!files || (specs.length > 0 && specs.every((spec) => spec.snapshotExt))) return files;
-  const inferred = new Set(['snapshot']);
-  for (const { guid, snapshotExt } of specs) {
-    if (!snapshotExt) inferred.add(`snapshot_${guid}`.toLowerCase()).add(`${guid}_snapshot`.toLowerCase());
-  }
   return new Map([...files].filter(([path]) => {
-    const stem = path.toLowerCase().match(/^(.+)\.(?:png|jpg)$/)?.[1];
-    if (stem === undefined || !inferred.has(stem)) return true;
+    if (!/^(?:snapshot|snapshot_.*|.*_snapshot)\.(?:png|jpg)$/i.test(path)) return true;
     console.warn(`[BCF] Skipping kept attachment "${path}": it could be read as the image of a view`);
     return false;
   }));

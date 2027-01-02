@@ -48,17 +48,18 @@ export const export3dmTool: Tool = {
     // Build the scene inside the source scope, then release the source before
     // rhino3dm.js allocates its own heap for the archive. The Rhino scene wasm
     // stays loaded (its heap at peak size) for later exports in this process.
-    let reported = exportWarnings([]);
+    let bakingWarnings: readonly string[] = [];
     const { bytes: data, objectCount, warnings } = await refusingEmpty(async () => {
       const scene = await withIfcBytes(m, (bytes, lost) => {
-        reported = exportWarnings(lost);
+        bakingWarnings = lost;
         return exportRhinoScene(bytes, options as RhinoSceneExportOptions);
       });
       return writeRhino3dm(scene, { version: version as Rhino3dmVersion | undefined });
     }, r => r.objectCount, EMPTY_3DM);
     await writeOutputFile(filePath, data, ctx);
-    return okResult(`Wrote ${fmtInt(data.length)} bytes to ${filePath}.${reported.text}`, {
-      filePath, bytes: data.length, objects: objectCount, warnings: [...reported.fields.warnings ?? [], ...warnings],
+    const allWarnings = [...bakingWarnings, ...warnings];
+    return okResult(`Wrote ${fmtInt(data.length)} bytes to ${filePath}.${exportWarnings(allWarnings).text}`, {
+      filePath, bytes: data.length, objects: objectCount, warnings: allWarnings,
     });
   },
 };

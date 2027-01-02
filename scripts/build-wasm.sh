@@ -239,7 +239,11 @@ echo "🟢 Building single-thread core bundle → $OUT_DIR"
 # uses `-Oz` globally, and both keep `panic = "abort"` (`#1196/#2527`
 # panic-location telemetry intact) plus default std sort algorithms (avoiding
 # `optimize_for_size` heapsort divergence). Native builds keep their existing profiles.
+# RUSTFLAGS fully replaces .cargo/config.toml's [target.wasm32-unknown-unknown]
+# rustflags, so repeat the base wasm32 flags (max-memory, stack-size, simd128)
+# alongside `--cfg wasm_core_opt_size`.
 if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
+  RUSTFLAGS="-C link-arg=--max-memory=4294967296 -C link-arg=-zstack-size=8388608 -C target-feature=+simd128 ${RUSTFLAGS:+$RUSTFLAGS }--cfg wasm_core_opt_size" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \
@@ -308,6 +312,19 @@ fi
 # `pkg-extras/ifc-lite-extras_bg.wasm` until `initExtras()` is called.
 if ! node scripts/lib/stitch-wasm-extras.mjs "$PKG_REL" "$EXTRAS_REL"; then
   build_failed "WASM runtime stitching"
+fi
+
+# Generic code compiled for several types ends up as identical functions, and
+# wasm-ld cannot fold them. Keep one copy of each in the engine and drop
+# wasm-bindgen's debug names; function table slots stay as they are. This is not
+# wasm-opt: no instruction is rewritten. Only this engine gets the step, because
+# it is the download every page load pays for and the one the size limit
+# covers; pkg-extras, pkg-core, pkg-retained and pkg-threaded keep their copies.
+if ! env -u CARGO_UNSTABLE_BUILD_STD -u CARGO_UNSTABLE_TRIM_PATHS -u CARGO_PROFILE_RELEASE_TRIM_PATHS \
+  rustup run nightly-2025-11-15 cargo run --locked --release -p ifc-lite-wasm-shrink -- \
+    "$PKG_REL/ifc-lite_bg.wasm" "$PKG_REL/ifc-lite_bg.wasm"
+then
+  build_failed "Shrinking the engine WASM"
 fi
 
 # Engine-binary marker. `@ifc-lite/geometry` compiles the engine binary once

@@ -165,7 +165,7 @@ impl SourceCapture {
             return Ok(());
         }
         let mut pending = vec![entity.clone()];
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = rustc_hash::FxHashSet::default();
         let mut work = 0;
         while let Some(entity) = pending.pop() {
             #[cfg(feature = "retained-runtime")]

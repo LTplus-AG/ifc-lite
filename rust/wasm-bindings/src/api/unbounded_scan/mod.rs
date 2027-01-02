@@ -140,17 +140,17 @@ impl UnboundedStreamScanner {
     }
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn set_prop(obj: &js_sys::Object, k: &str, v: &JsValue) {
     crate::api::set_js_prop(obj, k, v);
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn set_f64(obj: &js_sys::Object, k: &str, v: &[f64]) {
     set_prop(obj, k, &JsValue::from(js_sys::Float64Array::from(v)));
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
     let obj = js_sys::Object::new();
     for (k, v) in [

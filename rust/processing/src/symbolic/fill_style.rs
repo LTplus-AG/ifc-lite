@@ -14,14 +14,14 @@ use super::rebase::RenderFrameRebase;
 use super::transform::Transform2D;
 use crate::style::fill::colour_rgba;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 /// Resolve the style of fill item `item_id`: the first `IfcFillAreaStyle` in
 /// its styled-item list that has a usable entry (see [`SymbolicFillStyle`] for
 /// precedence). Styles of other kinds are skipped, as the colour reader does.
 pub(super) fn resolve_fill_style(
     item_id: u32,
-    styled_items: &HashMap<u32, Vec<u32>>,
+    styled_items: &FxHashMap<u32, Vec<u32>>,
     decoder: &mut EntityDecoder,
     unit_scale: f64,
     transform: &Transform2D,

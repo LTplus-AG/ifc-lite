@@ -33,7 +33,7 @@ enum Gap {
 }
 
 /// Whether trivia may stand before the byte of [`DATA_START`] at `at`.
-fn between_tokens(at: usize) -> bool { matches!(at, 1 | 7 | 8 | 12) }
+#[cfg_attr(wasm_core_opt_size, optimize(size))] fn between_tokens(at: usize) -> bool { matches!(at, 1 | 7 | 8 | 12) }
 
 #[derive(Default)]
 pub(super) struct SectionTracker {
@@ -50,7 +50,7 @@ pub(super) struct SectionTracker {
 }
 
 impl SectionTracker {
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn reset(&mut self) {
         self.tok_len = 0;
         self.overflow = false;
@@ -58,7 +58,7 @@ impl SectionTracker {
         self.paren_depth = 0;
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn on_quote_start(&mut self) {
         self.file_complete = false;
         self.expect_data(false);
@@ -70,7 +70,7 @@ impl SectionTracker {
     }
 
     /// Look for the start of DATA from here, `at_line_start` or not.
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn expect_data(&mut self, at_line_start: bool) {
         self.data_start = u8::from(at_line_start);
         self.data_gap = Gap::None;
@@ -79,7 +79,7 @@ impl SectionTracker {
     /// Read the text of a HEADER string. Returns the offset of the next quote,
     /// or that of the `;` or `(` after DATA and `true`: a string that reaches
     /// DATA never closed. `'the Smiths'',` reads as a doubled quote and runs on.
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn read_header_string(&mut self, text: &[u8]) -> Option<(usize, bool)> {
         for (i, &b) in text.iter().enumerate() {
             let at = usize::from(self.data_start);
@@ -120,9 +120,9 @@ impl SectionTracker {
         None
     }
 
-    pub fn in_parens(&self) -> bool { self.paren_depth > 0 }
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub fn in_parens(&self) -> bool { self.paren_depth > 0 }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn finalize_token(&mut self) {
         if self.tok_len == 0 && !self.overflow {
             return;
@@ -141,7 +141,7 @@ impl SectionTracker {
         self.overflow = false;
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn feed_byte(&mut self, b: u8, in_data: &mut bool) {
         // Only trailing whitespace and complete comments leave the terminator intact.
         if self.file_complete && !is_step_space(b) { self.file_complete = false; }

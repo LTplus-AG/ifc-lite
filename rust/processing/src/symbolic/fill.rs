@@ -5,7 +5,7 @@
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use super::conic::Conic;
 use super::fill_style::resolve_fill_style;
@@ -27,7 +27,7 @@ pub(super) fn extract_annotation_fill_area(
     unit_scale: f64,
     transform: &Transform2D,
     rebase: RenderFrameRebase,
-    styled_items: &HashMap<u32, Vec<u32>>,
+    styled_items: &FxHashMap<u32, Vec<u32>>,
     out: &mut SymbolicAccumulator,
     geometry_item_id: Option<u32>,
 ) {

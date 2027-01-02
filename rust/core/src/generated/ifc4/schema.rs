@@ -1070,7 +1070,50 @@ impl IfcType {
         let i = tag as usize;
         let start = Self::KNOWN_NAME_OFFSETS[i] as usize;
         let end = Self::KNOWN_NAME_OFFSETS[i + 1] as usize;
-        &Self::KNOWN_NAME_BLOB[start..end]
+        &Self::known_names()[start..end]
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", test)))]
+    #[inline]
+    fn known_names() -> &'static str {
+        Self::KNOWN_NAME_BLOB
+    }
+
+    /// The engine WASM stores the letters once, in `KNOWN_UPPER_BLOB`, plus one
+    /// bit per letter for its case. The first call writes the names out.
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[inline]
+    fn known_names() -> &'static str {
+        static NAMES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        NAMES.get_or_init(Self::names_from_upper)
+    }
+
+    /// `KNOWN_NAME_BLOB`, from `KNOWN_UPPER_BLOB` and one bit per capital.
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[cold]
+    #[inline(never)]
+    fn names_from_upper() -> String {
+        static CAPITALS: [u32; IfcType::KNOWN_NAME_BLOB.len().div_ceil(32)] = {
+            let names = IfcType::KNOWN_NAME_BLOB.as_bytes();
+            let mut bits = [0u32; IfcType::KNOWN_NAME_BLOB.len().div_ceil(32)];
+            let mut i = 0;
+            while i < names.len() {
+                bits[i / 32] |= (names[i].is_ascii_uppercase() as u32) << (i % 32);
+                i += 1;
+            }
+            bits
+        };
+        let mut names = Self::KNOWN_UPPER_BLOB.to_ascii_lowercase();
+        // SAFETY: Flipping the case bit of ASCII letters leaves ASCII.
+        let letters = unsafe { names.as_bytes_mut() };
+        for (run, &word) in letters.chunks_mut(32).zip(&CAPITALS) {
+            let mut capitals = word;
+            while capitals != 0 {
+                run[capitals.trailing_zeros() as usize] ^= 0x20;
+                capitals &= capitals - 1;
+            }
+        }
+        names
     }
 
     /// Parse IFC type from string (case-insensitive)
@@ -2701,5 +2744,6 @@ mod ifc_type_table_tests {
         assert_eq!(hash_of(&unknown), hash_of(&cloned));
         let dbg = format!("{unknown:?}");
         assert!(dbg.contains("UnknownIfcType") && dbg.contains("IFC_NONEXISTENT_TEST"), "{dbg}");
+        assert_eq!(IfcType::names_from_upper(), IfcType::KNOWN_NAME_BLOB);
     }
 }

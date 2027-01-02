@@ -22,7 +22,6 @@ use super::transform::{
 };
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use rustc_hash::FxHashMap;
-use std::collections::HashMap;
 
 /// Record one scanned `IfcRelDefinesByType` into the occurrence express id ->
 /// `RelatingType` id map. The scan itself is the extraction's single pre-pass
@@ -59,7 +58,7 @@ pub(super) fn walk_type_representation_maps(
     decoder: &mut EntityDecoder,
     unit_scale: f64,
     rebase: RenderFrameRebase,
-    styled_items: &HashMap<u32, Vec<u32>>,
+    styled_items: &FxHashMap<u32, Vec<u32>>,
     out: &mut SymbolicAccumulator,
 ) {
     let Ok(type_entity) = decoder.decode_by_id(type_id) else {

@@ -139,6 +139,7 @@ function retainedFixture(t) {
   write('scripts/lib/stitch-wasm-extras.mjs', '// fixture stitch ok\n');
   write('bin/rustup', `#!/bin/sh
 set -eu
+if [ "$3" = "cargo" ]; then echo "CARGO $*"; if [ "\${FAIL_SHRINK:-}" = "1" ]; then exit 1; fi; exit 0; fi
 features=""
 profile=""
 out=""
@@ -152,7 +153,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-echo "INVOCATION out=$out name=$name profile=$profile features=$features"
+echo "INVOCATION out=$out name=$name profile=$profile features=$features rustflags=\${RUSTFLAGS:-}"
 if [ "$out" = "packages/wasm/pkg-retained" ] && [ "\${FAIL_RETAINED:-}" = "1" ]; then exit 1; fi
 mkdir -p "$out"
 printf '\\000asm\\001\\000\\000\\000' > "$out/\${name}_bg.wasm"
@@ -176,10 +177,15 @@ test('SKIP_WASM_PAYLOADS with BUILD_RETAINED builds pkg, pkg-extras and pkg-reta
   const result = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED: '1', SKIP_WASM_PAYLOADS: '1' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const invocations = result.stdout.split('\n').filter((line) => line.startsWith('INVOCATION '));
+  assert.match(result.stdout, /^CARGO .* ifc-lite-wasm-shrink -- (\S+\/pkg\/ifc-lite_bg\.wasm) \1$/m);
   assert.equal(invocations.length, 3, `expected core + extras + retained only, got:\n${invocations.join('\n')}`);
-  assert.match(invocations[0], /name=ifc-lite profile=wasm-core/);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*--max-memory=4294967296/);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*-zstack-size=8388608/);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*target-feature=\+simd128/);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*--cfg wasm_core_opt_size/);
   assert.match(invocations[1], /name=ifc-lite-extras profile=wasm-extras/);
-  assert.equal(invocations[2], 'INVOCATION out=packages/wasm/pkg-retained name=ifc-lite profile= features=retained-browser');
+  assert.doesNotMatch(invocations[1], /wasm_core_opt_size/);
+  assert.equal(invocations[2], 'INVOCATION out=packages/wasm/pkg-retained name=ifc-lite profile= features=retained-browser rustflags=');
   assert.deepEqual(readFileSync(join(root, 'packages/wasm/pkg/ifc-lite_bg.wasm')), wasm);
   assert.deepEqual(readFileSync(join(root, 'packages/wasm/pkg-retained/ifc-lite_bg.wasm')), wasm);
   assert.equal(existsSync(join(root, 'packages/wasm/pkg-diff')), false, 'independent payloads must be skipped');
@@ -189,6 +195,20 @@ test('SKIP_WASM_PAYLOADS with BUILD_RETAINED builds pkg, pkg-extras and pkg-reta
   // @source-text-assertion-ok emitted build output in a temporary fixture, not repo source
   assert.match(dts, /class RetainedBrowserExecutor/);
   assert.doesNotMatch(dts, /__wasm_bindgen_func_elem_/);
+});
+
+test('a failing shrink step stops the build and keeps the previous engine', (t) => {
+  const { root, run, write, wasm } = retainedFixture(t);
+  const previous = Buffer.concat([wasm, Buffer.from('previous')]);
+  write(core + '_bg.wasm', previous);
+  for (const fresh of ['CI', 'IFC_LITE_REQUIRE_FRESH_WASM', 'SKIP_WASM_PAYLOADS']) {
+    const build = run('bash', ['scripts/build-wasm.sh'], { [fresh]: '1', FAIL_SHRINK: '1' });
+    assert.equal(build.status, 1, `${fresh}: ${build.stdout}\n${build.stderr}`);
+    assert.match(build.stdout, /^CARGO .* ifc-lite-wasm-shrink /m);
+    assert.match(build.stdout, /Shrinking the engine WASM failed\./);
+    assert.doesNotMatch(build.stdout, /using the previous WASM runtime/);
+    assert.deepEqual(readFileSync(join(root, core + '_bg.wasm')), previous, `${fresh}: the unshrunk engine was installed`);
+  }
 });
 
 test('BUILD_RETAINED fails closed and leaves no stale pkg-retained when the retained build breaks', (t) => {

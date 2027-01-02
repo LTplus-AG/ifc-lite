@@ -28,7 +28,7 @@ pub(super) struct PackedTileMesh {
     pub instance_count: u32,
 }
 
-pub(super) fn tile_mesh_to_js(mesh: &PackedTileMesh) -> JsValue {
+#[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn tile_mesh_to_js(mesh: &PackedTileMesh) -> JsValue {
     let pack_pages = |pages: &[PackedPage]| -> js_sys::Array {
         let arr = js_sys::Array::new_with_length(pages.len() as u32);
         for (i, p) in pages.iter().enumerate() {

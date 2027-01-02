@@ -7,39 +7,39 @@
 
 use rustc_hash::FxHashMap;
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn map_get(m: &FxHashMap<u32, u32>, k: u32) -> Option<u32> { m.get(&k).copied() }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn map_put(m: &mut FxHashMap<u32, u32>, k: u32, v: u32) { m.insert(k, v); }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn map_clear(m: &mut FxHashMap<u32, u32>) { m.clear(); }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn map_keys_ge(m: &FxHashMap<u32, u32>, min_val: u32, out: &mut Vec<u32>) {
     for (&k, &v) in m {
         if v >= min_val { push_u32(out, k); }
     }
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn push_u32(v: &mut Vec<u32>, x: u32) { v.push(x); }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn extend_u32(v: &mut Vec<u32>, s: &[u32]) { v.extend_from_slice(s); }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn extend_f64(v: &mut Vec<f64>, s: &[f64]) { v.extend_from_slice(s); }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn empty_vecs(n: usize) -> Vec<Vec<u32>> {
     let mut out = Vec::with_capacity(n);
     for _ in 0..n { out.push(Vec::new()); }
     out
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn sort_u32(v: &mut [u32]) { v.sort_unstable(); }
 
 pub const M_SHARED_PLACE: usize = 0;
@@ -154,7 +154,7 @@ pub struct ChunkOutput {
 }
 
 impl Default for ChunkOutput {
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn default() -> Self {
         Self {
             entity_count: 0,
@@ -174,19 +174,19 @@ impl Default for ChunkOutput {
 }
 
 impl ChunkOutput {
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn push(&mut self, col: usize, val: u32) {
         if let Some(c) = self.u32s.get_mut(col) { push_u32(c, val); }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn push_cols(&mut self, start_col: usize, vals: &[u32]) {
         for (i, &val) in vals.iter().enumerate() {
             self.push(start_col + i, val);
         }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn push_bounded_pair(&mut self, col: usize, cap: usize, a: u32, b: u32) -> bool {
         if self.u32s.get(col).map_or(0, Vec::len) >= cap { return false; }
         self.push_cols(col, &[a, b]);
@@ -194,7 +194,7 @@ impl ChunkOutput {
     }
 
     /// Preserve type and material edges even if inverse style records have exhausted their own budget.
-    pub(super) fn push_association_edges(
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn push_association_edges(
         &mut self, column: usize, targets: &[u32], relating: u32, relation: u32, cap: usize,
     ) -> bool {
         let mut complete = true;
@@ -205,7 +205,7 @@ impl ChunkOutput {
         complete
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn push_product(&mut self, xyz: [f32; 3], points: [f32; 9], cols: [u32; 7]) {
         self.prod_world_xyz.extend_from_slice(&xyz);
         self.prod_points.extend_from_slice(&points);

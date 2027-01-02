@@ -106,8 +106,9 @@ updates:
     open-pull-requests-limit: 10
     groups:
       # wasm-encoder re-exports wasmparser types (its `wasmparser` feature), so
-      # the semantic wasm meter (rust/semantic-wasm, meter-cli) builds only with
-      # matching versions. Separate PRs for each could never pass (#13514, #13515).
+      # the semantic wasm meter (rust/semantic-wasm, meter-cli) and the function
+      # merger (rust/wasm-shrink) build only with matching versions. Separate PRs
+      # for each could never pass (#13514, #13515).
       wasm-tools:
         patterns:
           - "wasmparser"

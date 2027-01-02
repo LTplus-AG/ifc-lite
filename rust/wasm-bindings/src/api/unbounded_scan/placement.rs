@@ -25,7 +25,7 @@ const AXIS_FLAG_REFUSED: u32 = 2;
 pub(super) const STALE_SLOT: u32 = 1 << 31;
 
 /// Build an orthonormal 3x4 affine matrix via the canonical [`Axis2Placement::matrix`] frame.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn build_axis2_affine(
     origin: [f64; 3],
     axis: Option<[f64; 3]>,
@@ -41,7 +41,7 @@ fn build_axis2_affine(
     ]
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn compose_affine_into(p: &[f64; 12], acc: &mut [f64; 12]) {
     let mut tmp = [0.0f64; 12];
     for r in 0..3 {
@@ -55,7 +55,7 @@ fn compose_affine_into(p: &[f64; 12], acc: &mut [f64; 12]) {
 }
 
 impl UnboundedStreamScannerCore {
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn put_axis(&mut self, id: u32, pt: u32, ax: u32, rd: u32, flags: u32) {
         if let Some(slot) = self.m_get(M_AXES, id) {
             let base = (slot as usize) * 4;
@@ -71,7 +71,7 @@ impl UnboundedStreamScannerCore {
 
     /// Insert or update a shared placement. Returns `2` when new or replaced,
     /// `1` when an existing ID was updated in place, or `0` when at capacity.
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn insert_shared_placement(&mut self, id: u32, parent: u32, mat: &[f64]) -> u8 {
         if let Some(slot) = self.m_get(M_SHARED_PLACE, id) {
             let idx = (slot & !STALE_SLOT) as usize;
@@ -96,7 +96,7 @@ impl UnboundedStreamScannerCore {
     }
 
     /// Deduplicate omissions across retries of the same placement definition.
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn record_omitted_shared_placement(&mut self, pid: u32) -> bool {
         if self.m_get(M_OMITTED_SHARED, pid).is_some() { return false; }
         if self.m(M_OMITTED_SHARED).len() < MAX_SHARED_PLACEMENTS {
@@ -105,19 +105,19 @@ impl UnboundedStreamScannerCore {
         true
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn get_shared_placement(&self, id: u32, out: &mut [f64; 12]) -> Option<u32> {
         let slot = self.shared_slot(id)?;
         out.copy_from_slice(self.shared_place_mats.get(slot * 12..slot * 12 + 12)?);
         self.v(V_SHARED_PARENTS).get(slot).copied()
     }
 
-    fn shared_slot(&self, id: u32) -> Option<usize> {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn shared_slot(&self, id: u32) -> Option<usize> {
         let slot = self.m_get(M_SHARED_PLACE, id)?;
         (slot & STALE_SLOT == 0).then_some(slot as usize)
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn capture_axis(&mut self, id: u32, planar: bool, out: &mut ChunkOutput, counted: bool) {
         self.wake_placements(id);
         let body = self.rec_body.as_slice();
@@ -143,7 +143,7 @@ impl UnboundedStreamScannerCore {
         self.put_axis(id, pt, ax, rd, flags);
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn capture_local_placement(&mut self, id: u32, out: &mut ChunkOutput, mut counted: bool) {
         let body = self.rec_body.as_slice();
         let (parent, axis, refused) = match (parse_opt_ref_at(body, 0), parse_opt_ref_at(body, 1)) {
@@ -172,7 +172,7 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn parse_slab_vec3(&self, is_dir: bool, id: u32) -> Option<[f64; 3]> {
         let (map, pairs, slab) = if is_dir {
             (M_DIR_SPANS, V_DIR_PAIRS, self.dir_slab.as_slice())
@@ -184,7 +184,7 @@ impl UnboundedStreamScannerCore {
     }
 
     /// Return the input to retry, including present but refused coordinate leaves.
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn local_affine_for_axis(&self, axis_id: u32, out: &mut [f64; 12]) -> Result<(), u32> {
         if axis_id == 0 { return Err(axis_id); }
         let slot = self.m_get(M_AXES, axis_id).ok_or(axis_id)?;
@@ -205,7 +205,7 @@ impl UnboundedStreamScannerCore {
         if out.iter().all(|v| v.is_finite()) { Ok(()) } else { Err(axis_id) }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn step_placement(&self, cur: u32, out: &mut [f64; 12]) -> Option<u32> {
         if let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, cur) {
             if parent != cur && self.local_affine_for_axis(axis_id, out).is_ok() { return Some(parent); }
@@ -213,14 +213,14 @@ impl UnboundedStreamScannerCore {
         self.get_shared_placement(cur, out).filter(|&p| p != cur)
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn is_shared_settled(&self, pid: u32) -> bool {
         // An omission deduplicates loss reports, never a retry of a definition.
         self.shared_slot(pid).is_some()
     }
 
     /// Continue at the first missing parent without replaying the child chain.
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn follow_placement(&self, mut cur: u32, acc: &mut [f64; 12]) -> u32 {
         let mut mat = [0.0; 12];
         for _ in 0..MAX_PLACEMENT_HOPS {
@@ -234,7 +234,7 @@ impl UnboundedStreamScannerCore {
 
     /// Each request is a missing placement, the partial affine below it and
     /// the original first point and box. Unknown points never become zeros.
-    pub(super) fn resolve_late_products(&self, requests: &[f64]) -> Vec<f32> {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn resolve_late_products(&self, requests: &[f64]) -> Vec<f32> {
         if !requests.len().is_multiple_of(PENDING_STRIDE) || requests.len() / PENDING_STRIDE > MAX_REPLAY_BATCH {
             return Vec::new();
         }
@@ -255,7 +255,7 @@ impl UnboundedStreamScannerCore {
         result
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn resolve_chunk_products(&mut self, out: &mut ChunkOutput) {
         self.promote_shared_placements(out);
         for p in self.v(V_PRODUCTS).chunks_exact(PROD_STRIDE) {

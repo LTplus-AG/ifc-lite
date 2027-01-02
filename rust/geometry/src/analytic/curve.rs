@@ -8,14 +8,15 @@ use crate::trimmed_curve::{decode_trimmed_primitive, TrimRecovery, TrimmedPrimit
 use crate::{Error, Result};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use slot::IfcCompositeCurveSegment as CompositeSegment;
-use std::{collections::HashSet, f64::consts::TAU};
+use rustc_hash::FxHashSet;
+use std::f64::consts::TAU;
 
 const MAX_VISITS: usize = 100_000;
 const MAX_DEPTH: usize = 128;
 
 #[derive(Default)]
 pub(super) struct CurveWalk {
-    path: HashSet<u32>,
+    path: FxHashSet<u32>,
     visits: usize,
     pub(super) source: super::source::SourceCapture,
 }

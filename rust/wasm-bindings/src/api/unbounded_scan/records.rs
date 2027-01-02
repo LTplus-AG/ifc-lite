@@ -22,7 +22,7 @@ use super::wire::*;
 use ifc_lite_core::{geometry_flags_by_name, slot, IfcType};
 
 impl UnboundedStreamScannerCore {
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn put_pair(&mut self, map: usize, vec: usize, id: u32, a: u32, b: u32) {
         if let Some(slot) = self.m_get(map, id) {
             let base = (slot as usize) * 2;
@@ -36,14 +36,14 @@ impl UnboundedStreamScannerCore {
         self.m_put(map, id, slot);
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn get_pair(&self, map: usize, vec: usize, id: u32) -> Option<(u32, u32)> {
         let slot = (self.m_get(map, id)? as usize) * 2;
         let &[a, b] = self.v(vec).get(slot..slot + 2)? else { return None; };
         Some((a, b))
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn reset_rel_stream(&mut self) {
         self.rel_depth = 1; self.rel_slot = 0; self.rel_in_ref = false;
         self.rel_cur_id = 0;
@@ -52,7 +52,7 @@ impl UnboundedStreamScannerCore {
         self.v_clear(V_REL_RELATING);
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn feed_rel_stream_slice(&mut self, s: &[u8]) {
         for &b in s {
             if self.rel_in_ref {
@@ -69,12 +69,12 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn push_rel_bounded(&mut self, vec: usize, cap: usize, id: u32) {
         if self.v(vec).len() < cap { self.v_push(vec, id); } else { self.rel_truncated = true; }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn flush_rel_ref(&mut self) {
         if !self.rel_in_ref { return; }
         self.rel_in_ref = false;
@@ -104,7 +104,7 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn flush_cur_block(&mut self, out: &mut ChunkOutput) {
         if !self.cur_block_active { return; }
         let blen = (self.cur_block_end.saturating_sub(self.cur_block_start)).min(u64::from(u32::MAX)) as u32;
@@ -118,7 +118,7 @@ impl UnboundedStreamScannerCore {
         self.cur_block_active = false;
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn finish_record(&mut self, end_abs: u64, out: &mut ChunkOutput) {
         self.rec_active = false;
         let rec_bytes = end_abs.saturating_sub(self.rec_start);
@@ -248,7 +248,7 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn capture_slab(&mut self, is_dir: bool, id: u32) {
         let (map, pairs, s, e) = if is_dir {
             let s = self.dir_slab.len() as u32;
@@ -265,7 +265,7 @@ impl UnboundedStreamScannerCore {
 
     /// Return whether the spatial record itself was counted. A queue refusal
     /// can also increment the chunk total for a different placement record.
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn emit_spatial_node(&mut self, sk: u8, id: u32, record_truncated: bool, out: &mut ChunkOutput) -> bool {
         if sk == SPATIAL_PROJECT { out.push(COL_PROJECT_IDS, id); }
         if self.spatial_nodes_emitted >= MAX_SPATIAL_NODES {
@@ -306,7 +306,7 @@ impl UnboundedStreamScannerCore {
         record_truncated || node_loss
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn emit_streamed_rel(&mut self, record_truncated: bool, out: &mut ChunkOutput) {
         let single = self.rel_single_id;
         let mut hit_cap = false;
@@ -346,13 +346,13 @@ impl UnboundedStreamScannerCore {
         if self.vm(V_REL_TARGETS).capacity() > 16_384 { self.vm(V_REL_TARGETS).shrink_to(4096); }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn inc_contain(&mut self, key: u32, delta: u32) {
         let next = self.m_get(M_CONTAIN, key).unwrap_or(0).saturating_add(delta);
         self.m_put(M_CONTAIN, key, next);
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn flush_spatial_contains(&mut self, out: &mut ChunkOutput) {
         if self.m(M_CONTAIN).is_empty() { return; }
         self.v_clear(V_CONTAIN_IDS);
@@ -369,7 +369,7 @@ impl UnboundedStreamScannerCore {
     }
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn extract_small_rel_edges(rk: u8, id: u32, body: &[u8], counted: bool, out: &mut ChunkOutput) {
     use RefAttr::{Refused, Valid};
     let (column, from, to) = match rk {

@@ -79,26 +79,30 @@ pub(crate) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec
             if !edges.remove(&(b,a)) && !edges.insert((a,b)) { return None; }
         }
     }
-    // Ascending by origin; the flag marks a walked segment.
-    let mut next: Vec<(usize, usize, bool)> = edges.into_iter().map(|(a,b)| (a,b,false)).collect();
+    // Ascending by origin, packed `origin << 32 | target`: that sort is shared
+    // with the other packed-key users, a tuple's would be linked for this alone.
+    let pack = |(a, b): (usize, usize)| Some(u64::from(u32::try_from(a).ok()?) << 32 | u64::from(u32::try_from(b).ok()?));
+    let (origin, target) = (|s: u64| (s >> 32) as usize, |s: u64| (s & 0xffff_ffff) as usize);
+    let mut next = edges.into_iter().map(pack).collect::<Option<Vec<u64>>>()?;
     next.sort_unstable();
-    let mut incoming: Vec<usize> = next.iter().map(|s| s.1).collect();
+    let mut incoming: Vec<usize> = next.iter().map(|&s| target(s)).collect();
     incoming.sort_unstable();
     // Each point is left once and reached once.
-    if next.is_empty() || next.windows(2).any(|w| w[0].0 == w[1].0) || !next.iter().map(|s| s.0).eq(incoming) {
+    if next.is_empty() || next.windows(2).any(|w| origin(w[0]) == origin(w[1])) || !next.iter().map(|&s| origin(s)).eq(incoming) {
         return None;
     }
+    let mut walked = vec![false; next.len()];
     let mut result = Vec::new();
     for first in 0..next.len() {
-        if next[first].2 { continue; }
-        let start = next[first].0;
+        if walked[first] { continue; }
+        let start = origin(next[first]);
         let mut ring = Vec::new();
         let mut p = start;
         loop {
             ring.push(p);
-            let at = next.binary_search_by_key(&p, |s| s.0).ok()?;
-            if std::mem::replace(&mut next[at].2, true) { return None; }
-            p = next[at].1;
+            let at = next.binary_search_by_key(&p, |&s| origin(s)).ok()?;
+            if std::mem::replace(&mut walked[at], true) { return None; }
+            p = target(next[at]);
             if p == start { break; }
         }
         if ring.len() < 3 { return None; }

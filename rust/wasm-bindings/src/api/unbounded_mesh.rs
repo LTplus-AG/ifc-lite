@@ -101,7 +101,7 @@ impl IfcAPI {
 
 impl IfcAPI {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn mesh_unbounded_tile_sparse_raw(
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn mesh_unbounded_tile_sparse_raw(
         &self,
         product_ids: &[u32], unit_scale: f64, rtc_zup: [f64; 3], needs_shift: bool,
         tile_origin_yup: [f64; 3],
@@ -139,7 +139,7 @@ impl IfcAPI {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_tile_prepass(
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn resolve_tile_prepass(
         &self,
         content: &[u8],
         decoder: &mut EntityDecoder<'_>,
@@ -192,7 +192,7 @@ impl IfcAPI {
         TileStyleContext { ctx, style_colors_map, split_guard_ids }
     }
 
-    fn build_tile_router(
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn build_tile_router(
         &self,
         unit_scale: f64,
         eff_rtc: [f64; 3],
@@ -233,7 +233,7 @@ impl IfcAPI {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_unbounded_tile_mesh(
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn run_unbounded_tile_mesh(
         &self,
         content: &[u8], sparse_index: Arc<ifc_lite_core::SparseIndex>, jobs: &[JobSpan],
         unit_scale: f64, rtc_zup: [f64; 3], needs_shift: bool, tile_origin_yup: [f64; 3],
@@ -315,7 +315,7 @@ impl IfcAPI {
 
 /// A placement refusal can leave an otherwise successful production empty.
 /// An absent placement is legal, as is a readable box-only shape (#14994).
-fn empty_product_failed(entity: &DecodedEntity, decoder: &mut EntityDecoder<'_>) -> bool {
+#[cfg_attr(wasm_core_opt_size, optimize(size))] fn empty_product_failed(entity: &DecodedEntity, decoder: &mut EntityDecoder<'_>) -> bool {
     use ifc_lite_geometry::representation::{product_shape, rep_items};
 
     match ifc_lite_geometry::placement::resolve_object_placement(entity, decoder) {
@@ -330,7 +330,7 @@ fn empty_product_failed(entity: &DecodedEntity, decoder: &mut EntityDecoder<'_>)
 
 /// Pack instanced occurrences, deduplicating prototypes by 64-bit content hash
 /// (`built_proto_hashes` interleaved `[lo, hi]` pairs) rather than file-local ID.
-fn pack_tile_instances(
+#[cfg_attr(wasm_core_opt_size, optimize(size))] fn pack_tile_instances(
     mapped_cache: &SharedMappedItemCache,
     raw_occurrences: &[RawInstanceOccurrence],
     built_proto_hashes: &[u32],

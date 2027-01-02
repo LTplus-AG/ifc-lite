@@ -1,7 +1,5 @@
 # Imported numeric program
 
-> **Internal crate for maintainers (not published to crates.io).** Consumed internally by [`@ifc-lite/ifcx`](../../packages/ifcx/README.md).
-
 This crate consumes source-independent, already-composed USD tessellation and
 point coordinates. It does not parse IFCX, STEP or USD, assign product IDs,
 or decode external assets. `graph::GraphProgram` owns iterative graph traversal,

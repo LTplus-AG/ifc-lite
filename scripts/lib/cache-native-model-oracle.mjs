@@ -142,36 +142,16 @@ function compareRowSets(label, { nativeIds, tsIds, store, parser, typeOf }) {
   };
 }
 
-/** The source text of one top-level argument of a STEP record, with its quotes. */
-export function stepToken(record, slot) {
-  let depth = 0;
-  let quoted = false;
-  let index = 0;
-  let token = '';
-  for (const char of record) {
-    if (char === "'") quoted = !quoted;
-    else if (!quoted && char === '(' && depth++ === 0) continue;
-    else if (!quoted && char === ')' && --depth === 0) break;
-    else if (!quoted && char === ',' && depth === 1) {
-      if (index++ === slot) return token.trim();
-      token = '';
-      continue;
-    }
-    if (depth > 0) token += char;
-  }
-  return index === slot ? token.trim() : undefined;
-}
-
 /** The raw STEP value of `attribute` on `id`: a string, `null` for `$`, or `undefined` when undeclared. */
-function rawAttribute(extractor, parser, store, buffer, id, attribute) {
+function rawAttribute(extractor, parser, store, isDerivedAttr, id, attribute) {
   const ref = store.entityIndex.byId.get(id);
   const names = parser.getAttributeNamesForSchema(ref.type, store.schemaVersion);
   const slot = names.length > 0 ? names.indexOf(attribute) : ['GlobalId', null, 'Name', 'Description', 'ObjectType'].indexOf(attribute);
   if (slot < 0) return undefined;
-  const value = extractor.extractEntity(ref).attributes[slot];
-  if (value === null || value === undefined) return null;
-  // A bare `*` (derived) reads as no value; the decoded record cannot tell it from a quoted `'*'`.
-  if (value === '*' && stepToken(Buffer.from(buffer, ref.byteOffset, ref.byteLength).toString('latin1'), slot) === '*') return null;
+  const { attributes } = extractor.extractEntity(ref);
+  const value = attributes[slot];
+  // A bare `*` (derived) is no value; the extractor marks it, since the decoded text equals a quoted `'*'`.
+  if (value === null || value === undefined || isDerivedAttr(attributes, slot)) return null;
   assert.equal(typeof value, 'string', `#${id} ${attribute} is a string attribute`);
   return value;
 }
@@ -180,7 +160,7 @@ function rawAttribute(extractor, parser, store, buffer, id, attribute) {
  * Compare the decoded native cache with a TS parse of the same IFC. Returns
  * a one-line summary of the row-set difference.
  */
-export async function compareModelOracle(label, { sourceBytes, decoded, parser, cache }) {
+export async function compareModelOracle(label, { sourceBytes, decoded, parser, cache, isDerivedAttr }) {
   const buffer = sourceBytes.buffer.slice(sourceBytes.byteOffset, sourceBytes.byteOffset + sourceBytes.byteLength);
   const store = await new parser.IfcParser().parseColumnar(buffer, { onDiagnostic: () => {} });
   const native = decoded.dataStore.entities;
@@ -208,9 +188,9 @@ export async function compareModelOracle(label, { sourceBytes, decoded, parser, 
     const where = `${label}: #${id} (${typeOf(id)})`;
     assert.equal(native.getTypeName(id).toUpperCase(), typeOf(id), `${where} type`);
     for (const [attribute, get] of Object.entries(accessor)) {
-      assert.equal(native[get](id), rawAttribute(extractor, parser, store, buffer, id, attribute) ?? '', `${where} ${attribute}`);
+      assert.equal(native[get](id), rawAttribute(extractor, parser, store, isDerivedAttr, id, attribute) ?? '', `${where} ${attribute}`);
     }
-    const name = rawAttribute(extractor, parser, store, buffer, id, 'Name');
+    const name = rawAttribute(extractor, parser, store, isDerivedAttr, id, 'Name');
     assert.equal(native.getNameOrUndefined(id), name ?? undefined, `${where} Name (absent vs empty)`);
     // HAS_GEOMETRY: the row's own Representation (#4666), not its class.
     const ref = store.entityIndex.byId.get(id);

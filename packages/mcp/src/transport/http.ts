@@ -115,8 +115,8 @@ export class HttpTransport {
       this.handle(req, res).catch((err) => {
         console.error('[ifc-lite-mcp http] unhandled', err);
         if (!res.writableEnded) {
-          res.statusCode = 500;
-          res.end('Internal Server Error');
+          if (!res.headersSent) res.statusCode = 500;
+          res.end(res.headersSent ? undefined : 'Internal Server Error');
         }
       });
     });
@@ -309,19 +309,19 @@ export class HttpTransport {
     }
 
     if (acceptsSse(req)) {
-      // SSE upgrade — stream progress/notifications during the call, write the
-      // final response (if any), and close the stream per Streamable HTTP spec.
+      // Stream notifications during the call, write the final response, and close.
       startSse(res);
-      // Tracked before the dispatch so a client that leaves mid-call is removed.
       this.trackSse(session, res);
       try {
         const response = await busy(session, () => session.server.handleMessage(message));
-        session.sseClients.delete(res);
         if (res.writableEnded || res.destroyed) return;
         if (response) writeSse(res, response);
         res.end();
-      } finally {
-        session.sseClients.delete(res);
+      } catch (err) {
+        console.error('[ifc-lite-mcp http] unhandled', err);
+        if (res.writableEnded || res.destroyed) return;
+        if (isJsonRpcRequest(message)) writeSse(res, errorResponse(message.id, JsonRpcErrorCode.InternalError, 'Internal error'));
+        res.end();
       }
       return;
     }
@@ -345,7 +345,8 @@ export class HttpTransport {
   private trackSse(session: Session, res: ServerResponse): void {
     session.sseClients.add(res);
     res.on('close', () => {
-      if (session.sseClients.delete(res)) session.lastSeen = Date.now();
+      session.sseClients.delete(res);
+      session.lastSeen = Date.now();
     });
   }
 

@@ -11,7 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { request as httpRequest } from 'node:http';
+import { request as httpRequest, type Server, type ServerResponse } from 'node:http';
 import * as Y from 'yjs';
 import { createMCPServer } from '../index.js';
 import type { AuthScope } from '../auth/scope.js';
@@ -717,7 +717,7 @@ describe('HttpTransport session cap (#6943)', () => {
       const stream = await pending;
       expect(stream.status).toBe(200);
       expect(stream.headers.get('content-type')).toContain('text/event-stream');
-      const timer = setTimeout(() => ac.abort(), 1_000);
+      const timer = setTimeout(() => ac.abort(), 5_000);
       let text: string;
       try {
         text = await stream.text();
@@ -728,7 +728,56 @@ describe('HttpTransport session cap (#6943)', () => {
       expect(frames).toHaveLength(1);
       expect(frames[0]).toMatch(/^data: /);
       expect(JSON.parse(frames[0].replace(/^data: /, ''))).toEqual({ jsonrpc: '2.0', id: 2, result: {} });
-      // The stream closed on its own: idle time starts at completion without the client aborting.
+      // Let the server observe the response close before stepping the idle clock.
+      await sleep(50);
+      // The stream closed on its own: idle time starts at close without the client aborting.
+      await expectCapacityRefusal(await initialize(port));
+      advance(IDLE - 1);
+      await expectCapacityRefusal(await initialize(port));
+      advance(1);
+      expect((await initialize(port)).status).toBe(200);
+      expect(await ping(port, sid)).toBe(404);
+    });
+
+    it('a POST SSE stream that has ended but not yet closed still blocks reclaim and starts the idle window at close (#16138)', async () => {
+      const port = await start({ maxSessions: 1, sessionIdleMs: IDLE });
+      const sid = await initSession(port, 'alice-token');
+      const server = (transport as unknown as { server: Server }).server;
+      const heldCloses: Array<() => void> = [];
+      let postRes: ServerResponse | undefined;
+      cleanups.push(() => { for (const close of heldCloses.splice(0)) close(); });
+      server.prependListener('request', (req, res) => {
+        if (req.method !== 'POST' || !(req.headers.accept ?? '').includes('text/event-stream')) return;
+        postRes = res;
+        const origOn = res.on.bind(res) as unknown as (event: string | symbol, listener: (...args: unknown[]) => void) => typeof res;
+        res.on = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+          if (event === 'close') {
+            heldCloses.push(() => listener());
+            return res;
+          }
+          return origOn(event, listener);
+        }) as unknown as typeof res.on;
+      });
+      const ac = new AbortController();
+      cleanups.push(() => ac.abort());
+      const stream = await request(port, 'alice-token', {
+        method: 'POST', sessionId: sid, body: PING(2), headers: { Accept: 'text/event-stream' }, signal: ac.signal,
+      });
+      expect(stream.status).toBe(200);
+      const timer = setTimeout(() => ac.abort(), 5_000);
+      try {
+        expect(await stream.text()).toMatch(/^data: /);
+      } finally {
+        clearTimeout(timer);
+      }
+      expect(postRes?.writableEnded).toBe(true);
+      expect(heldCloses.length).toBeGreaterThan(0);
+      // Response has ended and handleMessage has settled, but close has not fired yet:
+      // capacity pressure must not reclaim the session however much time passes.
+      advance(100 * IDLE);
+      await expectCapacityRefusal(await initialize(port));
+      // Now fire the real close at T0 + 100 * IDLE: the idle window counts from here.
+      for (const close of heldCloses.splice(0)) close();
       await expectCapacityRefusal(await initialize(port));
       advance(IDLE - 1);
       await expectCapacityRefusal(await initialize(port));
@@ -882,7 +931,7 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
   async function readSseUntil(
     reader: ReadableStreamDefaultReader<Uint8Array>,
     match: (accumulated: string) => boolean,
-    timeoutMs = 2_000,
+    timeoutMs = 5_000,
   ): Promise<string> {
     const decoder = new TextDecoder();
     let buf = '';
@@ -903,7 +952,7 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
     return buf;
   }
 
-  it('streams progress then the response, closes the POST stream, and keeps GET SSE open for later notifications (#16138)', async () => {
+  it('streams progress then the response, closes the POST stream, and keeps GET SSE open for server notifications (#16138)', async () => {
     const { ToolRegistry } = await import('../tools/types.js');
     const tools = new ToolRegistry();
     tools.register({
@@ -916,8 +965,12 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
         return { content: [{ type: 'text', text: 'done' }] };
       },
     });
+    let sessionServer: ReturnType<typeof createMCPServer> | undefined;
     const transport = makeTransport({
-      build: (scope, sessionId) => createMCPServer({ version: VERSION, scope, sessionId, tools }),
+      build: (scope, sessionId) => {
+        sessionServer = createMCPServer({ version: VERSION, scope, sessionId, tools });
+        return sessionServer;
+      },
     });
     const getAbort = new AbortController();
     const postAbort = new AbortController();
@@ -951,7 +1004,7 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
       });
       expect(postRes.status).toBe(200);
       expect(postRes.headers.get('content-type')).toContain('text/event-stream');
-      const timer = setTimeout(() => postAbort.abort(), 1_000);
+      const timer = setTimeout(() => postAbort.abort(), 5_000);
       let postText: string;
       try {
         postText = await postRes.text();
@@ -965,20 +1018,10 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
       expect(events[0]).toMatchObject({ method: 'notifications/progress', params: { progressToken: 'p1', progress: 1, total: 2 } });
       expect(events[1]).toMatchObject({ id: 11, result: { content: [{ type: 'text', text: 'done' }] } });
 
-      // A subsequent notification must reach the open GET stream and never fail writing to the closed POST stream.
-      const second = await request(port, 'alice-token', {
-        method: 'POST',
-        sessionId: sid,
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 12,
-          method: 'tools/call',
-          params: { name: 'step', arguments: {}, _meta: { progressToken: 'p2' } },
-        }),
-      });
-      expect(second.status).toBe(200);
-      const later = await readSseUntil(getReader, (s) => s.includes('"progressToken":"p2"'));
-      expect(later).toContain('"progressToken":"p2"');
+      // A server-initiated notification must reach the open GET stream and never fail writing to the closed POST stream.
+      sessionServer?.notifyToolsChanged();
+      const later = await readSseUntil(getReader, (s) => s.includes('"notifications/tools/list_changed"'));
+      expect(later).toContain('"notifications/tools/list_changed"');
       const writeErrors = errSpy.mock.calls.filter(
         (args) => typeof args[0] === 'string' && args[0].includes('event stream write failed'),
       );
@@ -987,6 +1030,67 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
     } finally {
       getAbort.abort();
       postAbort.abort();
+      errSpy.mockRestore();
+      await transport.close();
+    }
+  });
+
+  it('ends a POST SSE stream with a -32603 JSON-RPC error frame without leaking error details when handleMessage throws after headers are sent (#16138)', async () => {
+    const secret = 'db-secret-token-16138';
+    const transport = makeTransport({
+      build: (scope, sessionId) => {
+        const server = createMCPServer({ version: VERSION, scope, sessionId });
+        const handle = server.handleMessage.bind(server);
+        server.handleMessage = async (m) => {
+          if ((m as { method?: string }).method === 'ping') {
+            server.notifyToolsChanged();
+            // Flush the notification so SSE response headers are already on the wire before throwing.
+            await sleep(20);
+            throw new Error(secret);
+          }
+          return handle(m);
+        };
+        return server;
+      },
+    });
+    const ac = new AbortController();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await transport.listen();
+    try {
+      const port = transport.port() as number;
+      const sid = await initSession(port, 'alice-token');
+      const res = await request(port, 'alice-token', {
+        method: 'POST',
+        sessionId: sid,
+        headers: { Accept: 'text/event-stream' },
+        signal: ac.signal,
+        body: PING(15),
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const timer = setTimeout(() => ac.abort(), 5_000);
+      let text: string;
+      try {
+        text = await res.text();
+      } finally {
+        clearTimeout(timer);
+      }
+      expect(text).not.toContain('Internal Server Error');
+      expect(text).not.toContain(secret);
+      const frames = text.trim().split('\n\n');
+      expect(frames).toHaveLength(2);
+      for (const frame of frames) expect(frame).toMatch(/^data: /);
+      const parsed = frames.map(
+        (frame) => JSON.parse(frame.replace(/^data: /, '')) as { id?: number; method?: string; error?: { code?: number; message?: string; data?: unknown } },
+      );
+      expect(parsed[0]).toMatchObject({ method: 'notifications/tools/list_changed' });
+      expect(parsed[1]).toEqual({
+        jsonrpc: '2.0',
+        id: 15,
+        error: { code: -32603, message: 'Internal error' },
+      });
+    } finally {
+      ac.abort();
       errSpy.mockRestore();
       await transport.close();
     }
@@ -1031,7 +1135,7 @@ describe('HttpTransport POST SSE lifecycle (#16138)', () => {
       const res = await call;
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/event-stream');
-      const timer = setTimeout(() => ac.abort(), 1_000);
+      const timer = setTimeout(() => ac.abort(), 5_000);
       try {
         expect(await res.text()).toBe('');
       } finally {

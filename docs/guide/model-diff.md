@@ -873,6 +873,8 @@ Below the change list, **Impact on other analyses** shows which loaded results n
 
 Joins use membership only. A clash, validation result or list row is joined when it names the same model and GlobalId that the comparison reported as added, deleted or modified. BCF topics carry no model, so they join on GlobalId alone. An unchanged element, a change with no GlobalId and a reused GlobalId in a third loaded model are never joined. A touched finding does not mean that the change caused it or fixed it. The panel lists at most 50 rows, while the per-source counts remain exact.
 
+Comparison’s **Impact on other analyses** rows offer **Open original** for the current native clash, failed IDS element/specification, list aggregate or BCF topic. Changed-element chips select the exact compared base or head model in 3D; opening a BCF topic does not guess a model from its component GUIDs. A list opens its recorded aggregate without claiming its unstamped result is current. Links require source ownership recorded by the native comparison producer. Imported/manual comparisons, replaced model sources, direct overlay edits, stale or replaced findings and removed elements keep readable facts but cannot acquire navigation authority by mounting the panel; refresh the comparison and analysis when a link is unavailable.
+
 ### Reconciling findings across revisions
 
 **Reconcile findings across revisions** compares two completed runs of one analysis across the comparison's A and B. Choose **Clash** or **Validation**, then select **Capture current run** after each run. Captures stay for the session, up to eight. A clash run over both loaded revisions can serve as both base and head; a validation run covers one model, so capture one run on A and one on B. Pick the **Base run (A)** and **Head run (B)**, then select **Reconcile**.
@@ -896,7 +898,8 @@ For the full API, see the [`@ifc-lite/diff` README](https://github.com/LTplus-AG
 
 ## Save and reopen comparison setups
 
-**Save comparison setup** downloads a version 1 `.comparison.json` recipe.
+<a id="reusable-comparison-setups"></a>
+In the viewer Compare panel, **Save comparison setup** downloads a version 1 `.comparison.json` recipe.
 It records the A/base and B/head direction, data/geometry scope, excluded IFC
 classes, content matching option and authored key (`Tag` or `Pset.Property`).
 Omitting `keyProperty` means matching by `GlobalId`. Recipes contain no report
@@ -905,28 +908,15 @@ rows or accepted identity decisions.
 **Open comparison setup** validates the recipe and configures the Compare
 panel. It never starts a comparison: click **Run comparison** when ready.
 Filename selectors use the original source filename rather than a renamed
-model label; each side must resolve exactly one loaded model. Tag-name selectors
-use the existing model tag vocabulary and also require exactly one model.
+model label; each side must resolve exactly one distinct loaded model. Tag-name
+selectors use the existing model tag vocabulary and also require exactly one model.
 Workflow file-slot selectors must be opened within a Flow workflow. Imported
 portable selectors remain intact when saving the setup again with the same
 model selections.
 
 A recipe reruns checks against current models. A saved comparison or exported
-Compare report is completed historical evidence for review and documents.
-Opening a completed report as a recipe is rejected, so these two operations
-cannot accidentally substitute stale evidence for a new check.
-
-
-## Reusable comparison setups
-
-In the viewer Compare panel, **Save comparison setup** downloads a version-1
-`.comparison.json` recipe. It preserves A/base and B/head direction, scope,
-excluded IFC classes, content matching and the authored key. **Open comparison setup**
-configures the current comparison and never executes it; each side must resolve
-exactly one distinct loaded model. Filename and tag-name selectors travel with
-the setup. Recipes using workflow file-slot selectors open through Flow.
-
-A recipe is separate from a Saved comparisons report: recipes rerun checks on
-selected models, while saved reports retain completed evidence and its original
-date. [Session automation](flow.md#file-slots-reports-and-portability) provides
+Compare report is completed historical evidence (with its original date) for
+review and documents. Opening a completed report as a recipe is rejected, so
+these two operations cannot accidentally substitute stale evidence for a new
+check. [Session automation](flow.md#file-slots-reports-and-portability) provides
 separate file inputs for both and can combine their native reports in one PDF.

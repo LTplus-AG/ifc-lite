@@ -47,7 +47,7 @@ async function runCase(name: string): Promise<CasePair> {
   const full: IfcDataStore = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, {
     disableWorkerScan: true,
   });
-  const empty: IfcDataStore = { ...full, source: EMPTY_SOURCE_BYTES, onDemandMaterialMap: undefined };
+  const empty: IfcDataStore = { ...full, sourceKind: 'tabular', source: EMPTY_SOURCE_BYTES, onDemandMaterialMap: undefined };
   const info = (store: IfcDataStore) => ({ modelId: name, schemaVersion: 'IFC4', entityCount: store.entityCount });
   return {
     name,

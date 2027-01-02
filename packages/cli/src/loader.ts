@@ -93,8 +93,8 @@ export function scanCompletenessWarnings(store: IfcDataStore): readonly string[]
 
 /** Bytes {@link parseIfcBytes} refused: empty, not STEP, truncated, with no DATA section, or with no readable entity. */
 class IfcBytesRejectedError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = 'IfcBytesRejectedError';
   }
 }
@@ -115,7 +115,7 @@ export async function parseIfcBytes(
     return store;
   } catch (error) {
     if (!(error instanceof IfcInputError)) throw error;
-    throw new IfcBytesRejectedError(error.message);
+    throw new IfcBytesRejectedError(error.message, { cause: error });
   }
 }
 
@@ -155,7 +155,7 @@ async function parseValidStep(bytes: Uint8Array, label: string): Promise<IfcData
       // payloads; the rest stays debug. A `schema:` line (an IFC 4.4 draft
       // read as IFC4X3) is a warning too, but the model is not short.
       onDiagnostic: (m: string) => {
-        const short = m.startsWith('scan: ');
+        const short = m.startsWith('scan: ') || m.startsWith('refused: ');
         if (!short && !m.startsWith('schema: ')) return logger.debug(`parser: ${m}`);
         if (short) scanWarnings.push(m);
         logger.warn(`Warning: ${label}: ${m}`);
@@ -190,9 +190,17 @@ export async function createReadOnlyContext(source: string | ModelInput): Promis
  * Create a BimContext backed by a headless backend from an IFC model: a path
  * or `oci://` reference, or a {@link ModelInput} the caller already read.
  */
-export async function createHeadlessContext(source: string | ModelInput): Promise<{ bim: BimContext; store: IfcDataStore; backend: HeadlessBackend }> {
+export async function createHeadlessContext(
+  source: string | ModelInput,
+  options?: { throwOnInputError?: boolean },
+): Promise<{ bim: BimContext; store: IfcDataStore; backend: HeadlessBackend }> {
   const input = typeof source === 'string' ? await readModelInput(source) : source;
-  const store = await loadIfcBytes(input.bytes, input.label);
+  const store = options?.throwOnInputError
+    ? await parseIfcBytes(input.bytes, input.label).catch((error: unknown) => {
+      if (error instanceof IfcBytesRejectedError && error.cause instanceof IfcInputError) throw error.cause;
+      throw error;
+    })
+    : await loadIfcBytes(input.bytes, input.label);
   const [{ createBimContext }, { HeadlessBackend }] = await Promise.all([
     import('@ifc-lite/sdk'),
     import('./headless-backend.js'),

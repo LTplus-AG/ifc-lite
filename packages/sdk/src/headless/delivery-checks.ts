@@ -62,12 +62,51 @@ export interface ModelLoadError {
   error: string;
 }
 
+const STEP_TAG = 'ISO-10303-21';
+
+function matchesStepTag(bytes: Uint8Array, at: number): boolean {
+  if (at + STEP_TAG.length > bytes.length) return false;
+  for (let k = 0; k < STEP_TAG.length; k++) {
+    const b = bytes[at + k];
+    if ((b >= 0x61 && b <= 0x7a ? b - 32 : b) !== STEP_TAG.charCodeAt(k)) return false;
+  }
+  return true;
+}
+
+function skipStepLeadTrivia(bytes: Uint8Array, i: number, allowEmptySlashes: (at: number) => boolean): number {
+  while (i < bytes.length) {
+    const b = bytes[i];
+    if (b === 0x20 || (b >= 0x09 && b <= 0x0d)) { i++; continue; }
+    if (b !== 0x2f || bytes[i + 1] !== 0x2a) break;
+    if (bytes[i + 2] === 0x2f && allowEmptySlashes(i + 3)) return i + 3;
+    let closed = false;
+    for (i += 2; i < bytes.length; i++) {
+      if (bytes[i] !== 0x2a) continue;
+      let j = i + 1;
+      while (j < bytes.length && (bytes[j] < 0x20 || bytes[j] > 0x7e)) j++;
+      if (bytes[j] === 0x2f) { i = j + 1; closed = true; break; }
+    }
+    if (!closed) return -1;
+  }
+  return i;
+}
+
+/** Anchored STEP-start check matching `validateStepInput`'s `STEP_START` plus optional BOM/comments. */
+function startsLikeStep(bytes: Uint8Array): boolean {
+  const start = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  const tagAt = skipStepLeadTrivia(bytes, start, at => matchesStepTag(bytes, at));
+  if (tagAt < 0 || !matchesStepTag(bytes, tagAt)) return false;
+  const semiAt = skipStepLeadTrivia(bytes, tagAt + STEP_TAG.length, at => bytes[at] === 0x3b);
+  return semiAt >= 0 && bytes[semiAt] === 0x3b;
+}
+
 /** Load one model file for delivery checking, never throwing and never exiting the process. */
 export async function loadModelForDelivery(
   path: string,
   openModelInput: (path: string) => Promise<{ bytes: Uint8Array; name: string }> = async (file) => ({
     bytes: await readFile(file), name: basename(file),
   }),
+  options?: { allowPartialRead?: boolean },
 ): Promise<LoadedModel | ModelLoadError> {
   let bytes: Uint8Array;
   let name: string;
@@ -87,13 +126,12 @@ export async function loadModelForDelivery(
     return { path, error: `could not be unwrapped: ${(err as Error).message}` };
   }
 
-  const ambiguity = ambiguityOf(bytes);
-  if (ambiguity) return { path, error: `could not be checked. ${OPEN_FILE_REASONS[ambiguity]}` };
-
-  const headerSnippet = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.byteLength, 256)));
-  if (!headerSnippet.includes('ISO-10303-21')) {
+  if (!startsLikeStep(bytes)) {
     return { path, error: 'is not a valid IFC/STEP file' };
   }
+
+  const ambiguity = ambiguityOf(bytes);
+  if (ambiguity) return { path, error: `could not be checked. ${OPEN_FILE_REASONS[ambiguity]}` };
 
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const { sourceModelIdentity } = await import('@ifc-lite/cache');
@@ -109,7 +147,7 @@ export async function loadModelForDelivery(
         if (message.startsWith('scan: ')) unread.push(message.slice(6));
       },
     });
-    if (unread.length) return { path, error: `could not be read completely: ${unread.join(' ')}` };
+    if (!options?.allowPartialRead && unread.length) return { path, error: `could not be read completely: ${unread.join(' ')}` };
     assertParsedEntities(store, bytes, name); // an unreadable DATA section is an error entry, not a clean model
     store.fileSize = bytes.byteLength;
     return { path, sha256, sourceFingerprint, store };

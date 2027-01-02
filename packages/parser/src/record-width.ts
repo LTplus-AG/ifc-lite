@@ -7,11 +7,21 @@
 import { createLogger } from '@ifc-lite/data';
 import { stepRecordWidthRefusal } from '@ifc-lite/encoding';
 import type { EntityRef } from './types.js';
+import type { UnreadRecord } from './unread-records.js';
 
 const log = createLogger('EntityExtractor');
 
 /** Byte offsets of the records already reported, per source. */
 const reportedIn = new WeakMap<object, Set<number>>();
+/** Structured unread metadata keyed by the same `reported` set, per byte offset. */
+const detailsBySet = new WeakMap<Set<number>, Map<number, UnreadRecord>>();
+
+/** Structured unread records captured alongside the byte offsets in `reported`. */
+export function reportedUnreadRecords(reported: Set<number>): Map<number, UnreadRecord> {
+  let details = detailsBySet.get(reported);
+  if (!details) detailsBySet.set(reported, details = new Map());
+  return details;
+}
 
 /** The reported records of one source. The readers of a load share the source
  * and so report a record once. A reader keeps this set, not the source. A model
@@ -43,6 +53,11 @@ export function reportTooWide(reported: Set<number>, ref: EntityRef, text: strin
   if (refusal === undefined) return false;
   if (reported.has(ref.byteOffset)) return true;
   reported.add(ref.byteOffset);
+  reportedUnreadRecords(reported).set(ref.byteOffset, {
+    expressId: ref.expressId,
+    entityType: ref.type ? ref.type.toUpperCase() : null,
+    reason: `Record #${ref.expressId} is too wide to build`,
+  });
   log.error('Failed to extract entity', new Error(`#${ref.expressId}: ${refusal}`), {
     operation: 'extractEntity',
     entityId: ref.expressId,

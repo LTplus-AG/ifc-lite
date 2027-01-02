@@ -814,8 +814,8 @@ ifc-lite ids model.ifc requirements.ids --locale de
 
 Exit codes:
 - `0` — all specifications passed (or were not applicable) and every check could be evaluated.
-- `1` — at least one specification had a definite failure (or the IDS file declared zero specifications, or an input file could not be read).
-- `2` — no specification had a definite failure, and at least one could not be evaluated (for example a dangling STEP reference, unresolved `UnitsInContext`, refused search pattern, or unverifiable restriction bound).
+- `1` — at least one specification had a definite failure (or the IDS file declared zero specifications, or an input file could not be opened/read from disk or parsed as IDS XML).
+- `2` — no specification had a definite failure, and at least one could not be evaluated (for example an unread STEP record, rejected/unreadable STEP content such as truncated, ambiguous, missing-DATA, or empty input, a dangling STEP reference, unresolved `UnitsInContext`, refused search pattern, or unverifiable restriction bound). On rejected/unreadable STEP content, text output says `NOT EVALUATED` and JSON output contains an `error` field.
 
 With `--json`, the output includes `summary.notEvaluatedSpecifications`, per-specification `notEvaluated` entries, and `warnings` when an IDS rule names an unknown IFC entity class or standard property.
 
@@ -943,7 +943,12 @@ ifc-lite clash model.ifc --matrix --csv clashes.csv
 | `--bcf-status <s>` | Topic status for exported BCF topics |
 | `--max-topics <N>` | Cap the number of BCF topics |
 | `--csv <file>` | Write every clash as one row of an RFC 4180 CSV table: `ClashId, Rule, Status, Severity, Review, ReviewComment, ReviewUpdatedAt, GlobalIdA, GlobalIdB, KeyA, KeyB, ModelA, ModelB, TypeA, TypeB, NameA, NameB, StoreyA, StoreyB, PointX, PointY, PointZ, Distance, DistanceKind, Group`. Uncapped (the `--json` limit is a display cap); `GlobalId*` is empty for an element without an IfcGUID while `Key*` always carries the run's durable key |
-| `--json` | JSON output (stdout carries exactly one JSON document; progress and geometry diagnostics go to stderr) |
+| `--json` | JSON output (stdout carries exactly one JSON document; progress and geometry diagnostics go to stderr). Includes an optional `notEvaluated` array (`{ expressId, reason }[]`) only when the input STEP model had skipped, dropped, or refused records |
+
+**Exit codes:**
+- `0` — the model was read completely and clash detection ran (whether 0 or more clashes were found)
+- `1` — CLI usage error, filesystem read error, or invalid flags
+- `2` — `notEvaluated` is non-empty (partial read), or the input file could not be read completely (`NOT EVALUATED`)
 
 ---
 

@@ -17,7 +17,7 @@ import type {
   ValidatorOptions,
   ValidationProgress,
 } from '../types.js';
-import { EvaluationGaps } from './evaluation-gaps.js';
+import { EvaluationGaps, evidence } from './evaluation-gaps.js';
 import { selectBroadphaseCandidates } from './applicability-broadphase.js';
 import { ApplicabilityPropertyIndex } from './property-index.js';
 import { guardHostProgress, isAbortError, unevaluableSpecificationResult } from './unevaluable-specification.js';
@@ -72,6 +72,7 @@ export async function validateIDS(
 ): Promise<IDSValidationReport> {
   const onProgress = guardHostProgress(options.onProgress);
   assertIds11Allowed(document, options.preview, 'validateIDS'); // ADR-011: no silent 1.1 skips
+  evidence.get(accessor.getPropertySets)?.assertReadable?.();
   const cachedAccessor = createCachedAccessor(accessor);
   const descriptionCache: DescriptionCache = new Map();
   const maybeYield = createYielder(options.yieldEveryMs ?? 40);
@@ -274,6 +275,7 @@ async function validateSpecification(
     passRate = 0;
   }
 
+  gaps.applyUnreadRecords(spec);
   return gaps.finish({
     specification: spec,
     status,

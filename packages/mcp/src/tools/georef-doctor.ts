@@ -11,6 +11,7 @@
  * the checker marks uncertain, and the network only when asked.
  */
 
+import { IfcInputError } from '@ifc-lite/parser';
 import { GeoreferencingError, type GeorefCheckReport, type GeorefFixPlanOptions } from '@ifc-lite/sdk';
 import type { Tool } from './types.js';
 import type { JsonSchema } from '../protocol/index.js';
@@ -49,10 +50,14 @@ function summary(report: GeorefCheckReport): string {
   const lines = [`LoGeoRef ${report.level}; ${report.findings.length} finding${report.findings.length === 1 ? '' : 's'}.`];
   for (const f of report.findings) lines.push(`${f.severity} ${f.code}: ${f.message}`);
   if (report.skipped.length) lines.push(`Not checked: ${report.skipped.map((s) => `${s.code} (${s.reason})`).join('; ')}`);
+  if (report.notEvaluated?.length) {
+    lines.push(`Could not be checked completely: ${report.notEvaluated.map((e) => e.reason).join('; ')}`);
+  }
   return lines.join('\n');
 }
 
 function asToolError(err: unknown): never {
+  if (err instanceof IfcInputError) throw new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: err.message });
   if (err instanceof RangeError) throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: err.message });
   if (err instanceof GeoreferencingError) {
     throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: err.message, details: { georefCode: err.code, missing: [...err.missing] } });

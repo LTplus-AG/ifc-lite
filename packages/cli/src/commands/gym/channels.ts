@@ -11,7 +11,7 @@
  * the same store yields byte-identical channel payloads.
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { getModelNotEvaluated, type IfcDataStore, type NotEvaluatedEntry } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { createClashEngine, type ClashRule, type Clash } from '@ifc-lite/clash';
 import { elementsFromStep } from '@ifc-lite/clash/step';
@@ -29,6 +29,23 @@ export function round(value: number, decimals = 6): number {
   return Math.round(value * factor) / factor;
 }
 
+function mergeNotEvaluated(
+  ...lists: ReadonlyArray<ReadonlyArray<NotEvaluatedEntry> | undefined>
+): NotEvaluatedEntry[] {
+  const out: NotEvaluatedEntry[] = [];
+  const seen = new Set<string>();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const entry of list) {
+      const key = `${entry.expressId ?? 'null'}\0${entry.reason}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
 export function computeSchemaChannel(store: IfcDataStore): Record<string, unknown> {
   const issues = computeValidationIssues(store)
     .slice()
@@ -36,8 +53,16 @@ export function computeSchemaChannel(store: IfcDataStore): Record<string, unknow
   const errors = issues.filter(i => i.severity === 'error').length;
   const warnings = issues.filter(i => i.severity === 'warning').length;
   const info = issues.filter(i => i.severity === 'info').length;
-  const score = errors > 0 ? 0 : warnings > 0 ? 0.5 : 1;
-  return { score, errors, warnings, info, issues };
+  const notEvaluated = getModelNotEvaluated(store);
+  const score = notEvaluated.length > 0 ? 0 : errors > 0 ? 0 : warnings > 0 ? 0.5 : 1;
+  return {
+    score,
+    errors,
+    warnings,
+    info,
+    issues,
+    ...(notEvaluated.length > 0 ? { incomplete: true, notEvaluated } : {}),
+  };
 }
 
 /**
@@ -73,8 +98,9 @@ export async function computeClashChannel(store: IfcDataStore, processor: Geomet
     return a.distance - b.distance;
   });
 
+  const notEvaluated = mergeNotEvaluated(getModelNotEvaluated(store), clashResult.notEvaluated);
   return {
-    score: clashScoreFromCount(clashResult.summary.total),
+    score: notEvaluated.length > 0 ? null : clashScoreFromCount(clashResult.summary.total),
     totalClashes: clashResult.summary.total,
     bySeverity: clashResult.summary.bySeverity,
     top: sorted.slice(0, 20).map(c => ({
@@ -86,6 +112,7 @@ export async function computeClashChannel(store: IfcDataStore, processor: Geomet
       status: c.status,
       distance: round(c.distance),
     })),
+    ...(notEvaluated.length > 0 ? { incomplete: true, notEvaluated } : {}),
   };
 }
 
@@ -109,23 +136,36 @@ export async function computeIdsChannel(
       totalSpecifications: number;
       passedSpecifications: number;
       failedSpecifications: number;
+      notEvaluatedSpecifications?: number;
       totalEntitiesChecked: number;
       totalEntitiesPassed: number;
       totalEntitiesFailed: number;
     };
+    specificationResults?: Array<{
+      error?: string;
+      notEvaluated?: ReadonlyArray<NotEvaluatedEntry>;
+    }>;
   };
   const summary = report.summary;
+  const specResults = report.specificationResults ?? [];
+  const notEvaluated = mergeNotEvaluated(...specResults.map((s) => s.notEvaluated));
+  const notEvaluatedSpecifications = summary.notEvaluatedSpecifications
+    ?? specResults.filter((s) => s.error !== undefined).length;
   const passRatio = summary.totalEntitiesChecked > 0
     ? round(summary.totalEntitiesPassed / summary.totalEntitiesChecked)
-    : 1;
+    : summary.failedSpecifications > 0
+      ? 0
+      : 1;
   return {
-    score: passRatio,
+    score: notEvaluatedSpecifications > 0 ? null : passRatio,
     totalSpecifications: summary.totalSpecifications,
     passedSpecifications: summary.passedSpecifications,
     failedSpecifications: summary.failedSpecifications,
     totalEntitiesChecked: summary.totalEntitiesChecked,
     totalEntitiesPassed: summary.totalEntitiesPassed,
     totalEntitiesFailed: summary.totalEntitiesFailed,
+    ...(notEvaluatedSpecifications > 0 ? { incomplete: true, notEvaluatedSpecifications } : {}),
+    ...(notEvaluated.length > 0 ? { notEvaluated } : {}),
   };
 }
 

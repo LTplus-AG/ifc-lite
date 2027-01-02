@@ -11,6 +11,105 @@ export interface StepEnvelope {
   dataContent: boolean;
 }
 
+export interface StepEnvelopeSource {
+  readonly byteLength?: number;
+  readonly isResident?: boolean;
+  slice?(start: number, end: number): Uint8Array;
+  decodeUtf8?(start: number, end: number): string;
+}
+
+export const isWordNeighbor = (b: number): boolean =>
+  isKeywordLeadByte(b) || (b >= 48 && b <= 57) || b === 95;
+
+function matchEnvelopeKeyword(bytes: Uint8Array, len: number, at: number, word: string): number {
+  if (at > 0 && isWordNeighbor(bytes[at - 1])) return -1;
+  for (let j = 0; j < word.length; j++) if (bytes[at + j] !== word.charCodeAt(j)) return -1;
+  const after = skipTrivia(bytes, at + word.length, len);
+  return !after.stop && bytes[after.next] === 59 ? after.next + 1 : -1;
+}
+
+function matchDataSectionEnd(bytes: Uint8Array, len: number, at: number): number {
+  if (at > 0 && isWordNeighbor(bytes[at - 1])) return -1;
+  const word = 'DATA';
+  if (at + word.length > len) return -1;
+  for (let j = 0; j < word.length; j++) {
+    const b = bytes[at + j];
+    if ((b >= 97 && b <= 122 ? b - 32 : b) !== word.charCodeAt(j)) return -1;
+  }
+  const after = skipTrivia(bytes, at + word.length, len);
+  if (after.stop) return -1;
+  if (bytes[after.next] === 59) return after.next + 1;
+  if (bytes[after.next] !== 40) return -1;
+  // STEP Part 21 Edition 3 parameterized DATA section: DATA('name',('SCHEMA'));
+  let p = after.next + 1;
+  let paramDepth = 1;
+  while (p < len && paramDepth > 0) {
+    const b = bytes[p];
+    if (b === 39) {
+      const next = skipStringLiteral(bytes, p, len);
+      if (next < 0) return -1;
+      p = next;
+    } else if (b === 47 && p + 1 < len && bytes[p + 1] === 42) {
+      const next = skipComment(bytes, p, len);
+      if (next < 0) return -1;
+      p = next;
+    } else if (b === 40) {
+      paramDepth++;
+      p++;
+    } else if (b === 41) {
+      paramDepth--;
+      p++;
+    } else {
+      p++;
+    }
+  }
+  if (paramDepth !== 0) return -1;
+  const semi = skipTrivia(bytes, p, len);
+  return !semi.stop && bytes[semi.next] === 59 ? semi.next + 1 : -1;
+}
+
+/**
+ * Walk a damaged HEADER window with quote recovery (`skipOutsideRecord`) and
+ * return the byte offset immediately after `DATA;` / `DATA(...);`, or -1 if
+ * no DATA section opens within `bytes`.
+ */
+export function findDamagedHeaderDataOffset(bytes: Uint8Array): number {
+  const len = bytes.length;
+  let depth = 0;
+  let header = false;
+  let headerEnded = false;
+  let lastSyntax = 59;
+  const strings = headerScan();
+  for (let i = 0; i < len;) {
+    const byte = bytes[i];
+    if (byte === 39 || (byte === 47 && i + 1 < len && bytes[i + 1] === 42)) {
+      const skip = skipOutsideRecord(bytes, i, len, strings);
+      if (skip.stop) return -1;
+      if (skip.unclosed) { depth = 0; lastSyntax = 59; }
+      else if (byte === 39) lastSyntax = 39;
+      i = skip.next;
+      continue;
+    }
+    if (byte === 40) { depth++; lastSyntax = 40; i++; continue; }
+    if (byte === 41) { depth--; lastSyntax = 41; i++; continue; }
+    if (byte === 59) depth = 0;
+    if (depth === 0 && lastSyntax === 59) {
+      let end: number;
+      if (byte === 72 && (end = matchEnvelopeKeyword(bytes, len, i, 'HEADER')) >= 0) { header = true; lastSyntax = 59; i = end; continue; }
+      if (byte === 69 && (end = matchEnvelopeKeyword(bytes, len, i, 'ENDSEC')) >= 0) {
+        if (header) { header = false; headerEnded = true; }
+        lastSyntax = 59; i = end; continue;
+      }
+      if ((byte === 68 || byte === 100) && headerEnded && !header && (end = matchDataSectionEnd(bytes, len, i)) >= 0) {
+        return end;
+      }
+    }
+    if (!isSpaceByte(byte)) lastSyntax = byte;
+    i++;
+  }
+  return -1;
+}
+
 /**
  * Check section markers in their lexical context without decoding the whole file.
  * `dataContent`: the DATA section holds something other than whitespace and comments.
@@ -25,12 +124,6 @@ export function inspectStepEnvelope(bytes: Uint8Array): StepEnvelope {
   let dataContent = false;
   let lastSyntax = 59;
   const strings = headerScan();
-  const keyword = (at: number, word: string): number => {
-    if (at > 0 && (isKeywordLeadByte(bytes[at - 1]) || (bytes[at - 1] >= 48 && bytes[at - 1] <= 57) || bytes[at - 1] === 95)) return -1;
-    for (let j = 0; j < word.length; j++) if (bytes[at + j] !== word.charCodeAt(j)) return -1;
-    const after = skipTrivia(bytes, at + word.length, len);
-    return !after.stop && bytes[after.next] === 59 ? after.next + 1 : -1;
-  };
   for (let i = 0; i < len;) {
     const byte = bytes[i];
     if (byte === 39 || (byte === 47 && i + 1 < len && bytes[i + 1] === 42)) {
@@ -99,18 +192,18 @@ export function inspectStepEnvelope(bytes: Uint8Array): StepEnvelope {
     if (byte === 59 && !data) depth = 0; // a header statement with a parenthesis missing
     if (depth === 0 && lastSyntax === 59) {
       let end: number;
-      if (byte === 72 && (end = keyword(i, 'HEADER')) >= 0) { if (inData) dataContent = true; header = true; lastSyntax = 59; i = end; continue; }
-      if (byte === 69 && (end = keyword(i, 'ENDSEC')) >= 0) {
+      if (byte === 72 && (end = matchEnvelopeKeyword(bytes, len, i, 'HEADER')) >= 0) { if (inData) dataContent = true; header = true; lastSyntax = 59; i = end; continue; }
+      if (byte === 69 && (end = matchEnvelopeKeyword(bytes, len, i, 'ENDSEC')) >= 0) {
         if (header) { header = false; headerEnded = true; }
         inData = false;
         lastSyntax = 59; i = end;
         continue;
       }
-      if (byte === 68 && headerEnded && !header && (end = keyword(i, 'DATA')) >= 0) {
+      if ((byte === 68 || byte === 100) && headerEnded && !header && (end = matchDataSectionEnd(bytes, len, i)) >= 0) {
         if (inData) dataContent = true; // a second section opener inside DATA is content, not an empty section
         data = true; inData = true; lastSyntax = 59; i = end; continue;
       }
-      if (byte === 69 && (end = keyword(i, 'END-ISO-10303-21')) >= 0) {
+      if (byte === 69 && (end = matchEnvelopeKeyword(bytes, len, i, 'END-ISO-10303-21')) >= 0) {
         const tail = skipTrivia(bytes, end, len);
         return { data, footer: !tail.stop && tail.next === len, dataContent };
       }
@@ -134,3 +227,5 @@ export function inspectStepEnvelope(bytes: Uint8Array): StepEnvelope {
   }
   return { data, footer: false, dataContent };
 }
+
+export { inspectStepEnvelopeChunks, inspectStepEnvelopeSource } from './step-envelope-chunks.js';

@@ -281,4 +281,57 @@ describe('IDS evaluation gaps', () => {
     expect(out.text).toMatch(/warning.*IFCWALLL/i);
     expect(out.text).toMatch(/warning.*IsExternall/i);
   });
+
+  it('handles readable unread classes gently (0 unaffected, 2 affected, 1 definite fail beats 2) and exits 2 on unreadable files', async () => {
+    const wallRule = `<specification name="Walls named" ifcVersion="IFC4">
+      <applicability minOccurs="1" maxOccurs="unbounded"><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+      <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>`;
+    const doorRule = `<specification name="Doors named" ifcVersion="IFC4">
+      <applicability minOccurs="1" maxOccurs="unbounded"><entity><name><simpleValue>IFCDOOR</simpleValue></name></entity></applicability>
+      <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>`;
+    const doorFailRule = `<specification name="Doors description" ifcVersion="IFC4">
+      <applicability minOccurs="1" maxOccurs="unbounded"><entity><name><simpleValue>IFCDOOR</simpleValue></name></entity></applicability>
+      <requirements><attribute cardinality="required"><name><simpleValue>Description</simpleValue></name></attribute></requirements>
+    </specification>`;
+
+    const runWithModel = async (ifcBody: string, rules: string, json = false) => {
+      const modelFile = join(scratchDir, `unread-${Math.random().toString(36).slice(2)}.ifc`);
+      const idsFile = join(scratchDir, `unread-${Math.random().toString(36).slice(2)}.ids`);
+      writeFileSync(modelFile, ifcBody);
+      writeFileSync(idsFile, `<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+        <info><title>Unread</title></info><specifications>${rules}</specifications></ids>`);
+      const chunks = capturedStdout();
+      const previous = process.exitCode;
+      try {
+        await idsCommand([modelFile, idsFile, ...(json ? ['--json'] : [])]);
+        return { code: process.exitCode, text: chunks.join('') };
+      } finally {
+        process.exitCode = previous;
+      }
+    };
+
+    const unreadDoorModel = `ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n`
+      + `#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n`
+      + `#10=IFCWALL('0Wall00000000000000001',$,'Wall A',$,$,$,$,$,$);\n`
+      + `#20=IFCDOOR('0Door00000000000000001',$,'Door A',$,$,$,$,$,$);\n`
+      + `#999999999999=IFCDOOR('0Door00000000000000002',$,'Oversized',$,$,$,$,$,$);\n`
+      + `ENDSEC;\nEND-ISO-10303-21;\n`;
+
+    const wallOnly = await runWithModel(unreadDoorModel, wallRule);
+    expect(wallOnly.code).toBe(0);
+
+    const doorOnly = await runWithModel(unreadDoorModel, doorRule, true);
+    expect(doorOnly.code).toBe(2);
+    expect(JSON.parse(doorOnly.text).summary.notEvaluatedSpecifications).toBe(1);
+
+    const mixed = await runWithModel(unreadDoorModel, doorRule + doorFailRule, true);
+    expect(mixed.code).toBe(1);
+
+    const unreadableModel = unreadDoorModel.replace('#999999999999=IFCDOOR', '/*\0*/\n#99=IFCDOOR');
+    const refused = await runWithModel(unreadableModel, wallRule, true);
+    expect(refused.code).toBe(2);
+    expect(JSON.parse(refused.text).error).toContain('NOT EVALUATED');
+  });
 });

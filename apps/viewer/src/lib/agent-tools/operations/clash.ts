@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { JSONSchemaType } from 'ajv';
+import { assertParsedEntities, getModelNotEvaluated } from '@ifc-lite/parser';
 import type { ClashRule } from '@ifc-lite/sdk';
 import { operation } from './contract';
 import { invalidInput, stale, unavailable } from './refusals';
@@ -33,6 +34,7 @@ export const clashOperations = [operation<ClashInput>({
   c.checkpoint?.();
   const rules: ClashRule[] = input.rules;
   if (new Set(rules.map(rule => rule.id)).size !== rules.length) throw invalidInput('invalid-value', 'Clash rule IDs must be unique.');
+  if (c.model.store) assertParsedEntities(c.model.store, 'check');
   const { withReleasedExportGeometry } = await import('@/utils/instancedExport');
   const { gathered, result } = await atOneStoreyHeight(c.signal ?? new AbortController().signal, async (signal) => {
     // Released CPU geometry (#10264) is read back first; resident geometry is unchanged.
@@ -52,5 +54,7 @@ export const clashOperations = [operation<ClashInput>({
   if (!federationIsCurrent(gathered.federationIdentity, state.models) || !jobPlacementIsCurrent(gathered.federationIdentity, state)) {
     throw changedDuringRun();
   }
-  return { result, groups: c.model.bim.clash.group(result), model_id: c.model.id };
+  const notEvaluated = c.model.store ? getModelNotEvaluated(c.model.store) : [];
+  const finalResult = notEvaluated.length > 0 ? { ...result, notEvaluated } : result;
+  return { result: finalResult, groups: c.model.bim.clash.group(finalResult), model_id: c.model.id };
 })];

@@ -42,12 +42,18 @@ export async function validateIdsAgainst(
     schemaVersion: model.store.schemaVersion,
     entityCount: effectiveEntityCount(model),
   }, { onProgress: () => assertToolActive(ctx) });
-  const head = `IDS '${doc.info?.title ?? 'untitled'}' · ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} specs passed (${report.summary.overallPassRate.toFixed(0)}%).`;
+  const notEval = report.summary.notEvaluatedSpecifications ?? 0;
+  const notEvalSuffix = notEval > 0 ? `, ${notEval} not evaluated` : '';
+  const head = `IDS '${doc.info?.title ?? 'untitled'}' · ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} specs passed${notEvalSuffix} (${report.summary.overallPassRate.toFixed(0)}%).`;
   const lines = report.specificationResults.map((s) => {
+    const name = s.specification.name ?? '(unnamed)';
+    if (s.notEvaluated?.length && s.error) {
+      return `? ${name} — not evaluated: ${s.notEvaluated.map((e) => e.reason).join(' ')}`;
+    }
     const ok = s.status === 'pass';
     const skipped = s.status === 'not_applicable';
     const tag = skipped ? '·' : ok ? '✓' : '✗';
-    return `${tag} ${s.specification.name ?? '(unnamed)'} — ${s.passedCount} pass / ${s.failedCount} fail · ${s.passRate.toFixed(0)}%`;
+    return `${tag} ${name} — ${s.passedCount} pass / ${s.failedCount} fail · ${s.passRate.toFixed(0)}%`;
   });
   return {
     doc,

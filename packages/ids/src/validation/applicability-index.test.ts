@@ -49,7 +49,7 @@ function withoutBroadphase(accessor: IFCDataAccessor): IFCDataAccessor {
     getEntitiesByType: (t) => accessor.getEntitiesByType(t),
     getAllEntityIds: () => accessor.getAllEntityIds(),
     getPropertyValue: (id, p, k) => accessor.getPropertyValue(id, p, k),
-    getPropertySets: (id) => accessor.getPropertySets(id),
+    getPropertySets: accessor.getPropertySets,
     getClassifications: (id) => accessor.getClassifications(id),
     getMaterials: (id) => accessor.getMaterials(id),
     getParent: (id, r) => accessor.getParent(id, r),

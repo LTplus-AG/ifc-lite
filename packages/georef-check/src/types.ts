@@ -331,6 +331,8 @@ export interface GeorefReport {
   indicators: GeorefIndicators;
   /** Why the georeferencing cannot be judged at all; then there are no findings and nothing is skipped (#14634). */
   notJudged?: string;
+  /** Unread/skipped/refused source records that prevent certifying a clean result. Omitted when clean. */
+  notEvaluated?: ReadonlyArray<{ expressId: number | null; reason: string }>;
 }
 
 export type GeorefFindingCode =

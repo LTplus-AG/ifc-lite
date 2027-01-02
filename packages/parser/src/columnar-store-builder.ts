@@ -19,27 +19,22 @@ import { buildColumnarEntitiesAndHierarchy } from './columnar-entity-table.js';
 import { SpatialHierarchyBuilder } from './spatial-hierarchy-builder.js';
 import { resolveLengthUnit } from './unit-extractor.js';
 import { prepareColumnarEntities, type ColumnarEntityInput } from './columnar-entity-preparation.js';
-import { formatRepeatedExpressIdDiagnostic } from './repeated-express-ids.js';
+import { collectRepeatedExpressIdUnreadRecords, formatRepeatedExpressIdDiagnostic } from './repeated-express-ids.js';
 import { scanColumnarEntitiesCore, type EntityScanOptions, type WorkerScanFn } from './entity-scanner-core.js';
 import {
-    StringTable,
-    PropertyTableBuilder,
-    QuantityTableBuilder,
-    RelationshipGraphBuilder,
-    RelationshipType,
-    createLogger,
-    yieldToEventLoop,
+    StringTable, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder, RelationshipType,
+    createLogger, yieldToEventLoop, type SpatialHierarchy,
 } from '@ifc-lite/data';
-import type { SpatialHierarchy } from '@ifc-lite/data';
 import { entityAccessors } from './entity-source.js';
 import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
 import { parseSourceHeader } from './source-header.js';
 import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
 import { startPropertyReports } from './property-reports.js';
-import { keepReportsIn, refusedMessage } from './record-width.js';
+import { keepReportsIn, refusedMessage, reportedUnreadRecords } from './record-width.js';
 import { contiguousSourceBytes, isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { pushUnreadRecord, stripScanPrefix, type UnreadRecord } from './unread-records.js';
 
 export interface ColumnarParseOptions {
     onProgress?: (progress: { phase: string; percent: number }) => void;
@@ -64,8 +59,12 @@ export async function buildColumnarStore(
     buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
     input: ColumnarEntityInput,
     options: ColumnarParseOptions = {},
+    initialScanWarnings: readonly string[] = [],
+    initialUnreadRecords: readonly UnreadRecord[] = [],
 ): Promise<IfcDataStore> {
     const startTime = performance.now();
+    const scanWarnings = [...initialScanWarnings];
+    const unreadRecords = [...initialUnreadRecords];
     // Unwrap resident IfcSourceBytes onto the contiguous Uint8Array fast path
     // (avoids per-entity slices and SAB TextDecoder hazards while keeping the
     // original accessor for store.source below).
@@ -141,6 +140,8 @@ export async function buildColumnarStore(
     const prepared = await prepareColumnarEntities(input, options.deferPropertyAtomIndex === true, yieldIfNeeded, options.lazyIndexes === true, byteReader);
     if (prepared.repeatedExpressIds) {
         const message = formatRepeatedExpressIdDiagnostic(prepared.repeatedExpressIds);
+        scanWarnings.push(message);
+        unreadRecords.push(...collectRepeatedExpressIdUnreadRecords(input, prepared.repeatedExpressIds));
         console.warn(`[IfcParser] ${message}`);
         emitDiagnostic(message);
     }
@@ -224,6 +225,8 @@ export async function buildColumnarStore(
         source,
         entityIndex,
         dropCensus: prepared.dropCensus,
+        ...(scanWarnings.length ? { scanWarnings: [...scanWarnings] } : {}),
+        ...(unreadRecords.length ? { unreadRecords: [...unreadRecords] } : {}),
         selectionRelationshipIndex: { ...selectionRelationshipIndex, missing: [...selectionRelationshipIndex.missing] },
         strings,
         entities: entityTable,
@@ -343,7 +346,20 @@ export async function buildColumnarStore(
         await exceptional.indexExceptionalSubjects(finalStore, selectionRelationshipIndex, selectionRelationshipIndex.missing.slice(indexedMissingCount), yieldIfNeeded);
     }
     // A caller that keeps the result would keep it without the reports (#14546).
-    if (reported.size > 0) emitDiagnostic(refusedMessage(reported.size));
+    if (reported.size > 0) {
+        const message = refusedMessage(reported.size);
+        scanWarnings.push(message);
+        finalStore.scanWarnings = [...scanWarnings];
+        const details = reportedUnreadRecords(reported);
+        const overflowByType = new Map<string, UnreadRecord>();
+        if (details.size > 0) {
+            for (const rec of details.values()) pushUnreadRecord(unreadRecords, overflowByType, rec);
+        } else {
+            pushUnreadRecord(unreadRecords, overflowByType, { expressId: null, entityType: null, count: reported.size, reason: stripScanPrefix(message) });
+        }
+        finalStore.unreadRecords = [...unreadRecords];
+        emitDiagnostic(message);
+    }
     return finalStore;
 }
 
@@ -360,12 +376,20 @@ export async function scanAndBuildColumnarStore(
     workerScan?: WorkerScanFn,
     validationLabel?: string,
 ): Promise<IfcDataStore> {
-    const { entityRefs, entityColumns, processed, elapsedMs, scanPath } = await scanColumnarEntitiesCore(buffer, options, workerScan);
+    const scanWarnings: string[] = [];
+    const scanOptions = {
+        ...options,
+        onDiagnostic(message: string) {
+            if (message.startsWith('scan: ') || message.startsWith('refused: ')) scanWarnings.push(message);
+            options.onDiagnostic?.(message);
+        },
+    };
+    const { entityRefs, entityColumns, processed, elapsedMs, scanPath, unreadRecords } = await scanColumnarEntitiesCore(buffer, scanOptions, workerScan);
     parserScanLog.debug(`Fast scan: ${processed} entities in ${elapsedMs.toFixed(0)}ms (path=${scanPath})`);
     if (!(entityColumns?.expressIds.length ?? entityRefs.length)) {
         const input = isSourceBytes(buffer) ? buffer : new Uint8Array(buffer);
         if (validationLabel !== undefined) assertParsedSourceEntities({ entityCount: 0 }, input, validationLabel);
         else warnEmptyRecovery(input);
     }
-    return buildColumnarStore(buffer, entityColumns ?? entityRefs, options);
+    return buildColumnarStore(buffer, entityColumns ?? entityRefs, options, scanWarnings, unreadRecords ?? []);
 }

@@ -9,10 +9,25 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_FILE_REASONS, type Ambiguity } from '@ifc-lite/encoding';
 import { IfcParser } from '@ifc-lite/parser';
 import { deliveryCommand } from './delivery.js';
 import { validateCommand } from './validate.js';
+
+type Ambiguity = 'text' | 'comment' | 'slashes' | 'zero';
+const OPEN_FILE_REASONS: Record<Ambiguity, string> = {
+  text: 'This file writes a special character, such as "§", in a form of the old spelling (`\\S\\`) that this check does not support yet. '
+    + 'The file was therefore not fully checked. That says nothing about its quality. '
+    + 'Write the character in the newer spelling, for example `\\X2\\00A7\\X0\\` for "§", and check the file again.',
+  comment: 'This file contains `*` and `/` with only line breaks or special characters between them. '
+    + 'This check does not support that yet. The file was therefore not fully checked. That says nothing about its quality. '
+    + 'If they close a comment, write `*/` without anything in between. Otherwise add a space between them, and check the file again.',
+  slashes: 'This file contains the characters `/*/`. This check does not support them yet. '
+    + 'The file was therefore not fully checked. That says nothing about its quality. '
+    + 'If they start a comment, put a space after `/*`, and check the file again. '
+    + 'If it is part of a text, such as a web address, write `/\\X\\2A/` in the file instead.',
+  zero: 'This file contains a zero byte (NUL). The file was therefore not fully checked. '
+    + 'Export the file again, and check the new file.',
+};
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -58,8 +73,8 @@ async function run(content: string | Buffer, ...flags: string[]): Promise<{ code
 }
 
 // A deflated entry so only the unwrapped bytes contain the STEP text.
-function archive(text: string): Buffer {
-  const data = Buffer.from(text), compressed = deflateRawSync(data), name = Buffer.from('model.ifc');
+function archive(text: string, entryName = 'model.ifc'): Buffer {
+  const data = Buffer.from(text), compressed = deflateRawSync(data), name = Buffer.from(entryName);
   const local = Buffer.alloc(30);
   local.writeUInt32LE(0x04034b50);
   local.writeUInt16LE(20, 4);
@@ -131,6 +146,91 @@ describe('validate: a file with characters that the checks do not support yet', 
       expect(code).toBe(1);
       expect(out.trimStart()).toMatch(/^INVALID: /);
       expect(out).toContain('Entities: 2');
+    }
+  });
+
+  it('reports NOT EVALUATED (not UNSUPPORTED) under --express when an ambiguous file has a missing or unknown FILE_SCHEMA', async () => {
+    for (const replacement of ['', "FILE_SCHEMA(('OTHER'));"]) {
+      const content = file(`/*/ a */${PROJECT}`).replace("FILE_SCHEMA(('IFC4'));", replacement);
+      const text = await run(content, '--express');
+      expect(text.code).toBe(2);
+      expect(text.out.trimStart()).toMatch(/^NOT EVALUATED: /);
+      expect(text.out).not.toContain('UNSUPPORTED:');
+      expect(text.out).toContain('EXPRESS: not-evaluated');
+      expect(text.out).toContain(OPEN_FILE_REASONS.slashes);
+
+      const json = await run(content, '--express', '--json');
+      const summary = JSON.parse(json.out);
+      expect(json.code).toBe(2);
+      expect(summary).toMatchObject({
+        valid: false,
+        entityCount: null,
+        errors: 1,
+        express: { status: 'not-evaluated', valid: false, findings: [] },
+      });
+      expect(summary.issues).toHaveLength(1);
+      expect(summary.issues[0].message).toContain(OPEN_FILE_REASONS.slashes);
+    }
+  });
+
+  it('keeps non-STEP rejection for binary and XML inputs while preserving NOT EVALUATED for parse-throwing ambiguous STEP', async () => {
+    const png = Buffer.from('\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00', 'latin1');
+    const xml = '<?xml version="1.0"?><ifc:ifcXML>/*/</ifc:ifcXML>';
+    const xmlZip = archive(xml, 'model.ifcxml');
+
+    for (const [name, content] of [['image.png', png], ['model.ifcxml', xml], ['model.ifczip', xmlZip]] as const) {
+      const dir = mkdtempSync(join(tmpdir(), 'validate-nonstep-'));
+      dirs.push(dir);
+      const filePath = join(dir, name);
+      writeFileSync(filePath, content, typeof content === 'string' ? 'utf8' : undefined);
+
+      let out = '';
+      let err = '';
+      vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { out += String(chunk); return true; });
+      vi.spyOn(process.stderr, 'write').mockImplementation(chunk => { err += String(chunk); return true; });
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: string | number | null): never => {
+        throw new Error(`EXIT:${code}`);
+      }) as typeof process.exit);
+      await expect(validateCommand([filePath])).rejects.toThrow('EXIT:1');
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(out).toBe('');
+      expect(err).toContain('is not a valid IFC/STEP file');
+      vi.restoreAllMocks();
+
+      const express = await run(typeof content === 'string' ? content : content, '--express', '--json');
+      expect(express).toEqual({ code: 2, out: '' });
+    }
+
+    const longComment = `/*${' '.repeat(300)}*/ISO-10303-21;/*/ a */`;
+    for (const sample of ['iso-10303-21;/*/ a */', longComment, archive('iso-10303-21;/*/ a */'), archive(longComment)]) {
+      const { code, out } = await run(sample, '--json');
+      expect(code).toBe(2);
+      expect(JSON.parse(out)).toMatchObject({ valid: false, entityCount: null, issues: [{ message: OPEN_FILE_REASONS.slashes }] });
+    }
+  });
+
+  it('returns file-level NOT EVALUATED with exit 2 on truncated, missing-DATA, or unreadable-DATA STEP in default structural validate', async () => {
+    const truncated = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n" + PROJECT;
+    const missingData = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nEND-ISO-10303-21;\n";
+    const garbageData = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=garbage;\nENDSEC;\nEND-ISO-10303-21;\n";
+
+    for (const [sample, pattern] of [
+      [truncated, /truncated/i],
+      [missingData, /no DATA section/i],
+      [garbageData, /no record the parser can read/i],
+    ] as const) {
+      const text = await run(sample);
+      expect(text.code).toBe(2);
+      expect(text.out.trimStart()).toMatch(/^NOT EVALUATED: /);
+      expect(text.out).toMatch(pattern);
+
+      const json = await run(sample, '--json');
+      expect(json.code).toBe(2);
+      const parsed = JSON.parse(json.out);
+      expect(parsed).toMatchObject({ valid: false, entityCount: null, errors: 1 });
+      expect(parsed.issues).toEqual([
+        expect.objectContaining({ severity: 'error', rule: 'file-not-evaluated', message: expect.stringMatching(pattern) }),
+      ]);
     }
   });
 });

@@ -32,3 +32,17 @@ it('shows an unreadable rule separately from zero matches and selects its elemen
   click(row);
   assert.deepEqual(picked, ['door-model:41']);
 });
+
+it('shows Could not be checked for non-IDS rule-set specifications too', () => {
+  const result = {
+    specification: { id: 'r', name: 'Doors named' }, status: 'fail' as const, applicableCount: 1,
+    failedCount: 0, passedCount: 1, passRate: 0, entityResults: [],
+    error: 'Specification could not be checked. Record #11 is too wide to build',
+    notEvaluated: [{ expressId: 11, reason: 'Record #11 is too wide to build' }],
+  };
+  const ui = render(<SpecificationCard result={result} isIDS={false} modelId="m" isActive={false}
+    onSelect={() => undefined} onIsolateSet={() => undefined} filterMode="all"
+    onEntityClick={() => undefined} />);
+  assert.match(ui.textContent ?? '', /Could not be checked/);
+  assert.match(ui.textContent ?? '', /Record #11 is too wide to build/);
+});

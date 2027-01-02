@@ -121,5 +121,6 @@ export const captureValidationRefusalsFr: Catalogue = {
   'captureValidationRefusal.idsBcf.snapshotsNoRenderer': 'Impossible de capturer les aperçus BCF IDS : ouvrez le modèle dans la visionneuse 3D et réessayez.',
   'captureValidationRefusal.idsBcf.camerasNoRenderer': 'Impossible d’exporter les caméras BCF IDS : ouvrez le modèle dans la visionneuse 3D et réessayez. Les limites complètes des entités et un moteur de rendu actif sont indisponibles.',
   'captureValidationRefusal.idsBcf.snapshotFailed': 'Impossible de capturer l’aperçu BCF IDS pour « {title} ». Laissez le modèle ouvert dans la visionneuse 3D et réessayez.',
+  'captureValidationRefusal.validation.modelInput': 'Modèle non évalué. Le fichier n’a pas pu être lu en entier. Exportez à nouveau le modèle et relancez la vérification.',
   'captureValidationRefusal.validation.editedModelExportUnavailable': 'Impossible de valider le modèle modifié {modelId} : l’export STEP canonique des modifications est indisponible.',
 };

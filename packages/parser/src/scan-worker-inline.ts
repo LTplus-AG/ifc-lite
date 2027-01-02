@@ -12,6 +12,7 @@
 
 import { WORKER_CODE } from './scan-worker-source.js';
 import { accountWorkerMessages } from '@ifc-lite/load-trace';
+import type { OversizedIdRecord } from './unread-records.js';
 
 interface EntityRefWorkerResult {
   expressId: number;
@@ -28,10 +29,13 @@ interface EntityRefWorkerResult {
 export interface EntityScanWorkerResult {
   refs: EntityRefWorkerResult[];
   oversizedIdCount: number;
+  oversizedRecords?: readonly OversizedIdRecord[];
   /** See {@link StepTokenizer.malformedRecordCount} in tokenizer.ts — same
    *  condition, same recovery, counted by this worker's own copy of the
    *  scan loop. */
   malformedRecordCount: number;
+  malformedRecords?: readonly OversizedIdRecord[];
+  malformedHasUnknown?: boolean;
 }
 
 export { WORKER_CODE };
@@ -73,7 +77,7 @@ export function scanEntitiesInWorker(
       const activeWorker = worker;
 
       activeWorker.onmessage = (e: MessageEvent) => {
-        const { ids, offsets, lengths, lines, types, count, oversizedIds, malformedRecords } = e.data;
+        const { ids, offsets, lengths, lines, types, count, oversizedIds, oversizedRecords, malformedRecords, malformedRecordList, malformedHasUnknown } = e.data;
         const idArr = new Uint32Array(ids);
         const offsetArr = new Uint32Array(offsets);
         const lengthArr = new Uint32Array(lengths);
@@ -91,7 +95,14 @@ export function scanEntitiesInWorker(
         }
 
         activeWorker.terminate();
-        resolve({ refs, oversizedIdCount: oversizedIds, malformedRecordCount: malformedRecords ?? 0 });
+        resolve({
+          refs,
+          oversizedIdCount: oversizedIds,
+          oversizedRecords,
+          malformedRecordCount: malformedRecords ?? 0,
+          malformedRecords: malformedRecordList,
+          malformedHasUnknown: malformedHasUnknown === true,
+        });
       };
 
       activeWorker.onerror = (e) => {

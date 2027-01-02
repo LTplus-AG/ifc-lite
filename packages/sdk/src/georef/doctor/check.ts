@@ -7,7 +7,7 @@
  * (`capabilities.ts`), diagnose, and say what could not be checked.
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, getModelNotEvaluated, type IfcDataStore } from '@ifc-lite/parser';
 import { collectGeorefFacts, crsRequirements, diagnoseGeoreference, type GeorefFacts, type SkippedCheck } from '@ifc-lite/georef-check';
 import { GeoreferencingError } from '../types.js';
 import { composeCatalog, crsEngine, crsNames, geoNameIndex, loadEpsgCatalog, resolveRequirements, type LoadedCatalog } from './capabilities.js';
@@ -29,11 +29,14 @@ export async function checkGeoreferencing(
   options: GeorefCheckOptions = {},
   includesSessionEdits = false,
 ): Promise<GeorefCheckReport> {
+  assertParsedEntities(store, 'check');
   const facts = collectGeorefFacts(store);
   if (!facts) {
     throw new GeoreferencingError('UNSUPPORTED_SCHEMA', 'georef check reads IFC STEP models; this model has no STEP source (IFCX or tabular).');
   }
-  return checkGeorefFacts(facts, options, includesSessionEdits);
+  const report = await checkGeorefFacts(facts, options, includesSessionEdits);
+  const notEvaluated = getModelNotEvaluated(store);
+  return notEvaluated.length > 0 ? { ...report, notEvaluated } : report;
 }
 
 /** Whether any CRS name or WKT exists in `facts` that the EPSG catalogue could inspect. */

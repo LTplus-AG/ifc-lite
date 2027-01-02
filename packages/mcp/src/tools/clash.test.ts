@@ -260,4 +260,37 @@ describe('meshModel WASM disposal (#1959 P1 leak)', () => {
     expect(processSpy).not.toHaveBeenCalled();
     expect(disposeSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('refuses unreadable STEP models with PARSE_FAILED and attaches notEvaluated gently for unread records', async () => {
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue({
+      meshes: [oneTriangle],
+    } as unknown as GeometryResult);
+    vi.spyOn(GeometryProcessor.prototype, 'dispose').mockReturnValue(undefined);
+
+    const { context, id, model } = await loadedModel('memory');
+    const badBytes = new TextEncoder().encode(SAMPLE.replace('DATA;', 'DATA;\n/*\0*/'));
+    const badStore = {
+      ...model.store,
+      source: {
+        byteLength: badBytes.byteLength,
+        slice: (s: number, e: number) => badBytes.subarray(s, e),
+        withMaterializedAsync: async <T,>(fn: (b: Uint8Array) => Promise<T>) => fn(badBytes),
+      },
+    };
+    const origStore = model.store;
+    (model as { store: unknown }).store = badStore;
+    await expect(clashCheck(context, id)).rejects.toMatchObject({ code: 'PARSE_FAILED' });
+
+    (model as { store: unknown }).store = {
+      ...origStore,
+      unreadRecords: [{ expressId: 99, entityType: 'IFCDOOR', reason: 'Record #99 is too wide to build' }],
+      scanWarnings: ['refused: 1 record is too wide to build'],
+    };
+    const out = await clashCheck(context, id);
+    expect(out.content[0]).toMatchObject({ text: expect.stringMatching(/Could not be checked completely/i) });
+    expect(out.structuredContent).toMatchObject({
+      notEvaluated: [{ expressId: 99, reason: 'Record #99 is too wide to build' }],
+    });
+  });
 });

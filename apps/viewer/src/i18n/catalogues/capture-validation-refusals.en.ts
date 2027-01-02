@@ -118,5 +118,6 @@ export const captureValidationRefusalsEn = {
   'captureValidationRefusal.idsBcf.snapshotsNoRenderer': 'Cannot capture IDS BCF snapshots: open the model in the 3D viewer and retry.',
   'captureValidationRefusal.idsBcf.camerasNoRenderer': 'Cannot export IDS BCF cameras: open the model in the 3D viewer and retry. Complete entity bounds and a live renderer are unavailable.',
   'captureValidationRefusal.idsBcf.snapshotFailed': 'Could not capture the IDS BCF snapshot for "{title}". Keep the model open in the 3D viewer and retry.',
+  'captureValidationRefusal.validation.modelInput': 'Model not evaluated. The check could not read the whole file. Export the model again and retry.',
   'captureValidationRefusal.validation.editedModelExportUnavailable': 'Cannot validate edited model {modelId}: canonical STEP mutation export is unavailable',
 } as const;

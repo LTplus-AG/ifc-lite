@@ -26,14 +26,31 @@ export function ClashModelTagNotice() {
     // is re-derived (a new object) whenever an exclusion suppresses a clash.
     useShallow((s) => clashModelTagInputsChanged(s.clashRawResult, s.modelTagAssignments)),
   );
-  if (!stale) return null;
+  const notEvaluated = useViewerStore((s) => s.clashResult?.notEvaluated ?? s.clashRawResult?.notEvaluated);
+  if (!stale && !notEvaluated?.length) return null;
   return (
-    <output
-      data-clash-tag-inputs-changed
-      className="flex items-start gap-2 mx-3 mb-2 p-2 rounded-md bg-warn-surface text-warn text-xs"
-    >
-      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-      <span>{t('clashTools.modelTagNotice.message')}</span>
-    </output>
+    <>
+      {notEvaluated && notEvaluated.length > 0 && (
+        <output
+          data-clash-not-evaluated
+          className="flex items-start gap-2 mx-3 mb-2 p-2 rounded-md bg-warn-surface text-warn text-xs"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            <strong>{t('idsPanel.status.couldNotCheck')}</strong>{' '}
+            {notEvaluated.map((entry) => entry.reason).join(' ')}
+          </span>
+        </output>
+      )}
+      {stale && (
+        <output
+          data-clash-tag-inputs-changed
+          className="flex items-start gap-2 mx-3 mb-2 p-2 rounded-md bg-warn-surface text-warn text-xs"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{t('clashTools.modelTagNotice.message')}</span>
+        </output>
+      )}
+    </>
   );
 }

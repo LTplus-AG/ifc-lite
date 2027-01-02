@@ -46,6 +46,8 @@ export interface DataStoreTransport {
   reportedRecords?: number[];
   /** Absent on older transports: the receiver's store then has no census, which means unknown (#14738). */
   dropCensus?: IfcDataStore['dropCensus'];
+  scanWarnings?: IfcDataStore['scanWarnings'];
+  unreadRecords?: IfcDataStore['unreadRecords'];
   parseTime: number;
   lengthUnitScale?: number;
   lengthUnitSource?: IfcDataStore['lengthUnitSource'];

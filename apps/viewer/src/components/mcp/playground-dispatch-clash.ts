@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, getModelNotEvaluated, type IfcDataStore } from '@ifc-lite/parser';
 import { writeBCF } from '@ifc-lite/bcf';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
@@ -32,10 +32,6 @@ export interface ClashMeshes {
   meshes: MeshData[];
   coordinateInfo: CoordinateInfo | undefined;
   store: IfcDataStore;
-}
-
-export function meshCacheKey(m: LoadedPlaygroundModel): string {
-  return `${m.id}:${m.fileSize}`;
 }
 
 function clashCapNote(result: ClashResult): string {
@@ -71,28 +67,53 @@ export function topClashRows(clashes: Clash[], cap: number): {
   return { rows, truncated };
 }
 
+function mergeNotEvaluated(
+  first: ReturnType<typeof getModelNotEvaluated>,
+  second: ReturnType<typeof getModelNotEvaluated>,
+): ReturnType<typeof getModelNotEvaluated> {
+  if (second.length === 0) return first;
+  if (first.length === 0) return second;
+  const byId = new Map<number | null, Set<string>>();
+  for (const entry of [...first, ...second]) {
+    let reasons = byId.get(entry.expressId);
+    if (!reasons) byId.set(entry.expressId, reasons = new Set());
+    reasons.add(entry.reason);
+  }
+  return Array.from(byId, ([expressId, reasons]) => ({
+    expressId,
+    reason: [...reasons].join(' '),
+  }));
+}
+
 export function createClashTools(
   meshForClash: (m: LoadedPlaygroundModel, signal?: AbortSignal) => Promise<ClashMeshes>,
 ): {
   clashTools: Record<string, ToolImpl>;
   invalidateClashCache: (m: LoadedPlaygroundModel) => void;
 } {
-  const lastClashResult = new Map<string, { result: ClashResult; coordinateInfo: CoordinateInfo | undefined }>();
+  const lastClashResult = new WeakMap<LoadedPlaygroundModel, { result: ClashResult; coordinateInfo: CoordinateInfo | undefined }>();
 
   async function runClashRules(
     m: LoadedPlaygroundModel,
     rules: ClashRule[],
     signal?: AbortSignal,
   ): Promise<ClashResult> {
+    assertParsedEntities(m.store, 'check');
     const { meshes, coordinateInfo, store } = await meshForClash(m, signal);
+    if (store !== m.store) assertParsedEntities(store, 'check');
     const { elements, exclusions } = elementsFromStep({ store, meshes, modelId: m.id });
     const engine = createClashEngine({ backend: 'ts' });
-    const result = await engine.run(elements, rules, {
+    const rawResult = await engine.run(elements, rules, {
       exclusions,
       maxCandidatePairs: CLASH_MAX_CANDIDATE_PAIRS,
       signal,
     });
-    lastClashResult.set(meshCacheKey(m), { result, coordinateInfo });
+    const baseNotEvaluated = getModelNotEvaluated(m.store);
+    const notEvaluated = store === m.store
+      ? baseNotEvaluated
+      : mergeNotEvaluated(baseNotEvaluated, getModelNotEvaluated(store));
+    const result: ClashResult = notEvaluated.length > 0 ? { ...rawResult, notEvaluated } : rawResult;
+    lastClashResult.set(m, { result, coordinateInfo });
     return result;
   }
 
@@ -120,8 +141,11 @@ export function createClashTools(
       const capNote = truncated
         ? ` Showing top ${truncated.shown} by penetration depth; ${truncated.dropped} more not shown.`
         : '';
+      const incompleteNote = result.notEvaluated?.length
+        ? ` Could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`
+        : '';
       return {
-        text: `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}${clashCapNote(result)}`,
+        text: `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}${clashCapNote(result)}${incompleteNote}`,
         structured: {
           summary: result.summary,
           settings: { a, b: b ?? null, mode, tolerance: tolerance ?? null, clearance: clearance ?? null },
@@ -129,6 +153,7 @@ export function createClashTools(
           truncated: result.truncated ?? null,
           clashes: rows,
           clashesTruncated: truncated,
+          ...(result.notEvaluated ? { notEvaluated: result.notEvaluated } : {}),
         },
       };
     },
@@ -143,8 +168,11 @@ export function createClashTools(
       const capNote = truncated
         ? ` Sampling top ${truncated.shown} by penetration depth; ${truncated.dropped} more not shown.`
         : '';
+      const incompleteNote = result.notEvaluated?.length
+        ? ` Could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`
+        : '';
       return {
-        text: `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}${clashCapNote(result)}`,
+        text: `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}${clashCapNote(result)}${incompleteNote}`,
         structured: {
           mode,
           ruleCount: rules.length,
@@ -156,6 +184,7 @@ export function createClashTools(
           truncated: result.truncated ?? null,
           sampleClashes: rows,
           sampleTruncated: truncated,
+          ...(result.notEvaluated ? { notEvaluated: result.notEvaluated } : {}),
         },
       };
     },
@@ -166,10 +195,20 @@ export function createClashTools(
       const status = args.status as string | undefined;
       const maxTopics = args.max_topics as number | undefined;
 
-      const result = lastClashResult.get(meshCacheKey(m))?.result
+      const cached = lastClashResult.get(m);
+      const result = cached?.result
         ?? await runClashRules(m, [{ id: 'clash_check', name: 'all elements (self-clash)', a: '*', mode: 'hard' }], ctx.signal);
-      const coordinateInfo = lastClashResult.get(meshCacheKey(m))?.coordinateInfo;
+      const coordinateInfo = lastClashResult.get(m)?.coordinateInfo;
+      const incompleteNote = result.notEvaluated?.length
+        ? ` Could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`
+        : '';
       if (result.summary.total === 0) {
+        if (result.notEvaluated?.length) {
+          return {
+            text: `0 clashes found to export, but the model could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`,
+            structured: { topics: 0, clashes: 0, notEvaluated: result.notEvaluated },
+          };
+        }
         return {
           text: 'No clashes to export — the last clash run found 0. Run clash_check first (omit a and b for every element vs every other).',
           structured: { topics: 0, clashes: 0 },
@@ -198,7 +237,7 @@ export function createClashTools(
       });
       return {
         text: `Bundled ${filename}: ${project.topics.size} BCF topic(s) from ${result.summary.total} clash(es), grouped by ${groupBy}`
-          + ` — each with a framed viewpoint + clashing components + severity/distance metadata. (Snapshots omitted: the inline viewer can't capture frames headlessly.)`,
+          + ` — each with a framed viewpoint + clashing components + severity/distance metadata. (Snapshots omitted: the inline viewer can't capture frames headlessly.)${incompleteNote}`,
         structured: {
           fileId: file.id,
           filename,
@@ -206,6 +245,7 @@ export function createClashTools(
           topics: project.topics.size,
           groupBy,
           clashes: result.summary.total,
+          ...(result.notEvaluated?.length ? { notEvaluated: result.notEvaluated } : {}),
         },
         download: { fileId: file.id, filename, mimeType: 'application/zip', size: blob.size, label: 'Get .bcf' },
       };
@@ -215,7 +255,7 @@ export function createClashTools(
   return {
     clashTools,
     invalidateClashCache: (m) => {
-      lastClashResult.delete(meshCacheKey(m));
+      lastClashResult.delete(m);
     },
   };
 }

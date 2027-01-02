@@ -44,7 +44,7 @@ const HEADER_LIMIT = 1 << 20;
  * that are not doubled pair up, and the quotes after them read as if nothing
  * was wrong. `open` when it ends before DATA without either.
  */
-export function readHeader(buf: Uint8Array): 'clean' | 'damaged' | 'open' {
+export function readHeader(buf: Uint8Array, hasMoreBytes = false): 'clean' | 'damaged' | 'open' {
   const len = Math.min(buf.length, HEADER_LIMIT);
   let depth = 0;
   let ended = false; // behind an ENDSEC;
@@ -60,10 +60,12 @@ export function readHeader(buf: Uint8Array): 'clean' | 'damaged' | 'open' {
     const b = buf[p];
     if (b === QUOTE) {
       p = skipStringLiteral(buf, p, len);
-      if (p < 0) return len < buf.length ? 'open' : 'damaged';
+      if (p < 0) return (len < buf.length || hasMoreBytes) ? 'open' : 'damaged';
+      const afterGap = skipGap(buf, p, len);
+      if (hasMoreBytes && (afterGap < 0 || afterGap >= len)) return 'open';
       // Outside parentheses it is the value of an edition 3 anchor: `<a>='x';`, `<a>='x'{b:'y'};`
       const closes = depth > 0 ? stringParameterEnd(buf, p - 1, len) === QUOTE_CLOSES
-        : [SEMICOLON, 0x7B, 0x7D].includes(buf[skipGap(buf, p, len)]);
+        : [SEMICOLON, 0x7B, 0x7D].includes(buf[afterGap]);
       if (!closes) return 'damaged';
       continue;
     }

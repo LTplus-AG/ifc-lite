@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { runRuleSet, type EvaluatorModel, type RuleSetFile, type RuleEngineProgress } from '@ifc-lite/rules';
+import { getUnreadRecords, IfcInputError, type UnreadRecord } from '@ifc-lite/parser';
+import { resolveTargetModels, runRuleSet, type EvaluatorModel, type RuleSetFile, type RuleEngineProgress } from '@ifc-lite/rules';
 import { captureValidationRefusal } from '@/lib/capture-validation-refusals';
 import { materializeEffectiveIfcStore } from '@/lib/effective-ifc-store';
 import { RefusalError } from '@/lib/refusal';
@@ -25,10 +26,11 @@ export interface RunInformationCheckOptions {
 export async function runInformationCheck(options: RunInformationCheckOptions) {
   throwIfCheckAborted(options.signal);
   const content = ruleSetContentOf(options.ruleSet);
-  const reportModels =new Map([...options.reportModels].map(([id, model]) => [id, { ...model }]));
+  const reportModels = new Map([...options.reportModels].map(([id, model]) => [id, { ...model }]));
+  const targeted = new Set(resolveTargetModels(options.models, options.ruleSet.targets));
   const models: EvaluatorModel[] = [];
   for (const model of options.models) {
-    throwIfCheckAborted(options.signal);
+    throwIfCheckAborted(options.signal, targeted.has(model) ? (model.store ?? undefined) : undefined);
     if (!model.store || !model.mutationView?.hasPendingChanges()) {
       models.push(model);
       continue;
@@ -43,12 +45,40 @@ export async function runInformationCheck(options: RunInformationCheckOptions) {
     if (store === model.store) {
       throw new RefusalError(captureValidationRefusal('validation.editedModelExportUnavailable', { modelId: model.id }));
     }
-    models.push({ ...model, store, mutationView: undefined });
+    // Normalize both stores through `getUnreadRecords` before merging so a
+    // `scanWarnings`-only store combined with a structured `unreadRecords`
+    // store never drops the warning-only evidence.
+    const unreadRecords: UnreadRecord[] = [];
+    const seenUnread = new Set<string>();
+    for (const rec of [...getUnreadRecords(model.store), ...getUnreadRecords(store)]) {
+      const key = `${rec.expressId ?? 'null'}\0${rec.entityType ?? ''}\0${rec.reason}`;
+      if (seenUnread.has(key)) continue;
+      seenUnread.add(key);
+      unreadRecords.push(rec);
+    }
+    const scanWarnings = Array.from(new Set([
+      ...(model.store.scanWarnings ?? []),
+      ...(store.scanWarnings ?? []),
+    ]));
+    models.push({
+      ...model,
+      store: scanWarnings.length || unreadRecords.length
+        ? {
+          ...store,
+          ...(scanWarnings.length ? { scanWarnings } : {}),
+          ...(unreadRecords.length ? { unreadRecords } : {}),
+        }
+        : store,
+      mutationView: undefined,
+    });
   }
   const report = await runRuleSet({
     ruleSet: options.ruleSet, models,
     definedModelTagIds: options.definedModelTagIds, signal: options.signal,
     onProgress: (progress) => { if (!options.signal?.aborted) options.onProgress?.(progress); },
+  }).catch((error: unknown) => {
+    if (!(error instanceof IfcInputError)) throw error;
+    throw new RefusalError(captureValidationRefusal('validation.modelInput'));
   });
   throwIfCheckAborted(options.signal);
   recordReportRuleSet(report, content);

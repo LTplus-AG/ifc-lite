@@ -30,6 +30,8 @@ export function canUseIdsWorker(dataStore: IfcDataStore): boolean {
     idsWorkerSupported()
     && !isIfcxDataStore(dataStore)
     && dataStore.sourceKind !== 'tabular'
+    && !dataStore.scanWarnings?.length
+    && !dataStore.unreadRecords?.length
     && !!dataStore.source
     && dataStore.source.byteLength > 0
   );

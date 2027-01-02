@@ -7,7 +7,8 @@
 import type { IfcDataStore } from './columnar-parser.js';
 import type { WorkerStorePayload } from './worker-index-types.js';
 import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
-import { refusedMessage, reportedRecords } from './record-width.js';
+import { refusedMessage, reportedRecords, reportedUnreadRecords } from './record-width.js';
+import { pushUnreadRecord, stripScanPrefix, type UnreadRecord } from './unread-records.js';
 
 /** Read the georeference of `store` into its `payload`, which is serialized
  * already. Records that this read is the first to refuse, of any type, also go
@@ -16,8 +17,32 @@ import { refusedMessage, reportedRecords } from './record-width.js';
 export function addGeoreference(payload: WorkerStorePayload, store: IfcDataStore): string | undefined {
   const reported = reportedRecords(store.source);
   const before = reported.size;
+  const beforeKeys = before > 0 ? new Set(reported) : undefined;
   payload.georeferencing = extractGeoreferencingOnDemand(store);
   if (reported.size === before) return undefined;
   payload.reportedRecords = [...reported];
-  return refusedMessage(reported.size - before, before > 0);
+  const message = refusedMessage(reported.size - before, before > 0);
+  payload.scanWarnings = [...(payload.scanWarnings ?? []), message];
+  const details = reportedUnreadRecords(reported);
+  const next = [...(payload.unreadRecords ?? [])];
+  const overflowByType = new Map<string, UnreadRecord>();
+  let addedAny = false;
+  for (const offset of reported) {
+    if (beforeKeys?.has(offset)) continue;
+    const rec = details.get(offset);
+    if (rec) {
+      pushUnreadRecord(next, overflowByType, rec);
+      addedAny = true;
+    }
+  }
+  if (!addedAny) {
+    pushUnreadRecord(next, overflowByType, {
+      expressId: null,
+      entityType: null,
+      count: reported.size - before,
+      reason: stripScanPrefix(message),
+    });
+  }
+  payload.unreadRecords = next;
+  return message;
 }

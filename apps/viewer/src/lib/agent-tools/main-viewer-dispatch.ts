@@ -11,6 +11,7 @@
  */
 
 import { invalidInput } from './operations/refusals.js';
+import { IfcInputError } from '@ifc-lite/parser';
 import { ToolErrorCode, ToolExecutionError, validateInput } from '@ifc-lite/mcp/browser';
 import { isAbortError } from '@/lib/runs/abort';
 import { LEGACY_MODEL_ID, LEGACY_MUTATION_MODEL_ID } from '@/sdk/adapters/model-compat';
@@ -265,6 +266,9 @@ export async function dispatchMainViewerTool(
     dropped = true;
     claim?.drop();
     const err = isAbortError(caught) ? cancelledDispatch() : caught;
+    if (err instanceof IfcInputError) {
+      return { text: err.message, structured: null, isError: true, errorCode: ToolErrorCode.PARSE_FAILED };
+    }
     if (err instanceof ToolExecutionError) {
       return { text: err.message, structured: err.details ?? null, isError: true, errorCode: err.code, hint: err.hint };
     }

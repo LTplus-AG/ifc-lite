@@ -4,9 +4,9 @@
 
 import { RelationshipType } from '@ifc-lite/data';
 import {
-  EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
+  assertParsedEntities, EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
   getAttributeNamesForSchema, getAttributeTypeForSchema, getInheritanceChainAcrossSchemas,
-  measureUnit, resolveOwningIfcProjectId, type IfcDataStore,
+  getUnreadRecords, measureUnit, resolveOwningIfcProjectId, type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { IFCDataAccessor, IDSPropertyFacet } from '../types.js';
 import { matchConstraint } from '../constraints/index.js';
@@ -31,8 +31,18 @@ function dimensioned(type?: string): boolean {
 /** Preserve evidence the value projection loses, including #42 versus 42.
  * Inspect only source records reached from a candidate, never arbitrary text. */
 export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAccessor): void {
+  const assertReadable = () => assertParsedEntities(store, 'check');
+  const unreadRecords = getUnreadRecords(store);
   // @raw-entity-enumeration-ok STEP evidence requires the original reference index
-  if (!store.source?.length || !store.entityIndex?.byId) return;
+  if (!store.source?.length || !store.entityIndex?.byId) {
+    evidence.set(accessor.getPropertySets, {
+      propertyRisk: () => false,
+      inspect: () => undefined,
+      assertReadable,
+      ...(unreadRecords.length ? { unreadRecords } : {}),
+    });
+    return;
+  }
   const reader = new EntityExtractor(store.source);
   // @raw-entity-enumeration-ok resolve a single STEP reference, including deferred resource rows
   const ref = (id: number) => store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id);
@@ -290,6 +300,8 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
   }
 
   evidence.set(accessor.getPropertySets, {
+    assertReadable,
+    ...(unreadRecords.length ? { unreadRecords } : {}),
     propertyRisk: id => propertyGaps(id).length > 0 || !!projectGap(id),
     inspect(id, facet, cached) {
       switch (facet.type) {

@@ -35,4 +35,16 @@ describe('loadModelForDelivery refuses an unreadable DATA section', () => {
     const loaded = await load(withData("#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n#2=garbage;\n"));
     expect(loaded).toHaveProperty('store.entityCount', 1);
   });
+
+  it('reports binary non-STEP inputs containing NUL bytes as invalid STEP, not NUL-byte ambiguity', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    expect(await load(png)).toEqual({ path: 'm.ifc', error: 'is not a valid IFC/STEP file' });
+    const pdf = new TextEncoder().encode('%PDF-1.7\n%\x00\x00\n');
+    expect(await load(pdf)).toEqual({ path: 'm.ifc', error: 'is not a valid IFC/STEP file' });
+    // Binary metadata containing `ISO-10303-21` + NUL byte must still be rejected as non-STEP (anchored start)
+    const pngWithStepTag = new TextEncoder().encode('\x89PNG\r\n\x1a\ntEXtISO-10303-21;\x00\x00');
+    expect(await load(pngWithStepTag)).toEqual({ path: 'm.ifc', error: 'is not a valid IFC/STEP file' });
+    const ambiguousStep = withData("#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n/*\0*/\n");
+    expect(await load(ambiguousStep)).toMatchObject({ path: 'm.ifc', error: expect.stringMatching(/could not be checked.*(?:zero byte|NUL)/i) });
+  });
 });

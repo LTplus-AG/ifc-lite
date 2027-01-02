@@ -52,8 +52,11 @@ ${WORKER_LEXING}
   var count = 0;
   // Records refused by the express-id bound, reported back to the caller.
   var oversizedIds = 0;
+  var oversizedRecords = [];
   // 0 or 1, never a count: see malformedRecordCount in tokenizer.ts.
   var malformedRecords = 0;
+  var malformedRecordList = [];
+  var malformedHasUnknown = false;
   // Read by the post-loop check. Argued in tokenizer.ts's scanEntitiesFast.
   var stopped = false;
   var declOpen = false;
@@ -119,7 +122,7 @@ ${WORKER_LEXING}
         else if (c2 === 0x0A) { line++; pos++; }
         else break;
       }
-      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; break; } }
+      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; malformedHasUnknown = true; break; } }
 
       // Check for '='. A mismatch with buffer left is not a truncation, so it
       // clears declOpen; tokenizer.ts says why.
@@ -130,7 +133,28 @@ ${WORKER_LEXING}
 
       // Express-id bound, tested only after '=': the same records must be
       // refused and counted as in tokenizer.ts's scanEntitiesFast, which argues it.
-      if (expressId > ${MAX_EXPRESS_ID}) { oversizedIds++; declOpen = false; continue; }
+      if (expressId > ${MAX_EXPRESS_ID}) {
+        oversizedIds++;
+        var peek = pos;
+        while (peek < len) {
+          var pc = buf[peek];
+          if (pc === 0x20 || pc === 0x09 || pc === 0x0D || pc === 0x0A || pc === 0x0C || pc === 0x0B) { peek++; }
+          else break;
+        }
+        if (opensCommentAt(peek)) { var savedLine = line; peek = skipTriviaAt(peek); line = savedLine; }
+        var oType = null;
+        if (peek >= 0 && peek < len && isKeywordLeadByteAt(peek)) {
+          var oEnd = peek + 1;
+          while (oEnd < len) {
+            var oc = buf[oEnd];
+            if ((oc >= 0x41 && oc <= 0x5A) || (oc >= 0x61 && oc <= 0x7A) || (oc >= 0x30 && oc <= 0x39) || oc === 0x5F) oEnd++;
+            else break;
+          }
+          oType = decodeAsciiUpper(peek, oEnd);
+        }
+        oversizedRecords.push({ expressId: Number.isSafeInteger(expressId) ? expressId : null, entityType: oType });
+        declOpen = false; continue;
+      }
 
       // Skip whitespace and comments
       while (pos < len) {
@@ -139,7 +163,7 @@ ${WORKER_LEXING}
         else if (c3 === 0x0A) { line++; pos++; }
         else break;
       }
-      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; break; } }
+      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; malformedHasUnknown = true; break; } }
 
       // Read type name. Must start with a letter of either case (#4713); a
       // bad start byte with buffer left clears declOpen for the same reason
@@ -190,7 +214,7 @@ ${WORKER_LEXING}
         else if (c5 === 0x0A) { line++; pos++; }
         else break;
       }
-      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; break; } }
+      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; malformedHasUnknown = true; break; } }
 
       // Check for '('. Same EOF-vs-mismatch split as '=' and the type name.
       if (pos >= len) continue;
@@ -271,7 +295,7 @@ ${WORKER_LEXING}
       // tokenizer.ts's scanEntitiesFast, which says where the scan resumes.
       if (!foundTerminator) {
         stopped = true;
-        if (quoteEnd === 0) { pos = resyncAtRecordStartAt(pos + 1); continue; }
+        if (quoteEnd === 0) { malformedHasUnknown = true; pos = resyncAtRecordStartAt(pos + 1); continue; }
         if (recordClose === -3) {
           var savedRecLine = line;
           recordClose = findEntityLengthAt(parenPos, startOffset);
@@ -279,15 +303,16 @@ ${WORKER_LEXING}
           if (recordClose > 0) recordClose += startOffset;
         }
         if (recordClose > 0) {
+          malformedRecordList.push({ expressId: expressId, entityType: typeName });
           pos = recordClose;
           line = startLine;
           for (var q = startOffset; q < pos; q++) if (buf[q] === 0x0A) line++;
         } else if (recordClose === -1) {
-          // No ')' before the next '=' (or EOF), bytes after readable:
-          // re-hunt from past this record's '#'.
+          malformedHasUnknown = true;
           pos = startOffset + 1;
           line = startLine;
         } else {
+          malformedHasUnknown = true;
           pos = len; // Nothing to resume from (#3695).
         }
       }
@@ -298,7 +323,7 @@ ${WORKER_LEXING}
       // A HEADER string; step-header-quotes.ts says how it is read. One that
       // never closes ran to EOF.
       pos = skipHeaderQuoteAt(pos);
-      if (pos < 0) { stopped = true; break; }
+      if (pos < 0) { stopped = true; malformedHasUnknown = true; break; }
     } else if (opensCommentAt(pos)) {
       // Skip a comment BETWEEN records: a commented-out record passes every check above.
       var cp = skipCommentAt(pos);
@@ -306,6 +331,7 @@ ${WORKER_LEXING}
         // Unterminated: everything to EOF is commented out.
         pos = len;
         stopped = true;
+        malformedHasUnknown = true;
         break;
       }
       pos = cp;
@@ -315,6 +341,7 @@ ${WORKER_LEXING}
   }
 
   // ONE post-loop check, as in tokenizer.ts's scanEntitiesFast.
+  if (declOpen) { malformedHasUnknown = true; }
   if (stopped || declOpen) { malformedRecords = 1; }
 
   // Trim arrays once, reuse for both message and transfer list
@@ -331,7 +358,10 @@ ${WORKER_LEXING}
     types: types.slice(0, count),
     count: count,
     oversizedIds: oversizedIds,
+    oversizedRecords: oversizedRecords,
     malformedRecords: malformedRecords,
+    malformedRecordList: malformedRecordList,
+    malformedHasUnknown: malformedHasUnknown,
   }, [
     trimmedIds.buffer,
     trimmedOffsets.buffer,

@@ -87,7 +87,7 @@ export interface ClashSlice {
    */
   clashGroupsKind: 'derived' | 'manual' | null;
   clashRunning: boolean;
-  clashError: string | null; /** See lib/clash/clash-error-kind.ts. */ clashErrorKind: 'unavailable' | 'unknown-target' | 'refused' | 'stale' | 'internal' | null;
+  clashError: string | null; /** See lib/clash/clash-error-kind.ts. */ clashErrorKind: 'unavailable' | 'unknown-target' | 'refused' | 'stale' | 'parse-failed' | 'internal' | null;
   /**
    * Monotonic count of COMPLETED detection runs (all-clashes, matrix, preset,
    * duplicate scan). Bumped by `useClash` right after each successful

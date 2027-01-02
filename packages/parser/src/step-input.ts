@@ -10,16 +10,17 @@
  * pay to load the full TypeScript parser graph.
  */
 
+import { OPEN_FILE_REASONS, sourceAmbiguity } from '@ifc-lite/encoding';
 import { IfcInputError, type IfcInputErrorCode } from './ifc-input-error.js';
 import { unwrapIfcZipView } from './ifczip.js';
 import { STEP_TRIVIA } from './step-trivia.js';
 import { readHeader } from './step-header-quotes.js';
-import { inspectStepEnvelope } from './step-envelope.js';
+import { inspectStepEnvelope, inspectStepEnvelopeSource } from './step-envelope.js';
 import { isPageQuoteOperand } from './step-lexing.js';
 import { StepTokenizer } from './tokenizer.js';
 
+import { assertParsedEntities as assertParsedBytesEntities } from './empty-step-input.js';
 export { IfcInputError, type IfcInputErrorCode };
-export { assertParsedEntities } from './empty-step-input.js';
 
 // Fall back to the full parser before reaching V8's Set limit on unordered input.
 const MAX_TRACKED_IDS = 16_777_215;
@@ -171,4 +172,73 @@ function mayBeRefused(bytes: Uint8Array, start: number, end: number): boolean {
     before = c;
   }
   return true;
+}
+
+/**
+ * Before evaluating a parsed model, refuse ONLY when nothing reliable can be read:
+ * whole-file STEP ambiguity (page-quote escape, slash-star-slash, NUL bytes), a missing or broken STEP
+ * envelope, a non-empty DATA section with 0 parsed entities, or a non-empty STEP
+ * store that dropped its retained source bytes.
+ *
+ * Partial-read diagnostics (`scanWarnings` / `unreadRecords`) do NOT throw here;
+ * callers surface them gently via `getUnreadRecords` / `getModelNotEvaluated`.
+ */
+export function assertParsedEntities(
+  store: {
+    entityCount: number;
+    source: Parameters<typeof sourceAmbiguity>[0];
+    sourceKind?: 'step' | 'tabular';
+    scanWarnings?: readonly string[];
+  },
+  mode: 'check',
+): void;
+/**
+ * Refuse a store parsed from `bytes` whose DATA section has content but no
+ * entity. The tolerant parser skips records it cannot read, so a DATA section
+ * of only `#1=garbage;` or a stray line parses to an empty store with no
+ * diagnostic. An empty DATA section stays valid: an empty model (for example a
+ * delta export with no changes) has nothing to misread. The byte walk runs only
+ * for a store with no entity.
+ */
+export function assertParsedEntities(store: { entityCount: number }, bytes: Uint8Array, label?: string): void;
+export function assertParsedEntities(
+  store: {
+    entityCount: number;
+    source?: Parameters<typeof sourceAmbiguity>[0];
+    sourceKind?: 'step' | 'tabular';
+    scanWarnings?: readonly string[];
+  },
+  bytes: Uint8Array | 'check',
+  label = 'input',
+): void {
+  if (bytes === 'check') {
+    if (store.sourceKind === 'step' && store.entityCount > 0 && store.source?.byteLength === 0) {
+      throw new IfcInputError('MISSING_DATA', 'NOT EVALUATED: The model has no retained STEP source bytes to check.');
+    }
+    const ambiguity = store.sourceKind === 'tabular' || !store.source
+      ? undefined
+      : sourceAmbiguity(store.source, store.sourceKind === 'step' ? { step: true } : undefined);
+    if (ambiguity) {
+      throw new IfcInputError('MISSING_DATA', `NOT EVALUATED: ${OPEN_FILE_REASONS[ambiguity]}`);
+    }
+    if (store.sourceKind === 'step' && store.source && store.source.byteLength !== 0) {
+      const envelope = inspectStepEnvelopeSource(store.source);
+      if (envelope) {
+        if (!envelope.footer) {
+          throw new IfcInputError(
+            'TRUNCATED_STEP',
+            'NOT EVALUATED: The model is truncated: it has no END-ISO-10303-21; terminator, so any check would describe only the part that arrived.',
+          );
+        }
+        if (!envelope.data) {
+          throw new IfcInputError('MISSING_DATA', 'NOT EVALUATED: The model has no DATA section, so it contains no IFC entities.');
+        }
+        if (store.entityCount === 0 && envelope.dataContent) {
+          throw new IfcInputError('MISSING_DATA', 'NOT EVALUATED: The model has no record the parser can read in its DATA section, so it contains no IFC entities.');
+        }
+      }
+    }
+    return;
+  }
+  assertParsedBytesEntities(store, bytes, label);
 }

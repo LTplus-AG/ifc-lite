@@ -161,6 +161,7 @@ export {
 } from './facets/index.js';
 
 export { boundedPassRate, passRateBand, type PassRateBand } from './validation/pass-rate.js';
+export { isStandaloneElementClass, unreadTypeLineage } from './validation/unread-relevance.js';
 
 // IFC2X3 occurrence/type mapping table (IfcAirTerminal -> IfcFlowTerminal +
 // IfcAirTerminalType): shared with `@ifc-lite/ids-authoring`'s gate so an

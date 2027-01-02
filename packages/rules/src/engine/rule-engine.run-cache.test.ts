@@ -183,6 +183,7 @@ describe('runRuleSet run-scoped cache — regression work counters', () => {
     let propReads = 0;
     const fakeStore: IfcDataStore = {
       ...store,
+      sourceKind: 'tabular',
       source: asSourceBytes(new Uint8Array(0)),
       properties: {
         ...store.properties,
@@ -254,6 +255,7 @@ describe('runRuleSet run-scoped cache — regression work counters', () => {
       const reads = new Map<number, number>();
       const fakeStore: IfcDataStore = {
         ...store,
+        sourceKind: 'tabular',
         source: asSourceBytes(new Uint8Array(0)),
         properties: {
           ...store.properties,
@@ -428,6 +430,7 @@ describe('runRuleSet run-scoped cache — equivalence & adversarial edge cases',
     let activeFireRating = '1HR';
     const hostStore: IfcDataStore = {
       ...store,
+      sourceKind: 'tabular',
       source: asSourceBytes(new Uint8Array(0)),
       properties: {
         ...store.properties,
@@ -470,6 +473,7 @@ describe('runRuleSet run-scoped cache — equivalence & adversarial edge cases',
     // 1. Lookup that throws on one specific wall (#402) during requirement read
     const throwingStore: IfcDataStore = {
       ...store,
+      sourceKind: 'tabular',
       source: asSourceBytes(new Uint8Array(0)),
       properties: {
         ...store.properties,
@@ -633,6 +637,7 @@ describe('runRuleSet run-scoped cache — equivalence & adversarial edge cases',
     const origGetRelated = store.relationships.getRelated.bind(store.relationships);
     const cyclicStore: IfcDataStore = {
       ...store,
+      sourceKind: 'tabular',
       source: asSourceBytes(new Uint8Array(0)),
       quantities: {
         ...store.quantities,

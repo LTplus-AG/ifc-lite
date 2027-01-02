@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { removeProductRecorded } from '@ifc-lite/create';
+import { IfcInputError } from '@ifc-lite/parser';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { effectiveTypeCounts } from '@/lib/agent-tools/effective';
 import { explainIds, validateIdsAgainst } from '@/lib/agent-tools/ids-tools';
@@ -137,7 +138,11 @@ export function createEditAndExportTools(
           const out = await impl(m, op.args ?? {}, ctx);
           results.push({ tool: op.tool, ok: true, text: out.text });
         } catch (err) {
-          const code = err instanceof ToolExecutionError ? err.code : ToolErrorCode.INTERNAL_ERROR;
+          const code = err instanceof ToolExecutionError
+            ? err.code
+            : err instanceof IfcInputError
+              ? ToolErrorCode.PARSE_FAILED
+              : ToolErrorCode.INTERNAL_ERROR;
           results.push({ tool: op.tool, ok: false, text: err instanceof Error ? err.message : String(err), errorCode: code });
           break;
         }

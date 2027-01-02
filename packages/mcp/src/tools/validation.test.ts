@@ -385,4 +385,29 @@ describe('ids_validate incomplete checks (#15686)', () => {
       registry.remove('m');
     }
   });
+
+  it('refuses unreadable STEP models with PARSE_FAILED and returns optional notEvaluated gently for unread records', async () => {
+    const base = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);",
+      "#10=IFCWALL('0Wall0000000000000000a',$,'Wall A',$,$,$,$,$,$);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+
+    await writeFile(join(tmp, 'unreadable-audit.ifc'), base.replace('DATA;', 'DATA;\n/*\0*/'));
+    await expect(run('unreadable-audit.ifc', 'model_audit', {})).rejects.toMatchObject({ code: 'PARSE_FAILED' });
+    await expect(run('unreadable-audit.ifc', 'ids_validate', { ids_xml: IDS_MATCHING_WALLS })).rejects.toMatchObject({ code: 'PARSE_FAILED' });
+
+    await writeFile(join(tmp, 'unread-audit.ifc'), base.replace('DATA;', "DATA;\n#999999999999=IFCDOOR('0Door0000000000000000a',$,'D',$,$,$,$,$,$);"));
+    const auditOut = await run('unread-audit.ifc', 'model_audit', {});
+    expect(auditOut.content[0]).toMatchObject({ text: expect.stringMatching(/Could not be checked completely/i) });
+    expect(auditOut.structuredContent).toMatchObject({
+      notEvaluated: [expect.objectContaining({ expressId: 999999999999 })],
+    });
+  });
 });

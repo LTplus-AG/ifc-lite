@@ -281,7 +281,7 @@ export function IDSPanelResults({
           {report.specificationResults.map((specResult) => (
             <SpecificationCard
               isIDS={!isRules}
-              modelId={report.modelInfo[0]?.modelId}
+              modelId={report.modelInfo.length === 1 ? report.modelInfo[0]?.modelId : undefined}
               key={specResult.specification.id}
               result={specResult}
               isActive={activeSpecificationId === specResult.specification.id}

@@ -12,7 +12,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { runFlow, type FlowDocument, type FlowEdge, type FlowNode, type Table } from '@ifc-lite/flow';
-import type { IFCDataAccessor } from '@ifc-lite/ids';
+import { IfcParser } from '@ifc-lite/parser';
+import { createDataAccessor } from '@ifc-lite/ids/bridge';
+import type { IFCDataAccessor, IDSValidationReport } from '@ifc-lite/ids';
 import { createFakeBim } from './__tests__/fake-backend.js';
 import { createStandardRegistry, headlessFeatures, type FlowHost } from './index.js';
 
@@ -139,5 +141,31 @@ describe('ids.* flow nodes', () => {
     const r = await runFlow(graph([{ id: 'load', type: 'ids.load', params: {} }]), { host: host(), registry, features: headlessFeatures() });
     expect(r.ok).toBe(false);
     expect(r.log.find((l) => l.level === 'error')?.message).toMatch(/no IDS XML/);
+  });
+
+  it('refuses unreadable STEP files and reports unread records gently with failed > 0', async () => {
+    const makeStore = async (extra: string) => {
+      const bytes = new TextEncoder().encode(`ISO-10303-21;
+HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0wall00000000000000000',$,'Wall A',$,$,$,$,$,$);
+${extra}
+ENDSEC;
+END-ISO-10303-21;`);
+      return new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    };
+
+    const unreadable = createDataAccessor(await makeStore('/*\0*/'));
+    const refused = await runFlow(PIPELINE, { host: host({ idsAccessor: () => unreadable }), registry, features: headlessFeatures() });
+    expect(refused.ok).toBe(false);
+    expect(refused.log.find(entry => entry.level === 'error')?.message).toContain('NOT EVALUATED');
+    expect(refused.outputs.get('check')?.has('report')).toBeFalsy();
+
+    const unreadWall = createDataAccessor(await makeStore("#999999999999=IFCWALL('0wall00000000000000002',$,'Wall B',$,$,$,$,$,$);"));
+    const gentle = await runFlow(PIPELINE, { host: host({ idsAccessor: () => unreadWall }), registry, features: headlessFeatures() });
+    expect(gentle.ok).toBe(true);
+    const report = out(gentle, 'check', 'report') as IDSValidationReport;
+    expect(report.summary.notEvaluatedSpecifications).toBe(1);
+    expect(out(gentle, 'check', 'failed')).toBe(1);
   });
 });

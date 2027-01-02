@@ -17,7 +17,7 @@
  * (`classifyRuleCoverage`); this only maps it onto the shared states.
  */
 
-import type { RuleCoverageOutcome } from '@ifc-lite/clash';
+import type { ClashResult, RuleCoverageOutcome } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
 import { ResultState } from '../result/ResultState';
 
@@ -32,10 +32,12 @@ interface ClashResultStateProps {
   emptySelectorDescriptions: readonly string[];
   /** Touching clashes are hidden and some exist, so unticking would reveal rows. */
   touchingHidden: boolean;
+  /** Unread STEP records that make a 0-clash run incomplete rather than clean. */
+  notEvaluated?: ClashResult['notEvaluated'];
 }
 
 export function ClashResultState({
-  total, shown, coverage, multiRule, ruleCount, emptyRuleNames, emptySelectorDescriptions, touchingHidden,
+  total, shown, coverage, multiRule, ruleCount, emptyRuleNames, emptySelectorDescriptions, touchingHidden, notEvaluated,
 }: ClashResultStateProps) {
   const { t } = useTranslation();
   if (total > 0) {
@@ -48,6 +50,9 @@ export function ClashResultState({
       />
     );
   }
+  const unreadDetails = notEvaluated && notEvaluated.length > 0
+    ? [t('idsPanel.status.couldNotCheck') + ': ' + notEvaluated.map((entry) => entry.reason).join(' ')]
+    : [];
   if (coverage === 'no-match') {
     return multiRule ? (
       <ResultState
@@ -56,17 +61,35 @@ export function ClashResultState({
         details={[
           t('clashPanel.matrixNoMatch.description', { count: ruleCount }),
           t('clashPanel.matrixNoMatch.emptyRules', { names: emptyRuleNames.join(', ') }),
+          ...unreadDetails,
         ]}
       />
     ) : (
       <ResultState
         kind="no-population"
         title={t('clashPanel.selectorNoMatch.title')}
-        details={[t('clashPanel.selectorNoMatch.description', { reasons: emptySelectorDescriptions.join(', ') })]}
+        details={[
+          t('clashPanel.selectorNoMatch.description', { reasons: emptySelectorDescriptions.join(', ') }),
+          ...unreadDetails,
+        ]}
       />
     );
   }
   const partial = coverage === 'partial' && emptyRuleNames.length > 0;
+  if (notEvaluated && notEvaluated.length > 0) {
+    return (
+      <ResultState
+        kind="partial"
+        title={t('idsPanel.status.couldNotCheck')}
+        details={[
+          notEvaluated.map((entry) => entry.reason).join(' '),
+          ...(partial
+            ? [t('clashPanel.noClashes.partialRules', { count: emptyRuleNames.length, names: emptyRuleNames.join(', ') })]
+            : []),
+        ]}
+      />
+    );
+  }
   return (
     <ResultState
       kind={partial ? 'partial' : 'no-findings'}

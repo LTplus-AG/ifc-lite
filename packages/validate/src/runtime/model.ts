@@ -7,18 +7,19 @@
  * the reverse-reference index INVERSE attributes and USEDIN need.
  */
 
-import { ambiguityOf, sourceAmbiguity, type Ambiguity } from '@ifc-lite/encoding';
+import { ambiguityOf, OPEN_FILE_REASONS } from '@ifc-lite/encoding';
 import { EntityInstance } from './instance.js';
 import type { InverseMeta } from './schema-meta.js';
 import type { ResolvedEntity, SchemaRuntime } from './schema-runtime.js';
 import { readStepRecord, splitStepRecords, StepRecordError } from './step-reader.js';
+import { inspectDataStoreInput, type DataStoreInputIssue } from './store-input.js';
 import { Ref, Typed, type Value } from './values.js';
 
 // Keep file-level information off the public Model and RecordProvider surfaces.
-export const modelAmbiguities = new WeakMap<Model, Ambiguity>();
+export const modelInputIssues = new WeakMap<Model, DataStoreInputIssue>();
 
-function fromSource(model: Model, ambiguity: Ambiguity | undefined): Model {
-  if (ambiguity) modelAmbiguities.set(model, ambiguity);
+function withInputIssue(model: Model, issue: DataStoreInputIssue | undefined): Model {
+  if (issue) modelInputIssues.set(model, issue);
   return model;
 }
 
@@ -39,6 +40,8 @@ export interface StepRecordRef {
 
 /** The part of `@ifc-lite/parser`'s `IfcDataStore` this package reads. */
 export interface StepRecordSource {
+  sourceKind?: 'step' | 'tabular';
+  entityCount?: number;
   source: {
     decodeUtf8(start: number, end: number): string;
     byteLength?: number;
@@ -135,11 +138,17 @@ export class Model {
   get duplicateIds(): readonly number[] { return this.records.duplicateIds ?? []; }
 
   static fromDataStore(store: StepRecordSource, schema: SchemaRuntime): Model {
-    return fromSource(new Model(schema, dataStoreRecords(store)), sourceAmbiguity(store.source));
+    const issue = inspectDataStoreInput(store);
+    const records: RecordProvider = issue?.kind === 'open'
+      ? { ids: () => [], type: () => undefined, text: () => undefined }
+      : dataStoreRecords(store);
+    return withInputIssue(new Model(schema, records), issue);
   }
 
   static fromStepText(text: string, schema: SchemaRuntime): Model {
-    return fromSource(new Model(schema, stepTextRecords(text)), ambiguityOf(text));
+    const ambiguity = ambiguityOf(text);
+    const issue: DataStoreInputIssue | undefined = ambiguity ? { kind: 'open', reason: OPEN_FILE_REASONS[ambiguity] } : undefined;
+    return withInputIssue(new Model(schema, stepTextRecords(text)), issue);
   }
 
   ids(): readonly number[] {

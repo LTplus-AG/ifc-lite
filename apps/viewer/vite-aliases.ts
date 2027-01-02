@@ -20,6 +20,7 @@ export const viewerAliases = {
       '@/components/viewer/hierarchy/nonSpatialTreeBuilders.entry': path.resolve(__dirname, './src/components/viewer/hierarchy/nonSpatialTreeBuilders.lazy.ts'),
       '@': path.resolve(__dirname, './src'),
       '@ifc-lite/parser/browser': path.resolve(__dirname, '../../packages/parser/src/browser.ts'),
+      '@ifc-lite/parser/step-input': path.resolve(__dirname, '../../packages/parser/src/step-input.ts'),
       '@ifc-lite/parser/structural-glyphs': path.resolve(__dirname, '../../packages/parser/src/structural-glyphs.ts'),
       '@ifc-lite/parser': path.resolve(__dirname, '../../packages/parser/src'),
       '@ifc-lite/geometry': path.resolve(__dirname, '../../packages/geometry/src'),
@@ -52,6 +53,7 @@ export const viewerAliases = {
       '@ifc-lite/drawing-2d': path.resolve(__dirname, '../../packages/drawing-2d/src'),
       '@ifc-lite/encoding': path.resolve(__dirname, '../../packages/encoding/src'),
       '@ifc-lite/ids-authoring': path.resolve(__dirname, '../../packages/ids-authoring/src'),
+      '@ifc-lite/ids/bridge': path.resolve(__dirname, '../../packages/ids/src/bridge/index.ts'),
       '@ifc-lite/ids': path.resolve(__dirname, '../../packages/ids/src'),
       '@ifc-lite/lists': path.resolve(__dirname, '../../packages/lists/src'),
 };

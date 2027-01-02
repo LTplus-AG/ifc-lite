@@ -11,6 +11,7 @@ import type { ClashSlice } from '@/store/slices/clashSlice';
  * - `unknown-target`: the run named a rule that no longer exists.
  * - `refused`: a rule's set filter cannot be run safely.
  * - `stale`: the result being acted on was superseded.
+ * - `parse-failed`: a loaded STEP model is unreadable and cannot be evaluated.
  * - `internal`: the engine failed.
  */
 export type ClashErrorKind = NonNullable<ClashSlice['clashErrorKind']>;

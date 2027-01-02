@@ -9,8 +9,9 @@
  */
 
 import { headerBoundaryReached, headerRecords } from './runtime/step-reader.js';
-import { ambiguityOf, sourceAmbiguity, type Ambiguity } from '@ifc-lite/encoding';
-import { Model, dataStoreRecords, stepTextRecords, type StepRecordSource } from './runtime/model.js';
+import { ambiguityOf, OPEN_FILE_REASONS } from '@ifc-lite/encoding';
+import { Model, dataStoreRecords, modelInputIssues, stepTextRecords, type StepRecordSource } from './runtime/model.js';
+import { inspectDataStoreInput, type DataStoreInputIssue } from './runtime/store-input.js';
 import type { SchemaRuntime } from './runtime/schema-runtime.js';
 import type { ValidationReport } from './engine/findings.js';
 import { checkHeader } from './engine/header.js';
@@ -50,13 +51,20 @@ export function fileSchemaIdentifier(stepText: string): string | undefined {
   return fileSchemaIdentifiers(stepText)[0];
 }
 
-async function validateInput(schemaIdentifiers: string[], header: string, options: ValidateInput, ambiguity: Ambiguity | undefined, run: (schema: SchemaRuntime) => ValidationReport): Promise<ValidationReport> {
+async function validateInput(
+  schemaIdentifiers: string[],
+  header: string,
+  options: ValidateInput,
+  issue: DataStoreInputIssue | undefined,
+  run: (schema: SchemaRuntime) => ValidationReport,
+): Promise<ValidationReport> {
   const override = options.schema;
   const requested = schemaIdentifiers.find(id => releaseFor(id) !== undefined);
   const release = requested && releaseFor(requested);
   const schema = override ?? (release ? await loadSchema(release) : undefined);
-  if (ambiguity) return { ...openReport(schema?.name ?? 'unsupported', ambiguity), schemaIdentifiers };
+  if (issue?.kind === 'open') return { ...openReport(schema?.name ?? 'unsupported', issue.reason), schemaIdentifiers };
   if (!schema) {
+    if (issue?.kind === 'truncated') return { ...openReport('unsupported', issue.reason), schemaIdentifiers };
     const findings: ValidationReport['findings'] = [{ category: 'schema', rule: 'schema-not-supported', message: `No generated validator for FILE_SCHEMA ${schemaIdentifiers.join(', ') || '(missing)'}` }];
     if (!options.categories || options.categories.includes('header')) checkHeader(header, findings);
     return {
@@ -82,7 +90,9 @@ export interface ValidateInput extends ValidateOptions {
 
 /** Validate an IFC-SPF (STEP) text. */
 export async function validateStepText(text: string, options: ValidateInput = {}): Promise<ValidationReport> {
-  return validateInput(fileSchemaIdentifiers(text), options.headerText ?? text, options, ambiguityOf(text), schema =>
+  const ambiguity = ambiguityOf(text);
+  const issue: DataStoreInputIssue | undefined = ambiguity ? { kind: 'open', reason: OPEN_FILE_REASONS[ambiguity] } : undefined;
+  return validateInput(fileSchemaIdentifiers(text), options.headerText ?? text, options, issue, schema =>
     validateModel(new Model(schema, stepTextRecords(text)), { headerText: text, ...options }));
 }
 
@@ -106,9 +116,13 @@ function readHeader(source: DataStoreLike['source']): string {
 
 /** Validate a model parsed by `@ifc-lite/parser` (its `IfcDataStore`). */
 export async function validateDataStore(store: DataStoreLike, options: ValidateInput = {}): Promise<ValidationReport> {
-  const headerText = options.headerText ?? readHeader(store.source);
+  const headerText = options.headerText ?? (store.source.byteLength === 0 ? '' : readHeader(store.source));
   const declared = fileSchemaIdentifiers(headerText);
   const identifiers = declared.length ? declared : store.sourceHeader?.schemaIdentifiers ?? [];
-  return validateInput(identifiers, headerText, options, sourceAmbiguity(store.source), schema =>
-    validateModel(new Model(schema, dataStoreRecords(store)), { ...options, headerText }));
+  const issue = inspectDataStoreInput(store);
+  return validateInput(identifiers, headerText, options, issue, schema => {
+    const model = new Model(schema, dataStoreRecords(store));
+    if (issue) modelInputIssues.set(model, issue);
+    return validateModel(model, { ...options, headerText });
+  });
 }

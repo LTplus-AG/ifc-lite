@@ -376,6 +376,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                 ruleCount={result.rulesRun.length} emptyRuleNames={emptyRuleNames}
                 emptySelectorDescriptions={emptySelectorDescriptions}
                 touchingHidden={hideTouching && touchingCount > 0}
+                notEvaluated={result.notEvaluated}
               />
             )}
           </AnalysisResultList>

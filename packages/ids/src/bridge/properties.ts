@@ -16,9 +16,11 @@ import type { PropertySetInfo } from '../types.js';
 import {
   type PropertySetSources,
   combineOwnAndInheritedSources,
+  projectSingleOwnerSources,
+} from './compose-property-sets.js';
+import {
   mergePredefinedSources,
   partitionPropertySets,
-  projectSingleOwnerSources,
   readInheritedPredefinedRecords,
   readOwnPredefinedRecords,
   readTypeOwnPredefinedRecords,

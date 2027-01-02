@@ -106,7 +106,7 @@ export function keptTopicFiles(
   const files = getKept(topic, keptTopics)?.files;
   if (!files || (specs.length > 0 && specs.every((spec) => spec.snapshotExt))) return files;
   return new Map([...files].filter(([path]) => {
-    if (!/^(?:snapshot|snapshot_.*|.*_snapshot)\.(?:png|jpg)$/i.test(path)) return true;
+    if (!/^(?:snapshot|snapshot_.*|.*_snapshot)\.(?:png|jpg)$/is.test(path)) return true;
     console.warn(`[BCF] Skipping kept attachment "${path}": it could be read as the image of a view`);
     return false;
   }));

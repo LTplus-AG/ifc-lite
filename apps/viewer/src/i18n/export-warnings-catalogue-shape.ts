@@ -58,7 +58,9 @@ const shape = {
   'structPortLost': ['total'],
   'georefNoContext': [],
   'georefDeletedProject': [],
-  'deletedProjectElements': ['factor', 'project', 'readIn', 'total', 'unit'],
+  'deletedProjectElements': ['project', 'readIn', 'unit', 'wrongSize'],
+  'deletedProjectElements.small': ['countDisplay', 'total'],
+  'deletedProjectElements.large': ['countDisplay', 'total'],
   'deletedProjectMap': ['factor', 'project', 'readIn', 'unit'],
   'deletedProjectUnknownUnit': ['project', 'total'],
   'deletedProjectMapUnknownUnit': ['project'],
@@ -178,6 +180,10 @@ const shape = {
   'unit.area': [],
   'unit.volume': [],
   'unit.list': ['next', 'units'],
+  'ask.sizesTitle': [],
+  'ask.valuesTitle': [],
+  'ask.intro': [],
+  'ask.undo': [],
 } as const satisfies Record<Key, readonly string[]>;
 
 export function exportWarningMessageParameters(tail: string): readonly string[] | null {

@@ -18,6 +18,7 @@ import { registerLocale, resolve, resolveEnglish, setLocale } from '@/i18n/regis
 import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
 import { unexportedEdits } from '@/lib/export/unexported-edits.js';
 import { resetFeaturesForTest } from '@/lib/features';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { StepExporter } from '@/lib/export/step-export-runtime';
@@ -75,7 +76,7 @@ function button(text: string): HTMLButtonElement {
 }
 /** Open the review; the text of the toolbar button that did. */
 function review(): string {
-  render(<TooltipProvider><ExportChangesButton surface="ribbon" /></TooltipProvider>);
+  render(<TooltipProvider><ExportChangesButton surface="ribbon" /><ConfirmDialogHost /></TooltipProvider>);
   const opener = button(resolve('exportChangesButton.buttonLabel'));
   const label = opener.textContent ?? '';
   click(opener);
@@ -83,8 +84,13 @@ function review(): string {
 }
 const confirm = (): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('[data-export-dialog-shell] button')]
   .find(node => node.textContent?.trim() === resolve('exportChangesReviewDialog.exportButton'))!;
-async function run(): Promise<string> {
+/** `asks`: the viewer asks first, because size and place on the map may be wrong (#16106). */
+async function run(asks = false): Promise<string> {
   click(confirm());
+  const question = (): Element | null => document.querySelector('[role="alertdialog"]');
+  await waitFor(() => said.length > 0 || question() !== null, 'neither a result nor a question');
+  assert.equal(question() !== null, asks, question()?.textContent ?? 'no question');
+  if (asks) click(button(resolve('section2d.export.omission.continue')));
   await waitFor(() => said.length > 0, 'no result was shown');
   return said.join('\n');
 }
@@ -214,7 +220,7 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     editFactors();
     editWall('A');
     assert.match(review(), /1$/);
-    const result = await run();
+    const result = await run(true);
     assert.match(result, /^info: Exported A\.ifc \(1 change\)/);
     assert.ok(result.includes(NOT_WRITTEN));
     assert.doesNotMatch(await written[0].text(), /IFCMAPCONVERSIONSCALED/);
@@ -262,7 +268,7 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
       assert.equal(unexportedEdits().count, 1);
       assert.match(review(), /1$/);
       assert.equal(shell().includes(NOT_WRITTEN), note, 'in the review');
-      const result = await run();
+      const result = await run(note);
       assert.match(result, /A\.ifc \(1 change\)/);
       assert.equal(result.includes(NOT_WRITTEN), note, 'in the result');
       assert.match(await written[0].text(), record);

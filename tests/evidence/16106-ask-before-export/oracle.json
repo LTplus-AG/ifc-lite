@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #16106, without this check an IFC file whose sizes or positions are or may be wrong is downloaded without a question.",
+  "key": "apps/viewer/src/components/viewer/ask-before-export.ts",
+  "mutation": "tests/evidence/16106-ask-before-export/behaviour.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/ask-before-export.test.tsx"
+}

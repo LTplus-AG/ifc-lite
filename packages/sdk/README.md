@@ -13,7 +13,9 @@ npm install @ifc-lite/sdk
 ```ts
 import { openModel } from '@ifc-lite/sdk/headless';
 
-const model = await openModel(await fetch('model.ifc').then(r => r.arrayBuffer()));
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const model = await openModel(await response.arrayBuffer());
 try {
   if (model.report.completeness !== 'complete') throw new Error('Incomplete or unknown record coverage');
   const walls = model.bim.query().byType('IfcWall').toArray();

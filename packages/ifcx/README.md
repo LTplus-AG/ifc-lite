@@ -13,7 +13,9 @@ npm install @ifc-lite/ifcx
 ```typescript
 import { parseIfcx } from '@ifc-lite/ifcx';
 
-const buffer = await fetch('model.ifcx').then(r => r.arrayBuffer());
+const response = await fetch('model.ifcx');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
 
 const result = await parseIfcx(buffer, {
   onProgress: ({ phase, percent }) => console.log(`${phase}: ${percent}%`),
@@ -24,7 +26,7 @@ console.log(`Schema: ${result.schemaVersion}`); // 'IFC5'
 // result also carries properties, quantities, relationships, spatial
 // hierarchy, and decoded point clouds (result.pointClouds)
 
-// Same MeshData[] shape as @ifc-lite/parser — feed straight into renderer
+// `renderer` is an initialized Renderer from @ifc-lite/renderer
 renderer.loadGeometry(result.meshes);
 ```
 
@@ -94,7 +96,11 @@ import { parseFederatedIfcx } from '@ifc-lite/ifcx';
 
 const [baseBytes, psetOverlayBytes, scheduleOverlayBytes] = await Promise.all(
   ['architecture.ifcx', 'fire-safety-overlay.ifcx', 'construction-schedule.ifcx'].map(
-    (name) => fetch(name).then((r) => r.arrayBuffer()),
+    async (name) => {
+      const response = await fetch(name);
+      if (!response.ok) throw new Error(response.statusText);
+      return response.arrayBuffer();
+    },
   ),
 );
 

@@ -13,7 +13,9 @@ npm install @ifc-lite/bcf
 ```typescript
 import { readBCF } from '@ifc-lite/bcf';
 
-const buffer = await fetch('coordination.bcf').then(r => r.arrayBuffer());
+const response = await fetch('coordination.bcf');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
 const project = await readBCF(buffer);
 
 console.log(`${project.topics.size} topics, version ${project.version}`);

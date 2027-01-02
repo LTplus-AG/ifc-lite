@@ -77,9 +77,11 @@ import { isKnownEntity, getEntityMetadata } from '@ifc-lite/parser';
 
 // Schema metadata
 const meta = getEntityMetadata('IfcWall');
-console.log(meta.parent);              // 'IfcBuildingElement'
-console.log(meta.inheritanceChain);    // ['IfcRoot', ..., 'IfcWall']
-console.log(meta.allAttributes);       // every attribute including inherited
+if (meta) {
+  console.log(meta.parent);              // 'IfcBuildingElement'
+  console.log(meta.inheritanceChain);    // ['IfcRoot', ..., 'IfcWall']
+  console.log(meta.allAttributes);       // every attribute including inherited
+}
 
 // Schema membership check
 console.log(isKnownEntity('IfcWall'));     // true

@@ -94,7 +94,7 @@ import { collectRelatedEntities, exportAnonymizedSubset } from '@ifc-lite/export
 
 const related = collectRelatedEntities(store, new Set([312])); // seed expressId(s)
 const result = exportAnonymizedSubset(store, related.all);
-await saveFile('anonymized.ifc', result.content);
+// result.content is a Uint8Array of anonymized STEP bytes
 ```
 
 Every `AnonymizeOptions` field defaults to the maximally-scrubbed direction

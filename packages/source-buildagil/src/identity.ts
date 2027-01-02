@@ -23,6 +23,40 @@ export function identityFromAccessToken(token: string): SourceIdentity {
   };
 }
 
+type NodeProcessLike = {
+  versions?: { node?: unknown };
+  release?: { name?: unknown };
+  env?: Record<string, string | undefined>;
+  stderr?: { write?: unknown };
+  stdout?: { write?: unknown };
+};
+
+function nodeProcess(): NodeProcessLike | undefined {
+  if (typeof window !== 'undefined') return undefined;
+  const g = globalThis as {
+    importScripts?: unknown;
+    WorkerGlobalScope?: unknown;
+    process?: NodeProcessLike;
+  };
+  if (typeof g.importScripts === 'function' || typeof g.WorkerGlobalScope === 'function') return undefined;
+  const proc = g.process;
+  if (
+    typeof proc?.versions?.node === 'string' &&
+    proc.release?.name === 'node' &&
+    typeof proc.stderr?.write === 'function' &&
+    typeof proc.stdout?.write === 'function'
+  ) {
+    return proc;
+  }
+  return undefined;
+}
+
+function writeDebug(...args: unknown[]): void {
+  const proc = nodeProcess();
+  if (!proc) console.debug(...args);
+  else if (proc.env?.IFC_DEBUG === 'true') console.error(...args);
+}
+
 function decodeClaims(token: string): Record<string, unknown> {
   const payload = token.split('.')[1];
   if (!payload) return {};
@@ -32,7 +66,7 @@ function decodeClaims(token: string): Record<string, unknown> {
     const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
   } catch (error) {
-    console.debug('[source-buildagil] access token is not a decodable JWT', error instanceof Error ? error.name : error);
+    writeDebug('[source-buildagil] access token is not a decodable JWT', error instanceof Error ? error.name : error);
     return {};
   }
 }

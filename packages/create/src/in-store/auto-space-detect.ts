@@ -33,6 +33,7 @@ import {
   type Vec2,
 } from './auto-space-geometry.js';
 import { isSafeGridRange, snapTJunctionsIndexed } from './auto-space-grid.js';
+import { writeExplicitDebug } from './stderr-log.js';
 import {
   extractEnclosedFaces,
   type DetectedSpace,
@@ -79,7 +80,7 @@ export function detectEnclosedAreasWithStats(
   const snap = options.snapTolerance ?? DEFAULT_SNAP;
   const minArea = options.minArea ?? DEFAULT_MIN_AREA;
   const debug = !!options.debug;
-  const log = debug ? (...args: unknown[]) => console.debug('[auto-space-detect]', ...args) : () => {};
+  const log = debug ? (...args: unknown[]) => writeExplicitDebug('[auto-space-detect]', ...args) : () => {};
   const stats: DetectStats = {
     inputSegments: segments.length,
     vertices: 0,

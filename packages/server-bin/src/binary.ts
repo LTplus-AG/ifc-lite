@@ -16,6 +16,7 @@ import { retryExactRelease } from './fallback-retry.js';
 import { createStagingDir, downloadFile, installArchive, removeStagingDir, type ProgressCallback } from './staged-install.js';
 import { fallbackInUseWarning, findFallbackRelease, HttpStatusError, noBinaryMessage, parseVersionSidecar,
   serverReleaseTag, versionSidecar, type FallbackLookup } from './release-fallback.js';
+import { writeServerBinLog, writeServerBinProgress } from './stderr-log.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -91,8 +92,8 @@ export async function downloadBinary(onProgress?: ProgressCallback): Promise<str
   const platformInfo = getPlatformInfo();
   const version = await getPackageVersion();
 
-  console.log(`Downloading IFC-Lite server for ${getPlatformDescription(platformInfo)}...`);
-  console.log(`Version: ${version}`);
+  writeServerBinLog(`Downloading IFC-Lite server for ${getPlatformDescription(platformInfo)}...`);
+  writeServerBinLog(`Version: ${version}`);
 
   const stagingDir = createStagingDir(CACHE_DIR);
   try {
@@ -113,7 +114,7 @@ async function downloadInto(
   const archivePath = join(stagingDir, platformInfo.archiveName);
   const binaryPath = getBinaryPath(platformInfo);
 
-  console.log(`Downloading from: ${downloadUrl}`);
+  writeServerBinLog(`Downloading from: ${downloadUrl}`);
 
   // The asset URL that produced the archive: the checksum sidecar is fetched
   // from the SAME release/asset, which is the fallback's on a fallback.
@@ -144,7 +145,7 @@ async function downloadInto(
       `(release ${tag} is missing or lacks this platform's archive).\n` +
       `Warning: falling back to the server binary from release ${serverReleaseTag(fallback.version)}.`
     );
-    console.log(`Downloading from: ${fallback.assetUrl}`);
+    writeServerBinLog(`Downloading from: ${fallback.assetUrl}`);
     try {
       await downloadFile(fallback.assetUrl, archivePath, onProgress);
     } catch (fallbackError) {
@@ -165,7 +166,7 @@ async function downloadInto(
     versionFile: VERSION_FILE, sidecar: versionSidecar(version, fallbackVersion),
   });
 
-  console.log(`Binary installed at: ${binaryPath}`);
+  writeServerBinLog(`Binary installed at: ${binaryPath}`);
   return binaryPath;
 }
 
@@ -181,7 +182,7 @@ async function replaceFallback(version: string, fallback: string, onProgress?: P
       await downloadFile(assetUrl, archivePath, onProgress, signal, () => {
         onResponse();
         responded = true;
-        console.log(`Release ${serverReleaseTag(version)} is available now, replacing the older server...`);
+        writeServerBinLog(`Release ${serverReleaseTag(version)} is available now, replacing the older server...`);
       });
       await installArchive({
         stagingDir, archivePath, assetUrl, platformInfo, signal, deadline, binaryPath: getBinaryPath(platformInfo),
@@ -191,7 +192,7 @@ async function replaceFallback(version: string, fallback: string, onProgress?: P
       removeStagingDir(stagingDir);
     }
   });
-  if (outcome.installed) console.log(`Server v${version} installed.`);
+  if (outcome.installed) writeServerBinLog(`Server v${version} installed.`);
   // After a broken-off download the cursor is still on its progress line.
   else console.warn(`${responded ? '\n' : ''}${fallbackInUseWarning(version, fallback, outcome)}`);
 }
@@ -228,9 +229,9 @@ export interface RunBinaryOptions {
 export async function runBinary(args: string[] = [], options: RunBinaryOptions = {}): Promise<number> {
   const binaryPath = await ensureBinary((downloaded, total) => {
     const percent = Math.round((downloaded / total) * 100);
-    process.stdout.write(`\rDownloading: ${percent}%`);
+    writeServerBinProgress(`\rDownloading: ${percent}%`);
     if (downloaded === total) {
-      console.log(''); // New line after progress
+      writeServerBinLog(''); // New line after progress
     }
   });
 

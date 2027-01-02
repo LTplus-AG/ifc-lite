@@ -5,6 +5,7 @@
 /** Shared native DCEL reads and edit policy for the Room command (#6232 D5).
  * The host supplies the actual WASM plate; this module owns no runtime heap. */
 import { polygonArea } from './polygon-2d.js';
+import { writeDebug } from './stderr-log.js';
 
 export type Pt = [number, number];
 export interface Room { face: number; area: number; simple: boolean; outline: Pt[] }
@@ -169,7 +170,7 @@ export function applyLayoutOp(h: RoomPlate, op: LayoutOp, tol: number): boolean 
               if (!b) continue;
               try { removeEdge(h, b.edge); return true; } catch (error) {
                 if (isCornerLimitError(error)) cornerLimit = error;
-                console.debug('[room.place] wall retained', errorMessage(error));
+                writeDebug('[room.place] wall retained', errorMessage(error));
               }
             }
           }

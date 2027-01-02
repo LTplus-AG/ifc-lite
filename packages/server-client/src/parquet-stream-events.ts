@@ -18,6 +18,7 @@ import { decodeCrossBatch, decodeCrossBatchShapes, StreamShapeStore } from './pa
 import { buildSharedShapesFromTables, SharedShapeTracker, type SharedShapeGeometry } from './parquet-shared-shapes.js';
 import type { ParseRequestOptions } from './parse-options.js';
 import { SseLineBuffer } from './sse-lines.js';
+import { writeClientLog } from './console-stderr.js';
 import type {
   ModelMetadata,
   ParquetBatch,
@@ -103,7 +104,7 @@ export async function consumeParquetStream(
           switch (event.type) {
             case 'start':
               cache_key = event.cache_key;
-              console.log(`[client] Stream started: ${event.total_estimate} entities, cache_key: ${cache_key.substring(0, 16)}...`);
+              writeClientLog(`[client] Stream started: ${event.total_estimate} entities, cache_key: ${cache_key.substring(0, 16)}...`);
               break;
 
             case 'progress':
@@ -145,7 +146,7 @@ export async function consumeParquetStream(
 
               const occurrences = shared.reduce((n, shape) => n + shape.occurrences.length, 0);
               total_meshes += meshes.length + occurrences;
-              console.log(`[client] Batch #${event.batch_number}: ${meshes.length} meshes, ${occurrences} shared-shape occurrences, decode: ${decodeTime.toFixed(0)}ms`);
+              writeClientLog(`[client] Batch #${event.batch_number}: ${meshes.length} meshes, ${occurrences} shared-shape occurrences, decode: ${decodeTime.toFixed(0)}ms`);
 
               // Call the batch callback for immediate rendering
               onBatch({
@@ -162,7 +163,7 @@ export async function consumeParquetStream(
               metadata = event.metadata;
               symbolic_data = event.symbolic_data;
               const totalTime = performance.now() - startedAt;
-              console.log(`[client] Stream complete: ${total_meshes} meshes in ${totalTime.toFixed(0)}ms`);
+              writeClientLog(`[client] Stream complete: ${total_meshes} meshes in ${totalTime.toFixed(0)}ms`);
               break;
             }
 

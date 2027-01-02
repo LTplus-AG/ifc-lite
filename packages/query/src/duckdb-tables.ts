@@ -18,6 +18,41 @@ export interface DuckDBConnection {
   close(): Promise<void>;
 }
 
+type NodeProcessLike = {
+  versions?: { node?: unknown };
+  release?: { name?: unknown };
+  env?: Record<string, string | undefined>;
+  stderr?: { write?: unknown };
+  stdout?: { write?: unknown };
+};
+
+function nodeProcess(): NodeProcessLike | undefined {
+  if (typeof window !== 'undefined') return undefined;
+  const g = globalThis as {
+    importScripts?: unknown;
+    WorkerGlobalScope?: unknown;
+    process?: NodeProcessLike;
+  };
+  if (typeof g.importScripts === 'function' || typeof g.WorkerGlobalScope === 'function') return undefined;
+  const proc = g.process;
+  if (
+    typeof proc?.versions?.node === 'string' &&
+    proc.release?.name === 'node' &&
+    typeof proc.stderr?.write === 'function' &&
+    typeof proc.stdout?.write === 'function'
+  ) {
+    return proc;
+  }
+  return undefined;
+}
+
+/** Package-internal diagnostic log: quiet in Node unless IFC_DEBUG=true (then stderr), console.log in browsers. */
+export function writeDuckDbLog(...args: unknown[]): void {
+  const proc = nodeProcess();
+  if (!proc) console.log(...args);
+  else if (proc.env?.IFC_DEBUG === 'true') console.error(...args);
+}
+
 /**
  * Create and populate entities table
  */
@@ -72,7 +107,7 @@ export async function registerEntitiesTable(conn: DuckDBConnection, store: IfcDa
   }
 
   // @raw-entity-enumeration-ok report the number of parsed rows just registered in DuckDB
-  console.log(`[DuckDB] Registered entities table with ${entities.count} rows`);
+  writeDuckDbLog(`[DuckDB] Registered entities table with ${entities.count} rows`);
 }
 
 /**
@@ -135,7 +170,7 @@ export async function registerPropertiesTable(conn: DuckDBConnection, store: Ifc
     }
   }
 
-  console.log(`[DuckDB] Registered properties table with ${properties.count} rows`);
+  writeDuckDbLog(`[DuckDB] Registered properties table with ${properties.count} rows`);
 }
 
 /**
@@ -186,7 +221,7 @@ export async function registerQuantitiesTable(conn: DuckDBConnection, store: Ifc
     }
   }
 
-  console.log(`[DuckDB] Registered quantities table with ${quantities.count} rows`);
+  writeDuckDbLog(`[DuckDB] Registered quantities table with ${quantities.count} rows`);
 }
 
 /**
@@ -227,7 +262,7 @@ export async function registerRelationshipsTable(conn: DuckDBConnection, store: 
     }
   }
 
-  console.log(`[DuckDB] Registered relationships table with ${rows.length} rows`);
+  writeDuckDbLog(`[DuckDB] Registered relationships table with ${rows.length} rows`);
 }
 
 /**

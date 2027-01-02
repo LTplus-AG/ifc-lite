@@ -28,6 +28,7 @@ import {
 } from './blob-gc.js';
 import { defaultMetrics } from './metrics.js';
 import type { RoomManager } from './room-manager.js';
+import { writeCollabLog } from './stderr-log.js';
 
 /**
  * Smallest grace window an operator may configure.
@@ -160,13 +161,13 @@ export class BlobGcWorker {
     const safe = plan.deleteHashes.filter((h) => !recheck.has(h));
     const skipped = plan.deleteHashes.length - safe.length;
     if (skipped > 0) {
-      console.log(`[blob-gc] ${skipped} blob(s) became referenced mid-sweep; keeping them`);
+      writeCollabLog(`[blob-gc] ${skipped} blob(s) became referenced mid-sweep; keeping them`);
     }
     const result = await applyBlobGc(this.opts.storage, { ...plan, deleteHashes: safe }, now - graceMs);
 
     this.opts.counters?.sweep?.();
     if (result.deletedBlobs > 0) this.opts.counters?.deleted?.(result.deletedBlobs);
-    console.log(
+    writeCollabLog(
       `[blob-gc] swept ${plan.roomLogs} room log(s): deleted ${result.deletedBlobs} blob(s), ` +
         `${result.deletedTmp} stale upload(s), kept ${result.kept}`,
     );

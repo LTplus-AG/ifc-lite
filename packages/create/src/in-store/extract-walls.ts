@@ -35,6 +35,7 @@ import {
   extractMaterialsOnDemand,
   type IfcDataStore,
 } from '@ifc-lite/parser';
+import { writeExplicitDebug } from './stderr-log.js';
 import type { Segment } from './auto-space-detect.js';
 import { elementLengthUnitScale } from './element-length-unit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
@@ -139,7 +140,7 @@ export function extractWallSegmentsForStorey(
   const wallThicknesses: (number | undefined)[] = [];
   const skipped: WallSkip[] = [];
   const debug = !!options.debug;
-  const log = debug ? (...args: unknown[]) => console.debug('[extract-walls]', ...args) : () => {};
+  const log = debug ? (...args: unknown[]) => writeExplicitDebug('[extract-walls]', ...args) : () => {};
 
   // Resolve the model's length unit so the segments we hand to the
   // detector are always in METRES — without this a millimetre model

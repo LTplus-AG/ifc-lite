@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isTraceSpansMessage, type LoadTrace } from '@ifc-lite/load-trace';
+import { writeGeometryLog } from './stderr-log.js';
 import type { StreamingGeometryEvent } from './index.js';
 import type { SparsePool } from './geometry-parallel-sparse.js';
 import type { createPoolDispatch } from './pool-dispatch.js';
@@ -59,7 +60,7 @@ export function createPoolOutput(host: OutputHost, eventQueue: StreamingGeometry
       if (isTraceSpansMessage(msg)) { trace.merge(msg.payload, host.poolSpan()); return; }
       if (msg.type === 'ready') {
         if (trace.enabled) trace.span('geometry.workerReady', () => {}, { worker: workerIndex }, host.poolSpan());
-        console.log(`[stream] worker[${workerIndex}] WASM ready @ ${elapsed()}ms`);
+        writeGeometryLog(`[stream] worker[${workerIndex}] WASM ready @ ${elapsed()}ms`);
         return;
       }
       if (msg.type === 'shard-result') {
@@ -120,7 +121,7 @@ export function createPoolOutput(host: OutputHost, eventQueue: StreamingGeometry
         if (firstBatchByWorker[workerIndex] === undefined) {
           firstBatchByWorker[workerIndex] = elapsed();
           trace.milestone('geometry.firstBatch');
-          console.log(`[stream] worker[${workerIndex}] first batch @ ${elapsed()}ms (${msg.meshes?.length ?? 0} meshes)`);
+          writeGeometryLog(`[stream] worker[${workerIndex}] first batch @ ${elapsed()}ms (${msg.meshes?.length ?? 0} meshes)`);
         }
         // The worker already emits `MeshData`-shaped objects (see the worker's
         // `meshData` construction: typed arrays ride the transfer list, optional

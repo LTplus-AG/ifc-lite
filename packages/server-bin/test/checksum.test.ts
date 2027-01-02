@@ -68,11 +68,26 @@ describe('verifyArchiveChecksum - matching digest', () => {
     await expect(verifyArchiveChecksum(archivePath, ASSET_URL, ARCHIVE_NAME)).resolves.toBeUndefined();
   });
 
-  it('does not warn when a checksum was found and matched', async () => {
+  it('does not warn when a checksum was found and matched, and logs only under IFC_DEBUG to stderr', async () => {
     serve({ [`${ASSET_URL}.sha256`]: DIGEST });
-    await verifyArchiveChecksum(archivePath, ASSET_URL, ARCHIVE_NAME);
-    expect(console.warn).not.toHaveBeenCalled();
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('Checksum verified'));
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const prevDebug = process.env.IFC_DEBUG;
+    delete process.env.IFC_DEBUG;
+    try {
+      await verifyArchiveChecksum(archivePath, ASSET_URL, ARCHIVE_NAME);
+      expect(console.warn).not.toHaveBeenCalled();
+      expect(console.log).not.toHaveBeenCalled();
+      expect(errSpy).not.toHaveBeenCalled();
+
+      process.env.IFC_DEBUG = 'true';
+      await verifyArchiveChecksum(archivePath, ASSET_URL, ARCHIVE_NAME);
+      expect(console.log).not.toHaveBeenCalled();
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('Checksum verified'));
+    } finally {
+      if (prevDebug === undefined) delete process.env.IFC_DEBUG;
+      else process.env.IFC_DEBUG = prevDebug;
+      errSpy.mockRestore();
+    }
   });
 });
 

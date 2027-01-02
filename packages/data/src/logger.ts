@@ -31,20 +31,60 @@ export interface LogContext {
   data?: Record<string, unknown>;
 }
 
+type NodeProcessLike = {
+  versions?: { node?: unknown };
+  release?: { name?: unknown };
+  env?: Record<string, string | undefined>;
+  stderr?: { write?: unknown };
+  stdout?: { write?: unknown };
+};
+
+function nodeProcess(): NodeProcessLike | undefined {
+  if (typeof window !== 'undefined') return undefined;
+  const g = globalThis as {
+    importScripts?: unknown;
+    WorkerGlobalScope?: unknown;
+    process?: NodeProcessLike;
+  };
+  if (typeof g.importScripts === 'function' || typeof g.WorkerGlobalScope === 'function') return undefined;
+  const proc = g.process;
+  if (
+    typeof proc?.versions?.node === 'string' &&
+    proc.release?.name === 'node' &&
+    typeof proc.stderr?.write === 'function' &&
+    typeof proc.stdout?.write === 'function'
+  ) {
+    return proc;
+  }
+  return undefined;
+}
+
+function writeInfo(...args: unknown[]): void {
+  if (nodeProcess()) console.error(...args);
+  else console.log(...args);
+}
+
+function writeDebug(...args: unknown[]): void {
+  if (nodeProcess()) console.error(...args);
+  else console.debug(...args);
+}
+
 function isDebugEnabled(): boolean {
+  const proc = nodeProcess();
+  if (proc) {
+    return proc.env?.IFC_DEBUG === 'true';
+  }
   // Check browser localStorage
   if (typeof localStorage !== 'undefined') {
     try {
       return localStorage.getItem('IFC_DEBUG') === 'true';
     } catch {
-      // swallow-ok: blocked storage holds no debug flag; the Node check below decides
+      // swallow-ok: blocked storage holds no debug flag; the shim check below decides
     }
   }
-  // Check Node.js environment
-  if (typeof process !== 'undefined' && process.env) {
-    return process.env.IFC_DEBUG === 'true';
-  }
-  return false;
+  // Check a browser bundle's process.env shim without a bare `process` identifier.
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  return env?.IFC_DEBUG === 'true';
 }
 
 function formatContext(ctx: LogContext): string {
@@ -115,9 +155,9 @@ export function createLogger(component: string) {
       if (!isDebugEnabled()) return;
       const prefix = formatContext({ component, ...ctx });
       if (ctx?.data !== undefined) {
-        console.log(`${prefix} ${message}`, ctx.data);
+        writeInfo(`${prefix} ${message}`, ctx.data);
       } else {
-        console.log(`${prefix} ${message}`);
+        writeInfo(`${prefix} ${message}`);
       }
     },
 
@@ -129,9 +169,9 @@ export function createLogger(component: string) {
       if (!isDebugEnabled()) return;
       const prefix = formatContext({ component, ...ctx });
       if (data !== undefined) {
-        console.debug(`${prefix} ${message}`, data);
+        writeDebug(`${prefix} ${message}`, data);
       } else {
-        console.debug(`${prefix} ${message}`);
+        writeDebug(`${prefix} ${message}`);
       }
     },
 
@@ -143,9 +183,9 @@ export function createLogger(component: string) {
       if (!isDebugEnabled()) return;
       const prefix = formatContext({ component, ...ctx });
       if (ctx?.data !== undefined) {
-        console.debug(`${prefix} ${message} (recovered):`, formatError(error), ctx.data);
+        writeDebug(`${prefix} ${message} (recovered):`, formatError(error), ctx.data);
       } else {
-        console.debug(`${prefix} ${message} (recovered):`, formatError(error));
+        writeDebug(`${prefix} ${message} (recovered):`, formatError(error));
       }
     },
   };

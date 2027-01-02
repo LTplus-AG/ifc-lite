@@ -12,6 +12,7 @@ import {
 } from '@ifc-lite/create';
 import { StoreEditor } from '@ifc-lite/mutations';
 import type { CostStoreModelResolution } from './cost-store-backend.js';
+import { writeDebug } from './stderr-log.js';
 import type { EntityRef } from './types.js';
 import { prepareAllStoreyRooms } from './store-room-auto-all.js';
 
@@ -182,7 +183,7 @@ export function createRoomCommandBackend(resolve: RoomCommandModelResolver, prov
         };
         const validate = () => check(false);
         return { result: structuredClone(draft.result.result), preview: draft.result.preview, ...(layoutAfter ? { layoutAfter: structuredClone(layoutAfter) } : {}), validate,
-          current: () => { try { check(true); return true; } catch (error) { console.debug('[Room]', error); return false; } },
+          current: () => { try { check(true); return true; } catch (error) { writeDebug('[Room]', error); return false; } },
           commit: () => {
             validate();
             applied = op.action === 'query' ? draft.result.result : host.record(modelId, write);

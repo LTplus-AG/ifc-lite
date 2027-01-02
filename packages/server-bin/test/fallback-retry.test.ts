@@ -309,7 +309,8 @@ describe.skipIf(process.platform === 'win32')('starting with an older fallback s
 
   it('time runs out while unpacking: does not replace the older server afterwards', async () => {
     publish(VERSION);
-    vi.mocked(console.log).mockImplementation((text: string) => {
+    vi.stubEnv('IFC_DEBUG', 'true');
+    vi.spyOn(console, 'error').mockImplementation((text: string) => {
       if (text === 'Extracting archive...') advance(MINUTE);
     });
     expect(await start()).toBe(OLDER);

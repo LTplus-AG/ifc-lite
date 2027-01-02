@@ -25,6 +25,7 @@ import { existsSync, unlinkSync, createReadStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { createHash } from 'crypto';
 import { parseExpectedSha256 } from './checksum-parse.js';
+import { writeServerBinLog } from './stderr-log.js';
 
 /**
  * Compute the SHA-256 of a file, streamed so large archives are not buffered
@@ -122,5 +123,5 @@ export async function verifyArchiveChecksum(
     );
   }
 
-  console.log(`Checksum verified (SHA-256): ${expected}`);
+  writeServerBinLog(`Checksum verified (SHA-256): ${expected}`);
 }

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { writeGeometryLog } from './stderr-log.js';
+
 /**
  * Pre-pass / geometry-pool overlap gate (#10264).
  *
@@ -131,7 +133,7 @@ export function prepareWholeFileFallback(
 ): number {
   const trimmed = workers.splice(Math.max(1, wholeFileWorkers));
   for (const worker of trimmed) terminate(worker);
-  if (trimmed.length > 0) console.log(`[stream][ooc] whole-file fallback: pool trimmed to ${workers.length} workers`);
+  if (trimmed.length > 0) writeGeometryLog(`[stream][ooc] whole-file fallback: pool trimmed to ${workers.length} workers`);
   if (holdsPoolUntilPrepassEnds(sourceBytes, workers.length)) setups.hold();
   return trimmed.length;
 }

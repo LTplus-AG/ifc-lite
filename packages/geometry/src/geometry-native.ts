@@ -12,6 +12,7 @@
 
 // Drain yields: scheduler.yield where the host has it, else a timer (WebKit Tauri shells), as before #12214.
 import { yieldToEventLoop, yieldToTimer } from '@ifc-lite/data';
+import { writeGeometryDebug, writeGeometryInfo } from './stderr-log.js';
 import type { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 import type { GeometryStats as PlatformGeometryStats, GeometryBatch, NativeBatchTelemetry } from './platform-bridge.js';
@@ -282,7 +283,7 @@ export async function* streamNativeGeometry(
       // failure reported through `onError` (rather than only this bare
       // rejection) is not swallowed here: it sets `streamError` unconditionally
       // and the recheck right after this `finally` still throws it below.
-      console.debug('[GeometryProcessor] native stream teardown rejected:', err);
+      writeGeometryDebug('[GeometryProcessor] native stream teardown rejected:', err);
     }
   }
 
@@ -303,9 +304,7 @@ export async function* streamNativeGeometry(
   }
 
   if (queueState.coalescedBatchCount > 0) {
-    console.info(
-      `[GeometryProcessor] Coalesced ${queueState.coalescedBatchCount} native batches while JS drained the queue`
-    );
+    writeGeometryInfo(`[GeometryProcessor] Coalesced ${queueState.coalescedBatchCount} native batches while JS drained the queue`);
   }
 
   const coordinateInfo = coordinator.getFinalCoordinateInfo();

@@ -16,6 +16,7 @@ import type {
 import { isParquetAvailable } from './parquet-decoder.js';
 import { parseQuery } from './parse-query.js';
 import { computeFileHash } from './file-hash.js';
+import { writeClientLog } from './console-stderr.js';
 import { assertProcessedModelHash, isProcessedModelRef, type ProcessedModelRef } from './processed-model.js';
 import type { ParseRequestOptions, ParseStreamOptions } from './parse-options.js';
 import {
@@ -83,7 +84,7 @@ export async function executeParseParquetStream(
     // 40 MB the upload would have cost never leaves the machine.
     const hashStart = performance.now();
     const hash = await computeFileHash(file);
-    console.log(`[client] Stream: computed hash in ${(performance.now() - hashStart).toFixed(0)}ms: ${hash.substring(0, 16)}...`);
+    writeClientLog(`[client] Stream: computed hash in ${(performance.now() - hashStart).toFixed(0)}ms: ${hash.substring(0, 16)}...`);
 
     // Two budgets on one signal. The probe's HEADERS must arrive fast or the
     // probe is not worth waiting for — the upload it is trying to avoid
@@ -110,7 +111,7 @@ export async function executeParseParquetStream(
     }
 
     if (probe?.ok) {
-      console.log(`[client] Stream: cache HIT by hash (${(performance.now() - probeStart).toFixed(0)}ms) - replaying without upload`);
+      writeClientLog(`[client] Stream: cache HIT by hash (${(performance.now() - probeStart).toFixed(0)}ms) - replaying without upload`);
       timer = setTimeout(() => controller.abort(), transport.timeout);
       try {
         return await consumeParquetStream(probe, onBatch, probeStart, options);
@@ -125,11 +126,11 @@ export async function executeParseParquetStream(
       throw await transport.handleError(probe);
     }
     await probe?.body?.cancel();
-    console.log(`[client] Stream: no cached replay (${(performance.now() - probeStart).toFixed(0)}ms) - uploading`);
+    writeClientLog(`[client] Stream: no cached replay (${(performance.now() - probeStart).toFixed(0)}ms) - uploading`);
   }
 
   options?.signal?.throwIfAborted();
-  console.log(`[client] Stream: starting upload for ${fileName} (${(fileSize / 1024 / 1024).toFixed(1)}MB)`);
+  writeClientLog(`[client] Stream: starting upload for ${fileName} (${(fileSize / 1024 / 1024).toFixed(1)}MB)`);
 
   const formData = new FormData();
   formData.append('file', file instanceof File ? file : new Blob([file]), fileName);

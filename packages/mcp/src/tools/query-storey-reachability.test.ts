@@ -20,6 +20,7 @@ import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
 import { fullScope } from '../auth/scope.js';
 import { loadIfcModel } from '../loader.js';
+import { buildDefaultResourceRegistry } from '../resources/index.js';
 import { queryTools } from './query-tools.js';
 import { geometryTools } from './geometry.js';
 import { diffTools } from './diff.js';
@@ -81,6 +82,33 @@ END-ISO-10303-21;
 `;
 }
 
+function buildSingleWallQuantityModel(measureLiteral: string): string {
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('qty-single-mcp.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3,#4,#5));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#5=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#20=IFCBUILDING('${guid(20)}',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#31=IFCBUILDINGSTOREY('${guid(31)}',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);
+#12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#1,(#20));
+#13=IFCRELAGGREGATES('${guid(13)}',$,$,$,#20,(#31));
+#41=IFCWALL('${guid(41)}',$,'Wall Solo',$,$,$,$,'W1',$);
+#50=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(50)}',$,$,$,(#41),#31);
+#70=IFCQUANTITYVOLUME('GrossVolume',$,$,${measureLiteral},$);
+#73=IFCELEMENTQUANTITY('${guid(73)}',$,'Qto_WallBaseQuantities',$,$,(#70));
+#74=IFCRELDEFINESBYPROPERTIES('${guid(74)}',$,$,$,(#41),#73);
+ENDSEC;
+END-ISO-10303-21;
+`;
+}
+
 let tmpDir: string;
 const ctx: ToolContext = {
   registry: new InMemoryModelRegistry(),
@@ -106,12 +134,18 @@ beforeAll(async () => {
   const reachPath = join(tmpDir, 'disconnected-storey.ifc');
   const missingQtyPath = join(tmpDir, 'qty-missing.ifc');
   const zeroQtyPath = join(tmpDir, 'qty-zero.ifc');
+  const onlyMissingPath = join(tmpDir, 'qty-only-missing.ifc');
+  const onlyZeroPath = join(tmpDir, 'qty-only-zero.ifc');
   await writeFile(reachPath, REACHABILITY_MODEL, 'utf8');
   await writeFile(missingQtyPath, buildQuantityModel('$'), 'utf8');
   await writeFile(zeroQtyPath, buildQuantityModel('0.'), 'utf8');
+  await writeFile(onlyMissingPath, buildSingleWallQuantityModel('$'), 'utf8');
+  await writeFile(onlyZeroPath, buildSingleWallQuantityModel('0.'), 'utf8');
   ctx.registry.add(await loadIfcModel(reachPath, { modelId: 'reach' }));
   ctx.registry.add(await loadIfcModel(missingQtyPath, { modelId: 'qty-missing' }));
   ctx.registry.add(await loadIfcModel(zeroQtyPath, { modelId: 'qty-zero' }));
+  ctx.registry.add(await loadIfcModel(onlyMissingPath, { modelId: 'qty-only-missing' }));
+  ctx.registry.add(await loadIfcModel(onlyZeroPath, { modelId: 'qty-only-zero' }));
 }, 60_000);
 
 afterAll(async () => {
@@ -192,5 +226,80 @@ describe('MCP geometry and diff tools exclude missing ($) quantities while keepi
     const diff = await call('model_diff', { a: 'qty-missing', b: 'qty-zero', by_content: true });
     const contentDiff = diff.structuredContent?.contentDiff as { counts: { modified: number } };
     expect(contentDiff.counts.modified).toBeGreaterThanOrEqual(1);
+  });
+
+  it('get_entity, get_entities_bulk, and entity resource serialize missing ($) as null and explicit 0. as 0', async () => {
+    type QtySetRow = { name: string; quantities: Array<{ name: string; value: number | null }> };
+
+    const entityMissing = await call('get_entity', { model_id: 'qty-missing', express_id: 41, include: ['quantities'] });
+    const missingQs = (entityMissing.structuredContent?.quantities as QtySetRow[])[0].quantities;
+    expect(missingQs.find((q) => q.name === 'GrossVolume')?.value).toBeNull();
+    expect(missingQs.find((q) => q.name === 'GrossSideArea')?.value).toBeNull();
+
+    const entityZero = await call('get_entity', { model_id: 'qty-zero', express_id: 41, include: ['quantities'] });
+    const zeroQs = (entityZero.structuredContent?.quantities as QtySetRow[])[0].quantities;
+    expect(zeroQs.find((q) => q.name === 'GrossVolume')?.value).toBe(0);
+    expect(zeroQs.find((q) => q.name === 'GrossSideArea')?.value).toBe(0);
+
+    const bulkMissing = await call('get_entities_bulk', {
+      model_id: 'qty-missing',
+      express_ids: [41],
+      include: ['quantities'],
+    });
+    const bulkMissingEntities = bulkMissing.structuredContent?.entities as Record<string, { quantities: QtySetRow[] }>;
+    expect(bulkMissingEntities[guid(41)].quantities[0].quantities.find((q) => q.name === 'GrossVolume')?.value).toBeNull();
+
+    const bulkZero = await call('get_entities_bulk', {
+      model_id: 'qty-zero',
+      express_ids: [41],
+      include: ['quantities'],
+    });
+    const bulkZeroEntities = bulkZero.structuredContent?.entities as Record<string, { quantities: QtySetRow[] }>;
+    expect(bulkZeroEntities[guid(41)].quantities[0].quantities.find((q) => q.name === 'GrossVolume')?.value).toBe(0);
+
+    const resources = buildDefaultResourceRegistry();
+    const missingUri = `ifc-lite://model/qty-missing/entity/${guid(41)}`;
+    const missingProvider = resources.matchProvider(missingUri)!;
+    const missingItem = (await missingProvider.read(missingUri, ctx))[0];
+    if (!missingItem || !('text' in missingItem)) throw new Error('expected text resource for qty-missing');
+    const missingPayload = JSON.parse(missingItem.text) as { quantities: QtySetRow[] };
+    expect(missingPayload.quantities[0].quantities.find((q) => q.name === 'GrossVolume')?.value).toBeNull();
+
+    const zeroUri = `ifc-lite://model/qty-zero/entity/${guid(41)}`;
+    const zeroProvider = resources.matchProvider(zeroUri)!;
+    const zeroItem = (await zeroProvider.read(zeroUri, ctx))[0];
+    if (!zeroItem || !('text' in zeroItem)) throw new Error('expected text resource for qty-zero');
+    const zeroPayload = JSON.parse(zeroItem.text) as { quantities: QtySetRow[] };
+    expect(zeroPayload.quantities[0].quantities.find((q) => q.name === 'GrossVolume')?.value).toBe(0);
+  });
+
+  it('quantity_diff omits all-missing ($) groups and distinguishes missing ($) from measured 0.', async () => {
+    const missingBoth = await call('quantity_diff', {
+      a: 'qty-only-missing',
+      b: 'qty-only-missing',
+      type: 'IfcWall',
+      quantity: 'Volume',
+    });
+    expect(missingBoth.structuredContent?.rows).toEqual([]);
+
+    const missingVsZero = await call('quantity_diff', {
+      a: 'qty-only-missing',
+      b: 'qty-only-zero',
+      type: 'IfcWall',
+      quantity: 'Volume',
+    });
+    expect(missingVsZero.structuredContent?.rows).toEqual([
+      { key: 'IfcWall', left: null, right: 0, delta: null, deltaPct: null },
+    ]);
+
+    const zeroBoth = await call('quantity_diff', {
+      a: 'qty-only-zero',
+      b: 'qty-only-zero',
+      type: 'IfcWall',
+      quantity: 'Volume',
+    });
+    expect(zeroBoth.structuredContent?.rows).toEqual([
+      { key: 'IfcWall', left: 0, right: 0, delta: 0, deltaPct: null },
+    ]);
   });
 });

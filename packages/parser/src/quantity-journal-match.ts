@@ -4,7 +4,23 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import type { MetadataReadView } from './effective-metadata-record.js';
-import type { CollectedQuantity, CollectedQuantitySet } from './quantity-collect.js';
+import { missingMeasurements, type CollectedQuantity, type CollectedQuantitySet } from './quantity-collect.js';
+
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+function isMissingQuantity(q: CollectedQuantity): boolean {
+    return Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true || missingMeasurements.has(q);
+}
+
+function markMissingQuantity<T extends CollectedQuantity>(target: T): T {
+    missingMeasurements.add(target);
+    Object.defineProperty(target, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
+    return target;
+}
+
+function copyMissingQuantity<T extends CollectedQuantity>(source: CollectedQuantity, target: T): T {
+    return isMissingQuantity(source) ? markMissingQuantity(target) : target;
+}
 
 /** What a session's edit says of a quantity's unit. */
 export interface QuantityUnitEdit { unit?: string; unitRemoved?: boolean }
@@ -40,7 +56,8 @@ export function applyQuantityEdit(
     const removed = q.unit === undefined && (original?.explicitUnitUnresolved ? confirmed()
         : original?.explicitUnit !== undefined && (!lookup || confirmed()));
     if (!removed && q.unit !== original?.explicitUnit) return undefined;
-    return { ...(removed ? undefined : original), name: q.name, type: q.type, value: q.value };
+    const result: CollectedQuantity = { ...(removed ? undefined : original), name: q.name, type: q.type, value: q.value };
+    return isMissingQuantity(q) ? markMissingQuantity(result) : result;
 }
 
 /**
@@ -100,7 +117,7 @@ export function quantitySetsUnchanged(
     // A deleted set may have no quantity to compare, and a view that cannot tell is not trusted.
     if (!view.getQuantityMutation || (view.isQuantitySetDeleted?.(entityId, name) ?? true)) return false;
     const members = (sets: readonly QuantitySet[]) => JSON.stringify(sets.filter(set => set.name === name && set.quantities.length)
-        .map(set => [set.globalId ?? null, set.quantities.map(q => [q.name, q.type, q.value, q.unit ?? null])]));
+        .map(set => [set.globalId ?? null, set.quantities.map(q => [q.name, q.type, q.value, q.unit ?? null, isMissingQuantity(q)])]));
     return members(base) === members(current)
         // A unit that cannot be read has no symbol to compare, so its removal shows in the edit only (#14672).
         // The undo of an edit also says "removed" of a quantity that never had a unit of its own.
@@ -123,7 +140,7 @@ export function createQuantityJournalIndex() {
                     name: set.name,
                     globalId: set.globalId,
                     quantities: set.quantities.map(q => {
-                        const member = { ...q, unit: q.explicitUnit };
+                        const member = copyMissingQuantity(q, { ...q, unit: q.explicitUnit });
                         nativeMembers.set(member, q);
                         return member;
                     }),

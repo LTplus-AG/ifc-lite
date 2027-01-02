@@ -11,8 +11,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { EntityNode } from '@ifc-lite/query';
 import { openModel } from './session.js';
 import { computeModelStats } from './model-stats.js';
+import { createStoreQuantityMapper } from './quantity-unit-mapper.js';
+
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
 
 const guid = (n: number): string => `SDKQ${String(n).padStart(18, '0')}`;
 
@@ -66,9 +70,24 @@ describe('SDK headless missing ($) quantity handling (#16209)', () => {
       const mWall2 = { modelId: 'm', expressId: 21 };
       const zWall2 = { modelId: 'z', expressId: 21 };
 
-      // Public shape keeps no enumerable missing-measurement property.
+      // Public shape keeps no enumerable missing-measurement property, while preserving the symbol marker.
       const qset = missing.bim.quantities(mWall2)[0];
       expect(Object.keys(qset.quantities[0])).not.toContain('missingMeasurement');
+      expect(Reflect.get(qset.quantities[0], MISSING_MEASUREMENT_SYMBOL)).toBe(true);
+      const zeroQset = zero.bim.quantities(zWall2)[0];
+      expect(Reflect.get(zeroQset.quantities[0], MISSING_MEASUREMENT_SYMBOL)).toBeUndefined();
+
+      // Direct createStoreQuantityMapper (shared with viewer query-adapter) preserves the symbol for $ and omits it for 0.
+      const directMissingMapper = createStoreQuantityMapper(missing.store, null);
+      const rawMissingQty = new EntityNode(missing.store, 21).quantities()[0].quantities[0];
+      const mappedMissing = directMissingMapper(rawMissingQty, 21, 'Qto_WallBaseQuantities');
+      expect(Reflect.get(mappedMissing, MISSING_MEASUREMENT_SYMBOL)).toBe(true);
+      expect(Object.keys(mappedMissing)).not.toContain('missingMeasurement');
+
+      const directZeroMapper = createStoreQuantityMapper(zero.store, null);
+      const rawZeroQty = new EntityNode(zero.store, 21).quantities()[0].quantities[0];
+      const mappedZero = directZeroMapper(rawZeroQty, 21, 'Qto_WallBaseQuantities');
+      expect(Reflect.get(mappedZero, MISSING_MEASUREMENT_SYMBOL)).toBeUndefined();
 
       expect(missing.bim.quantity(mWall2, 'Qto_WallBaseQuantities', 'Length')).toBeNull();
       expect(missing.bim.quantity(mWall2, 'Length')).toBeNull();

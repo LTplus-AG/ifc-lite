@@ -10,9 +10,21 @@ import { CurrentQuantityRefusal } from './current-type-relationships.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { resolveCurrentUnit } from './named-units.js';
-import type { CollectedQuantity } from './quantity-collect.js';
+import { missingMeasurements, type CollectedQuantity } from './quantity-collect.js';
 import type { QuantityUnitEdit } from './quantity-journal-match.js';
 import { editedQuantityUnit, quantityUnitNeed, unitChoices } from './unit-choice.js';
+
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+function isMissingQuantity(q: CollectedQuantity): boolean {
+    return Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true || missingMeasurements.has(q);
+}
+
+function markMissingQuantity(target: CollectedQuantity): CollectedQuantity {
+    missingMeasurements.add(target);
+    Object.defineProperty(target, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
+    return target;
+}
 
 type ExplicitUnit = Pick<CollectedQuantity, 'explicitUnit' | 'explicitUnitSiScale' | 'explicitUnitUnresolved'>;
 /** Quantities read although their unit in the file is refused, as an edit may replace that unit. */
@@ -59,8 +71,12 @@ export function editedTypeQuantity(
     original: CollectedQuantity | undefined, row: Quantity, ifcType: string,
     edit: QuantityUnitEdit | undefined, tracked: boolean, readUnit: NamedUnitReader,
 ): CollectedQuantity {
+    const keepMissing = isMissingQuantity(row)
+        || (original !== undefined && isMissingQuantity(original) && tracked && !edit
+            && row.value === original.value && row.type === original.type && row.unit === original.explicitUnit);
+    const finish = (result: CollectedQuantity): CollectedQuantity => (keepMissing ? markMissingQuantity(result) : result);
     const quantity = { name: row.name, type: row.type, value: row.value };
-    if (!original) return row.unit === undefined ? quantity : { ...quantity, ...readUnit(row.unit, ifcType) };
+    if (!original) return finish(row.unit === undefined ? quantity : { ...quantity, ...readUnit(row.unit, ifcType) });
     const symbol = original.explicitUnit;
     const stated = tracked ? edit : row.unit === symbol ? undefined : { unit: row.unit, unitRemoved: row.unit === undefined };
     // The view and its edit have to tell the same unit; otherwise which one the row is in is unknown.
@@ -68,6 +84,6 @@ export function editedTypeQuantity(
         throw new CurrentQuantityRefusal('Current quantity unit removal is unconfirmed');
     }
     const unit = editedQuantityUnit(stated, original.type === row.type, symbol);
-    if (unit === 'kept') return { ...requireUnit(original), ...quantity };
-    return typeof unit === 'object' ? { ...quantity, ...readUnit(unit.named, ifcType) } : quantity;
+    if (unit === 'kept') return finish({ ...requireUnit(original), ...quantity });
+    return finish(typeof unit === 'object' ? { ...quantity, ...readUnit(unit.named, ifcType) } : quantity);
 }

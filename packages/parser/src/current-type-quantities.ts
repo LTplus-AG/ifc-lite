@@ -22,6 +22,7 @@ import { typeQuantityMemberRefusal } from './type-quantity-member-check.js';
 
 const MAX_TYPE_DEFINITIONS = 256;
 const MAX_UNIT_READS = 512;
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
 const TOP_LEVEL_MEMBER_REFUSAL = 'Native type quantity references are unreadable';
 const COMPLEX_CHILD_REFUSAL = 'Native complex quantity children are unreadable';
 const IDENTITY_REFUSAL = 'Native quantity definition identity is missing';
@@ -328,7 +329,9 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         for (const set of base) {
             if (ownedKeys.has(setIdentityKey(set)) || !names.has(set.name)) continue;
             const replacement = projected.find(candidate => setIdentityKey(candidate) === setIdentityKey(set));
-            if (!replacement || JSON.stringify(replacement.quantities) !== JSON.stringify(set.quantities)) {
+            const signature = (qs: readonly { name: string; type: number; value: number; unit?: string }[]) =>
+                JSON.stringify(qs.map(q => [q.name, q.type, q.value, q.unit ?? null, Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true]));
+            if (!replacement || signature(replacement.quantities) !== signature(set.quantities)) {
                 throw new CurrentQuantityRefusal('Relationship-attached Type quantity edits are unsupported');
             }
         }

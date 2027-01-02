@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openModel } from '@ifc-lite/sdk/headless';
 import { queryCommand } from './query.js';
+import { propsCommand } from './props.js';
 import { RECIPES } from './ask.js';
 import { evaluateWhere } from './analyze.js';
 import { resolveColumnValue } from './export.js';
@@ -103,6 +104,39 @@ const ONLY_ZERO_MODEL = ONLY_MISSING_MODEL.replace(
   "#30=IFCQUANTITYAREA('GrossSideArea',$,$,0.,$);",
 );
 
+function buildWwrExteriorModel(windowAreaLiteral: string, wallAreaLiteral: string, includeIsExternal = true): string {
+  const isExternalLines = includeIsExternal
+    ? `#50=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#51=IFCPROPERTYSET('${guid(51)}',$,'Pset_WallCommon',$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('${guid(52)}',$,$,$,(#20),#51);`
+    : '';
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('wwr-ext.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#10=IFCBUILDING('${guid(10)}',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#11=IFCBUILDINGSTOREY('${guid(11)}',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);
+#12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#1,(#10));
+#13=IFCRELAGGREGATES('${guid(13)}',$,$,$,#10,(#11));
+#20=IFCWALL('${guid(20)}',$,'Ext Wall',$,$,$,$,'W1',$);
+#21=IFCWINDOW('${guid(21)}',$,'Win 1',$,$,$,$,'WIN1',$,$);
+#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(22)}',$,$,$,(#20,#21),#11);
+#30=IFCQUANTITYAREA('GrossSideArea',$,$,${wallAreaLiteral},$);
+#31=IFCELEMENTQUANTITY('${guid(31)}',$,'Qto_WallBaseQuantities',$,$,(#30));
+#32=IFCRELDEFINESBYPROPERTIES('${guid(32)}',$,$,$,(#20),#31);
+#40=IFCQUANTITYAREA('Area',$,$,${windowAreaLiteral},$);
+#41=IFCELEMENTQUANTITY('${guid(41)}',$,'Qto_WindowBaseQuantities',$,$,(#40));
+#42=IFCRELDEFINESBYPROPERTIES('${guid(42)}',$,$,$,(#21),#41);
+${isExternalLines}
+ENDSEC;
+END-ISO-10303-21;
+`;
+}
+
 let tmpDir: string;
 let missingModelPath: string;
 let explicitZeroModelPath: string;
@@ -117,6 +151,18 @@ async function runQueryJson<T = Record<string, unknown>>(args: string[]): Promis
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 
   await queryCommand([...args, '--json']);
+  return JSON.parse(stdout) as T;
+}
+
+async function runPropsJson<T = Record<string, unknown>>(args: string[]): Promise<T> {
+  let stdout = '';
+  vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
+    stdout += String(chunk);
+    return true;
+  }) as typeof process.stdout.write);
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+  await propsCommand(args);
   return JSON.parse(stdout) as T;
 }
 
@@ -226,17 +272,65 @@ describe('CLI query excludes missing ($) quantities while keeping explicit 0. (#
       totalEntities: 1,
     });
   });
+
+  it('serializes missing ($) quantities as null and explicit 0. as 0 in query --quantities and props', async () => {
+    type DetailRow = { name: string; quantities: Array<{ name: string; quantities: Array<{ name: string; value: number | null }> }> };
+    const queryMissing = await runQueryJson<DetailRow[]>([
+      missingModelPath, '--type', 'IfcWall', '--quantities',
+    ]);
+    const missingWall = queryMissing.find((e) => e.name === 'Wall Second')!;
+    expect(missingWall.quantities[0].quantities.find((q) => q.name === 'Run')?.value).toBeNull();
+    expect(missingWall.quantities[0].quantities.find((q) => q.name === 'GrossSideArea')?.value).toBeNull();
+
+    const queryZero = await runQueryJson<DetailRow[]>([
+      explicitZeroModelPath, '--type', 'IfcWall', '--quantities',
+    ]);
+    const zeroWall = queryZero.find((e) => e.name === 'Wall Second')!;
+    expect(zeroWall.quantities[0].quantities.find((q) => q.name === 'Run')?.value).toBe(0);
+    expect(zeroWall.quantities[0].quantities.find((q) => q.name === 'GrossSideArea')?.value).toBe(0);
+
+    const propsMissing = await runPropsJson<DetailRow>([missingModelPath, '--id', '21']);
+    expect(propsMissing.quantities[0].quantities.find((q) => q.name === 'Run')?.value).toBeNull();
+    expect(propsMissing.quantities[0].quantities.find((q) => q.name === 'GrossSideArea')?.value).toBeNull();
+
+    const propsZero = await runPropsJson<DetailRow>([explicitZeroModelPath, '--id', '21']);
+    expect(propsZero.quantities[0].quantities.find((q) => q.name === 'Run')?.value).toBe(0);
+    expect(propsZero.quantities[0].quantities.find((q) => q.name === 'GrossSideArea')?.value).toBe(0);
+  });
 });
 
 describe('CLI ask, analyze, and export distinguish missing ($) from explicit 0. (#16209)', () => {
-  it('ask total-wall-area returns null when all walls have omitted ($) area and 0 for explicit 0.', async () => {
+  it('ask total-wall-area, window-wall-ratio, and exterior-walls report null when omitted ($) and 0 for explicit 0.', async () => {
     const wallAreaRecipe = RECIPES.find((r) => r.name === 'total-wall-area')!;
+    const wwrRecipe = RECIPES.find((r) => r.name === 'window-wall-ratio')!;
+    const extWallRecipe = RECIPES.find((r) => r.name === 'exterior-walls')!;
+
     const missingSession = await openModel(new TextEncoder().encode(ONLY_MISSING_MODEL), {
       modelId: 'm',
       disableWorkerScan: true,
     });
     const zeroSession = await openModel(new TextEncoder().encode(ONLY_ZERO_MODEL), {
       modelId: 'z',
+      disableWorkerScan: true,
+    });
+    const wwrMissingWin = await openModel(new TextEncoder().encode(buildWwrExteriorModel('$', '20.')), {
+      modelId: 'wwr-m',
+      disableWorkerScan: true,
+    });
+    const wwrZeroWin = await openModel(new TextEncoder().encode(buildWwrExteriorModel('0.', '20.')), {
+      modelId: 'wwr-z',
+      disableWorkerScan: true,
+    });
+    const extMissing = await openModel(new TextEncoder().encode(buildWwrExteriorModel('4.', '$', true)), {
+      modelId: 'ext-m',
+      disableWorkerScan: true,
+    });
+    const extZero = await openModel(new TextEncoder().encode(buildWwrExteriorModel('4.', '0.', true)), {
+      modelId: 'ext-z',
+      disableWorkerScan: true,
+    });
+    const extFallbackMissing = await openModel(new TextEncoder().encode(buildWwrExteriorModel('4.', '$', false)), {
+      modelId: 'ext-fb-m',
       disableWorkerScan: true,
     });
     try {
@@ -247,9 +341,38 @@ describe('CLI ask, analyze, and export distinguish missing ($) from explicit 0. 
       const zeroOut = wallAreaRecipe.execute(zeroSession.bim, zeroSession.store);
       expect(zeroOut.value).toBe(0);
       expect(zeroOut.matchedEntities).toBe(1);
+
+      const wwrMissingOut = wwrRecipe.execute(wwrMissingWin.bim, wwrMissingWin.store);
+      expect(wwrMissingOut.ratio).toBeNull();
+      expect(wwrMissingOut.windowArea).toBeNull();
+      expect(wwrMissingOut.wallArea).toBe(20);
+      expect(wwrMissingOut.answer).not.toContain('0%');
+
+      const wwrZeroOut = wwrRecipe.execute(wwrZeroWin.bim, wwrZeroWin.store);
+      expect(wwrZeroOut.ratio).toBe(0);
+      expect(wwrZeroOut.windowArea).toBe(0);
+      expect(wwrZeroOut.wallArea).toBe(20);
+
+      const extMissingOut = extWallRecipe.execute(extMissing.bim, extMissing.store);
+      expect(extMissingOut.area).toBeNull();
+      expect(extMissingOut.count).toBe(1);
+      expect(extMissingOut.answer).not.toContain('0 m2');
+
+      const extZeroOut = extWallRecipe.execute(extZero.bim, extZero.store);
+      expect(extZeroOut.area).toBe(0);
+      expect(extZeroOut.count).toBe(1);
+
+      const extFallbackOut = extWallRecipe.execute(extFallbackMissing.bim, extFallbackMissing.store);
+      expect(extFallbackOut.area).toBeNull();
+      expect(extFallbackOut.count).toBe(1);
     } finally {
       missingSession.close();
       zeroSession.close();
+      wwrMissingWin.close();
+      wwrZeroWin.close();
+      extMissing.close();
+      extZero.close();
+      extFallbackMissing.close();
     }
   });
 

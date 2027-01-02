@@ -151,10 +151,13 @@ async function diff(input: Record<string, unknown>): Promise<DiffShape> {
  * shared PREAMBLE's storey (`#41`, Name 'L01') with a second, blank-named one
  * (`#42`) that the wall is actually placed under.
  */
-function blankStoreyWallBody(wallGuid: string): string {
+function blankStoreyWallBody(wallGuid: string, volumeLiteral = '2.'): string {
   return `#42= IFCBUILDINGSTOREY('${guid('BLKS')}',$,'',$,$,#40,$,$,.ELEMENT.,0.);
 #72= IFCWALL('${wallGuid}',$,'Wall',$,$,#40,$,'tag',$);
-#80= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('RCBS')}',$,$,$,(#72),#42);`;
+#80= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('RCBS')}',$,$,$,(#72),#42);
+#81= IFCQUANTITYVOLUME('GrossVolume',$,$,${volumeLiteral},$);
+#82= IFCELEMENTQUANTITY('${guid('QBKS')}',$,'Qto_WallBaseQuantities',$,$,(#81));
+#83= IFCRELDEFINESBYPROPERTIES('${guid('RDBK')}',$,$,$,(#72),#82);`;
 }
 
 beforeAll(async () => {
@@ -167,6 +170,8 @@ beforeAll(async () => {
   await load('sched-head', scheduleModel(guid('NEWT'), guid('PSTB'), guid('RELB')));
   await load('blank-storey-a', step(blankStoreyWallBody(guid('BSWA'))));
   await load('blank-storey-b', step(blankStoreyWallBody(guid('BSWB'))));
+  await load('missing-qty-a', step(blankStoreyWallBody(guid('MQWA'), '$')));
+  await load('zero-qty-b', step(blankStoreyWallBody(guid('ZQWB'), '0.')));
 }, 60_000);
 
 afterAll(async () => {
@@ -393,9 +398,9 @@ ${twinWallsBody(guid('MXE'), guid('MXF'))}`));
 describe('quantity_diff group_by storey — blank storey Name (regression: #3515-family)', () => {
   interface QuantityDiffRow {
     key: string;
-    left: number;
-    right: number;
-    delta: number;
+    left: number | null;
+    right: number | null;
+    delta: number | null;
     deltaPct: number | null;
   }
 
@@ -417,5 +422,25 @@ describe('quantity_diff group_by storey — blank storey Name (regression: #3515
     const rows = (result.structuredContent as { rows: QuantityDiffRow[] }).rows;
     expect(rows.map(r => r.key)).not.toContain('');
     expect(rows.map(r => r.key)).toContain('(none)');
+  });
+
+  it('does not fabricate a zero-total group when all quantities are missing ($)', async () => {
+    const tool = diffTools.find((t) => t.name === 'quantity_diff');
+    if (!tool) throw new Error('quantity_diff not registered');
+    const missing = await tool.handler(
+      { a: 'missing-qty-a', b: 'missing-qty-a', type: 'IfcWall', quantity: 'Volume', group_by: 'storey' },
+      ctx,
+    );
+    expect(missing.isError).toBeUndefined();
+    expect((missing.structuredContent as { rows: QuantityDiffRow[] }).rows).toEqual([]);
+
+    const vsZero = await tool.handler(
+      { a: 'missing-qty-a', b: 'zero-qty-b', type: 'IfcWall', quantity: 'Volume', group_by: 'storey' },
+      ctx,
+    );
+    expect(vsZero.isError).toBeUndefined();
+    expect((vsZero.structuredContent as { rows: QuantityDiffRow[] }).rows).toEqual([
+      { key: '(none)', left: null, right: 0, delta: null, deltaPct: null },
+    ]);
   });
 });

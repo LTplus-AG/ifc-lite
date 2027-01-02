@@ -10,6 +10,7 @@
 
 import { createReadOnlyInheritedContext } from '../type-inherited-values.js';
 import { printJson, getFlag, fatal, positionals, parseExpressId } from '../output.js';
+import { sanitizeQuantitySetsForJson, sanitizeTypePropertiesForJson } from './quantity-json.js';
 
 /** Flags that take a value: the value is never the model path (`--id 5 m.ifc`). */
 const PROPS_VALUE_FLAGS = new Set(['--id']);
@@ -36,10 +37,10 @@ export async function propsCommand(args: string[]): Promise<void> {
     objectType: entity.objectType || undefined,
     attributes: bim.attributes(ref),
     properties: bim.properties(ref),
-    quantities: bim.quantities(ref),
+    quantities: sanitizeQuantitySetsForJson(bim.quantities(ref)),
     classifications: bim.classifications(ref),
     materials: bim.materials(ref),
-    typeProperties: bim.typeProperties(ref),
+    typeProperties: sanitizeTypePropertiesForJson(bim.typeProperties(ref)),
     relationships: bim.relationships(ref),
   };
 

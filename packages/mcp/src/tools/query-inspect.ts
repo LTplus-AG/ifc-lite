@@ -6,6 +6,7 @@ import { extractLengthUnitScale } from '@ifc-lite/parser';
 import { pendingMutationsField, pendingOverlay } from '@ifc-lite/sdk/headless';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { materialFallbackName } from '../material-naming.js';
+import { sanitizeQuantitySetsForJson } from '../quantity-json.js';
 import { buildSpatialTree } from '../spatial-tree.js';
 import { READ_ONLY } from './annotations.js';
 import type { Tool } from './types.js';
@@ -126,7 +127,7 @@ export const getEntitiesBulk: Tool = {
       const e: Record<string, unknown> = { ...data }; // identity only; attributes need their own call, like get_entity
       if (include.has('attributes')) e.attributes = m.bim.attributes(ref);
       if (include.has('properties')) e.properties = m.bim.properties(ref);
-      if (include.has('quantities')) e.quantities = m.bim.quantities(ref);
+      if (include.has('quantities')) e.quantities = sanitizeQuantitySetsForJson(m.bim.quantities(ref));
       if (include.has('classifications')) e.classifications = m.bim.classifications(ref);
       if (include.has('materials')) e.materials = m.bim.materials(ref);
       entities[data.globalId] = e;

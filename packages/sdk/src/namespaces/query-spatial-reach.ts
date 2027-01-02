@@ -5,32 +5,62 @@
 /**
  * Spatial containment and decomposition tie-break resolver for `QueryReader`.
  *
- * Prefers the first non-cyclic candidate reachable from the model's first
- * `IfcProject` (matching `SpatialHierarchyBuilder` and `computeCanonicalParent`),
- * rejects aggregation/containment back-edges that close a cycle through the
- * origin entity, and caches upward reachability per mutation revision when the
- * backend exposes a live revision token.
+ * Follows canonical parents matching `computeCanonicalParent` and
+ * `computeReachableSpatialNodes` (`@ifc-lite/parser`):
+ *  1. Aggregation/nesting (`IfcRelAggregates` / `IfcRelNests`) always wins over
+ *     containment, choosing the first-declared parent that does not close a
+ *     decomposition cycle (via iterative Tarjan SCC).
+ *  2. Containment (`IfcRelContainedInSpatialStructure`) promotes a spatial
+ *     structure (other than `IfcProject`) only when it has no decomposition
+ *     parent.
+ *
+ * Memoizes canonical parents and project reachability in O(n) time and O(n)
+ * memory per mutation revision (never caching per-candidate ancestor sets).
  */
 
+import { IfcTypeEnum, IfcTypeEnumFromString, isSpatialStructureType } from '@ifc-lite/data';
 import type { BimBackend, EntityData, EntityRef } from '../types.js';
 
 const QUERY_REVISION_SYMBOL = Symbol.for('ifc-lite.query.mutationRevision');
 
-interface UpwardReach {
-  nodes: Set<string>;
+interface ReachState {
   reachesProject: boolean;
+  /** Hops to the terminal root along canonical parents, or `-1` on a cycle. */
+  depth: number;
+  /** Terminal sink key or cycle identifier for O(1) disjoint-component checks. */
+  component: string;
 }
 
 interface SpatialReachCache {
   revision: number;
   rootProjectByModel: Map<string, string | null>;
-  upward: Map<string, UpwardReach>;
+  decompLoop: Map<string, string>;
+  decompOrder: Map<string, number>;
+  decompLow: Map<string, number>;
+  decompOpen: string[];
+  canonicalParent: Map<string, EntityRef | null>;
+  reach: Map<string, ReachState>;
   containedIn: Map<string, EntityRef | null>;
   decomposedBy: Map<string, EntityRef | null>;
 }
 
 function refKey(ref: EntityRef): string {
   return `${ref.modelId}:${ref.expressId}`;
+}
+
+function createCache(revision: number): SpatialReachCache {
+  return {
+    revision,
+    rootProjectByModel: new Map(),
+    decompLoop: new Map(),
+    decompOrder: new Map(),
+    decompLow: new Map(),
+    decompOpen: [],
+    canonicalParent: new Map(),
+    reach: new Map(),
+    containedIn: new Map(),
+    decomposedBy: new Map(),
+  };
 }
 
 export class SpatialReachResolver {
@@ -48,25 +78,10 @@ export class SpatialReachResolver {
       if (this.reachCache?.revision === revision) {
         return { cache: this.reachCache, persistent: true };
       }
-      this.reachCache = {
-        revision,
-        rootProjectByModel: new Map(),
-        upward: new Map(),
-        containedIn: new Map(),
-        decomposedBy: new Map(),
-      };
+      this.reachCache = createCache(revision);
       return { cache: this.reachCache, persistent: true };
     }
-    return {
-      cache: {
-        revision: -1,
-        rootProjectByModel: new Map(),
-        upward: new Map(),
-        containedIn: new Map(),
-        decomposedBy: new Map(),
-      },
-      persistent: false,
-    };
+    return { cache: createCache(-1), persistent: false };
   }
 
   private rootProjectKey(modelId: string, cache: SpatialReachCache): string | null {
@@ -81,50 +96,188 @@ export class SpatialReachResolver {
     return rootKey;
   }
 
-  private upwardReach(candidate: EntityRef, cache: SpatialReachCache): UpwardReach {
-    const startKey = refKey(candidate);
-    const cached = cache.upward.get(startKey);
-    if (cached) return cached;
+  private isRootProject(ref: EntityRef, key: string, rootKey: string | null): boolean {
+    if (rootKey !== null) return key === rootKey;
+    const data = this.query.entityData(ref);
+    return data !== null && IfcTypeEnumFromString(data.type) === IfcTypeEnum.IfcProject;
+  }
 
-    const rootKey = this.rootProjectKey(candidate.modelId, cache);
-    const nodes = new Set<string>();
-    const stack: EntityRef[] = [candidate];
-    let reachesProject = false;
+  /** Iterative Tarjan SCC id in the inverse decomposition graph (O(V+E) total). */
+  private decompLoopOf(start: EntityRef, cache: SpatialReachCache): string {
+    const startKey = refKey(start);
+    const existing = cache.decompLoop.get(startKey);
+    if (existing !== undefined) return existing;
 
-    while (stack.length > 0) {
-      const current = stack.pop()!;
-      const key = refKey(current);
-      if (nodes.has(key)) continue;
-      nodes.add(key);
+    const visit = (ref: EntityRef) => {
+      const key = refKey(ref);
+      const pos = cache.decompOrder.size;
+      cache.decompOrder.set(key, pos);
+      cache.decompLow.set(key, pos);
+      cache.decompOpen.push(key);
+      return { key, parents: this.decompositionParents(ref), next: 0 };
+    };
 
-      const existing = cache.upward.get(key);
-      if (existing) {
-        for (const n of existing.nodes) nodes.add(n);
-        if (existing.reachesProject) reachesProject = true;
+    const path = cache.decompOrder.has(startKey) ? [] : [visit(start)];
+    while (path.length > 0) {
+      const step = path[path.length - 1]!;
+      if (step.next < step.parents.length) {
+        const parent = step.parents[step.next++]!;
+        const parentKey = refKey(parent);
+        if (!cache.decompOrder.has(parentKey)) {
+          path.push(visit(parent));
+        } else if (!cache.decompLoop.has(parentKey)) {
+          cache.decompLow.set(step.key, Math.min(cache.decompLow.get(step.key)!, cache.decompOrder.get(parentKey)!));
+        }
         continue;
       }
+      path.pop();
+      if (path.length > 0) {
+        const caller = path[path.length - 1]!;
+        cache.decompLow.set(caller.key, Math.min(cache.decompLow.get(caller.key)!, cache.decompLow.get(step.key)!));
+      }
+      if (cache.decompLow.get(step.key) !== cache.decompOrder.get(step.key)) continue;
+      for (;;) {
+        const popped = cache.decompOpen.pop()!;
+        cache.decompLoop.set(popped, step.key);
+        if (popped === step.key) break;
+      }
+    }
+    return cache.decompLoop.get(startKey)!;
+  }
 
-      const data = this.query.entityData(current);
-      if (!data) continue;
-      if (rootKey !== null ? key === rootKey : data.type === 'IfcProject') {
-        reachesProject = true;
+  /** Canonical parent matching `computeCanonicalParent` in `@ifc-lite/parser`. */
+  private canonicalParentOf(node: EntityRef, cache: SpatialReachCache): EntityRef | null {
+    const key = refKey(node);
+    if (cache.canonicalParent.has(key)) {
+      return cache.canonicalParent.get(key) ?? null;
+    }
+
+    // Pass 1: aggregation/nesting always wins over containment.
+    const decomp = this.decompositionParents(node);
+    if (decomp.length > 0) {
+      let chosen: EntityRef | null;
+      if (decomp.length === 1) {
+        chosen = this.query.entityData(decomp[0]!) !== null ? decomp[0]! : null;
+      } else {
+        const nodeLoop = this.decompLoopOf(node, cache);
+        const nonCyclic = decomp.find(
+          (parent) => this.query.entityData(parent) !== null && this.decompLoopOf(parent, cache) !== nodeLoop,
+        );
+        chosen = nonCyclic ?? decomp.find((parent) => this.query.entityData(parent) !== null) ?? null;
       }
-      for (const parent of this.decompositionParents(current)) {
-        stack.push(parent);
-      }
-      for (const container of this.query.related(current, 'IfcRelContainedInSpatialStructure', 'inverse')) {
-        stack.push(container);
+      cache.canonicalParent.set(key, chosen);
+      return chosen;
+    }
+
+    // Pass 2: promotion-by-containment only for unclaimed spatial structures != IfcProject.
+    const data = this.query.entityData(node);
+    if (data) {
+      const typeEnum = IfcTypeEnumFromString(data.type);
+      if (isSpatialStructureType(typeEnum) && typeEnum !== IfcTypeEnum.IfcProject) {
+        const containers = this.query.related(node, 'IfcRelContainedInSpatialStructure', 'inverse');
+        const container = containers.find((ref) => this.query.entityData(ref) !== null) ?? null;
+        cache.canonicalParent.set(key, container);
+        return container;
       }
     }
 
-    const result: UpwardReach = { nodes, reachesProject };
-    cache.upward.set(startKey, result);
-    return result;
+    cache.canonicalParent.set(key, null);
+    return null;
+  }
+
+  /** O(n) memoized canonical-parent reachability to the model's first `IfcProject`. */
+  private reachStateOf(start: EntityRef, cache: SpatialReachCache): ReachState {
+    const startKey = refKey(start);
+    const existing = cache.reach.get(startKey);
+    if (existing) return existing;
+
+    const rootKey = this.rootProjectKey(start.modelId, cache);
+    const trail: string[] = [];
+    const trailIndex = new Map<string, number>();
+
+    let cur: EntityRef | null = start;
+    let terminal: ReachState | null = null;
+    let cycleStart = -1;
+
+    while (cur !== null) {
+      const key = refKey(cur);
+      const memo = cache.reach.get(key);
+      if (memo) {
+        terminal = memo;
+        break;
+      }
+      const seenAt = trailIndex.get(key);
+      if (seenAt !== undefined) {
+        cycleStart = seenAt;
+        break;
+      }
+      if (this.isRootProject(cur, key, rootKey)) {
+        const rootState: ReachState = { reachesProject: true, depth: 0, component: key };
+        cache.reach.set(key, rootState);
+        terminal = rootState;
+        break;
+      }
+
+      trailIndex.set(key, trail.length);
+      trail.push(key);
+      cur = this.canonicalParentOf(cur, cache);
+    }
+
+    if (cycleStart >= 0) {
+      const cycleId = `cycle:${trail[cycleStart]!}`;
+      for (let i = trail.length - 1; i >= 0; i--) {
+        cache.reach.set(trail[i]!, { reachesProject: false, depth: -1, component: cycleId });
+      }
+    } else if (terminal !== null) {
+      let d = terminal.depth;
+      for (let i = trail.length - 1; i >= 0; i--) {
+        d = d >= 0 ? d + 1 : -1;
+        cache.reach.set(trail[i]!, { reachesProject: terminal.reachesProject, depth: d, component: terminal.component });
+      }
+    } else {
+      const sinkKey = trail[trail.length - 1]!;
+      for (let i = trail.length - 1; i >= 0; i--) {
+        cache.reach.set(trail[i]!, { reachesProject: false, depth: trail.length - 1 - i, component: sinkKey });
+      }
+    }
+
+    return cache.reach.get(startKey)!;
+  }
+
+  private closesCycle(
+    origin: EntityRef,
+    candidate: EntityRef,
+    kind: 'containedIn' | 'decomposedBy',
+    cache: SpatialReachCache,
+  ): boolean {
+    const originKey = refKey(origin);
+    const candidateKey = refKey(candidate);
+    if (candidateKey === originKey) return true;
+
+    if (kind === 'decomposedBy' && this.decompLoopOf(candidate, cache) === this.decompLoopOf(origin, cache)) {
+      return true;
+    }
+
+    const candState = this.reachStateOf(candidate, cache);
+    const originState = this.reachStateOf(origin, cache);
+    if (candState.component !== originState.component) return false;
+    if (candState.depth >= 0 && originState.depth >= 0 && candState.depth <= originState.depth) return false;
+
+    let cur: EntityRef | null = candidate;
+    const visited = new Set<string>();
+    while (cur !== null) {
+      const key = refKey(cur);
+      if (key === originKey) return true;
+      if (visited.has(key)) break;
+      visited.add(key);
+      cur = this.canonicalParentOf(cur, cache);
+    }
+    return false;
   }
 
   /**
    * Pick the preferred parent among `refs` for `origin`:
-   * 1. First non-cyclic candidate reachable from the model's first `IfcProject`.
+   * 1. First non-cyclic candidate whose canonical parent chain reaches the model's first `IfcProject`.
    * 2. Else first non-cyclic valid candidate.
    * 3. Else first valid candidate (never turns a present answer into `null`).
    */
@@ -153,11 +306,10 @@ export class SpatialReachResolver {
       if (!data) continue;
       if (firstValid === null) firstValid = data;
 
-      const reach = this.upwardReach(candidate, cache);
-      if (reach.nodes.has(originKey)) continue;
+      if (this.closesCycle(origin, candidate, kind, cache)) continue;
 
       if (firstNonCyclic === null) firstNonCyclic = data;
-      if (reach.reachesProject) {
+      if (this.reachStateOf(candidate, cache).reachesProject) {
         winner = data;
         break;
       }

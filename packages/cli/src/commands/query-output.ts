@@ -10,6 +10,7 @@
 import { findPropertyInSets } from '@ifc-lite/query';
 import { printJson, formatTable, hasFlag, fatal, firstNonBlank } from '../output.js';
 import { getQuantityValue, aggregateFinite, matchesQuantityName } from './query-aggregation.js';
+import { sanitizeQuantitySetsForJson, sanitizeTypePropertiesForJson } from './quantity-json.js';
 import {
   extractFirstMaterialName,
   type CliDetailBim, type CliEntityLike, type CliGroupBim, type CliPropertyItem, type CliQuantityBim,
@@ -377,10 +378,10 @@ export function outputEntities(entities: readonly CliEntityLike[], args: string[
       };
       if (showAttributes || showAll) entry.attributes = callDetail(bim.attributes, 'attributes', e.ref);
       if (showProps || showAll) entry.properties = bim.properties(e.ref);
-      if (showQuantities || showAll) entry.quantities = bim.quantities(e.ref);
+      if (showQuantities || showAll) entry.quantities = sanitizeQuantitySetsForJson(bim.quantities(e.ref));
       if (showMaterials || showAll) entry.materials = bim.materials(e.ref);
       if (showClassifications || showAll) entry.classifications = callDetail(bim.classifications, 'classifications', e.ref);
-      if (showTypeProps || showAll) entry.typeProperties = callDetail(bim.typeProperties, 'typeProperties', e.ref);
+      if (showTypeProps || showAll) entry.typeProperties = sanitizeTypePropertiesForJson(callDetail(bim.typeProperties, 'typeProperties', e.ref));
       if (showDocuments || showAll) entry.documents = callDetail(bim.documents, 'documents', e.ref);
       if (showRelationships || showAll) entry.relationships = callDetail(bim.relationships, 'relationships', e.ref);
       return entry;

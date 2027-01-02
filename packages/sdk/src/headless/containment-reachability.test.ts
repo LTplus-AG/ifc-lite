@@ -90,6 +90,76 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+const DISCONNECTED_AGG_WITH_STRAY_CONTAINMENT_MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('disconnected-agg-stray-contain.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#20=IFCBUILDING('${guid(20)}',$,'Building Connected',$,$,$,$,$,.ELEMENT.,$,$,$);
+#21=IFCBUILDING('${guid(21)}',$,'Building Disconnected',$,$,$,$,$,.ELEMENT.,$,$,$);
+#31=IFCBUILDINGSTOREY('${guid(31)}',$,'Storey A',$,$,$,$,$,.ELEMENT.,0.);
+#32=IFCBUILDINGSTOREY('${guid(32)}',$,'Storey B',$,$,$,$,$,.ELEMENT.,3.);
+#40=IFCWALL('${guid(40)}',$,'Wall 1',$,$,$,$,'W1',$);
+#12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#1,(#20));
+#13=IFCRELAGGREGATES('${guid(13)}',$,$,$,#20,(#32));
+#14=IFCRELAGGREGATES('${guid(14)}',$,$,$,#21,(#31));
+#15=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(15)}',$,$,$,(#31),#20);
+#50=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(50)}',$,$,$,(#40),#31);
+#51=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(51)}',$,$,$,(#40),#32);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+function buildLongChainModel(depth: number): string {
+  const lines: string[] = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('long-chain.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    `#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);`,
+  ];
+  let nextId = 10;
+  let prevConnected = 1;
+  let prevDisconnected: number | null = null;
+  const connectedStoreys: number[] = [];
+  const disconnectedStoreys: number[] = [];
+
+  for (let i = 0; i < depth; i++) {
+    const cId = nextId++;
+    const dId = nextId++;
+    const cRel = nextId++;
+    lines.push(`#${cId}=IFCBUILDINGSTOREY('${guid(cId)}',$,'Conn ${i}',$,$,$,$,$,.ELEMENT.,${i}.);`);
+    lines.push(`#${dId}=IFCBUILDINGSTOREY('${guid(dId)}',$,'Disc ${i}',$,$,$,$,$,.ELEMENT.,${i}.);`);
+    lines.push(`#${cRel}=IFCRELAGGREGATES('${guid(cRel)}',$,$,$,#${prevConnected},(#${cId}));`);
+    if (prevDisconnected !== null) {
+      const dRel = nextId++;
+      lines.push(`#${dRel}=IFCRELAGGREGATES('${guid(dRel)}',$,$,$,#${prevDisconnected},(#${dId}));`);
+    }
+    prevConnected = cId;
+    prevDisconnected = dId;
+    connectedStoreys.push(cId);
+    disconnectedStoreys.push(dId);
+  }
+
+  for (let i = 0; i < depth; i++) {
+    const wallId = nextId++;
+    const relDisc = nextId++;
+    const relConn = nextId++;
+    lines.push(`#${wallId}=IFCWALL('${guid(wallId)}',$,'Wall ${i}',$,$,$,$,'W${i}',$);`);
+    lines.push(`#${relDisc}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(relDisc)}',$,$,$,(#${wallId}),#${disconnectedStoreys[i]});`);
+    lines.push(`#${relConn}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(relConn)}',$,$,$,(#${wallId}),#${connectedStoreys[i]});`);
+  }
+
+  lines.push('ENDSEC;', 'END-ISO-10303-21;', '');
+  return lines.join('\n');
+}
+
 describe('SDK containment lookup prefers first-project reachable non-cyclic parents (#16209)', () => {
   it('picks project-connected storey B over earlier-declared disconnected storey A', async () => {
     const session = await openModel(new TextEncoder().encode(DISCONNECTED_FIRST_MODEL), {
@@ -209,6 +279,42 @@ describe('SDK containment lookup prefers first-project reachable non-cyclic pare
       const wallRef = { modelId: 'm', expressId: 40 };
       expect(session.bim.containedIn(wallRef)?.ref.expressId).toBe(31);
       expect(session.bim.storey(wallRef)?.ref.expressId).toBe(31);
+    } finally {
+      session.close();
+    }
+  });
+
+  it('follows canonical aggregation parents over stray containment edges (matching parser SpatialHierarchyBuilder)', async () => {
+    const session = await openModel(new TextEncoder().encode(DISCONNECTED_AGG_WITH_STRAY_CONTAINMENT_MODEL), {
+      modelId: 'm',
+      disableWorkerScan: true,
+    });
+    try {
+      const wallRef = { modelId: 'm', expressId: 40 };
+      // Storey A (#31) is aggregated under disconnected Building #21 and stray-contained by connected Building #20.
+      // Canonical parent of #31 is #21 (disconnected), so genuinely reachable Storey B (#32) must win.
+      expect(session.store.spatialHierarchy?.elementToStorey.get(40)).toBe(32);
+      expect(session.bim.containedIn(wallRef)?.ref.expressId).toBe(32);
+      expect(session.bim.storey(wallRef)?.ref.expressId).toBe(32);
+      expect(session.bim.path(wallRef).map((e) => e.ref.expressId)).toEqual([1, 20, 32, 40]);
+    } finally {
+      session.close();
+    }
+  });
+
+  it('resolves long spatial chains linearly with O(n) memoization', async () => {
+    const depth = 300;
+    const session = await openModel(new TextEncoder().encode(buildLongChainModel(depth)), {
+      modelId: 'm',
+      disableWorkerScan: true,
+    });
+    try {
+      const walls = session.bim.query().byType('IfcWall').toArray();
+      expect(walls).toHaveLength(depth);
+      for (const wall of walls) {
+        const index = Number(wall.name.replace('Wall ', ''));
+        expect(session.bim.storey(wall.ref)?.name).toBe(`Conn ${index}`);
+      }
     } finally {
       session.close();
     }

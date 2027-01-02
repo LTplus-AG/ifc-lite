@@ -38,8 +38,32 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+const STRAY_CONTAINMENT_MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('stray-containment-cli.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#20=IFCBUILDING('${guid(20)}',$,'Building Connected',$,$,$,$,$,.ELEMENT.,$,$,$);
+#21=IFCBUILDING('${guid(21)}',$,'Building Disconnected',$,$,$,$,$,.ELEMENT.,$,$,$);
+#31=IFCBUILDINGSTOREY('${guid(31)}',$,'Storey A',$,$,$,$,$,.ELEMENT.,0.);
+#32=IFCBUILDINGSTOREY('${guid(32)}',$,'Storey B',$,$,$,$,$,.ELEMENT.,3.);
+#40=IFCWALL('${guid(40)}',$,'Wall 1',$,$,$,$,'W1',$);
+#12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#1,(#20));
+#13=IFCRELAGGREGATES('${guid(13)}',$,$,$,#20,(#32));
+#14=IFCRELAGGREGATES('${guid(14)}',$,$,$,#21,(#31));
+#15=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(15)}',$,$,$,(#31),#20);
+#50=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(50)}',$,$,$,(#40),#31);
+#51=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(51)}',$,$,$,(#40),#32);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
 let tmpDir: string;
 let modelPath: string;
+let strayPath: string;
 
 async function runQueryJson<T = Record<string, unknown>>(args: string[]): Promise<T> {
   let stdout = '';
@@ -56,7 +80,9 @@ async function runQueryJson<T = Record<string, unknown>>(args: string[]): Promis
 beforeAll(async () => {
   tmpDir = await mkdtemp(join(tmpdir(), 'ifc-lite-cli-storey-reach-'));
   modelPath = join(tmpDir, 'disconnected-storey.ifc');
+  strayPath = join(tmpDir, 'stray-containment.ifc');
   await writeFile(modelPath, MODEL, 'utf8');
+  await writeFile(strayPath, STRAY_CONTAINMENT_MODEL, 'utf8');
 });
 
 afterAll(async () => {
@@ -101,5 +127,22 @@ describe('CLI query prefers project-connected storey over disconnected storey (#
     ]);
     expect(spatial['Storey A']).toEqual([]);
     expect(spatial['Storey B'].map((e) => e.name)).toEqual(['Wall 1']);
+  });
+
+  it('rejects a storey aggregated under a disconnected building even with a stray containment edge', async () => {
+    const grouped = await runQueryJson<Record<string, { count: number }>>([
+      strayPath, '--type', 'IfcWall', '--group-by', 'storey',
+    ]);
+    expect(grouped).toEqual({ 'Storey B': { count: 1 } });
+
+    const inA = await runQueryJson<Array<{ name: string }>>([
+      strayPath, '--type', 'IfcWall', '--storey', 'Storey A',
+    ]);
+    expect(inA).toEqual([]);
+
+    const inB = await runQueryJson<Array<{ name: string }>>([
+      strayPath, '--type', 'IfcWall', '--storey', 'Storey B',
+    ]);
+    expect(inB.map((e) => e.name)).toEqual(['Wall 1']);
   });
 });

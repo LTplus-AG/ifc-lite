@@ -17,6 +17,7 @@ import type { ComparisonOp, EntityData, QueryFilter } from '@ifc-lite/sdk';
 import type { Tool } from './types.js';
 import { fmtInt, okResult, paginate, resolveModel } from './util.js';
 import { materialFallbackName } from '../material-naming.js';
+import { sanitizeQuantitySetsForJson, sanitizeTypePropertiesForJson } from '../quantity-json.js';
 import { pendingMutationsField, pendingOverlay } from '@ifc-lite/sdk/headless';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { READ_ONLY } from './annotations.js';
@@ -332,12 +333,12 @@ const getEntity: Tool = {
     };
     if (include.has('attributes')) out.attributes = m.bim.attributes(ref);
     if (include.has('properties')) out.properties = m.bim.properties(ref);
-    if (include.has('quantities')) out.quantities = m.bim.quantities(ref);
+    if (include.has('quantities')) out.quantities = sanitizeQuantitySetsForJson(m.bim.quantities(ref));
     if (include.has('classifications')) out.classifications = m.bim.classifications(ref);
     if (include.has('materials')) out.materials = m.bim.materials(ref);
     if (include.has('documents')) out.documents = m.bim.documents(ref);
     if (include.has('relationships')) out.relationships = m.bim.relationships(ref);
-    if (include.has('type_properties')) out.typeProperties = m.bim.typeProperties(ref);
+    if (include.has('type_properties')) out.typeProperties = sanitizeTypePropertiesForJson(m.bim.typeProperties(ref));
     // Everything above already reflects this session's queued edits; the field
     // says the state is not on disk yet, and is absent when there is nothing
     // queued (#2004).

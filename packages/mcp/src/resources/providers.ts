@@ -17,6 +17,7 @@ import { foldedEntityCount, pendingMutationsField, pendingOverlay } from '@ifc-l
 import { buildSpatialTree } from '../spatial-tree.js';
 import { findByGlobalId } from '../tools/util.js';
 import { materialFallbackName } from '../material-naming.js';
+import { sanitizeQuantitySetsForJson } from '../quantity-json.js';
 import type { ResourceContents, ResourceDefinition, ResourceTemplate } from '../protocol/index.js';
 import type { LoadedModel, ToolContext } from '../context.js';
 import { modelAllowed } from '../auth/scope.js';
@@ -127,7 +128,7 @@ class EntityProvider implements ResourceProvider {
           objectType: data.objectType,
           attributes: model.bim.attributes(ref),
           properties: model.bim.properties(ref),
-          quantities: model.bim.quantities(ref),
+          quantities: sanitizeQuantitySetsForJson(model.bim.quantities(ref)),
           classifications: model.bim.classifications(ref),
           materials: model.bim.materials(ref),
           ...pendingMutationsField(pendingOverlay(model)),

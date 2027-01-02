@@ -239,13 +239,14 @@ const quantityDiff: Tool = {
         for (const qset of model.bim.quantities(e.ref)) {
           for (const q of qset.quantities) {
             if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
-            if (q.name.endsWith(qName)) { value = q.value; break; }
+            if (q.name.endsWith(qName) && Number.isFinite(q.value)) { value = q.value; break; }
           }
           if (value !== null) break;
         }
+        if (value === null) continue;
         const slot = out.get(key) ?? { count: 0, total: 0 };
         slot.count++;
-        if (value != null) slot.total += value;
+        slot.total += value;
         out.set(key, slot);
       }
       return out;
@@ -254,15 +255,23 @@ const quantityDiff: Tool = {
     const left1 = aggregate(left);
     const right1 = aggregate(right);
     const groups = new Set([...left1.keys(), ...right1.keys()]);
-    const rows: Array<{ key: string; left: number; right: number; delta: number; deltaPct: number | null }> = [];
+    const rows: Array<{
+      key: string;
+      left: number | null;
+      right: number | null;
+      delta: number | null;
+      deltaPct: number | null;
+    }> = [];
     for (const k of groups) {
-      const l = left1.get(k)?.total ?? 0;
-      const r = right1.get(k)?.total ?? 0;
-      const delta = r - l;
-      const pct = l === 0 ? null : (delta / l) * 100;
+      const leftSlot = left1.get(k);
+      const rightSlot = right1.get(k);
+      const l = leftSlot ? leftSlot.total : null;
+      const r = rightSlot ? rightSlot.total : null;
+      const delta = l !== null && r !== null ? r - l : null;
+      const pct = delta === null || l === null || l === 0 ? null : (delta / l) * 100;
       rows.push({ key: k, left: l, right: r, delta, deltaPct: pct });
     }
-    rows.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+    rows.sort((a, b) => Math.abs(b.delta ?? (b.right ?? b.left ?? 0)) - Math.abs(a.delta ?? (a.right ?? a.left ?? 0)));
     return okResult(
       `${rows.length} group(s) compared (${type}.${qName}).`,
       {

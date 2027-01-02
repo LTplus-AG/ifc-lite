@@ -41,13 +41,13 @@ import { fatal } from '../output.js';
  * substring tier matches storeys with different Names.
  */
 export function resolveStoreyIds(
-  bim: Pick<BimContext, 'storeys' | 'contains'> & Partial<Pick<BimContext, 'containedIn'>>,
+  bim: Pick<BimContext, 'storeys' | 'contains'> & Partial<Pick<BimContext, 'containedIn' | 'storey'>>,
   storeyFilter: string,
 ): Set<number> {
   const storeyIds = new Set<number>();
   for (const storey of resolveStoreys(bim, storeyFilter)) {
     for (const e of bim.contains(storey.ref)) {
-      const canonical = bim.containedIn?.(e.ref);
+      const canonical = bim.storey?.(e.ref) ?? bim.containedIn?.(e.ref);
       if (
         canonical
         && (canonical.ref.modelId !== storey.ref.modelId || canonical.ref.expressId !== storey.ref.expressId)

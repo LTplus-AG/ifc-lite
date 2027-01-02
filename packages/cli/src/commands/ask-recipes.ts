@@ -108,28 +108,59 @@ export const RECIPES: Recipe[] = [
     execute: (bim) => {
       const windows = bim.query().byType('IfcWindow').toArray();
       let windowArea = 0;
+      let measuredWindows = 0;
       for (const w of windows) {
         const val = getQuantity(bim, w.ref, ['Area']);
-        if (val !== undefined) windowArea += val;
+        if (val !== undefined) {
+          windowArea += val;
+          measuredWindows++;
+        }
       }
 
       // Per ISO 13790, WWR should use exterior wall area only
-      const { exteriorWalls, area: extWallArea, hasIsExternalData } = getExteriorWalls(bim);
+      const { exteriorWalls, area: extWallArea, measuredWalls: extMeasuredWalls, hasIsExternalData } = getExteriorWalls(bim);
       let wallArea: number;
+      let wallCount: number;
+      let measuredWalls: number;
       let wallSource: string;
       if (hasIsExternalData) {
         // Use exterior wall area (may be 0 if no walls are marked external)
         wallArea = extWallArea;
+        wallCount = exteriorWalls.length;
+        measuredWalls = extMeasuredWalls;
         wallSource = `${exteriorWalls.length} exterior walls`;
       } else {
         // Fallback to all walls only when IsExternal data is truly missing
         const allWalls = bim.query().byType('IfcWall').toArray();
         wallArea = 0;
+        measuredWalls = 0;
         for (const w of allWalls) {
           const val = getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
-          if (val !== undefined) wallArea += val;
+          if (val !== undefined) {
+            wallArea += val;
+            measuredWalls++;
+          }
         }
+        wallCount = allWalls.length;
         wallSource = `${allWalls.length} walls (all, IsExternal not available)`;
+      }
+
+      const missingWindows = windows.length > 0 && measuredWindows === 0;
+      const missingWalls = wallCount > 0 && measuredWalls === 0;
+      if (missingWindows || missingWalls) {
+        const missingParts = [
+          missingWindows ? `window area across ${windows.length} windows` : null,
+          missingWalls ? `wall area across ${wallSource}` : null,
+        ].filter((part): part is string => part !== null);
+        return {
+          answer: `Window-Wall Ratio unavailable: no measured ${missingParts.join(' or ')}`,
+          ratio: null,
+          windowArea: missingWindows ? null : round(windowArea),
+          wallArea: missingWalls ? null : round(wallArea),
+          measuredWindows,
+          measuredWalls,
+          wallSource,
+        };
       }
 
       const ratio = wallArea > 0 ? (windowArea / wallArea) * 100 : 0;
@@ -138,6 +169,8 @@ export const RECIPES: Recipe[] = [
         ratio: round(ratio),
         windowArea: round(windowArea),
         wallArea: round(wallArea),
+        measuredWindows,
+        measuredWalls,
         wallSource,
       };
     },
@@ -291,26 +324,49 @@ export const RECIPES: Recipe[] = [
     patterns: [/exterior.*wall/i, /external.*wall/i, /outside.*wall/i, /facade.*area/i],
     description: 'Count and measure exterior walls (IsExternal=true)',
     execute: (bim) => {
-      const { exteriorWalls, area: extArea, hasIsExternalData } = getExteriorWalls(bim);
+      const { exteriorWalls, area: extArea, measuredWalls, hasIsExternalData } = getExteriorWalls(bim);
       if (!hasIsExternalData) {
         // Fallback: no IsExternal property data available
         const allWalls = bim.query().byType('IfcWall').toArray();
         let totalArea = 0;
+        let measuredAll = 0;
         for (const w of allWalls) {
           const val = getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
-          if (val !== undefined) totalArea += val;
+          if (val !== undefined) {
+            totalArea += val;
+            measuredAll++;
+          }
+        }
+        if (measuredAll === 0 && allWalls.length > 0) {
+          return {
+            answer: `${allWalls.length} walls (IsExternal property not available — showing all walls), no measured area found`,
+            count: allWalls.length,
+            area: null,
+            measuredEntities: 0,
+            caveat: 'IsExternal property not found; results include all walls',
+          };
         }
         return {
           answer: `${allWalls.length} walls (IsExternal property not available — showing all walls), ${round(totalArea)} m2 total area`,
           count: allWalls.length,
           area: round(totalArea),
+          measuredEntities: measuredAll,
           caveat: 'IsExternal property not found; results include all walls',
+        };
+      }
+      if (measuredWalls === 0 && exteriorWalls.length > 0) {
+        return {
+          answer: `${exteriorWalls.length} exterior walls, no measured area found`,
+          count: exteriorWalls.length,
+          area: null,
+          measuredEntities: 0,
         };
       }
       return {
         answer: `${exteriorWalls.length} exterior walls, ${round(extArea)} m2 total area`,
         count: exteriorWalls.length,
         area: round(extArea),
+        measuredEntities: measuredWalls,
       };
     },
   },

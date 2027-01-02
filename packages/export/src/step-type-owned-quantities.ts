@@ -22,11 +22,31 @@ import { carryRenamedTypeQuantityEdits, type CarriedQuantityEdits } from './step
 
 const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
 
+function isMissingMeasurement(source: object): boolean {
+  return Reflect.get(source, MISSING_MEASUREMENT_SYMBOL) === true;
+}
+
 function copyMissingMeasurement<T extends object>(source: object, target: T): T {
-  if (Reflect.get(source, MISSING_MEASUREMENT_SYMBOL) === true) {
+  if (isMissingMeasurement(source)) {
     Object.defineProperty(target, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
   }
   return target;
+}
+
+function sameQuantityList(left: readonly Quantity[], right: readonly Quantity[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i]!;
+    const b = right[i]!;
+    if (
+      a.name !== b.name
+      || a.type !== b.type
+      || a.value !== b.value
+      || a.unit !== b.unit
+      || isMissingMeasurement(a) !== isMissingMeasurement(b)
+    ) return false;
+  }
+  return true;
 }
 
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
@@ -123,7 +143,7 @@ export function projectTypeQuantityEdits(
   const projected = mutationView.getQuantitiesForEntity(entityId, () => [...ownBase, ...relatedBase], true);
   for (const set of relatedBase) {
     const replacement = projected.find(candidate => candidate.globalId === set.globalId);
-    if (!replacement || JSON.stringify(replacement.quantities) !== JSON.stringify(set.quantities)) {
+    if (!replacement || !sameQuantityList(replacement.quantities, set.quantities)) {
       throw new Error('Relationship-attached Type quantity edits are unsupported');
     }
   }
@@ -196,7 +216,7 @@ export function collectTypeQuantitySources(
       qset.quantities.find(row => row.name === name),
     );
     const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved && edit(q.name)?.unitRemoved);
-    if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
+    if (source && !unreadableRemoved && sameQuantityList(quantities, qset.quantities)) continue;
     if (source) {
       replacements.set(source.setId, null);
       detachments.withholdTypeOwned(source.setId, entityId);
@@ -256,6 +276,7 @@ export function generateTypeQuantityCopy(
     const mutation = quantity && source.edit?.(quantity.name);
     const nativeUnit = entity.attributes[2] ?? null;
     const changed = first && quantity && (!base || quantity.type !== base.type || quantity.value !== base.value || quantity.unit !== base.unit
+      || isMissingMeasurement(quantity) !== isMissingMeasurement(base)
       || (simple && mutation?.unitRemoved && nativeUnit !== null));
     const lostUnit = deletedUnit(pass, entity);
     if (!changed || !quantity) {

@@ -63,7 +63,7 @@ export class IfcParser {
   /**
    * Parse IFC file into the legacy eager ParseResult shape.
    *
-   * @deprecated Prefer parseModel() and check report.completeness. parseColumnar() is only for reading a damaged file on purpose.
+   * @deprecated Prefer parseModel() and check report.completeness for STEP or IFCZIP input. This compatibility adapter uses the shared scanner before eager extraction. Use parseColumnar() for best-effort recovery or lower-level inputs such as SharedArrayBuffer and IfcSourceBytes.
    */
   async parse(buffer: ArrayBuffer, options: ParseOptions = {}): Promise<ParseResult> {
     const uint8Buffer = new Uint8Array(buffer);

@@ -1,6 +1,6 @@
 # @ifc-lite/flow-nodes
 
-Install this package with [`@ifc-lite/flow`](https://www.npmjs.com/package/@ifc-lite/flow) to use the standard BIM nodes in the viewer or the headless CLI. The standard node library for `@ifc-lite/flow`, built on the ifc-lite SDK (`BimContext`). Portable nodes run in the viewer and in the headless CLI. Nodes requiring viewer session services report unavailable on hosts that do not supply them.
+The viewer and CLI already include this package; install it with [`@ifc-lite/flow`](https://www.npmjs.com/package/@ifc-lite/flow) only to run the standard BIM nodes in a custom host. The standard node library for `@ifc-lite/flow`, built on the ifc-lite SDK (`BimContext`). Portable nodes run in the viewer and in the headless CLI. Nodes requiring viewer session services report unavailable on hosts that do not supply them.
 
 ## Install
 

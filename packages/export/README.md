@@ -72,10 +72,13 @@ const result = new StepExporter(store, mutationView).export({
   schema: store.schemaVersion,
   applyMutations: true,     // default true when a view is supplied
 });
+for (const warning of result.stats.warnings) console.warn(warning);
 
 // Wrap as a Blob for download or upload
 const blob = new Blob([new Uint8Array(result.content)], { type: 'application/x-step' });
 ```
+
+Review `result.stats.warnings` before saving. An edit that cannot be written can be left out. `schema` may also name another version (for example `'IFC4'` or `'IFC4X3'`) for a deliberate conversion (see the [Exporting Guide](https://ifclite.dev/docs/guide/exporting/)). The whole-file WebAssembly writer requires inputs smaller than 2 GiB (2,147,483,648 bytes), and smaller inputs can still exhaust memory.
 
 ### Other ways
 
@@ -231,12 +234,12 @@ export async function showGlb(renderer: Renderer) {
 ## Reading `.xlsx` workbooks
 
 `@ifc-lite/export` provides a bounded OOXML `.xlsx` reader (`readXlsxWorkbook`
-and `selectXlsxHeaderRow`). The Flow nodes
-read workbooks with their own `readXlsxTable`. It inflates only the selected worksheet, preserves cell
-types, dates, shared and rich text, number formats, alignment indentation,
-merged ranges, and sheet visibility state, and refuses files over the configured
-limits with a structured `XlsxReadError`. A limit you pass must be a whole number
-of 0 or more; `undefined` keeps the default.
+and `selectXlsxHeaderRow`). `readXlsxWorkbook` inflates only the selected worksheet.
+It preserves cell types, dates, shared and rich text, number formats, alignment
+indentation, merged ranges and sheet visibility, and refuses files over the
+configured limits with a structured `XlsxReadError`. A limit you pass must be a
+whole number of 0 or more; `undefined` keeps the default. Flow nodes use a
+separate ExcelJS-based `readXlsxTable` reader.
 
 The reader takes the files that spreadsheet programs write. No value it understands
 is returned wrong or left out without a message: it either refuses the file with the

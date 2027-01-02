@@ -1,6 +1,6 @@
 # @ifc-lite/flow
 
-Install this package to evaluate BIM node graphs in the viewer or the headless CLI. For the standard nodes, also install [`@ifc-lite/flow-nodes`](https://www.npmjs.com/package/@ifc-lite/flow-nodes). Keyed-data graph runtime for BIM workflows: the engine behind ifc-lite's node graphs. Pure TypeScript, no DOM, no SDK dependency — the same graph evaluates in the browser viewer and in the headless CLI.
+The viewer and CLI already include this package; install it directly only to evaluate BIM node graphs in a custom host (also install [`@ifc-lite/flow-nodes`](https://www.npmjs.com/package/@ifc-lite/flow-nodes) for the standard nodes). Keyed-data graph runtime for BIM workflows: the engine behind ifc-lite's node graphs. Pure TypeScript, no DOM, no SDK dependency — the same graph evaluates in the browser viewer and in the headless CLI.
 
 ## What it does
 

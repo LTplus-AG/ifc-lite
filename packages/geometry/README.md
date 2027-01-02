@@ -52,9 +52,9 @@ console.log(`${meshes.length} placed meshes`, coordinateInfo);
 // Positions are relative to `origin`: render-frame position = (origin ?? [0, 0, 0]) + position (Y up, metres)
 ```
 
-`processAdaptive()` meshes files under 2 MB (`sizeThreshold`) in one batch. Larger files go to the worker pool when workers can run here, and otherwise stream on the main thread. With `{ enableInstancing: false }`, every part arrives as an ordinary flat mesh in `event.meshes`. Models with many repeats can then need more memory and draw calls.
+`processAdaptive()` returns an async generator; meshing starts only when you consume it. It meshes files under 2 MB (`sizeThreshold`) in one batch. Larger files go to the worker pool when workers can run here, and otherwise stream on the main thread. With `{ enableInstancing: false }`, every part arrives as an ordinary flat mesh in `event.meshes`. Models with many repeats can then need more memory and draw calls.
 
-Listen for `unitRefused` throughout the stream: if a project has an unusable length unit, affected geometry cannot be placed (`event.partial === true` when other projects in the file still have usable units). Throwing on `unitRefused`, as above, refuses any incomplete load.
+Listen for `unitRefused` throughout the stream and reject the load when it occurs. From the next release, the small-file adaptive path also reports refused geometry, and `event.partial === true` means other projects still have usable units. In 20.1.0, a small adaptive load can omit refused geometry without this event. Check `complete.skippedHungElements` separately.
 
 IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `isPlacedGeometryClass(geometryClassOf(m))` keeps placed occurrences and material-layer slices (an absent `geometryClass` counts as an occurrence) and drops type-library shapes. Rooms, zones, openings and virtual elements can arrive as meshes too, so the filter leaves them out by `ifcType`.
 

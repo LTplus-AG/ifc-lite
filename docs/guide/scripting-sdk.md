@@ -327,7 +327,7 @@ The full `ifc-lite schema` dump lists the root `bim` methods and 14 entries for 
 
 ### IFC 5D cost data
 
-`bim.cost` reads the canonical cost graph from the loaded IFC source snapshot.
+`bim.cost` reads the canonical cost graph, including pending edits in the session's mutation overlay by default (pass `{ includeMutations: false }` to read the file on disk as-is).
 References are model-qualified and evaluated amounts remain decimal strings:
 
 The example below uses the canonical fixture at

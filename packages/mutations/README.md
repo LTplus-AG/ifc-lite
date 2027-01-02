@@ -380,7 +380,7 @@ const json = manager.exportChangeSet(changeSet.id);
 const restored = manager.importChangeSet(json);
 ```
 
-To write a real `.ifc` file with the changes baked in, pass the view to `StepExporter` from `@ifc-lite/export`: `new StepExporter(store, view).export({ schema: store.schemaVersion, applyMutations: true })`. The `exportToStep(store, options)` shortcut takes no mutation view, so it writes the source data without these edits.
+To write a real `.ifc` file with the changes baked in, pass the view to `StepExporter` from `@ifc-lite/export`: `new StepExporter(store, view).export({ schema: store.schemaVersion, applyMutations: true })`. `schema` may also name another version (for example `'IFC4'` or `'IFC4X3'`) for a deliberate conversion (see the [Exporting Guide](https://ifclite.dev/docs/guide/exporting/)). The `exportToStep(store, options)` shortcut takes no mutation view, so it writes the source data without these edits.
 
 ## Features
 

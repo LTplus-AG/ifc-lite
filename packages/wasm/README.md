@@ -152,6 +152,7 @@ try {
 
   const pre = api.buildPrePassOnce(bytes);
   if (pre.unitRefused) throw new Error('Unsupported length unit');
+  if (pre.projectUnits) throw new Error('Mixed project units require per-project batching. Use GeometryProcessor.processAdaptive().');
   if (pre.hasBlobTexture) await initExtras(); // PNG/JPEG decoder for IfcBlobTexture
   // Large-coordinate models: pre.needsShift / pre.rtcOffset give the RTC origin.
   for (let start = 0; start < pre.totalJobs; start += 100) {
@@ -162,7 +163,7 @@ try {
       pre.rtcOffset?.[0] ?? 0, pre.rtcOffset?.[1] ?? 0, pre.rtcOffset?.[2] ?? 0,
       pre.needsShift,
       pre.voidKeys, pre.voidCounts, pre.voidValues,
-      pre.styleIds, pre.styleColors,
+      pre.styleIds, pre.styleColors, pre.planeAngleToRadians,
     );
     try {
       for (let i = 0; i < collection.length; i++) {
@@ -190,6 +191,8 @@ try {
   }
 }
 ```
+
+This example accepts one unit system. For files with several project unit systems, use `GeometryProcessor.processAdaptive()`.
 
 When reusing an API, every prepass or entity-index installation clears the
 previous content's derived caches and style finishes. Install finishes and

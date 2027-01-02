@@ -87,6 +87,9 @@ const streamed = await client.parseParquetStream(file, (batch) => {
   );
   if (upload.ok === false) throw new Error(upload.reason);
 });
+if (streamed.metadata.length_unit_refused !== undefined) {
+  throw new Error(`Geometry refused: unusable length unit (#${streamed.metadata.length_unit_refused})`);
+}
 console.log(`Done: ${streamed.stats.total_meshes} meshes`);
 ```
 

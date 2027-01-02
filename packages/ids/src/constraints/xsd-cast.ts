@@ -134,10 +134,7 @@ export function literalCastsUnder(value: string, xsdType: string): boolean {
  * type-compatible with a restriction's declared `@base` before its
  * lexical form is pattern-matched.
  */
-const NUMERIC_BASE_LOCALS = new Set([
-  'decimal',
-  'double',
-  'float',
+const INTEGER_BASE_LOCALS = new Set([
   'integer',
   'long',
   'int',
@@ -153,6 +150,13 @@ const NUMERIC_BASE_LOCALS = new Set([
   'unsignedbyte',
 ]);
 
+const NUMERIC_BASE_LOCALS = new Set([
+  'decimal',
+  'double',
+  'float',
+  ...INTEGER_BASE_LOCALS,
+]);
+
 /** Strip any namespace prefix (`xs:`, `xsd:`) and lower-case the base. */
 function baseLocalName(base: string | undefined): string {
   if (!base) return '';
@@ -163,6 +167,37 @@ function baseLocalName(base: string | undefined): string {
 /** True iff the restriction `@base` declares a numeric value space. */
 export function isNumericXsdBase(base: string | undefined): boolean {
   return NUMERIC_BASE_LOCALS.has(baseLocalName(base));
+}
+
+/**
+ * Derive exact-integer vs floating-point comparison mode from a single XSD
+ * datatype name (`xs:integer`, `xs:double`, `xs:decimal`, …).
+ */
+export function numericModeFromXsdBase(
+  base: string | undefined
+): 'integer' | 'float' | undefined {
+  const local = baseLocalName(base);
+  if (INTEGER_BASE_LOCALS.has(local)) return 'integer';
+  if (NUMERIC_BASE_LOCALS.has(local)) return 'float';
+  return undefined;
+}
+
+/**
+ * Derive exact-integer vs floating-point comparison mode from a slot's XSD
+ * datatype list. A slot admitting floating-point/decimal values preserves
+ * float tolerance; a slot whose only numeric type is integer compares exact.
+ */
+export function numericModeFromXsdTypes(
+  xsdTypes: readonly string[] | undefined
+): 'integer' | 'float' | undefined {
+  if (!xsdTypes || xsdTypes.length === 0) return undefined;
+  let hasInteger = false;
+  for (const t of xsdTypes) {
+    const mode = numericModeFromXsdBase(t);
+    if (mode === 'float') return 'float';
+    if (mode === 'integer') hasInteger = true;
+  }
+  return hasInteger ? 'integer' : undefined;
 }
 
 /** True iff the restriction `@base` declares the boolean value space. */

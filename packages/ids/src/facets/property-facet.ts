@@ -20,7 +20,7 @@ import {
   qualifiedPropertyNames,
   passesCastGate,
   isAbsentPropertyValue,
-  isStringOnlyValue,
+  propertyValueMatchOptions,
 } from './property-facet-helpers.js';
 
 export { propertyFacetPasses } from './property-facet-helpers.js';
@@ -254,9 +254,9 @@ function checkSingleProperty(
     // Multi-valued IFC properties (IfcPropertyEnumeratedValue,
     // IfcPropertyListValue) pass if ANY individual value satisfies the
     // constraint, per upstream ifctester semantics.
-    const stringOnly = isStringOnlyValue(facet, prop, schemaVersion);
+    const matchOptions = propertyValueMatchOptions(facet, prop, schemaVersion);
     const candidateValues = prop.values && prop.values.length > 0 ? prop.values : [propValue];
-    const anyMatch = candidateValues.some((v) => matchConstraint(facet.value!, v, { stringOnly }));
+    const anyMatch = candidateValues.some((v) => matchConstraint(facet.value!, v, matchOptions));
 
     if (!anyMatch) {
       const failureType =

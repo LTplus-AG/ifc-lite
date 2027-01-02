@@ -5,6 +5,7 @@
 import { IFCX_LENGTH_UNIT_SCALE, type IfcxParseResult } from '@ifc-lite/ifcx';
 import type { ClassificationInfo } from './classification-resolver.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { markIfcxClassificationsStore } from './ifcx-classification-marker.js';
 import { buildTabularDataStore } from './tabular-data-store.js';
 
 /**
@@ -70,6 +71,9 @@ export function buildIfcxDataStore(ifcxResult: IfcxStoreInput, buffer: ArrayBuff
       ...(ifcxResult.georeferencePaths ? { ifcxPaths: ifcxResult.georeferencePaths } : {}),
     } : undefined,
   });
+  if (resolvedClassifications) {
+    markIfcxClassificationsStore(store);
+  }
   // Prefer the exact enabled-layer snapshot captured when `ifcxResult` was
   // composed; otherwise fall back to `layerStack.getEnabledLayers()` (strongest
   // first -> reversed to weakest first for composition).

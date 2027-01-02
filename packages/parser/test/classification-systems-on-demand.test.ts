@@ -12,6 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { extractClassificationSystemsOnDemand } from '../src/columnar-parser.js';
 import type { IfcDataStore } from '../src/columnar-parser.js';
+import { buildIfcxDataStore, EMPTY_SOURCE_BYTES, parseIfcx } from '../src/index.js';
 import type { EntityRef } from '../src/types.js';
 
 /** Helper: build a minimal IfcDataStore from STEP lines (mirrors the
@@ -145,6 +146,81 @@ describe('extractClassificationSystemsOnDemand', () => {
     expect(extractClassificationSystemsOnDemand(store)).toEqual({
       names: [],
       unresolved: false,
+    });
+  });
+
+  it('discovers model-wide classification systems from IFCX-built stores without leaking an enumerable property (#16208)', async () => {
+    const doc = {
+      header: {
+        id: 'ifcx-systems',
+        ifcxVersion: 'ifcx-alpha',
+        dataVersion: '1',
+        author: 'test',
+        timestamp: '2026-01-01T00:00:00Z',
+      },
+      imports: [],
+      schemas: {},
+      data: [
+        {
+          path: 'wall-1',
+          attributes: {
+            'bsi::ifc::class': {
+              code: 'IfcWall',
+              uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/IfcWall',
+            },
+            'ifclite::classifications': [
+              { system: 'eBKP-H', code: 'C2.1' },
+              { system: 'Uniclass 2015', code: 'EF_25_10' },
+            ],
+          },
+        },
+      ],
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(doc));
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const store = buildIfcxDataStore(await parseIfcx(buffer), buffer);
+
+    expect(extractClassificationSystemsOnDemand(store)).toEqual({
+      names: ['Uniclass 2015', 'eBKP-H'],
+      unresolved: false,
+    });
+    expect(
+      Object.getOwnPropertyDescriptor(store, Symbol.for('ifc-lite.store.ifcxClassifications'))
+        ?.enumerable,
+    ).toBe(false);
+  });
+
+  it('does NOT leak uncorroborated resolvedClassifications from a server-backed tabular store (#16208)', () => {
+    const serverStore = {
+      source: EMPTY_SOURCE_BYTES,
+      sourceKind: 'tabular',
+      entityIndex: { byId: new Map(), byType: new Map() },
+      resolvedClassifications: new Map([
+        [10, [{ system: 'UncorroboratedSystem', identification: 'X1' }]],
+      ]),
+    } as unknown as IfcDataStore;
+
+    expect(extractClassificationSystemsOnDemand(serverStore)).toEqual({
+      names: [],
+      unresolved: false,
+    });
+
+    // When the server index DOES corroborate IFCCLASSIFICATION entities, preserve unresolved: true (#3948).
+    const corroboratedServerStore = {
+      source: EMPTY_SOURCE_BYTES,
+      sourceKind: 'tabular',
+      entityIndex: {
+        byId: new Map(),
+        byType: new Map([['IFCCLASSIFICATION', [5]]]),
+      },
+      resolvedClassifications: new Map([
+        [10, [{ system: 'Uniclass 2015', identification: 'EF_25_10' }]],
+      ]),
+    } as unknown as IfcDataStore;
+
+    expect(extractClassificationSystemsOnDemand(corroboratedServerStore)).toEqual({
+      names: [],
+      unresolved: true,
     });
   });
 });

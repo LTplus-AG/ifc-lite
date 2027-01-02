@@ -8,8 +8,8 @@
 
 import type { IDSMaterialFacet, IFCDataAccessor } from '../types.js';
 import type { FacetCheckResult } from './index.js';
-import { matchConstraint, formatConstraint } from '../constraints/index.js';
-import { isNumericXsdBase } from '../constraints/xsd-cast.js';
+import { matchConstraint, formatConstraint, type MatchOptions } from '../constraints/index.js';
+import { numericModeFromXsdBase } from '../constraints/xsd-cast.js';
 
 /**
  * Check if an entity matches a material facet
@@ -53,8 +53,11 @@ export function checkMaterialFacet(
 
   // IfcMaterial.Name and Category are IfcLabel strings: compare as exact text
   // unless an explicit numeric restriction base is specified.
-  const matchOpts = {
-    stringOnly: !('base' in facet.value && isNumericXsdBase(facet.value.base)),
+  const baseNumericMode =
+    'base' in facet.value ? numericModeFromXsdBase(facet.value.base) : undefined;
+  const matchOpts: MatchOptions = {
+    stringOnly: baseNumericMode === undefined,
+    numericMode: baseNumericMode,
   };
   // Check if any readable material matches the value constraint
   const matchingMaterials = resolvedMaterials.filter(

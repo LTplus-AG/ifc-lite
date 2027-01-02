@@ -37,8 +37,9 @@ DATA;
 #21=IFCPROPERTYSINGLEVALUE('LabelCode',$,IFCLABEL('001'),$);
 #22=IFCPROPERTYSINGLEVALUE('TextCode',$,IFCTEXT('001'),$);
 #23=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(1),$);
-#24=IFCPROPERTYSET('0000000000000000000024',$,'Pset_Test',$,(#21,#22,#23));
-#25=IFCRELDEFINESBYPROPERTIES('0000000000000000000025',$,$,$,(#20),#24);
+#24=IFCPROPERTYSINGLEVALUE('FracLabel',$,IFCLABEL('1.5'),$);
+#25=IFCPROPERTYSET('0000000000000000000025',$,'Pset_Test',$,(#21,#22,#23,#24));
+#26=IFCRELDEFINESBYPROPERTIES('0000000000000000000026',$,$,$,(#20),#25);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -148,6 +149,75 @@ describe('exact text equality for leading-zero strings (#16208)', () => {
 
     const labelProp = await run(propertyIds('LabelCode', '<simpleValue>1</simpleValue>'));
     expect(labelProp.status).toBe('fail');
+
+    const labelStringEnum = await run(
+      propertyIds('LabelCode', '<xs:restriction base="xs:string"><xs:enumeration value="1"/></xs:restriction>'),
+    );
+    expect(labelStringEnum.status).toBe('fail');
+
+    const labelUntypedEnum = await run(
+      propertyIds('LabelCode', '<xs:restriction><xs:enumeration value="1"/></xs:restriction>'),
+    );
+    expect(labelUntypedEnum.status).toBe('fail');
+
+    // Explicit numeric restriction base takes precedence over IFCLABEL text classification.
+    const labelIntegerEnum = await run(
+      propertyIds('LabelCode', '<xs:restriction base="xs:integer"><xs:enumeration value="1"/></xs:restriction>'),
+    );
+    expect(labelIntegerEnum.status).toBe('pass');
+
+    const labelIntegerEnumTypedFacet = await run(
+      propertyIds(
+        'LabelCode',
+        '<xs:restriction base="xs:integer"><xs:enumeration value="1"/></xs:restriction>',
+        'IFCLABEL',
+      ),
+    );
+    expect(labelIntegerEnumTypedFacet.status).toBe('pass');
+
+    const labelDecimalEnum = await run(
+      propertyIds('LabelCode', '<xs:restriction base="xs:decimal"><xs:enumeration value="1"/></xs:restriction>'),
+    );
+    expect(labelDecimalEnum.status).toBe('pass');
+
+    const labelDoubleEnum = await run(
+      propertyIds('LabelCode', '<xs:restriction base="xs:double"><xs:enumeration value="1"/></xs:restriction>'),
+    );
+    expect(labelDoubleEnum.status).toBe('pass');
+
+    const labelFloatEnum = await run(
+      propertyIds('LabelCode', '<xs:restriction base="xs:float"><xs:enumeration value="1"/></xs:restriction>'),
+    );
+    expect(labelFloatEnum.status).toBe('pass');
+
+    // Non-integral text still fails an explicit xs:integer restriction.
+    const fracLabelIntegerEnum = await run(
+      propertyIds('FracLabel', '<xs:restriction base="xs:integer"><xs:enumeration value="1"/></xs:restriction>'),
+    );
+    expect(fracLabelIntegerEnum.status).toBe('fail');
+
+    // Applicability path (propertyFacetPasses) matches checkPropertyFacet semantics.
+    const applicabilityCheck = await run(`<?xml version="1.0" encoding="UTF-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <info><title>applicability-numeric-base</title></info>
+  <specifications>
+    <specification name="Applicability xs:integer on IFCLABEL" ifcVersion="IFC4">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCWALL</simpleValue></name></entity>
+        <property>
+          <propertySet><simpleValue>Pset_Test</simpleValue></propertySet>
+          <baseName><simpleValue>LabelCode</simpleValue></baseName>
+          <value><xs:restriction base="xs:integer"><xs:enumeration value="1"/></xs:restriction></value>
+        </property>
+      </applicability>
+      <requirements>
+        <attribute><name><simpleValue>Name</simpleValue></name></attribute>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>`);
+    expect(applicabilityCheck.applicableCount).toBe(1);
+    expect(applicabilityCheck.status).toBe('pass');
 
     const textProp = await run(propertyIds('TextCode', '<simpleValue>1</simpleValue>'));
     expect(textProp.status).toBe('fail');

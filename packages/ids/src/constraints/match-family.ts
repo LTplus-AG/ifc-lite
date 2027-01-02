@@ -29,10 +29,12 @@ import {
   compareBoolean,
   compareNumeric,
   compareString,
+  isExactIntegerLiteral,
   isStrictNumericLiteral,
   isBooleanLiteral,
+  type NumericCompareMode,
 } from './comparators.js';
-import { isNumericXsdBase, isBooleanXsdBase } from './xsd-cast.js';
+import { isNumericXsdBase, isBooleanXsdBase, numericModeFromXsdBase } from './xsd-cast.js';
 import { translateXsdRegex } from './xsd-regex.js';
 import { matchBounds } from './match-bounds.js';
 import { assertGuardedRegexPattern, UnsafeRegexPatternError } from '@ifc-lite/regex-guard';
@@ -53,15 +55,16 @@ export function matchOneFamily(
   constraint: IDSConstraint,
   actualValue: string | number | boolean,
   ci: boolean,
-  stringOnly?: boolean
+  stringOnly?: boolean,
+  numericMode?: NumericCompareMode
 ): boolean {
   switch (constraint.type) {
     case 'simpleValue':
-      return matchSimpleValue(constraint, actualValue, ci, stringOnly);
+      return matchSimpleValue(constraint, actualValue, ci, stringOnly, numericMode);
     case 'pattern':
       return matchPattern(constraint, actualValue, ci);
     case 'enumeration':
-      return matchEnumeration(constraint, actualValue, ci, stringOnly);
+      return matchEnumeration(constraint, actualValue, ci, stringOnly, numericMode);
     case 'bounds':
       return matchBounds(constraint, actualValue);
     default:
@@ -118,9 +121,16 @@ function matchSimpleValue(
   constraint: IDSSimpleValue,
   actualValue: string | number | boolean,
   caseInsensitive: boolean,
-  stringOnly?: boolean
+  stringOnly?: boolean,
+  numericMode?: NumericCompareMode
 ): boolean {
   const expected = constraint.value;
+  if (numericMode === 'integer') {
+    const actualStr = String(actualValue);
+    if (isStrictNumericLiteral(actualStr) && !isExactIntegerLiteral(actualStr)) {
+      return false;
+    }
+  }
   const stringResult = compareString(expected, actualValue, caseInsensitive);
   if (stringResult !== undefined) return stringResult;
   // A string-typed IFC value only matches through string equality (#6117).
@@ -129,7 +139,7 @@ function matchSimpleValue(
   // equality — skip the comparators that would return undefined anyway.
   if (!isCoercibleSimpleValue(constraint)) return false;
   if (!blockLeadingZeroStringCoercion(expected, actualValue, stringOnly)) {
-    const numericResult = compareNumeric(expected, actualValue, constraint.toleranceRule);
+    const numericResult = compareNumeric(expected, actualValue, constraint.toleranceRule, numericMode);
     if (numericResult !== undefined) return numericResult;
   }
   const booleanResult = compareBoolean(expected, actualValue);
@@ -314,14 +324,24 @@ function matchEnumeration(
   constraint: IDSEnumerationConstraint,
   actualValue: string | number | boolean,
   caseInsensitive: boolean,
-  stringOnly?: boolean
+  stringOnly?: boolean,
+  numericMode?: NumericCompareMode
 ): boolean {
+  const effectiveNumericMode =
+    numericModeFromXsdBase(constraint.base) ?? numericMode;
+  const actualStr = String(actualValue);
+  if (
+    effectiveNumericMode === 'integer' &&
+    isStrictNumericLiteral(actualStr) &&
+    !isExactIntegerLiteral(actualStr)
+  ) {
+    return false;
+  }
   // O(1) fast path: a set hit is exactly the condition under which
   // `compareString` would have returned true for some value, so this
   // never changes the outcome — misses fall through to the full
   // comparator walk for numeric / boolean semantics.
   const sets = getEnumValueSets(constraint);
-  const actualStr = String(actualValue);
   if (sets.exact.has(actualStr)) return true;
   if (caseInsensitive && sets.upper.has(actualStr.toUpperCase())) return true;
   // Same string-only rule as `matchSimpleValue` (#6117).
@@ -334,7 +354,12 @@ function matchEnumeration(
     const stringResult = compareString(v, actualValue, caseInsensitive);
     if (stringResult !== undefined) return stringResult;
     if (!blockLeadingZeroStringCoercion(v, actualValue, stringOnly, constraint.base)) {
-      const numericResult = compareNumeric(v, actualValue, constraint.toleranceRule);
+      const numericResult = compareNumeric(
+        v,
+        actualValue,
+        constraint.toleranceRule,
+        effectiveNumericMode
+      );
       if (numericResult !== undefined) return numericResult;
     }
     const booleanResult = compareBoolean(v, actualValue);

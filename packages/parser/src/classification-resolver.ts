@@ -12,6 +12,7 @@ import { EntityExtractor } from './entity-extractor.js';
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { classificationEdges, classificationRecord, classificationSystemIds, type ClassificationReadView } from './classification-overlay.js';
+import { ifcxClassificationSystemNames } from './ifcx-classification-marker.js';
 
 export interface ClassificationInfo {
     system?: string;
@@ -298,8 +299,7 @@ export function extractClassificationSystemsOnDemand(store: IfcDataStore, view?:
     // @raw-entity-enumeration-ok this parser API enumerates systems in the parsed source; live viewer sessions use effectiveClassificationSystems
     const ids = view ? classificationSystemIds(store, view) : store.entityIndex.byType.get('IFCCLASSIFICATION');
     if (!ids || ids.length === 0) {
-        const tabular = store.sourceKind === 'tabular' ? store.resolvedClassifications : undefined;
-        return { names: tabular ? [...new Set([...tabular.values()].flatMap(list => list.flatMap(c => (c.system ? [c.system] : []))))].sort() : [], unresolved: false };
+        return { names: ifcxClassificationSystemNames(store, view), unresolved: false };
     }
     if (!hasStepSource(store) && !view) {
         // The model has classification systems (confirmed by the byType
@@ -310,7 +310,7 @@ export function extractClassificationSystemsOnDemand(store: IfcDataStore, view?:
     }
 
     const extractor = new EntityExtractor(store.source);
-    const names = new Set<string>();
+    const names = new Set<string>(ifcxClassificationSystemNames(store, view));
     let unresolved = false;
 
     for (const id of ids) {

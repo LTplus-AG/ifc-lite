@@ -7,6 +7,7 @@
  */
 
 import type { IDSConstraint } from '../types.js';
+import type { NumericCompareMode } from './comparators.js';
 
 import { conjunctiveFacetsOf, matchOneFamily } from './match-family.js';
 
@@ -27,6 +28,12 @@ export interface MatchOptions {
    * applies to text properties, classification names and codes.
    */
   stringOnly?: boolean;
+  /**
+   * Datatype-derived numeric comparison mode: `'integer'` enforces exact
+   * arbitrary-precision integer equality without float tolerance, while
+   * `'float'` (and omitted) preserves standard floating-point tolerance.
+   */
+  numericMode?: NumericCompareMode;
 }
 
 /**
@@ -43,8 +50,9 @@ export function matchConstraint(
 
   const ci = options?.caseInsensitive ?? false;
   const stringOnly = options?.stringOnly;
+  const numericMode = options?.numericMode;
 
-  if (!matchOneFamily(constraint, actualValue, ci, stringOnly)) return false;
+  if (!matchOneFamily(constraint, actualValue, ci, stringOnly, numericMode)) return false;
 
   // XSD facets declared in the same `<xs:restriction>` are conjunctive.
   // `parseRestriction` keeps the first family as the constraint itself
@@ -54,7 +62,7 @@ export function matchConstraint(
   const siblings = conjunctiveFacetsOf(constraint);
   if (siblings === undefined) return true;
   for (const sibling of siblings) {
-    if (!matchOneFamily(sibling, actualValue, ci, stringOnly)) return false;
+    if (!matchOneFamily(sibling, actualValue, ci, stringOnly, numericMode)) return false;
   }
   return true;
 }

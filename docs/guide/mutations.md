@@ -231,6 +231,47 @@ by set name and property name together (`SetName.PropertyName`) in
 generated property record. Downstream section-cut warning filtering and merged
 exports do not guarantee per-record associations for grouped list warnings.
 
+In the plain case (a property keeping its name in the only set with that name on
+the element, or a wholly new property), unsupported list edits are left out with
+a warning (naming object, set, property, and reason) while all other edits in
+the file still save: empty lists `[]` when the target schema is `IFC2X3` (`IFC4`
+and `IFC4X3` allow an absent `ListValues` aggregate), `null` or `undefined`
+members, missing members (sparse array gaps), nested lists, non-scalar objects,
+and non-null non-array values such as `'a, b'` with `PropertyValueType.List`
+(`null` still clears). An existing property keeps its exact old value, a new bad
+property is omitted without creating an empty set, and the edit stays pending on
+the view so you can correct it. If the property or set was renamed or moved, or
+the element has multiple sets with the same name, the exporter writes the
+existing fallback output with a warning that says so. The same applies when the
+target is `IFC2X3` and the list in the file has no members, because `IFC2X3`
+does not allow such a list.
+
+When you read an existing `IfcPropertyListValue` back with
+`extractPropertiesOnDemand`, `prop.values` holds strings (`string[]`), even for
+numeric or length lists (for example `['10', '20']` with
+`dataType: 'IFCLENGTHMEASURE'`). Passing those strings back to `setProperty`
+treats the list as strings, which drops the source measure and unit (even if
+you pass `'IFCLENGTHMEASURE'`, because numeric measures require finite numbers).
+Verify the measure and length, and convert the extracted texts back to finite
+numbers before saving again so the measure and unit stay intact:
+
+```typescript
+import { PropertyValueType } from '@ifc-lite/data';
+import { extractPropertiesOnDemand } from '@ifc-lite/parser';
+
+const prop = extractPropertiesOnDemand(store, wallId)
+  .find((set) => set.name === 'Custom_B')
+  ?.properties.find((item) => item.name === 'Layers');
+
+if (prop?.dataType === 'IFCLENGTHMEASURE' && prop.values && prop.values.length >= 2) {
+  const lengths = prop.values.map((text) => (text.trim() === '' ? Number.NaN : Number(text)));
+  if (lengths.every(Number.isFinite)) {
+    lengths[1] = 25;
+    view.setProperty(wallId, 'Custom_B', 'Layers', lengths, PropertyValueType.List, undefined, false, prop.dataType);
+  }
+}
+```
+
 ### Mutation History
 
 ```typescript

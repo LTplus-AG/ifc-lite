@@ -67,7 +67,7 @@ export function patchSourceProperty(
   if (properties.length !== 1) return undefined;
   const [property] = properties;
   // Lists need the source member type, unit and property name from the full writer.
-  if (property.type === PropertyValueType.List && Array.isArray(property.value)) return undefined;
+  if (property.type === PropertyValueType.List && property.value !== null && property.value !== undefined) return undefined;
   const replacement = wholeCountMeasure(serializeNominalValue(property.value, property.type, property.dataType), store.schemaVersion);
   if (replacement.startsWith('(')) return undefined;
 

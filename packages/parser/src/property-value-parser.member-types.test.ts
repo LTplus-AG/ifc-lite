@@ -43,4 +43,30 @@ describe('parsePropertyValue member types (#7395)', () => {
     const untyped = parsePropertyValue(entity('IFCPROPERTYLISTVALUE', ['Plain', null, ['a', 'b'], null]));
     expect(untyped).not.toHaveProperty('valueDataTypes');
   });
+
+  it('keeps literal "null" and "undefined" strings while skipping raw null and undefined members', () => {
+    const typed = parsePropertyValue(entity('IFCPROPERTYLISTVALUE', [
+      'Tags', null,
+      [['IFCLABEL', '東京'], ['IFCLABEL', 'null'], ['IFCLABEL', 'undefined'], ['IFCLABEL', null], null],
+      null,
+    ]));
+    expect(typed.values).toEqual(['東京', 'null', 'undefined']);
+    expect(typed.value).toBe('東京, null, undefined');
+    expect(typed.valueDataTypes).toEqual(['IFCLABEL', 'IFCLABEL', 'IFCLABEL']);
+
+    const enumerated = parsePropertyValue(entity('IFCPROPERTYENUMERATEDVALUE', [
+      'Choice', null, [['IFCLABEL', 'null'], ['IFCLABEL', 'undefined'], null], null,
+    ]));
+    expect(enumerated.values).toEqual(['null', 'undefined']);
+
+    const table = parsePropertyValue(entity('IFCPROPERTYTABLEVALUE', [
+      'Lookup', null, [['IFCLABEL', 'null']], [['IFCLABEL', 'undefined'], null],
+    ]));
+    expect(table.values).toEqual(['null', 'undefined']);
+
+    const untyped = parsePropertyValue(entity('IFCPROPERTYLISTVALUE', [
+      'Plain', null, ['null', 'undefined', null, undefined], null,
+    ]));
+    expect(untyped.values).toEqual(['null', 'undefined']);
+  });
 });

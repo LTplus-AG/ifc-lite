@@ -122,11 +122,19 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
   let workerParserInstance: (WorkerParser & EntityIndexSink) | null = null;
   const parserWaitBudgetMs = Math.min(10_000, Math.max(1_000, fileSizeMB * 8));
   // File geometry can publish an index before it hands over the shared source.
-  const parserEntityIndexHandoff = forwardEntityIndexTo(() => workerParserInstance, streamingFileOoc || (useParserWorker && fileSizeMB >= 32), streamingFileOoc ? null : parserWaitBudgetMs);
+  const parserEntityIndexHandoff = forwardEntityIndexTo(() => workerParserInstance,
+    streamingFileOoc || (useParserWorker && fileSizeMB >= 32), streamingFileOoc ? null : parserWaitBudgetMs,
+    () => {
+      if (!geometryWillEmitEntityIndex) return;
+      // No index can follow. A live worker rejects into the existing parser
+      // fallback. A parser that has not started yet can scan immediately.
+      geometryWillEmitEntityIndex = false;
+      workerParserInstance?.terminate();
+    });
   const sourceFingerprint = createSourceFingerprintCell(sharedSource(), useParserWorker);
   const fastRun = geometryKernel.kind === 'exact' && !streamingFileOoc ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;
   if (fastRun) trace.milestone('geometry.fastPathClaim'); // the benchmark's fast-path wait starts here
-  const geometryWillEmitEntityIndex = !fastRun && useParserWorker && willUseWorkerPool;
+  let geometryWillEmitEntityIndex = !fastRun && useParserWorker && willUseWorkerPool;
 
   const startDataModelParsing = () => {
     if (metadataAbort.signal.aborted || isStale()) { geometryHandle?.parseSettled(); return; }
@@ -141,6 +149,7 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
       // Keep the existing non-deferred atom policy while qualifying source ownership.
       const worker = new parserBrowser.WorkerParser();
       workerParserInstance = worker;
+      parserEntityIndexHandoff.connect();
       if (streamingFileOoc) parserEntityIndexHandoff.release();
       // A fast run has usually built the index by now. Sent ahead of the parse, it saves the parser its own scan.
       // `waitForEntityIndex` stays off for these loads, so without an index the parser scans at once.

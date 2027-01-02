@@ -107,7 +107,7 @@ fn issue_14983_a_post_or_a_recess_under_a_lid_is_the_one_written_well() {
     use ifc_lite_geometry::TessellationQuality::{High, Highest, Low, Lowest, Medium};
     let whole = rect(PLATE, 1.);
     for (quality, far) in [(Lowest, 0.), (Low, 0.), (Medium, 0.), (High, 0.), (Highest, 0.), (Medium, 1e6)] {
-        for end in [DEEP, 2.] {
+        for (end, drum) in [(DEEP, true), (2., true), (DEEP, false), (2., false)] {
             let given = |lid: bool| {
                 let mut plate = Plate::at(far, &whole, &[]);
                 plate.solid.quality = quality;
@@ -124,12 +124,13 @@ fn issue_14983_a_post_or_a_recess_under_a_lid_is_the_one_written_well() {
                 } else {
                     plate.holed(plate.top, &whole, &foot);
                 }
+                let plate = if drum { plate } else { plate.bare() };
                 plate.solid.mesh()
             };
             let (lid, well) = (given(true), given(false));
-            assert_eq!(sorted(&lid), sorted(&well), "{quality:?}, up to {end}, at {far}");
+            assert_eq!(sorted(&lid), sorted(&well), "{quality:?}, up to {end}, at {far}, with a drum: {drum}");
             let edges = EdgeLedger::build(&lid, VertexKey::GridMul(1e6), Degenerate::Reject);
-            assert_eq!(edges.unbalanced().count(), 0, "{quality:?}, up to {end}, at {far}");
+            assert_eq!(edges.unbalanced().count(), 0, "{quality:?}, up to {end}, at {far}, with a drum: {drum}");
         }
     }
 }

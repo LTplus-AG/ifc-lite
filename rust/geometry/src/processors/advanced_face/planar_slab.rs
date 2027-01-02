@@ -10,7 +10,7 @@ use nalgebra::{Point3, Vector3};
 
 impl PlanarPlan {
     pub(super) fn evaluate_slab(self, thickness: f64) -> Result<Mesh> {
-        let Self { outer, hole_points, rtc } = self;
+        let Self { outer, hole_points, rtc, .. } = self;
         let indices = triangulate_planar_face(&outer, &hole_points)
             .map_err(|error| Error::geometry(error.to_string()))?;
         let rtc = Vector3::new(rtc.0, rtc.1, rtc.2);

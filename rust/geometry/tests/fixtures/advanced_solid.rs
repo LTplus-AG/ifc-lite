@@ -47,6 +47,7 @@ pub enum Senses {
     Forward,
 }
 
+#[derive(Clone)]
 pub struct Solid {
     source: String,
     next: usize,

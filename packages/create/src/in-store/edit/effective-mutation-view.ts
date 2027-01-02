@@ -33,17 +33,6 @@ function editedRelationshipIds(view: MutablePropertyView, isCandidate: (id: numb
   return [...edited].filter(id => isCandidate(id) && view.getEffectiveChanges(id).length > 0).sort((a, b) => a - b);
 }
 
-interface CachedRelationshipOverlay {
-  revision: number;
-  hasSource: boolean;
-  overlay: EffectiveRelationshipOverlay;
-}
-
-const relationshipOverlayCache = new WeakMap<
-  MutablePropertyView,
-  WeakMap<IfcDataStore, CachedRelationshipOverlay>
->();
-
 export function effectiveMutationRelationships(
   store: IfcDataStore,
   view: MutablePropertyView,
@@ -52,13 +41,6 @@ export function effectiveMutationRelationships(
   // Complete authored records remain available; source membership is unknown
   // and read-only viewer folds explicitly retain source-origin rows (#7179).
   const hasSource = Boolean(store.source?.length);
-  const revision = typeof view.getMutationRevision === 'function' ? view.getMutationRevision() : null;
-  if (revision !== null) {
-    const cached = relationshipOverlayCache.get(view)?.get(store);
-    if (cached && cached.revision === revision && cached.hasSource === hasSource) {
-      return cached.overlay;
-    }
-  }
   const readable = hasSource ? store : { ...store, getEntity: () => null };
   const isCandidate = hasSource
     ? (id: number) => isSourceRelationship(store, view, id)
@@ -73,26 +55,15 @@ export function effectiveMutationRelationships(
     entityType: expressId => view.getEntityTypeMutation(expressId)?.newType,
     isDeleted: expressId => view.isDeleted(expressId),
   });
-  let overlay = result;
-  if (!hasSource) {
-    // Opaque source records cannot be reconstructed, but the indexed original
-    // relationship kind proves its immutable graph edges are superseded. Native
-    // authoring must not use those original endpoints as current membership.
-    const supersededSourceIds = new Set(result.supersededSourceIds);
-    for (const id of ids) {
-      if (isOpaqueRelationship(store, view, id)) supersededSourceIds.add(id);
-    }
-    overlay = { ...result, supersededSourceIds };
+  if (hasSource) return result;
+  // Opaque source records cannot be reconstructed, but the indexed original
+  // relationship kind proves its immutable graph edges are superseded. Native
+  // authoring must not use those original endpoints as current membership.
+  const supersededSourceIds = new Set(result.supersededSourceIds);
+  for (const id of ids) {
+    if (isOpaqueRelationship(store, view, id)) supersededSourceIds.add(id);
   }
-  if (revision !== null) {
-    let byStore = relationshipOverlayCache.get(view);
-    if (!byStore) {
-      byStore = new WeakMap<IfcDataStore, CachedRelationshipOverlay>();
-      relationshipOverlayCache.set(view, byStore);
-    }
-    byStore.set(store, { revision, hasSource, overlay });
-  }
-  return overlay;
+  return { ...result, supersededSourceIds };
 }
 
 

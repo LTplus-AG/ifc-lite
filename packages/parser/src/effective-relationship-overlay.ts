@@ -138,54 +138,15 @@ export function resolveEffectiveRelationshipOverlay(
   return { relationships, supersededSourceIds };
 }
 
-const endpointIndexCache = new WeakMap<
-  EffectiveRelationshipOverlay,
-  Map<number, EffectiveRelationship[]>
->();
-
-function getEndpointIndex(overlay: EffectiveRelationshipOverlay): Map<number, EffectiveRelationship[]> {
-  const cached = endpointIndexCache.get(overlay);
-  if (cached) return cached;
-  const index = new Map<number, EffectiveRelationship[]>();
-  for (const relation of overlay.relationships) {
-    const seen = new Set<number>();
-    for (const id of relation.relating) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-      let list = index.get(id);
-      if (!list) {
-        list = [];
-        index.set(id, list);
-      }
-      list.push(relation);
-    }
-    for (const id of relation.related) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-      let list = index.get(id);
-      if (!list) {
-        list = [];
-        index.set(id, list);
-      }
-      list.push(relation);
-    }
-  }
-  endpointIndexCache.set(overlay, index);
-  return index;
-}
-
 export function effectiveRelationshipEdges(
   overlay: EffectiveRelationshipOverlay,
   isDeleted: (expressId: number) => boolean,
   expressId: number,
   relationshipType?: string,
 ): Array<{ relationshipId: number; relationshipType: string; direction: 'forward' | 'inverse'; targetId: number }> {
-  if (overlay.relationships.length === 0) return [];
-  const incident = getEndpointIndex(overlay).get(expressId);
-  if (!incident) return [];
   const upper = relationshipType?.toUpperCase();
   const out: Array<{ relationshipId: number; relationshipType: string; direction: 'forward' | 'inverse'; targetId: number }> = [];
-  for (const relation of incident) {
+  for (const relation of overlay.relationships) {
     if (upper && relation.relationshipType.toUpperCase() !== upper) continue;
     if (relation.relating.includes(expressId)) {
       for (const targetId of relation.related) if (!isDeleted(targetId)) out.push({

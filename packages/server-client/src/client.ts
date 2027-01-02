@@ -137,7 +137,10 @@ export class IfcServerClient {
    * ```typescript
    * const result = await client.parse(file);
    * for (const mesh of result.meshes) {
-   *   scene.add(createMesh(mesh.positions, mesh.indices, mesh.color));
+   *   const object = createMesh(mesh.positions, mesh.indices, mesh.color);
+   *   // Positions are relative to `origin`; the field is absent when it is zero.
+   *   object.position.set(...(mesh.origin ?? [0, 0, 0]));
+   *   scene.add(object);
    * }
    * ```
    */

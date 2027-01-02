@@ -59,6 +59,7 @@ export function deriveSitePosition(
   catalog: CrsCatalog,
   placementExactCodes: ReadonlySet<number> = new Set(),
   unsupportedAxisCodes: ReadonlySet<number> = new Set(),
+  probeUnavailableCodes: ReadonlySet<number> = new Set(),
 ): GeorefSiteDerivation {
   if (report.notJudged) return { blockedBy: [{ reason: 'unavailable', detail: report.notJudged }] };
   const blockedBy: GeorefSiteDerivation['blockedBy'] = [];
@@ -111,6 +112,12 @@ export function deriveSitePosition(
       detail: 'The WKT declares unsupported axis directions, so the site position cannot be derived.',
     });
   }
+  if (probeUnavailableCodes.has(requirement.epsg)) {
+    blockedBy.push({
+      reason: 'unavailable',
+      detail: 'Could not verify declared WKT axes offline, so the site position cannot be derived.',
+    });
+  }
   if (transformer.datumShift !== 'as-defined') {
     const box = catalog.lookup(effectiveEpsg)?.areaOfUse;
     const inArea = box !== undefined && insideAreaOfUse(box, latitude, longitude);
@@ -122,7 +129,7 @@ export function deriveSitePosition(
           : `It could not be checked that the map position is inside the area of use of EPSG:${effectiveEpsg}.`,
       });
     }
-    const knownError = knownDatumErrorMetres(effectiveEpsg);
+    const knownError = knownDatumErrorMetres(effectiveEpsg, transformer.datumShift);
     const autoWrite = transformer.datumShift === 'helmert-approximation'
       && placementExactCodes.has(requirement.epsg)
       && knownError !== undefined

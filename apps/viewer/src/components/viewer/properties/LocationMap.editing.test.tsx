@@ -6,8 +6,9 @@ import '@/test/setup-dom.js';
 import { act, useState } from 'react';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
-import { resolve } from '@/i18n/registry.js';
+import { registerLocale, resolve, setLocale } from '@/i18n/registry.js';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support.js';
 import { reprojectFromLatLon } from '@/lib/geo/reproject.js';
 import { useViewerStore } from '@/store';
@@ -328,4 +329,133 @@ describe('a picked position before writing the map conversion', () => {
       }
     });
   }
+
+  it('re-checks the datum notice after a later pin projection loads a precision grid without restarting CRS network', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    const zeroGrid = new Uint8Array(1032);
+    zeroGrid.set(Buffer.from(
+      'TU0AKgAAAAgAEAEAAAMAAAABAAIAAAEBAAMAAAABAAIAAAECAAMAAAACACAAIAEDAAMAAAABAAEAAAEGAAMAAAABAAEAAAERAAQAAAABAAAD6AEVAAMAAAABAAIAAAEWAAQAAAABAAAAAgEXAAQAAAABAAAAIAEcAAMAAAABAAEAAAExAAIAAAALAAAAzgFSAAMAAAAAAAAAAAFTAAMAAAACAAMAA4MOAAwAAAADAAAA2oSCAAwAAAAGAAAA8oevAAMAAAAIAAABIgAAAABnZW90aWZmLmpzAABAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAEAAAAAAAAEBLAAAAAAAAAAAAAAAAAAAAAQABAAAAAQgAAAAAARDm',
+      'base64',
+    ));
+    let available = false;
+    let gridRequests = 0;
+    const previousLoaders = configureCrsLoaders({
+      gridFile: async () => {
+        gridRequests += 1;
+        return available ? zeroGrid.buffer.slice(0) : null;
+      },
+    });
+    try {
+      const firstPlace = { lat: 52.155, lon: 5.387, displayName: 'Amersfoort' };
+      const secondPlace = { lat: 52.091, lon: 5.121, displayName: 'Utrecht' };
+      let currentPlace = firstPlace;
+      restoreTiles = stubTerrainTiles(null, {
+        other: (url) => {
+          if (url.startsWith('https://nominatim.openstreetmap.org/search')) {
+            return new Response(
+              JSON.stringify([{ lat: String(currentPlace.lat), lon: String(currentPlace.lon), display_name: currentPlace.displayName }]),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          return new Response('', { status: 404 });
+        },
+      }).restore;
+
+      const ui = render(
+        <LocationMap
+          mapConversion={CONVERSION}
+          projectedCRS={{ ...EPSG_32632, name: 'EPSG:28992' }}
+          editable
+          startPicking
+          onApplyPosition={() => {}}
+        />,
+      );
+      const warning = 'This position can be about 1 m off. Check it before saving.';
+      await waitFor(() => ui.textContent?.includes(warning) === true, 'initial grid miss shows RD New datum warning');
+
+      const requestsBeforeFirstPin = gridRequests;
+      await searchAndSelect(ui, firstPlace.displayName, firstPlace);
+      const applyLabel = resolve('properties.locationMap.applyToEastingsNorthings');
+      await waitFor(
+        () => findButtonByText(applyLabel)?.disabled === false && gridRequests > requestsBeforeFirstPin,
+        'first pin projection finishes while grid is still unavailable',
+      );
+      assert.equal(ui.textContent?.includes(warning), true, 'warning stays while grid remains unavailable');
+
+      const removeBtn = ui.querySelector<HTMLButtonElement>(`button[aria-label="${resolve('properties.locationMap.removePinTooltip')}"]`);
+      assert.ok(removeBtn, 'renders remove pin button');
+      click(removeBtn);
+
+      available = true;
+      currentPlace = secondPlace;
+      await searchAndSelect(ui, secondPlace.displayName, secondPlace);
+      await waitFor(
+        () => ui.querySelector('[role="alert"]') === null,
+        'datum warning clears once later pin projection loads the precision grid',
+      );
+    } finally {
+      configureCrsLoaders(previousLoaders);
+    }
+  });
+
+  it('formats known datum error distance with the active locale (de: 160,06 / 4; en: 160.06 / 4)', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    const de = (await import('@/i18n/locales/de')).default;
+    registerLocale('de', de);
+    setLocale('de');
+    try {
+      let setCrs!: (next: ProjectedCRS) => void;
+      const Host = () => {
+        const [crs, setCrsState] = useState<ProjectedCRS>({ ...EPSG_32632, name: 'EPSG:2978' });
+        setCrs = setCrsState;
+        return <LocationMap mapConversion={CONVERSION} projectedCRS={crs} editable startPicking />;
+      };
+      const ui = render(<Host />);
+      await waitFor(
+        () => ui.textContent?.includes('etwa 160,06 m abweichen') === true,
+        'German locale formats 160.06 with comma decimal separator',
+      );
+      assert.equal(ui.textContent?.includes('160.06'), false);
+
+      act(() => setCrs({ ...EPSG_32632, name: 'EPSG:26918' }));
+      await waitFor(
+        () => ui.textContent?.includes('etwa 4 m abweichen') === true,
+        'German locale formats integer 4 without trailing decimals',
+      );
+
+      act(() => {
+        setLocale('en');
+        setCrs({ ...EPSG_32632, name: 'EPSG:2978' });
+      });
+      await waitFor(
+        () => ui.textContent?.includes('about 160.06 m off') === true,
+        'English locale keeps 160.06 formatting',
+      );
+
+      act(() => setCrs({ ...EPSG_32632, name: 'EPSG:26918' }));
+      await waitFor(
+        () => ui.textContent?.includes('about 4 m off') === true,
+        'English locale keeps integer 4 formatting',
+      );
+    } finally {
+      setLocale('en');
+    }
+  });
+
+  it('shows unknown accuracy for grid-unavailable CRSs like EPSG:7405 instead of shifted operation accuracy', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    const ui = render(
+      <LocationMap
+        mapConversion={CONVERSION}
+        projectedCRS={{ ...EPSG_32632, name: 'EPSG:7405' }}
+        editable
+        startPicking
+      />,
+    );
+    await waitFor(
+      () => ui.textContent?.includes("We don't know how exact this position is. Check it before saving.") === true,
+      'grid-unavailable EPSG:7405 reports unknown accuracy',
+    );
+    assert.equal(ui.textContent?.includes('about 2 m off'), false);
+  });
 });

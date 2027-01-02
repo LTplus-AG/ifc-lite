@@ -231,7 +231,7 @@ compound CRS (`extractWktHorizontalCrs`) and its declared extent
   EPSG:9311 the definition lacks the sphere radius. Neither gives a map
   position. A diagnostics handler receives the reason.
 
-  For these systems a grid loader can supply the published grid. When it
+  For the systems in the following table, a grid loader can supply the published grid. When it
   cannot, check `datumShift` before using a preview to set a position.
 
   | Region | CRS | Grid |
@@ -267,8 +267,16 @@ compound CRS (`extractWktHorizontalCrs`) and its declared extent
   `'helmert-approximation'` when a shift substitutes for a grid or covers
   several regions, and `'grid-unavailable'` when no verified shift is available
   offline. The latter also covers systems without an independent reference.
-  The viewer warns before applying an approximate position. `georef fix`
-  requires `--accept-approximate-datum` to derive a site from one.
+  The viewer warns before applying an approximate position. For an
+  approximate-datum CRS whose placement operation is supported (no missing
+  downloadable or required grid, supported WKT axes, and within the effective
+  CRS's catalogue area of use) and whose known error is at most 5 m,
+  `georef fix` derives and writes the site position automatically with a
+  warning; otherwise (known error > 5 m, unknown accuracy, missing downloadable
+  or required grid, `grid-unavailable`, or unsupported approximate placement)
+  it withholds derived site coordinates unless `--accept-approximate-datum`
+  (`acceptApproximateDatum: true` in the SDK) is passed or `--allow-network`
+  loads the grid.
 
   A warning about the offline comparison does not remove a projection from
   the renderer. For example, the New York survey-foot grid still uses the

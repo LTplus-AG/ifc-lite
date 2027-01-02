@@ -3,15 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useSyncExternalStore } from 'react';
-import { resolveCrs } from '@ifc-lite/geo';
+import { resolveCrs, type CrsDatumShift } from '@ifc-lite/geo';
 import { extractWktHorizontalCrs, extractWktSpatialMetadata } from '@ifc-lite/geo/wkt';
 import type { ProjectedCRS } from '@ifc-lite/parser';
-import { useTranslation } from '@/i18n';
+import { formatLocaleNumber, useTranslation } from '@/i18n';
 import { subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
 import { OPERATION_ACCURACY, SAMPLE_ERROR } from '@/lib/geo/datum-errors.generated';
 
+interface DatumNoticeSnapshot {
+  readonly code: number;
+  readonly shift: CrsDatumShift | undefined;
+}
+
 interface DatumNoticeEntry {
-  code: number | undefined;
+  snapshot: DatumNoticeSnapshot | undefined;
   run: number;
   listeners: Set<() => void>;
   unsubNetwork?: () => void;
@@ -23,10 +28,14 @@ function datumNoticeKey(name: string | undefined, wkt: string | undefined): stri
   return JSON.stringify([name ?? '', wkt ?? '']);
 }
 
-export function knownDatumErrorMetres(code: number): number | undefined {
+export function knownDatumErrorMetres(code: number, shift?: CrsDatumShift): number | undefined {
   const sample = SAMPLE_ERROR[code];
-  const accuracy = OPERATION_ACCURACY[code];
   const validSample = typeof sample === 'number' && Number.isFinite(sample) && sample > 0 ? sample : undefined;
+  // For unmeasured `grid-unavailable` CRSs (e.g. unshifted compounds like
+  // EPSG:6190, EPSG:7405, EPSG:9920), OPERATION_ACCURACY describes a shifted
+  // operation that is not running; only include it when the active operation
+  // has a direct sample measurement (e.g. NAD83 zero-translation EPSG:26902).
+  const accuracy = shift === 'grid-unavailable' && validSample === undefined ? undefined : OPERATION_ACCURACY[code];
   const validAccuracy = typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0 ? accuracy : undefined;
   if (validSample === undefined && validAccuracy === undefined) return undefined;
   return Math.max(validSample ?? 0, validAccuracy ?? 0);
@@ -53,15 +62,30 @@ function checkDatumNotice(
   const run = ++entry.run;
   void resolveCrs({ name, wkt }).then(transform => {
     if (datumNoticeEntries.get(key) !== entry || entry.run !== run) return;
-    const next = transform
-      ? (transform.datumShift !== 'as-defined'
-        ? (transform.epsg ?? Number(name?.match(/EPSG[:\s]*(\d+)/i)?.[1]))
-        : undefined)
-      : refusedDatumCode({ name, wellKnownText: wkt });
-    if (Object.is(entry.code, next)) return;
-    entry.code = next;
+    let next: DatumNoticeSnapshot | undefined;
+    if (transform) {
+      if (transform.datumShift !== 'as-defined') {
+        const code = transform.epsg ?? Number(name?.match(/EPSG[:\s]*(\d+)/i)?.[1]);
+        next = { code, shift: transform.datumShift };
+      }
+    } else {
+      const refused = refusedDatumCode({ name, wellKnownText: wkt });
+      if (refused !== undefined) next = { code: refused, shift: undefined };
+    }
+    if (Object.is(entry.snapshot?.code, next?.code) && Object.is(entry.snapshot?.shift, next?.shift)) return;
+    entry.snapshot = next;
     for (const listener of entry.listeners) listener();
   }).catch(error => console.warn('[georeference] Could not check the datum shift', error));
+}
+
+/** Re-check an active datum notice after a later projection may have loaded a precision grid. */
+export function refreshDatumNotice(
+  crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> | undefined,
+): void {
+  if (!crs) return;
+  const key = datumNoticeKey(crs.name, crs.wellKnownText);
+  const entry = datumNoticeEntries.get(key);
+  if (entry) checkDatumNotice(key, entry, crs.name, crs.wellKnownText);
 }
 
 function subscribeDatumNotice(
@@ -72,7 +96,7 @@ function subscribeDatumNotice(
   const key = datumNoticeKey(name, wkt);
   let entry = datumNoticeEntries.get(key);
   if (!entry) {
-    const created: DatumNoticeEntry = { code: undefined, run: 0, listeners: new Set() };
+    const created: DatumNoticeEntry = { snapshot: undefined, run: 0, listeners: new Set() };
     entry = created;
     datumNoticeEntries.set(key, created);
     created.unsubNetwork = subscribeCrsNetworkStarts(() => checkDatumNotice(key, created, name, wkt));
@@ -88,14 +112,16 @@ function subscribeDatumNotice(
   };
 }
 
-function getDatumNoticeCode(name: string | undefined, wkt: string | undefined): number | undefined {
-  return datumNoticeEntries.get(datumNoticeKey(name, wkt))?.code;
+function getDatumNoticeSnapshot(
+  name: string | undefined,
+  wkt: string | undefined,
+): DatumNoticeSnapshot | undefined {
+  return datumNoticeEntries.get(datumNoticeKey(name, wkt))?.snapshot;
 }
 
-/** Subscribe to the active engine's datum-notice EPSG code for `crs` (undefined when exact or absent). */
-export function useDatumNoticeCode(
+function useDatumNotice(
   crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> | undefined,
-): number | undefined {
+): DatumNoticeSnapshot | undefined {
   const name = crs?.name;
   const wkt = crs?.wellKnownText;
   const active = Boolean(name?.trim() || wkt?.trim());
@@ -104,10 +130,17 @@ export function useDatumNoticeCode(
     [active, name, wkt],
   );
   const getSnapshot = useCallback(
-    () => (active ? getDatumNoticeCode(name, wkt) : undefined),
+    () => (active ? getDatumNoticeSnapshot(name, wkt) : undefined),
     [active, name, wkt],
   );
   return useSyncExternalStore(subscribe, getSnapshot);
+}
+
+/** Subscribe to the active engine's datum-notice EPSG code for `crs` (undefined when exact or absent). */
+export function useDatumNoticeCode(
+  crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> | undefined,
+): number | undefined {
+  return useDatumNotice(crs)?.code;
 }
 
 /** Show the verdict of the active engine, including a loaded grid or a WKT override. */
@@ -115,14 +148,14 @@ export function DatumNotice({ crs, className = 'px-3 py-1' }: {
   crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'>;
   className?: string;
 }) {
-  const { t } = useTranslation();
-  const code = useDatumNoticeCode(crs);
-  if (code === undefined) return null;
-  const metres = knownDatumErrorMetres(code);
-  const message = isRefusedDatumCode(code)
+  const { t, locale } = useTranslation();
+  const notice = useDatumNotice(crs);
+  if (notice === undefined) return null;
+  const metres = knownDatumErrorMetres(notice.code, notice.shift);
+  const message = isRefusedDatumCode(notice.code)
     ? t('properties.locationMap.unsupportedCoordinateSystem')
     : metres !== undefined
-      ? t('properties.locationMap.knownDatumError', { metres })
+      ? t('properties.locationMap.knownDatumError', { metres: formatLocaleNumber(locale, metres) })
       : t('properties.locationMap.unknownDatumError');
   return <p role="alert" className={[className, 'text-xs text-warn'].filter(Boolean).join(' ')}>{message}</p>;
 }

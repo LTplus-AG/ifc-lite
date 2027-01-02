@@ -205,9 +205,9 @@ describe('a tool-default site position', () => {
       ['EPSG:3068', 26_386, 18_114, 'about 2 m off'],
       ['EPSG:5678', 4_500_456, 5_650_532, 'about 3 m off'],
       ['EPSG:22522', 500_054, 7_359_619, 'about 5 m off'],
-      ['EPSG:6190', 155_854, 132_632, 'about 1 m off'],
-      ['EPSG:7405', 359_025, 491_802, 'about 2 m off'],
-      ['EPSG:9920', 304_969, 610_585, 'about 2 m off'],
+      ['EPSG:6190', 155_854, 132_632, "We don't know how exact this position is. Check it before saving."],
+      ['EPSG:7405', 359_025, 491_802, "We don't know how exact this position is. Check it before saving."],
+      ['EPSG:9920', 304_969, 610_585, "We don't know how exact this position is. Check it before saving."],
     ] as const) {
       const model = await open(fixture('site-default-revit-boston'));
       try {

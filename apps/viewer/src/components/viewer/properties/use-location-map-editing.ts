@@ -14,6 +14,7 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { reprojectFromLatLon, type LatLon } from '@/lib/geo/reproject';
 import { queryGroundHeight, type GroundHeight } from '@/lib/geo/ground-height';
 import { groundInModelFrame } from '@/lib/geo/ground-in-model-frame';
+import { refreshDatumNotice } from './DatumNotice';
 import { geocodeSearch, type GeocodeResult } from './location-map-geocode';
 import { pickedPinElement } from './location-map-ink';
 import { loadMaplibre } from './location-map-lifecycle';
@@ -133,6 +134,7 @@ export function useLocationMapEditing({
     // Reverse-project to get IfcMapConversion eastings/northings
     // The pin edits the declared origin, so do not subtract the mesh centre (#6677).
     reprojectFromLatLon(pickedLatLon, projectedCRS, lengthUnitScale).then(coords => {
+      refreshDatumNotice(projectedCRS);
       if (!cancelled) {
         setProjectedCoords(coords);
         setProjectionLoading(false);

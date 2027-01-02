@@ -79,6 +79,7 @@ export interface ResolvedReprojection {
   resolutions: GeorefCrsResolution[];
   placementExactCodes: Set<number>;
   unsupportedAxisCodes: Set<number>;
+  probeUnavailableCodes: Set<number>;
 }
 
 /** Resolve each required CRS once, then answer the checker synchronously. */
@@ -87,6 +88,7 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
   const resolutions: GeorefCrsResolution[] = [];
   const placementExactCodes = new Set<number>();
   const unsupportedAxisCodes = new Set<number>();
+  const probeUnavailableCodes = new Set<number>();
   for (const requirement of requirements) {
     // A readable WKT defines the CRS (geo's precedence); else the EPSG code.
     const transformer = await engine.resolveCrs({ epsg: requirement.epsg, ...(requirement.wkt ? { wkt: requirement.wkt } : {}) });
@@ -105,15 +107,23 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
     const offline = crsEngine(false);
     // Validate declared WKT axes offline regardless of datum-shift status
     // (including explicit `as-defined` TOWGS84 and BOUNDCRS definitions).
-    const wktOp = requirement.wkt
-      ? await resolveTransformOperation({
-        source: { crs: { epsg: requirement.epsg, wkt: requirement.wkt } },
-        target: { crs: { epsg: 4326 } },
-        requestedToleranceMetres: 1,
-        accuracyPolicy: 'allow-unestablished',
-        verticalPolicy: 'context-preview-unconverted',
-      }, offline)
-      : undefined;
+    let wktOp: Awaited<ReturnType<typeof resolveTransformOperation>> | undefined;
+    if (requirement.wkt) {
+      try {
+        wktOp = await resolveTransformOperation({
+          source: { crs: { epsg: requirement.epsg, wkt: requirement.wkt } },
+          target: { crs: { epsg: 4326 } },
+          requestedToleranceMetres: 1,
+          accuracyPolicy: 'allow-unestablished',
+          verticalPolicy: 'context-preview-unconverted',
+        }, offline);
+      } catch (error) {
+        // Fail closed on WKT axis verification so a catalogue/probe error cannot
+        // bypass unsupported-axis checks while still returning a degraded report.
+        console.warn(`[georef check] Offline WKT probe failed for EPSG:${requirement.epsg}: ${error instanceof Error ? error.message : String(error)}`);
+        probeUnavailableCodes.add(requirement.epsg);
+      }
+    }
     if (wktOp?.kind === 'refused' && wktOp.reason === 'unsupported-axis') {
       unsupportedAxisCodes.add(requirement.epsg);
     }
@@ -121,15 +131,21 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
       // Require BOTH the offline EPSG-only check (catches missing downloadable/required
       // grids, stripped +nadgrids, unmapped compounds, and network retry races) AND,
       // when WKT is present, the offline actual-WKT check (catches unsupported WKT axes/units).
-      const epsgOp = await resolveTransformOperation({
-        source: { crs: { epsg: effectiveEpsg } },
-        target: { crs: { epsg: 4326 } },
-        requestedToleranceMetres: 1,
-        accuracyPolicy: 'allow-unestablished',
-        verticalPolicy: 'context-preview-unconverted',
-      }, offline);
-      if (epsgOp.kind === 'supported' && (!wktOp || wktOp.kind === 'supported')) {
-        placementExactCodes.add(requirement.epsg);
+      try {
+        const epsgOp = await resolveTransformOperation({
+          source: { crs: { epsg: effectiveEpsg } },
+          target: { crs: { epsg: 4326 } },
+          requestedToleranceMetres: 1,
+          accuracyPolicy: 'allow-unestablished',
+          verticalPolicy: 'context-preview-unconverted',
+        }, offline);
+        if (epsgOp.kind === 'supported' && (!requirement.wkt || wktOp?.kind === 'supported')) {
+          placementExactCodes.add(requirement.epsg);
+        }
+      } catch (error) {
+        // Fail closed on placement-exactness so a catalogue/probe error withholds
+        // automatic site derivation instead of rejecting check().
+        console.warn(`[georef check] Offline placement probe failed for EPSG:${effectiveEpsg}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     const note = datumNote(effectiveEpsg, transformer.datumShift);
@@ -146,5 +162,5 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
       return out ? [out[0], out[1]] : undefined;
     },
   };
-  return { reprojector, transformers, resolutions, placementExactCodes, unsupportedAxisCodes };
+  return { reprojector, transformers, resolutions, placementExactCodes, unsupportedAxisCodes, probeUnavailableCodes };
 }

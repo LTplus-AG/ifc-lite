@@ -246,7 +246,7 @@ export function* collectPropertyAndQuantitySetMutations(
     const memberDestination = renames?.memberDestination ?? memberReuseDestination(mutationView, entityId, destination, relevantPsets, sourceSetIds);
     const sourceMembers = new Map<string, Map<string, Array<SourceMember | null>>>(Array.from(renames?.reused ?? [], ([k, v]) => [k, new Map(v)]));
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
-    const sourceUnits = new Map<string, Map<string, Array<number | null>>>();
+    const sourceUnits = new Map<string, ReturnType<typeof editedSourceMemberUnits>>();
     const replaces: SourceSetMap = new Map();
     const sourceText = new Map<string, SourceSetText>();
     const allowUnwritableText = Boolean(ctx.entityExtractor) || !pass.willBeEmitted(entityId);

@@ -115,6 +115,16 @@ function sourceShape(record: IfcEntity): { type: PropertyValueType; dataType?: s
   return { type: PropertyValueType.String };
 }
 
+// The property reader presents a list as text. Recover the common declaration
+// from the live STEP members before deciding whether its Unit is still valid.
+export function sourceListType(record: IfcEntity, value: unknown): string | undefined {
+  if (!Array.isArray(value) || record.type.toUpperCase() !== 'IFCPROPERTYLISTVALUE') return undefined;
+  const source = sourceShape(record);
+  const family = valueTypeFamily(source.type);
+  if (value.length && typeof value[0] !== family && !(family === 'logical' && typeof value[0] === 'boolean')) return undefined;
+  return source.dataType;
+}
+
 /** An empty number or text is written `$`: the property was cleared and is still in its unit. */
 function isCleared(type: PropertyValueType, value: unknown): boolean {
   const family = valueTypeFamily(type);
@@ -127,7 +137,12 @@ export function sourceRecordKeepsUnit(
   nextType: PropertyValueType | undefined,
   nextDataType: string | undefined,
   nextValue: unknown,
+  member: string | undefined,
 ): boolean {
+  if (nextType === PropertyValueType.List) {
+    return member !== undefined && isNumericDataType(member)
+      && (nextDataType === undefined || measureKindOf(nextDataType) === measureKindOf(member));
+  }
   const type = nextType ?? sourceShape(record).type;
   if (isCleared(type, nextValue)) {
     // A text type names no measure. Only a measure of another kind takes the unit away.

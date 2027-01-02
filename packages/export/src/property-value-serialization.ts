@@ -53,7 +53,7 @@ function isBlankText(value: unknown): boolean {
  *     #2472's scope, and it needs the argument about which guess is right made
  *     first — not a silent alignment.
  *   - `List`: collab says `IfcText`; this writes a STEP aggregate `(...)` of
- *     `IFCLABEL` items, which is not a NominalValue token at all.
+ *     same-type IfcValue members for IfcPropertyListValue.ListValues.
  *
  * `Enum` was the third disagreement — collab said `IfcLabel`, this wrote a bare
  * `.TOKEN.` — and #2488 settled it on collab's side, for the reason the case
@@ -133,11 +133,7 @@ export function serializePropertyValue(value: unknown, type: PropertyValueType):
       return `IFCLABEL('${escapeStepString(String(value))}')`;
 
     case PropertyValueType.List:
-      if (Array.isArray(value)) {
-        const items = value.map(v => serializePropertyValue(v, PropertyValueType.String));
-        return `(${items.join(',')})`;
-      }
-      return '$';
+      return serializePropertyList(value);
 
     // Includes `Reference`, which no extraction path produces (an
     // `IfcPropertyReferenceValue` comes back as a String holding the
@@ -147,4 +143,41 @@ export function serializePropertyValue(value: unknown, type: PropertyValueType):
     default:
       return `IFCLABEL('${escapeStepString(String(value))}')`;
   }
+}
+
+/** IfcPropertyListValue WR31 requires the same IFC type for every member.
+ * An undeclared numeric list can hold fractions, even after a whole number. */
+export function serializePropertyList(
+  value: unknown,
+  declared?: (item: string | number | boolean) => string | null,
+  onLabels?: () => void,
+): string {
+  if (!Array.isArray(value)) return '$';
+  // IfcLabel is STRING(255). Count characters before STEP escaping, including
+  // a supplementary character only once. WR31 applies to the fallback too.
+  const stringType = () => value.some(item => {
+    if (typeof item !== 'string' || item.length <= 255) return false;
+    let count = 0;
+    for (const _character of item) if (++count > 255) return true;
+    return false;
+  }) ? PropertyValueType.Text : PropertyValueType.String;
+  const labels = () => {
+    onLabels?.();
+    const fallback = stringType();
+    return `(${value.map(item => serializePropertyValue(item, fallback)).join(',')})`;
+  };
+  const family = typeof value[0];
+  const type = family === 'number' ? PropertyValueType.Real
+    : family === 'boolean' ? PropertyValueType.Boolean : stringType();
+  const tokens: string[] = [];
+  for (const item of value) {
+    if (typeof item !== family || !(typeof item === 'string' || typeof item === 'boolean'
+      || (typeof item === 'number' && Number.isFinite(item)))) {
+      return labels();
+    }
+    const token = declared ? declared(item) : serializePropertyValue(item, type);
+    if (token === null) return labels();
+    tokens.push(token);
+  }
+  return `(${tokens.join(',')})`;
 }

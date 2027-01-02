@@ -199,6 +199,38 @@ after `valueType`, `unit` and `skipHistory`. It is not validated there, and the
 exporter writes it only when it agrees with `valueType`'s shape (a `Real` for
 a real measure) and the value fits; otherwise the source token wins as above.
 
+### Writing a property list to STEP
+
+Pass a flat array of strings, numbers, or booleans and `PropertyValueType.List`
+to `MutablePropertyView.setProperty`. The TypeScript STEP exporter keeps
+homogeneous compatible numeric and boolean lists typed in an
+`IfcPropertyListValue`. When the eighth argument (`dataType`) is omitted, an
+existing list keeps its compatible declared type from the file (for example,
+replacing an existing length list keeps its measure and unit, and an existing
+`IfcInteger` list keeps `IfcInteger`). Only when neither an explicit `dataType`
+nor a compatible declaration from the file exists do numeric lists such as
+`[1, 2]` become `IfcReal`, boolean lists become `IfcBoolean`, and string lists
+use `IfcLabel` up to 255 characters or `IfcText` for the whole list if any
+member is longer. Pass a declared type such as `'IFCINTEGER'` as the eighth
+argument to request whole numbers.
+
+If a flat list mixes value kinds, if a source list's unit is uncertain (for
+example after renaming or moving a list without naming a unit), or if a declared
+`dataType` is not defined in the target schema or does not fit every member
+(such as `[1, 1.5]` declared as `'IFCINTEGER'`), the exporter falls back to
+strings with a warning instead of silently changing scale. In IFC4 and IFC4X3,
+`IfcLabel` is bounded to 255 characters, so an explicit `IFCLABEL` with a
+longer member falls back to `IfcText` for the whole list; in IFC2X3 `IfcLabel`
+is unbounded `STRING`, so an explicit `IFCLABEL` over 255 characters stays
+`IFCLABEL`, and valid unbounded declarations stay intact. String fallbacks use
+`IfcText` for the whole list whenever any member exceeds 255 characters.
+
+In a single direct `StepExporter` pass, repeated fallback warnings are grouped
+by set name and property name together (`SetName.PropertyName`) in
+`stats.warnings`, and `stats.recordWarnings` links the message to each
+generated property record. Downstream section-cut warning filtering and merged
+exports do not guarantee per-record associations for grouped list warnings.
+
 ### Mutation History
 
 ```typescript

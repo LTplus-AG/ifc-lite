@@ -16,7 +16,7 @@ import type { SourceSetText } from './step-property-set-source-text.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, quantityTypeToIfcType } from './step-serialization.js';
-import type { SourceMembers } from './step-pset-copy-on-write.js';
+import type { SourceMembers, SourceUnit } from './step-pset-copy-on-write.js';
 import { renamedMemberLine, type MemberCopy } from './step-renamed-members.js';
 import { changedIntegerProperty, type ChangedValue } from './changed-integer-values.js';
 import type { QuantitySetMember } from './step-quantity-set-sources.js';
@@ -145,11 +145,12 @@ export function generatePropertySetEntities(
   freshGlobalId: () => string,
   sourceMembers?: SourceMembers,
   canReferenceSourceMember: (id: number, copying?: boolean) => boolean = willBeEmitted,
-  sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>,
+  sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly SourceUnit[]>>,
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
   sourceText?: ReadonlyMap<string, SourceSetText>,
   sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
   target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
+  noteLabels?: (recordId: number, property: string) => void,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number[]>; changedValues: ChangedValue[]; memberCopies: MemberCopy[] } {
   const lines: string[] = [];
   const changedValues: ChangedValue[] = [];
@@ -229,15 +230,18 @@ export function generatePropertySetEntities(
       const explicitDataType = sourceEnum?.declaredDataType !== undefined
         ? (sourceEnum.declaredDataType ?? undefined)
         : ctx.mutationView?.getPropertyMutation?.(entityId, pset.name, prop.name)?.dataType?.trim() || undefined;
-      const valueStr = wholeCountMeasure(serializeNominalValueWithOverride(prop.value, prop.type, prop.dataType, explicitDataType), target);
+      const metadata = units?.[unitOccurrence];
+      const list = typeof metadata === 'object' ? metadata : undefined;
+      let labels = false;
+      const sourceUnit = typeof metadata === 'number' ? metadata : list?.unit;
+      const uncertainUnit = list?.listType === '' || (sourceUnit != null && !canReferenceSourceMember(sourceUnit) && !prop.unit);
+      const valueStr = prop.type === PropertyValueType.List
+        ? serializeNominalValue(prop.value, prop.type, uncertainUnit ? '!' : (explicitDataType ?? prop.dataType ?? list?.listType), target, () => { labels = true; })
+        : wholeCountMeasure(serializeNominalValueWithOverride(prop.value, prop.type, prop.dataType, explicitDataType), target);
       const changed = changedIntegerProperty(ctx.dataStore, entityId, propId, pset.name, prop, valueStr);
       if (changed !== null) changedValues.push(changed);
-      // A unit the edit did not name stays the source member's own `Unit`
-      // reference, also one no name resolves to. `sourceUnits` only holds members whose edit named no
-      // unit, so reuse does not depend on the overlay carrying a unit symbol.
-      // Each occurrence of a repeated name keeps its own unit, in set order,
-      // tracked independently of `sourceMembers`.
-      const sourceUnitId = units?.[unitOccurrence] ?? undefined;
+      if (labels) noteLabels?.(propId, `${pset.name}.${prop.name}`);
+      const sourceUnitId = labels ? undefined : sourceUnit ?? undefined;
       const unitId = sourceUnitId !== undefined && canReferenceSourceMember(sourceUnitId)
         ? sourceUnitId
         : prop.unit ? unitReference(ctx, prop.unit, effective, {
@@ -246,10 +250,8 @@ export function generatePropertySetEntities(
         }) : null;
       const unitStr = unitId !== null ? ref(unitId) : null;
 
-      // A list value is an `IfcPropertyListValue`: `NominalValue` is a single
-      // `IfcValue`, and a `(…)` aggregate there is not valid IFC (#5794).
-      // Same four slots (Name, Specification, ListValues, Unit); an empty
-      // list is `$`, as `ListValues` is OPTIONAL and `LIST [1:?]`.
+      // A list needs IfcPropertyListValue (#5794). ListValues is optional
+      // starting in IFC4. Keep the existing empty-list output for IFC2X3.
       const isList = valueStr.startsWith('(');
       const entity = isList ? 'IFCPROPERTYLISTVALUE' : 'IFCPROPERTYSINGLEVALUE';
       const value = isList && valueStr === '()' ? '$' : valueStr;

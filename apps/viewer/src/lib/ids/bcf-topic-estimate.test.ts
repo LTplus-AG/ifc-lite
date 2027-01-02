@@ -95,3 +95,81 @@ it('counts a single topic for an unreadable specification even with multiple ele
     assert.equal(reporterTopicCount(report, topicGrouping, false), 1);
   }
 });
+
+it('matches the reporter on mixed unreadable and proven failures across all groupings (#16208)', () => {
+  const unreadable = 'Pset_WallCommon.FireRating refers to missing value #9999.';
+  const fileGap = 'IfcProject.UnitsInContext refers to missing #999.';
+  const missing = 'Property AcousticRating not found in Pset_WallCommon';
+  const mixed: IDSReportInput = {
+    title: 'Mixed',
+    specificationResults: [
+      {
+        specification: { name: 'Wall fire rating' },
+        status: 'fail',
+        applicableCount: 3,
+        passedCount: 1,
+        failedCount: 2,
+        notEvaluated: [
+          { expressId: 1, reason: unreadable },
+          { expressId: null, reason: fileGap },
+        ],
+        entityResults: [
+          // Entity 1: unreadable only (must not count as failing or passing topic)
+          {
+            expressId: 1, modelId: 'A', entityType: 'IfcWall', entityName: 'Wall 1', globalId: 'guid-A-1',
+            passed: false,
+            requirementResults: [
+              { status: 'fail', facetType: 'property', checkedDescription: 'FireRating', failureReason: unreadable },
+              { status: 'fail', facetType: 'property', checkedDescription: 'Length', failureReason: fileGap },
+            ],
+          },
+          // Entity 2: one file-wide unreadable req + one proven failure
+          {
+            expressId: 2, modelId: 'A', entityType: 'IfcWall', entityName: 'Wall 2', globalId: 'guid-A-2',
+            passed: false,
+            requirementResults: [
+              { status: 'fail', facetType: 'property', checkedDescription: 'Length', failureReason: fileGap },
+              { status: 'fail', facetType: 'property', checkedDescription: 'AcousticRating', failureReason: missing },
+            ],
+          },
+          // Entity 3: passing
+          entity(3, 'A', 0),
+        ],
+      },
+      // Cardinality definite failure where the only failing entity is unreadable
+      {
+        specification: { name: 'At least five walls' },
+        status: 'fail',
+        applicableCount: 1,
+        passedCount: 0,
+        failedCount: 1,
+        notEvaluated: [{ expressId: 10, reason: unreadable }],
+        cardinalityResult: { passed: false, actualCount: 1, minExpected: 5, message: 'Expected at least 5, found 1' },
+        entityResults: [{
+          expressId: 10, modelId: 'A', entityType: 'IfcWall', entityName: 'Wall 10', globalId: 'guid-A-10',
+          passed: false,
+          requirementResults: [
+            { status: 'fail', facetType: 'property', checkedDescription: 'FireRating', failureReason: unreadable },
+          ],
+        }],
+      },
+    ],
+  };
+
+  for (const topicGrouping of GROUPINGS) {
+    for (const includePassingEntities of [false, true]) {
+      const expected = reporterTopicCount(mixed, topicGrouping, includePassingEntities);
+      assert.equal(
+        estimateIdsBcfTopicCount(mixed, { topicGrouping, includePassingEntities }),
+        expected,
+        `${topicGrouping} includePassing=${includePassingEntities}`,
+      );
+    }
+  }
+  // Spec 1: 1 incomplete + 1 proven failure (Wall 2 / AcousticRating).
+  // Spec 2: 1 incomplete + 1 cardinality failure.
+  assert.equal(estimateIdsBcfTopicCount(mixed, { topicGrouping: 'per-requirement', includePassingEntities: false }), 4);
+  assert.equal(estimateIdsBcfTopicCount(mixed, { topicGrouping: 'per-entity', includePassingEntities: false }), 4);
+  assert.equal(estimateIdsBcfTopicCount(mixed, { topicGrouping: 'per-entity', includePassingEntities: true }), 5);
+  assert.equal(estimateIdsBcfTopicCount(mixed, { topicGrouping: 'per-specification', includePassingEntities: false }), 4);
+});

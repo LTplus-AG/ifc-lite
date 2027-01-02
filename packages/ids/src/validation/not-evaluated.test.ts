@@ -7,6 +7,7 @@ import { QuantityType } from '@ifc-lite/data';
 import { extractQuantitiesOnDemand, type IfcDataStore, IfcParser } from '@ifc-lite/parser';
 import { createDataAccessor } from '../bridge/data-accessor.js';
 import { parseIDS } from '../parser/xml-parser.js';
+import { createTranslationService } from '../translation/index.js';
 import { validateIDS } from './validator.js';
 
 // A missing property ($ or no matching name) and a STEP reference to a
@@ -134,6 +135,21 @@ describe('unreadable inputs survive applicability, requirements and aggregation'
       status: 'fail', error: expect.stringContaining(raw),
       notEvaluated: [expect.objectContaining({ reason: expect.stringContaining(raw) })],
     });
+  });
+
+  it('keeps notEvaluated and requirement failureReason aligned when localized', async () => {
+    const store = await parse(readable);
+    const p = property('Bigger', 'My', `<value><xs:restriction base="xs:integer">
+      <xs:minInclusive value="9007199254740993"/></xs:restriction></value>`);
+    const doc = parseIDS(`<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+      <info><title>Localized</title></info><specifications>${spec('', p + property('Absent', 'My'))}</specifications></ids>`);
+    const report = await validateIDS(doc, createDataAccessor(store), {
+      modelId: 'model', schemaVersion: store.schemaVersion, entityCount: store.entityCount,
+    }, { translator: createTranslationService('de') });
+    const [result] = report.specificationResults;
+    const reqReason = result.entityResults[0].requirementResults[0].failureReason;
+    expect(reqReason).toBeDefined();
+    expect(result.notEvaluated).toEqual([{ expressId: 40, reason: reqReason }]);
   });
 });
 

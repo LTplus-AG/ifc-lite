@@ -330,7 +330,7 @@ older server that did not provide relationship record ids.
 
 ## SQL Queries
 
-For complex browser analytics, use SQL via DuckDB. SQL support is **browser-only** and optional: install `@duckdb/duckdb-wasm` in your app (it is lazy-loaded on the first `sql()` call, so it adds nothing to your bundle until used; `sql()` throws if the package is not installed). Use the browser SQL examples only where the runtime can resolve `@duckdb/duckdb-wasm` and start the selected worker. Run each `SELECT` separately with `await query.sql(...)`. A model without direct storey containment returns no rows.
+For complex browser analytics, use SQL via DuckDB. SQL support is **browser-only** and optional: install `@duckdb/duckdb-wasm` in your app (it is lazy-loaded on the first `sql()` call, so it adds nothing to your bundle until used; `sql()` throws if the package is not installed). Use the browser SQL examples only where the runtime can resolve `@duckdb/duckdb-wasm` and start the selected worker. Run each `SELECT` separately with `await query.sql(...)`.
 
 !!! note "The `properties` and `quantities` tables need a materialised store"
     `sql()` copies the store's columnar tables into DuckDB. A STEP parse leaves the
@@ -357,14 +357,14 @@ import { IfcQuery } from '@ifc-lite/query';
 const query = new IfcQuery(store); // store from parseModel()
 
 // sql() lazily initializes DuckDB-WASM on first call
-// This query reads only the entities table, so it returns rows for a STEP parse
+// This query reads only entities and returns one row per matching wall class
 const result = await query.sql(`
   SELECT
     e.type,
     COUNT(*) as count,
     COUNT(*) FILTER (WHERE e.has_geometry) as with_geometry
   FROM entities e
-  WHERE e.type LIKE 'IfcWall%'
+  WHERE e.type IN ('IfcWall', 'IfcWallStandardCase')
   GROUP BY e.type
   ORDER BY count DESC
 `);
@@ -441,7 +441,7 @@ SELECT
 FROM entities e
 JOIN relationships r ON e.express_id = r.target_id
 JOIN entities s ON r.source_id = s.express_id
-WHERE e.type LIKE 'IfcWall%'
+WHERE e.type IN ('IfcWall', 'IfcWallStandardCase')
   AND r.rel_type = 'IfcRelContainedInSpatialStructure'
   AND s.type = 'IfcBuildingStorey';
 

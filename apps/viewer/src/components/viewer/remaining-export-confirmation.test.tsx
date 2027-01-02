@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { act } from 'react';
 import { PropertyValueType } from '@ifc-lite/data';
 import { parseIfcx } from '@ifc-lite/ifcx';
-import { IfcParser } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, IfcParser } from '@ifc-lite/parser';
 import { ServerEntityIndex, type DataModel } from '@ifc-lite/server-client';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { englishCatalogue } from '@/i18n/en';
@@ -341,15 +341,17 @@ describe('CityJSON and CityJSONSeq confirmation (#16117)', () => {
     assert.match(shell(), /Model is not georeferenced/);
   });
 
-  it('CityJSON uses STEP-aware georef detection on store-less files without false positives', async () => {
-    const georefCases: ReadonlyArray<readonly [string, Uint8Array, 'IFC4' | 'IFC2X3']> = [
+  it('CityJSON uses STEP-aware georef detection on store-less files without false positives (#16117)', async () => {
+    const georefCases: ReadonlyArray<readonly [string, Uint8Array, 'IFC4' | 'IFC2X3' | 'IFC4X3']> = [
       ['building.ifc', await fileBytes(BUILDING_URL), 'IFC4'],
       ['site-only.ifc', stepFixture("#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,$,$);\n#2=IFCSITE('0Site00000000000000001',$,'S',$,$,$,$,$,.ELEMENT.,(47,22,0),(8,32,0),400.,$,$);"), 'IFC4'],
       ['epset-geo.ifc', stepFixture("#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,$,$);\n#50=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCPLANEANGLEMEASURE(8.5),$);\n#51=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCPLANEANGLEMEASURE(47.3),$);\n#52=IFCPROPERTYSINGLEVALUE('Height',$,IFCLENGTHMEASURE(400.),$);\n#53=IFCPROPERTYSET('0Pset00000000000000053',$,'ePSet_RigidOperation',$,(#50,#51,#52));\n#55=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);\n#56=IFCPROPERTYSET('0Pset00000000000000056',$,'ePSet_GeographicCRS',$,(#55));", 'IFC2X3'), 'IFC2X3'],
       ['commented-crs.ifc', stepFixture("#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,$,$);\n#35=/* CRS */IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);"), 'IFC4'],
+      ['multi-project-angle.ifc', stepFixture("#1=IFCPROJECT('0Proj10000000000000001',$,'P1',$,$,$,$,(#10),#11);\n#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,$,$);\n#11=IFCUNITASSIGNMENT((#12));\n#12=IFCCONVERSIONBASEDUNIT(*,.PLANEANGLEUNIT.,'BAD',$);\n#2=IFCPROJECT('0Proj20000000000000002',$,'P2',$,$,$,$,(#20),#21);\n#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,$,$);\n#21=IFCUNITASSIGNMENT((#22));\n#22=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n#30=IFCGEOGRAPHICCRS('',$,$,$,$,$);\n#31=IFCRIGIDOPERATION(#20,#30,IFCPLANEANGLEMEASURE(0.15),IFCPLANEANGLEMEASURE(0.82),400.);", 'IFC4X3'), 'IFC4X3'],
     ];
     for (const [name, bytes, schemaVersion] of georefCases) {
       resetSubCase(); clearAskCatalogue();
+      if (name === 'multi-project-angle.ifc') assert.equal(extractGeoreferencingOnDemand(await parseStep(bytes))?.hasGeoreference, true);
       mock.method(cityJsonEngine, 'load', async () => stubCityJson(null, ['CRS unsupported']));
       seed([fixtureStepModel('b', null, { name, sourceFile: new File([new Uint8Array(bytes)], name), schemaVersion })]);
       await openAndExportCityJson();
@@ -369,14 +371,16 @@ describe('CityJSON and CityJSONSeq confirmation (#16117)', () => {
       }
     }
 
-    const localCases: ReadonlyArray<readonly [string, Uint8Array]> = [
-      ['hello.ifc', await fileBytes(HELLO_WALL)],
-      ['decoy.ifc', stepFixture("#1=IFCPROJECT('0Proj00000000000000001',$,'Local',$,$,$,$,$,$);\n/* #35=IFCMAPCONVERSION(#20,#30,2600000.,1200000.,400.,1.,0.,1.); */\n#60=IFCWALL('0Wall00000000000000060',$,'=IFCPROJECTEDCRS(',$,'ePSet_MapConversion',$,$,$,$);\n#61=IFCPROPERTYSET('0Pset00000000000000061',$,'Pset_WallCommon','ePSet_MapConversion',());")],
+    const localCases: ReadonlyArray<readonly [string, Uint8Array, 'IFC4' | 'IFC4X3']> = [
+      ['hello.ifc', await fileBytes(HELLO_WALL), 'IFC4'],
+      ['decoy.ifc', stepFixture("#1=IFCPROJECT('0Proj00000000000000001',$,'Local',$,$,$,$,$,$);\n/* #35=IFCMAPCONVERSION(#20,#30,2600000.,1200000.,400.,1.,0.,1.); */\n#60=IFCWALL('0Wall00000000000000060',$,'=IFCPROJECTEDCRS(',$,'ePSet_MapConversion',$,$,$,$);\n#61=IFCPROPERTYSET('0Pset00000000000000061',$,'Pset_WallCommon','ePSet_MapConversion',());"), 'IFC4'],
+      ['context-angle.ifc', stepFixture("#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,(#10),#11);\n#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,$,$);\n#11=IFCUNITASSIGNMENT((#12));\n#12=IFCCONTEXTDEPENDENTUNIT(*,.PLANEANGLEUNIT.,'CUSTOM_ANGLE');\n#30=IFCGEOGRAPHICCRS('',$,$,$,$,$);\n#31=IFCRIGIDOPERATION(#10,#30,IFCPLANEANGLEMEASURE(0.15),IFCPLANEANGLEMEASURE(0.82),400.);", 'IFC4X3'), 'IFC4X3'],
     ];
-    for (const [name, bytes] of localCases) {
+    for (const [name, bytes, schemaVersion] of localCases) {
       resetSubCase();
+      if (name === 'context-angle.ifc') assert.equal(Boolean(extractGeoreferencingOnDemand(await parseStep(bytes))?.hasGeoreference), false);
       mock.method(cityJsonEngine, 'load', async () => stubCityJson(null, ['Model is not georeferenced']));
-      seed([fixtureStepModel('h', null, { name, sourceFile: new File([new Uint8Array(bytes)], name), schemaVersion: 'IFC4' })]);
+      seed([fixtureStepModel('h', null, { name, sourceFile: new File([new Uint8Array(bytes)], name), schemaVersion })]);
       await openAndExportCityJson();
       await waitFor(() => downloadedNames().length === 1 || !!question(), `${name} local export`);
       assert.equal(question(), null, `${name} must not trigger a false confirmation`);

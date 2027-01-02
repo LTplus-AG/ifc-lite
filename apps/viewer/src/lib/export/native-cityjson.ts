@@ -1,8 +1,12 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { RelationshipGraphBuilder } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { EntityExtractor, extractGeoreferencing, georefPsetKey, StepTokenizer, type EntityRef, type IfcEntity } from '@ifc-lite/parser';
+import {
+  createSyntheticDataStore, detectSchemaVersion, EntityIndexBuilder, extractGeoreferencingOnDemand,
+  extractRelFast, parseSourceHeader, REL_TYPE_MAP, StepTokenizer,
+} from '@ifc-lite/parser';
 import { resolveStepExportSource, type StepExportGeorefMutations, type StepExportModel } from '@/components/viewer/step-export-source';
 import { modelExportFilename } from './download';
 
@@ -13,56 +17,31 @@ export const cityJsonEngine = { load: (): Promise<CityJsonEngine> => import('@if
 /** The download name the dialog previews and both producers use. */
 export const cityJsonFilename = (name: string, sequence: boolean) => modelExportFilename(name, sequence ? 'city.jsonl' : 'city.json');
 
-const GEOREF_TYPES = new Map<string, string>([
-  ['IFCMAPCONVERSION', 'IfcMapConversion'], ['IFCMAPCONVERSIONSCALED', 'IfcMapConversionScaled'],
-  ['IFCRIGIDOPERATION', 'IfcRigidOperation'], ['IFCPROJECTEDCRS', 'IfcProjectedCRS'],
-  ['IFCGEOGRAPHICCRS', 'IfcGeographicCRS'], ['IFCWELLKNOWNTEXT', 'IfcWellKnownText'],
-  ['IFCSITE', 'IfcSite'], ['IFCPROJECT', 'IfcProject'],
-]);
-const GEOREF_UNITS = new Set(['IFCUNITASSIGNMENT', 'IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCMEASUREWITHUNIT']);
-
-/** Negative byte pre-filter matching `georef-name-filter.ts`: ASCII `ePSet_` (any case) or `\` STEP escape. */
-function mayContainEPSet(bytes: Uint8Array, start: number, end: number): boolean {
-  for (let i = start; i < end; i++) {
-    const b = bytes[i];
-    if (b === 0x5c || ((b | 0x20) === 0x65 && i + 5 < end && (bytes[i + 1] | 0x20) === 0x70 && (bytes[i + 2] | 0x20) === 0x73
-      && (bytes[i + 3] | 0x20) === 0x65 && (bytes[i + 4] | 0x20) === 0x74 && bytes[i + 5] === 0x5f)) return true;
-  }
-  return false;
-}
-
-/** STEP-aware georeferencing check for store-less exports, matching `@ifc-lite/parser`'s `extractGeoreferencing`. */
+/** Canonical on-demand georeferencing check for store-less STEP exports (#16117). */
 function stepBytesCarryGeoref(bytes: Uint8Array): boolean {
-  const extractor = new EntityExtractor(bytes);
-  const entities = new Map<number, IfcEntity>(), entitiesByType = new Map<string, number[]>(), neededPropIds = new Set<number>();
-  const addType = (name: string, id: number) => {
-    const list = entitiesByType.get(name) ?? [];
-    if (!list.includes(id)) list.push(id);
-    entitiesByType.set(name, list);
-  };
-  const toRef = (s: { expressId: number; type: string; offset: number; length: number; line: number }): EntityRef =>
-    ({ expressId: s.expressId, type: s.type, byteOffset: s.offset, byteLength: s.length, lineNumber: s.line });
+  if (bytes.byteLength === 0) return false;
+  const schemaVersion = detectSchemaVersion(bytes, parseSourceHeader(bytes));
+  const store = createSyntheticDataStore({ schemaVersion, fileSize: bytes.byteLength, source: bytes });
+  const indexBuilder = new EntityIndexBuilder();
+  const rels: Array<{ expressId: number; type: string; offset: number; length: number }> = [];
+  let projectCount = 0;
   for (const s of new StepTokenizer(bytes).scanEntitiesFast()) {
-    const mapped = GEOREF_TYPES.get(s.type);
-    if (mapped || GEOREF_UNITS.has(s.type)) {
-      const entity = extractor.extractEntity(toRef(s));
-      if (entity) { entities.set(s.expressId, entity); if (mapped) addType(mapped, s.expressId); }
-    } else if (s.type === 'IFCPROPERTYSET' && mayContainEPSet(bytes, s.offset, s.offset + s.length)) {
-      const ref = toRef(s), name = extractor.extractAttribute(ref, 2);
-      const entity = typeof name === 'string' && georefPsetKey(name) !== undefined ? extractor.extractEntity(ref) : null;
-      if (!entity) continue;
-      entities.set(s.expressId, entity);
-      addType('IfcPropertySet', s.expressId);
-      for (const item of Array.isArray(entity.attributes[4]) ? entity.attributes[4] : []) if (typeof item === 'number') neededPropIds.add(item);
-    }
+    indexBuilder.addEntity({ expressId: s.expressId, type: s.type, byteOffset: s.offset, byteLength: s.length, lineNumber: s.line });
+    if (s.type === 'IFCPROJECT') projectCount++;
+    else if (s.type !== 'IFCRELDEFINESBYPROPERTIES' && Object.hasOwn(REL_TYPE_MAP, s.type)) rels.push(s);
   }
-  if (neededPropIds.size > 0) {
-    for (const s of new StepTokenizer(bytes).scanEntitiesFast()) {
-      const entity = neededPropIds.has(s.expressId) ? extractor.extractEntity(toRef(s)) : null;
-      if (entity) entities.set(s.expressId, entity);
+  store.entityIndex = indexBuilder.build();
+  if (projectCount > 1 && rels.length > 0) {
+    const graph = new RelationshipGraphBuilder();
+    for (const r of rels) {
+      const extracted = extractRelFast(bytes, r.offset, r.length, r.type, schemaVersion);
+      if (extracted) {
+        for (const targetId of extracted.relatedObjects) graph.addEdge(extracted.relatingObject, targetId, REL_TYPE_MAP[r.type], r.expressId);
+      }
     }
+    store.relationships = graph.build();
   }
-  return extractGeoreferencing(entities, entitiesByType).hasGeoreference;
+  return Boolean(extractGeoreferencingOnDemand(store)?.hasGeoreference);
 }
 
 /**

@@ -5,7 +5,7 @@
 import { ATTR, type ComposedNode } from '../types.js';
 import type { BakedNodeCheck, outputFaultReader } from './baked-nodes.js';
 import type { ExportElement, ExportIssueCode, ExportMesh } from './export-scene-types.js';
-import { missingReferences } from './carrier.js';
+import { bakedPath, missingReferences } from './carrier.js';
 import { isKnownRelease, PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 import { determinant, IDENTITY, localMatrix, transformPoint, type Matrix } from './matrix.js';
 
@@ -103,14 +103,20 @@ export function addBakedMeshes(
     const child = node.children.get(name);
     const fault = faults.get(name);
     if (fault && !fault.usable) {
-      // Only a recorded output that is missing or contradicts its checksum
-      // stops CLI conversion. A dangling edge may compose to a placeholder.
+      // Only a recorded output that is missing, stored at the wrong content
+      // path, or contradicts its checksum stops CLI conversion. A dangling
+      // edge may compose to a placeholder. The verifier rejects a path that
+      // does not name the digest before it hashes the mesh.
       const marker = paramRecord(child?.attributes.get(PARAM_BAKED))?.outputDigest;
       const expected = recorded ? recorded[name] : marker;
       let shapeError: string | undefined;
       if (fault.error.code === 'outputDigest' && typeof expected === 'string' && expected) {
         if (!child || missingReferences.has(child)) shapeError = `Stored shape ${name} is missing`;
-        else if (typeof marker === 'string' && marker) shapeError = `Stored shape checksum mismatch for ${name}`;
+        else if (typeof marker === 'string' && marker) {
+          shapeError = marker === expected && child.path !== bakedPath(expected)
+            ? `Stored shape content path mismatch for ${name}`
+            : `Stored shape checksum mismatch for ${name}`;
+        }
       }
       report('geometryNotVerified', `${name} is left out: ${child ? fault.error.message : 'the file has no such node'}`, shapeError);
       continue;

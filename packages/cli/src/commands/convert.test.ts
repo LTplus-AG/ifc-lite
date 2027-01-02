@@ -611,6 +611,55 @@ END-ISO`));
       else await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
     });
 
+    it('refuses a stored shape whose content path disagrees with its digest', async () => {
+      captureStdout();
+      captureStderr();
+      const { dir, src } = await makeInput();
+      const out = join(dir, 'converted.ifc');
+      const { document, owner, body } = await productFixture();
+      const previous = body.path;
+      body.path = 'elsewhere';
+      for (const node of document.data) {
+        if (node.children?.Body === previous) node.children.Body = 'elsewhere';
+      }
+      await writeFile(src, JSON.stringify(document));
+      vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`exit ${code}`); });
+      await expect(convertCommand([src, '--schema', 'IFC4', '--ifcx-mode', 'products', '--json', '--out', out])).rejects.toThrow('exit 1');
+      expect(stderrBuf).toMatch(/content path mismatch/i);
+      expect(stderrBuf).not.toMatch(/checksum mismatch/i);
+      expect(stderrBuf).toContain(owner.path);
+      expect(stderrBuf).toContain('Body');
+      expect(stderrBuf).toMatch(/regenerate/i);
+      expect(stdoutBuf).toBe('');
+      await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it.each(['unverified', 'usable template omission'] as const)(
+      'keeps a warning for %s without refusing the product export', async reason => {
+        const { dir, src } = await makeInput();
+        const out = join(dir, 'converted.ifc');
+        const { document, owner, body } = await productFixture();
+        const materialPath = body.inherits?.material;
+        expect(materialPath).toEqual(expect.any(String));
+        if (reason === 'unverified') {
+          const material = document.data.find(node => node.path === materialPath)!;
+          material.attributes = {
+            ...material.attributes,
+            'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [5, 0, 0, 1]] },
+          };
+        } else {
+          document.data = document.data.filter(node => node.path !== materialPath);
+        }
+        await writeFile(src, JSON.stringify(document));
+        captureStdout();
+        captureStderr();
+        await convertCommand([src, '--schema', 'IFC4', '--ifcx-mode', 'products', '--out', out, '--json']);
+        const { warnings } = JSON.parse(stdoutBuf) as { warnings: string[] };
+        expect(warnings).toContainEqual(expect.stringContaining(owner.path));
+        expect(await readFile(out, 'utf8')).toContain('IFCPROJECT(');
+      },
+    );
+
     it.each(['no digest', 'unknown language', 'wrong ports digest'])(
       'keeps a warning for %s without refusing the product export', async reason => {
         const { dir, src } = await makeInput();

@@ -543,13 +543,26 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     }
   });
 
-  it('does not report missing meshes when the refused project has no products', async () => {
+  it('returns ok when a refused project has no products and degrades when it does', async () => {
+    // In a multi-project file where the refused project owns zero scheduled products,
+    // geometry streaming suppresses the partial unitRefused false alarm (#16111).
+    // Every product in the file belongs to the valid project and exports cleanly,
+    // so nothing is missing from the GLB and status is 'ok'.
     const { meta, glb } = await generateLod1(twoProjects(false));
-    expect(meta.status).toBe('degraded');
+    expect(meta.status).toBe('ok');
     expect(meta.failedElements).toEqual([]);
-    expect(meta.notes).toHaveLength(1);
-    expect(meta.notes[0]).toMatch(/length unit/i);
+    expect(meta.notes).toEqual([]);
+    expect(meta.fallback).toBeUndefined();
     checkWalls(parseGLBToMeshData(glb));
+
+    // As soon as the refused project owns products, streaming emits partial unitRefused:
+    // LOD1 must degrade with the unit-refusal note and emit zero fallback boxes.
+    const refusedWithProducts = await generateLod1(twoProjects(true));
+    expect(refusedWithProducts.meta.status).toBe('degraded');
+    expect(refusedWithProducts.meta.failedElements).toEqual([203, 204]);
+    expect(refusedWithProducts.meta.notes.join(' ')).toMatch(/length unit/i);
+    expect(refusedWithProducts.meta.fallback).toBeUndefined();
+    checkWalls(parseGLBToMeshData(refusedWithProducts.glb));
   });
 
   it('warns once about the refused project even when simplification follows ranking', async () => {

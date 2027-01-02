@@ -25,9 +25,6 @@ import type {
 import { parseFiniteFloat } from './numeric.js';
 import { parseComponents } from './reader-components.js';
 
-const VISINFO_CLOSING_TAG = /<\/(?:[A-Za-z_][\w.-]*:)?VisualizationInfo\s*>/;
-const VISINFO_SELF_CLOSING = /<(?:[A-Za-z_][\w.-]*:)?VisualizationInfo\b(?:[^<>"'/]|"[^"]*"|'[^']*')*\/>/;
-
 /**
  * Parse viewpoint XML content
  */
@@ -53,16 +50,6 @@ export function parseViewpointContent(content: string, versionId: '2.1' | '3.0')
 
   // Parse bitmaps
   const bitmaps = parseBitmaps(content);
-
-  const hasContent = perspectiveCamera !== undefined
-    || orthogonalCamera !== undefined
-    || components !== undefined
-    || lines.length > 0
-    || clippingPlanes.length > 0
-    || bitmaps.length > 0;
-  if (!hasContent && !VISINFO_CLOSING_TAG.test(content) && !VISINFO_SELF_CLOSING.test(content)) {
-    return null;
-  }
 
   return {
     guid,

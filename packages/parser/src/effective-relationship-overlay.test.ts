@@ -188,4 +188,37 @@ describe('effective relationship overlay (#5009)', () => {
       targetId: 4,
     }]);
   });
+
+  it('resolves bracketed STEP reference lists in named list edits and rejects malformed, positional, or single-slot lists (#16138)', async () => {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer as ArrayBuffer);
+    const run = (
+      named: Array<readonly [string, unknown]>,
+      positional: Array<readonly [number, IfcAttributeValue]> = [],
+    ) => resolveEffectiveRelationshipOverlay(store, {
+      createdEntities: () => [],
+      mutatedEntityIds: () => [5],
+      namedAttributes: () => named,
+      positionalAttributes: () => positional,
+      isDeleted: () => false,
+    });
+
+    for (const spelling of ['(#3,#4)', ' ( #3 , #4 ) ']) {
+      const overlay = run([['RelatedObjects', spelling]]);
+      expect(effectiveRelationshipEdges(overlay, () => false, 2, 'IfcRelAggregates')).toEqual([
+        { relationshipId: 5, relationshipType: 'IfcRelAggregates', direction: 'forward', targetId: 3 },
+        { relationshipId: 5, relationshipType: 'IfcRelAggregates', direction: 'forward', targetId: 4 },
+      ]);
+    }
+
+    for (const invalid of ['(#3,foo)', '(#3,)', '#3,#4', '()']) {
+      expect(effectiveRelationshipEdges(run([['RelatedObjects', invalid]]), () => false, 2, 'IfcRelAggregates')).toEqual([]);
+    }
+
+    // A bracketed list is not accepted in a single-reference slot.
+    expect(effectiveRelationshipEdges(run([['RelatingObject', '(#2)']]), () => false, 2, 'IfcRelAggregates')).toEqual([]);
+
+    // A positional string is exported quoted, never as a reference list — even if a named edit preceded it.
+    expect(effectiveRelationshipEdges(run([], [[5, '(#3,#4)']]), () => false, 2, 'IfcRelAggregates')).toEqual([]);
+    expect(effectiveRelationshipEdges(run([['RelatedObjects', '(#3,#4)']], [[5, '(#3,#4)']]), () => false, 2, 'IfcRelAggregates')).toEqual([]);
+  });
 });

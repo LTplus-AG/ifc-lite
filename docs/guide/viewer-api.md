@@ -1,9 +1,16 @@
 # 3D Viewer & Analysis
 
-The `view` and `analyze` commands turn the CLI into a visual BIM analysis tool. Launch an interactive WebGL 2 viewer in the browser, then drive it from the terminal, scripts, or AI assistants via a REST API.
+The `view` and `analyze` commands turn the CLI into a visual BIM analysis tool. Launch a lightweight single-page **WebGL 2** viewer (`@ifc-lite/viewer-core`) in the browser, then drive it from the terminal, scripts, or AI assistants via a REST API.
+
+| What you need | Package / entry | Guide |
+|---|---|---|
+| Lightweight viewer opened from the CLI or `ifc-lite mcp model.ifc --viewer` | `@ifc-lite/viewer-core` (WebGL 2) | **This page** |
+| Small read-only viewer embedded in your page | `@ifc-lite/embed-sdk` (`apps/viewer-embed`) | [Embedding the Viewer](embedding.md) |
+| Full configurable WebGPU viewer in your app (or driven via `ifc-lite mcp --bridge`) | `@ifc-lite/host-protocol` (`apps/viewer`) | [Configuring a Deployment](viewer-deployment-config.md) · [Viewer Operations](viewer-operations.md) |
+| Build your own WebGPU viewer | `@ifc-lite/renderer` | [Rendering](rendering.md) |
 
 !!! info "Viewer package"
-    The viewer is provided by `@ifc-lite/viewer-core`, which installs with the CLI.
+    The CLI viewer is provided by `@ifc-lite/viewer-core`, which installs with `@ifc-lite/cli`. Full CLI command options also appear in [CLI Toolkit](cli.md#view-3d-viewer).
 
 ## `view` — Launch 3D Viewer
 

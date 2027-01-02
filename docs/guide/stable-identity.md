@@ -50,7 +50,7 @@ Check `scope` in the JSON first. The examples below assume `"both"`. Each entry 
     ifc-lite diff model-v1.ifc model-v2.ifc --by-content --geometry --split-merge --successors --json
     ```
 
-    `--geometry` needs the `@ifc-lite/wasm` runtime built on the host. If it is missing, the command warns on stderr and falls back to a data-only comparison rather than failing outright — run `pnpm build:wasm:fetch` from the repository root to fetch a prebuilt binary. You can still replay an existing lineage and rekey rows without detecting new splits.
+    The CLI installs `@ifc-lite/wasm` as a dependency. If the diff engine loads but the geometry runtime is unavailable, `--by-content --geometry` warns on stderr and continues with data only. In a source checkout run `pnpm build:wasm:fetch`. You can still replay an existing lineage and rekey rows without detecting new splits.
 
 ## Step 2: save what the engine decided
 
@@ -127,7 +127,7 @@ In the viewer's Compare panel these appear under **Suggestions**, next to the sp
 ifc-lite diff model-v1.ifc model-v2.ifc --accept reviewed.json --lineage-out lineage.json
 ```
 
-The suggestion is never promoted on its own. `docs/architecture/layer-prs/04-identity.md` states the rule the whole design follows: human-in-the-loop identity beats wrong automatic identity. See [Successor claims](model-diff.md#successor-claims) and [Suggestions and accepting identity](model-diff.md#suggestions-and-accepting-identity).
+The suggestion is never promoted on its own. [Layer PRs: Identity](../architecture/layer-prs/04-identity.md) states the rule the whole design follows: human-in-the-loop identity beats wrong automatic identity. See [Successor claims](model-diff.md#successor-claims) and [Suggestions and accepting identity](model-diff.md#suggestions-and-accepting-identity).
 
 ## What is deliberately not done
 

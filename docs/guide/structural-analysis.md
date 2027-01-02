@@ -81,9 +81,11 @@ methods. In `ifc-lite run`, write the returned export content with Node's file
 API. Save this as `save.js` to rename the first member and write `edited.ifc`:
 
 ```javascript
+const modelId = bim.model.activeId();
+if (!modelId) throw new Error('No active model');
 const member = bim.structural.members()[0];
 if (!member) throw new Error('This example needs a structural member');
-bim.store.editStructuralEntity('default', member.expressId, { Name: 'Reviewed member' });
+bim.store.editStructuralEntity(modelId, member.expressId, { Name: 'Reviewed member' });
 const { writeFile } = await import('node:fs/promises');
 await writeFile('edited.ifc', bim.export.ifc());
 ```

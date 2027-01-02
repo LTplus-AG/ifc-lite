@@ -1,6 +1,13 @@
 # Configuring the Viewer for a Deployment
 
-A host that embeds or deploys the viewer for its users can choose which features those users see. One organisation wants view and inspect only, another adds checking or AI later. The host hands the stock viewer a configuration at start. No fork and no build per organisation.
+A host that embeds or deploys the full WebGPU viewer (`apps/viewer`) for its users can choose which features those users see. One organisation wants view and inspect only, another adds checking or AI later. The host hands the stock viewer a configuration at start. No fork and no build per organisation.
+
+| What you need | Package / entry | Guide |
+|---|---|---|
+| Full configurable WebGPU viewer in your app | `@ifc-lite/host-protocol` (`apps/viewer`) | **This page** |
+| Small read-only viewer embedded in your page | `@ifc-lite/embed-sdk` (`apps/viewer-embed`) | [Embedding the Viewer](embedding.md) |
+| Build your own WebGPU viewer | `@ifc-lite/renderer` | [Rendering](rendering.md) |
+| Lightweight WebGL 2 viewer opened from the CLI | `@ifc-lite/viewer-core` (`ifc-lite view`) | [3D Viewer & Analysis](viewer-api.md) |
 
 !!! warning "Presentation, not protection"
     A feature that is switched off is not rendered or started. Its code still ships in the bundle, and a person with the browser's developer tools can reach it. Whatever must not happen (reading a model, writing one, calling a paid service) has to be refused by the server that owns it.
@@ -182,7 +189,7 @@ The request starts before the viewer's code has loaded, so the two overlap. If i
 
 ### Your own entry: an object
 
-A host that builds the viewer from source with its own entry file passes the same object. It goes through the same check as a fetched one: an invalid configuration throws instead of starting with everything on.
+A host that builds `apps/viewer` **from source** with its own entry file passes the same object. `@/bootstrap` is an internal Vite path alias inside `apps/viewer` (`apps/viewer/src/bootstrap.tsx`), not a published npm package; stock deployments should use `VITE_VIEWER_CONFIG_URL` and `@ifc-lite/host-protocol` above instead. An invalid configuration throws instead of starting with everything on.
 
 ```ts
 import { mountViewer } from '@/bootstrap';

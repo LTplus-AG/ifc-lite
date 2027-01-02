@@ -47,7 +47,7 @@ origin; OSS has no CORS configuration. The gateway must have a fixed upstream;
 do not deploy an unrestricted URL proxy. HTTP failures omit the upstream body; network failures explain the
 CORS requirement. Tokens do not enter viewer exports, URLs or persisted state.
 
-The viewer's agent operations expose the same panel. `influx.read` returns the
+The viewer's agent operations expose the same panel (see [Viewer Operations for Agents](viewer-operations.md)). `influx.read` returns the
 saved connection selection and the model's IfcSpace and IfcSensor targets, never
 a token. `influx.configure` saves a selection (`url`, `org`, `bucket`,
 `measurement`, `field`, `guidTag`, optional `matchAttribute` of `GlobalId` or

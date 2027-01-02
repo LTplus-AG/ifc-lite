@@ -173,7 +173,7 @@ export class WorkerParser {
       // memoising on the shared Uint8Array; sharing the accessor is the same
       // guarantee without the side table.
       let sourceBytes: IfcSourceBytes | undefined;
-      const indexReceiver = new WorkerIndexReceiver();
+      const indexReceiver = new WorkerIndexReceiver(options.onDiagnostic);
       const hydrate = (payload: WorkerStorePayload) => {
         // #3983: the worker hashes the source before the first UI publication.
         // Retain one accessor across partial/full stores and compression swaps.

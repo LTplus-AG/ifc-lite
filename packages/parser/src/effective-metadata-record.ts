@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { EffectiveEntityOverlay, IfcAttributeValue } from '@ifc-lite/data';
+import { carryNominalTarget } from './decoded-step-kind.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { convertedValues, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type MaterializationGuard } from './effective-entity-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -321,6 +322,9 @@ export function guardedMetadataRecord(
     named,
     positional,
   }, store.schemaVersion, memo?.names, guard);
+  if (!created && base.type.toUpperCase() === 'IFCPROPERTYSINGLEVALUE') {
+    carryNominalTarget(base.attributes, result.attributes, named, positional);
+  }
   const normalized = { ...result, type: normalizeIfcTypeName(result.type) };
   // A row with a skipped aggregate is one caller's view, not the shared record.
   if (complete && memo) {

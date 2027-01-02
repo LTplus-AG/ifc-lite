@@ -30,9 +30,14 @@ export function propertyReference(value: unknown): number | null {
   return id !== null && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+/** A partial material overlay has its own effective reader. It must also
+ * resolve the children of a complex property and their reference targets. */
+export type PropertyRecordView = MetadataReadView | ((id: number) => IfcEntity | null);
+
 /** The metadata reader normalizes the same typed values the STEP writer emits. */
-export function propertyRecord(store: IfcDataStore, id: number, view?: MetadataReadView, extractor?: EntityExtractor): IfcEntity | null {
+export function propertyRecord(store: IfcDataStore, id: number, view?: PropertyRecordView, extractor?: EntityExtractor): IfcEntity | null {
   if (view) {
+    if (typeof view === 'function') return view(id);
     const row = effectiveMetadataRecord(store, id, view);
     // MetadataReadView's source and mutation payloads are IfcAttributeValue;
     // the generic schema re-layout widens their array to unknown[].

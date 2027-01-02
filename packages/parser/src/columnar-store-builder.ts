@@ -35,6 +35,7 @@ import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
 import { parseSourceHeader } from './source-header.js';
 import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
+import { startPropertyReports } from './property-reports.js';
 import { keepReportsIn, refusedMessage } from './record-width.js';
 import { contiguousSourceBytes, isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
@@ -164,6 +165,7 @@ export async function buildColumnarStore(
         relationshipSchemaVersion,
         yieldIfNeeded,
         onProgress: options.onProgress,
+        onDiagnostic: options.onDiagnostic,
         logPhase,
     });
 
@@ -228,6 +230,7 @@ export async function buildColumnarStore(
         getProperties(expressId) { return this.properties.getForEntity(expressId); },
         getQuantities(expressId) { return this.quantities.getForEntity(expressId); },
     };
+    startPropertyReports(earlyStore, options.onDiagnostic);
     const importExceptional = () => import('./index-exceptional-relationships.js');
     let exceptionalModPromise: Promise<typeof import('./index-exceptional-relationships.js')> | undefined;
     // One bounded retry, matching parser.worker.ts's publisher chunk load, and clear on final failure.

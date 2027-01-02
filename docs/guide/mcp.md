@@ -40,7 +40,7 @@ Without the CLI installed, run `npx -y @ifc-lite/mcp ./model.ifc`. Both entry po
 The Streamable HTTP transport serves remote agents:
 
 ```bash
-ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
+ifc-lite mcp --transport http --port 8765 --token "$API_TOKEN" --allow ./models
 ```
 
 !!! note "HTTP sessions start empty"

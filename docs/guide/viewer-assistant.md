@@ -1,19 +1,6 @@
 # Contextual viewer assistant
 
-For models that require your own credentials, open **Settings → API keys**, select the provider and
-paste a key from the provider's API console. Anthropic keys are recognized by
-the `sk-ant-` prefix; the viewer does not require a particular key version.
-Personal and service-account keys scoped to one workspace need only the key.
-For an unscoped key, also enter its **Workspace ID** from the Claude Console's
-**Settings → Workspaces**. Save commits both fields together. The provider
-checks the key's permissions, expiration, and workspace access when you send
-a message. See [Anthropic authentication](https://platform.claude.com/docs/en/manage-claude/authentication).
-
-OpenAI project and service-account API keys use the existing API-key flow.
-They need access to the selected model and inference endpoint, and available
-API billing. The viewer currently supports API keys; ChatGPT account sign-in
-and ChatGPT plan usage require a separate OAuth integration. See
-[OpenAI API authentication](https://developers.openai.com/api/reference/overview#authentication).
+For models that require your own credentials, configure provider keys in **Settings → API keys** — see [API keys](web-viewer-controls.md#api-keys) for Anthropic, OpenAI, and workspace-ID setup.
 
 The current Anthropic choices are Claude Opus 5.5, Fable 5.1, Sonnet 5.5,
 and Haiku 4.5. The current OpenAI choices are GPT-6 Astra, GPT-6.1 Sol, and

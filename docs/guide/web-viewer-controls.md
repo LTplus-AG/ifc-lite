@@ -1,4 +1,4 @@
-# Web viewer pointer controls
+# Web viewer workspace and controls
 
 These controls apply to the first-party web viewer, with one model or a federation of models.
 For [large local IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer),
@@ -45,6 +45,15 @@ type, 0 included, stays until you change it or move to another storey. Floor
 puts the plane on the floor and hands the height back: a roof drawn now lands
 there, and the next time Roof starts it raises the plane again.
 
+The Roof HUD offers Hip, Gable, Mono-pitch and Flat; a preset's pitched edges start
+at 30°. Numbered edges in the preview match the Edge selector. Set Edge slope to 0
+for a gable end, or enter an angle up to 85°. Each edge can have its own slope. Pitch applies one angle to all sloped edges,
+keeping gable ends at 0°. Overhang sets the eave extension in metres. Both update
+the preview without closing the footprint; finish drawing to commit it as one
+undo step. Changing the preset, switching the outline mode, or finishing a roof clears
+individual edge slopes; the next roof keeps the preset. The preview uses the same
+planes as the IFC builder.
+
 A plain click on a surface above or below the workplane lands on the point you
 see, so you can draw on top of a slab. Hold **Alt** (⌥ on a Mac), or turn
 snapping off with **S**, to ignore snaps and surfaces: the point lands where
@@ -79,7 +88,8 @@ this browser and applies to every loaded model.
 | Trackpad | The default pointer mapping | Two-finger scroll pans in both directions; pinch or Ctrl + wheel zooms |
 
 Right-button fly remains available in every preset when camera controls are
-enabled. Shift + left drag pans in every preset and tool.
+enabled. Shift + left drag pans in every preset and tool. For 3Dconnexion
+SpaceMouse devices, see [SpaceMouse via the 3Dconnexion driver](spacemouse-driver.md).
 
 ### Wheel zoom
 
@@ -192,7 +202,9 @@ For location pins, map rotation angles, and scale conventions in the **Location*
 Open **Settings → API keys** to add, replace or remove a key. A check mark beside a provider means a key is saved. Saving a key does not test it or start a request. The key buttons in Render, Chat and Assistant open the corresponding provider directly.
 
 - **Gemini** is for IFCRender. Its key stays in memory in this tab until you remove it, reload or leave the page. Changing it resets consent for paid generation.
-- **Anthropic** and **OpenAI** keys stay in this browser's local storage. You can also manage an Anthropic workspace ID here.
+- **Anthropic** and **OpenAI** keys stay in this browser's local storage.
+  - For **Anthropic**, paste an `sk-ant-` key from the provider console. A workspace-scoped personal or service-account key needs no other field. For an unscoped key, enter the **Workspace ID** from Claude Console **Settings → Workspaces**. Save stores both fields together. The provider checks expiry, permissions and workspace access when you send a message. See [Anthropic authentication](https://platform.claude.com/docs/en/manage-claude/authentication).
+  - **OpenAI** project and service-account keys need API billing and access to both the selected model and inference endpoint. ChatGPT sign-in and plan usage require a separate OAuth integration. See [OpenAI API authentication](https://developers.openai.com/api/reference/overview#authentication).
 
 ## IFCRender
 
@@ -387,16 +399,6 @@ Backgrounds are resampled to at most 2048 pixels on the longest side. The
 existing raster reader accepts images up to 64 megapixels and 8-bit TIFF
 imagery. A change to the workspace coordinate system hides an old registration
 rather than silently moving it; load the image again after realignment.
-
-The Roof HUD offers Hip, Gable, Mono-pitch and Flat; a preset's pitched edges start
-at 30°. Numbered edges in the preview match the Edge selector. Set Edge slope to 0
-for a gable end, or enter an angle up to 85°. Each edge can have its own slope. Pitch applies one angle to all sloped edges,
-keeping gable ends at 0°. Overhang sets the eave extension in metres. Both update
-the preview without closing the footprint; finish drawing to commit it as one
-undo step.
-Changing the preset, switching the outline mode, or finishing a roof clears
-individual edge slopes; the next roof keeps the preset. The preview uses the same
-planes as the IFC builder.
 
 ## Large IFC load warnings
 

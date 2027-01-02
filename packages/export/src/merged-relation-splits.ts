@@ -28,7 +28,7 @@ import { readLeadingGuid } from './merged-guid.js';
 import { withoutComments } from './step-comment-skip.js';
 import { stepRecordId } from './step-record-frame.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import type { ExportWarningDetail } from './export-warning-details.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 const RELATION = 'IFCRELDEFINESBYPROPERTIES';
 const GLOBAL_ID = 0;
@@ -142,7 +142,9 @@ export class MergedRelationSplits {
         if (overrideSets.has(setId)) {
           hadBlocked = true;
           if (related.length > 0) {
-            warnings.add(`A later model's relationship (merged id #${raw.relId}) could not attach property set #${setId}: an earlier IfcRelOverridesProperties already owns it in IFC2X3, so ${related.length} object(s) lost that relationship.`);
+            const detail = warningDetail('mergeRelationOverrideBlocked', { id: raw.relId, setId, count: related.length });
+            warnings.add(detail.message);
+            warningDetails.push(detail);
           }
         } else {
           setIds.push(setId);

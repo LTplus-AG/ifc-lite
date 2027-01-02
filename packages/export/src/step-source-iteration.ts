@@ -54,7 +54,9 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { getCompleteEntityIndex, prepareSourceRecords } from './entity-iteration.js';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import type { ExportWarningDetail } from './export-warning-details.js';
+import { filterRelationshipLineDetailed } from './reference-line-filter.js';
+import { isRoutineWithheld } from './step-export-warnings.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
@@ -234,7 +236,7 @@ export function* writeSourceEntityLines(
       // this produces. That is deliberate, and it is why the warning itself no
       // longer describes what was written — see
       // `unreadableRecordEditsDroppedWarning` (#4213).
-      const mutationWarnings: string[] = [];
+      const mutationWarnings: ExportWarningDetail[] = [];
       const mutated = applySourceLineMutationsReported(
         ctx.applySourceLineMutations,
         mutationWarnings,
@@ -274,39 +276,25 @@ export function* writeSourceEntityLines(
       // so it gets the canonical IFC EXPRESS spelling (#5533).
       const displayRelType = IFC_ENTITY_NAMES[effectiveRelType] ?? effectiveRelType;
       if (mayNameOmittedRefs && effectiveRelType.startsWith('IFCREL')) {
-        const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput);
-        if (filtered === null) {
+        const filtered = filterRelationshipLineDetailed(nextEntityText, isOmittedFromOutput);
+        if (filtered.kind === 'withheld') {
           pass.withheldRecordIds.add(expressId);
           pass.enums.boundaries.noteWithheldReferrer(expressId);
-          warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), ctx.relationshipWithheldWarning(expressId, displayRelType));
+          const routine = isRoutineWithheld(pass, effectiveRelType, 'rel', nextEntityText, filtered, isOmittedFromOutput, false);
+          warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), ctx.relationshipWithheldWarning(expressId, displayRelType, routine));
           continue;
         }
-        nextEntityText = filtered;
+        nextEntityText = filtered.line;
       } else if (mayNameOmittedRefs && STYLE_RESCUE_TYPES.has(effectiveRelType)) {
-        // A rescued IFCSTYLEDITEM/IFCSTYLEDREPRESENTATION/
-        // IFCPRESENTATIONLAYERASSIGNMENT/IFCPRESENTATIONLAYERWITHSTYLE
-        // (`style-closure.ts`) can legitimately name BOTH a kept item and one
-        // this export omits — e.g. a layer assignment shared by a visible and
-        // a hidden product's geometry, rescued because the visible one is in
-        // the closure. Unlike `IFCREL*`, these lines are otherwise never
-        // touched (`step-omission-predicates.ts` documents that as a general
-        // gap for non-relationship lines), so left alone this would ship the
-        // exact #2398 dangling-`#N` shape on a line the rescue itself just
-        // introduced into the closure. Same filter, same withhold-vs-narrow
-        // rule, applied to this line for the same reason. `pass.sourceSchema`
-        // is passed (unlike the `IFCREL*` branch above) so a narrowed list is
-        // held to its OWN declared lower bound — `IfcTextureMap.Vertices` is
-        // `LIST [3:?]`, and narrowing it without that check produced a
-        // 2-vertex list, a different invalid file than the dangling ref it
-        // replaced (#5262).
-        const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput, pass.sourceSchema);
-        if (filtered === null) {
+        const filtered = filterRelationshipLineDetailed(nextEntityText, isOmittedFromOutput, pass.sourceSchema);
+        if (filtered.kind === 'withheld') {
           pass.withheldRecordIds.add(expressId);
           pass.enums.boundaries.noteWithheldReferrer(expressId);
-          warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), styleEntityWithheldWarning(expressId, displayRelType));
+          const routine = isRoutineWithheld(pass, effectiveRelType, 'style', nextEntityText, filtered, isOmittedFromOutput, false);
+          warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), styleEntityWithheldWarning(expressId, displayRelType, routine));
           continue;
         }
-        nextEntityText = filtered;
+        nextEntityText = filtered.line;
       } else if (mayNameOmittedRefs && getNonRelRefListTypes().has(effectiveRelType)) {
         // `IfcCostItem.CostValues`, `IfcPropertySet.HasProperties`,
         // `IfcElementQuantity.Quantities`, … (`nonrel-ref-list-types.ts`,

@@ -42,7 +42,9 @@ import { createdRowsSnapshot } from './effective-index-created-rows.js';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { filterRelationshipLineDetailed } from './reference-line-filter.js';
+import { isRoutineWithheld } from './step-export-warnings.js';
+import { warningDetail } from './export-warning-details.js';
 import { convertStepLineFlattening } from './schema-style-flatten.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
@@ -150,7 +152,7 @@ export function* writeOverlayCreatedEntities(
     let argsText: string;
     let rounded: RoundedSlots = new Map();
     const reportRejected: OnRejected = (attr, reason) =>
-      warnAboutRecords(pass, [entity.expressId], `entity #${entity.expressId}: attribute ${attr} not written - ${reason}`);
+      warnAboutRecords(pass, [entity.expressId], warningDetail('attributeEditRefused', { id: entity.expressId, attribute: attr, reason }));
     if (typeMut) {
       // Serialize against the AUTHORED layout (`entity.type`); retypeArgTokens
       // then re-lays the tokens out by name up to the effective class.
@@ -229,25 +231,29 @@ export function* writeOverlayCreatedEntities(
     // from what the filter needed, and a pass reachable without an overlay
     // would otherwise silently need the gate re-derived here.
     if (mayNameOmittedRefs && upperType.startsWith('IFCREL')) {
-      line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput);
-      if (line === null) {
+      const filtered = filterRelationshipLineDetailed(line, isOmittedFromOutput);
+      if (filtered.kind === 'withheld') {
         pass.withheldRecordIds.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
+        const routine = isRoutineWithheld(pass, upperType, 'rel', line, filtered, isOmittedFromOutput, options.deltaOnly === true);
+        warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType, routine));
         continue;
       }
+      line = filtered.line;
     } else if (mayNameOmittedRefs && STYLE_RESCUE_TYPES.has(upperType)) {
       // The same two branches the source pass runs (`step-source-iteration.ts`):
       // a created styled item, layer assignment or texture map naming an
       // omitted (e.g. deleted) entity is narrowed or withheld exactly as a
       // source one is, instead of shipping a dangling `#N` (#5941 review).
-      line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput, pass.sourceSchema);
-      if (line === null) {
+      const filtered = filterRelationshipLineDetailed(line, isOmittedFromOutput, pass.sourceSchema);
+      if (filtered.kind === 'withheld') {
         pass.withheldRecordIds.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
+        const routine = isRoutineWithheld(pass, upperType, 'style', line, filtered, isOmittedFromOutput, options.deltaOnly === true);
+        warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType, routine));
         continue;
       }
+      line = filtered.line;
     } else if (mayNameOmittedRefs && getNonRelRefListTypes().has(upperType)) {
       line = narrowNonRelPositionalRefLists(line, isOmittedFromOutput, upperType, pass.sourceSchema);
     } else if (mayNameOmittedRefs && isTypeClass(upperType)) {

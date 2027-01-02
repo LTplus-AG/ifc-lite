@@ -12,6 +12,8 @@ import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { modelWarningDetails, warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import { filterHiddenRefsFromRelationshipLine, hostedFeatureExcludedWarnings } from './reference-collector.js';
+import { filterRelationshipLineDetailed } from './reference-line-filter.js';
+import { alignWarningDetails, isRoutineMergedStyleWithheld } from './step-export-warnings.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { finishMergedConversion } from './merged-header.js';
 import { settleEditedRecords, type MergedUpgradePruning } from './schema-converter-unrooted-upgrade.js';
@@ -44,6 +46,9 @@ import type { UnitWarnings } from './merged-unit-verdict.js';
 /** Source schemas the IFC4 length registry does not fully cover (see #1475 review). */
 const NORMALIZE_UNCOVERED_SCHEMAS = new Set(['IFC4X3', 'IFC5']);
 
+/** A direct visibility-filtered record withheld during merged rendering. */
+export interface MergedWithheldRecord { readonly type: string; readonly routine: boolean }
+
 /**
  * Render one source entity into its final STEP line.
  * Returns `null` when visibility/container/inverse narrowing or schema rules omit the line.
@@ -66,7 +71,7 @@ export function renderMergedEntity(
   enums: EnumReconciliation,
   splits: MergedRelationSplits,
   styles?: StyleFlatten,
-  withheldIds?: Map<number, string>,
+  withheldIds?: Map<number, MergedWithheldRecord>,
 ): string | null {
   let entityText = decodeTypedPropertyRecord(source, entityRef, sourceSchema, targetSchema);
   // D57 style-assignment flatten, in LOCAL id space (before the remap).
@@ -81,12 +86,15 @@ export function renderMergedEntity(
         ? (id) => !includedIds.has(id) || !completeIndex.has(id)
         : null;
     if (isExcluded) {
-      const filtered = filterHiddenRefsFromRelationshipLine(entityText, isExcluded, sourceSchema);
-      if (filtered === null) {
-        withheldIds?.set(localId + offset, entityTypeUpper);
+      const filtered = filterRelationshipLineDetailed(entityText, isExcluded, sourceSchema);
+      if (filtered.kind === 'withheld') {
+        const routine = STYLE_RESCUE_TYPES.has(entityTypeUpper) && isRoutineMergedStyleWithheld(
+          entityTypeUpper, entityText, filtered, isExcluded, source, completeIndex, hiddenProductIds,
+        );
+        withheldIds?.set(localId + offset, { type: entityTypeUpper, routine });
         return null;
       }
-      entityText = filtered;
+      entityText = filtered.line;
     }
   }
 
@@ -173,7 +181,7 @@ export function settleMergedVisibilityWithheld(
   allEntityLines: string[],
   modelStart: number,
   offset: number,
-  filtered: ReadonlyMap<number, string>,
+  filtered: ReadonlyMap<number, MergedWithheldRecord>,
   schema: IfcSchemaVersion,
   claims: InverseClaims,
   guids: MergedGuids,
@@ -181,20 +189,20 @@ export function settleMergedVisibilityWithheld(
   warningDetails: ExportWarningDetail[],
   warningLabel: string,
 ): void {
-  const report = (mergedId: number, type: string) => {
+  const report = (mergedId: number, type: string, routine = false) => {
     // The model label identifies the source file, so name the record in that file.
     const localId = mergedId - offset;
     const warning = type.startsWith('IFCREL') ? relationshipWithheldWarning : styleEntityWithheldWarning;
-    const [detail] = modelWarningDetails(warningLabel, [warning(localId, IFC_ENTITY_NAMES[type] ?? type)]);
+    const [detail] = modelWarningDetails(warningLabel, [warning(localId, IFC_ENTITY_NAMES[type] ?? type, routine)]);
     warnings.add(detail.message);
     warningDetails.push(detail);
   };
   // A hidden product can intentionally remove its relationships. Report styles
   // whose targets are missing, and every further loss caused by the filter.
-  for (const [id, type] of filtered) if (STYLE_RESCUE_TYPES.has(type)) report(id, type);
+  for (const [id, { type, routine }] of filtered) if (STYLE_RESCUE_TYPES.has(type)) report(id, type, routine);
   const withheldIds = new Set(filtered.keys());
   const slice = modelStart === 0 ? allEntityLines : allEntityLines.slice(modelStart);
-  finishStepWork(settleEditedRecords(slice, withheldIds, schema, report));
+  finishStepWork(settleEditedRecords(slice, withheldIds, schema, (id, type) => report(id, type)));
   if (modelStart > 0) {
     allEntityLines.length = modelStart;
     for (const line of slice) allEntityLines.push(line);
@@ -290,6 +298,7 @@ export function buildMergeStats(
   const warnings = [...unitDetails.map(({ message }) => message), ...normalizeWarnings, ...changedValueWarnings];
   return {
     modelCount, totalEntityCount, fileSize,
-    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings, warningDetails: [...unitDetails, ...warningDetails],
+    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings,
+    warningDetails: alignWarningDetails(warnings, [...unitDetails, ...warningDetails]),
   };
 }

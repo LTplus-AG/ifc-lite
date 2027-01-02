@@ -362,7 +362,7 @@ export class HeadlessBackend implements BimBackend {
         const exporter = new StepExporter(store, (includeMutations && this.mutationView) || undefined);
         const result = exporter.export({ schema, ...exportOpts, ...(includeMutations ? {} : { applyMutations: false }), ...(georefMutations ? { georefMutations } : {}) });
         assertGeorefWritten(result.stats.georeferencingWarnings, target?.family ?? store.schemaVersion ?? 'IFC4');
-        reportStepWarnings(result.stats.warnings, opts.onWarnings as Parameters<typeof reportStepWarnings>[1]);
+        reportStepWarnings(result.stats.warnings, opts.onWarnings as Parameters<typeof reportStepWarnings>[1], result.stats.warningDetails ?? []);
         return new TextDecoder().decode(result.content);
       },
       download(): void { /* CLI / MCP write to disk via tools, not the SDK download path */ },

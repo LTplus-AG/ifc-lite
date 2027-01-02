@@ -27,7 +27,7 @@ import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
-import { unreadableRecordEditsDroppedWarning } from './step-export-types.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import type { SourceLineMutations } from './step-exporter.js';
 import { noteSlot, refuseUnwritable, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 
@@ -221,7 +221,7 @@ type WithoutView<T extends unknown[]> = T extends [MutablePropertyView | null, .
  */
 export function applySourceLineMutationsReported(
   apply: BoundSourceLineMutations,
-  warnings: string[],
+  warnings: ExportWarningDetail[],
   expressId: number,
   entityText: string,
   recordType: string,
@@ -238,12 +238,12 @@ export function applySourceLineMutationsReported(
     attributeMutations,
     sourceSchema,
     overlayActive,
-    (attr, reason) => warnings.push(`entity #${expressId}: attribute ${attr} not written - ${reason}`),
+    (attr, reason) => warnings.push(warningDetail('attributeEditRefused', { id: expressId, attribute: attr, reason })),
     authoredRounded,
     countSchema,
   );
   if (mutated.unreadable) {
-    warnings.push(unreadableRecordEditsDroppedWarning(expressId, recordType));
+    warnings.push(warningDetail('recordEditsDropped', { id: expressId, type: recordType }));
   }
   return mutated;
 }

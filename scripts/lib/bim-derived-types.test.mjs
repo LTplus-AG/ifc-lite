@@ -51,13 +51,14 @@ test('keeps a declaration\'s JSDoc but not the licence header above it', () => {
   });
 });
 
-test('leaves out an omitted member with its JSDoc, and says so', () => {
+test('leaves out an omitted member with its JSDoc, and does not chase its referenced types', () => {
   withSources({
-    'a.ts': 'export interface Root {\n  n: number;\n  /** Told. */\n  on?: (x: number) => void;\n  last?: string;\n}',
+    'a.ts': 'export interface Root {\n  n: number;\n  /** Told. */\n  on?: (x: number, detail: ExternalOnly) => void;\n  last?: string;\n}',
   }, (root) => {
     const body = derivedTypeLines(root, [{ ...group(['a.ts'], ['Root']), omit: { Root: ['on'] } }]).join('\n');
     assert.ok(body.includes('  export interface Root {\n    n: number;\n    last?: string;\n  }'), body);
     assert.ok(body.includes('// Left out, as a script cannot use it: Root.on'), body);
+    assert.ok(!body.includes('ExternalOnly'), body);
     assert.throws(
       () => derivedTypeLines(root, [{ ...group(['a.ts'], ['Root']), omit: { Root: ['gone'] } }]),
       (err) => err instanceof BimDerivedTypeError && /has no member 'gone'/.test(err.message),

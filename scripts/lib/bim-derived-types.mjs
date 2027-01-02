@@ -79,11 +79,13 @@ function collectDeclarations(root, sources) {
   return byName;
 }
 
-/** Every identifier used in a type position inside `node`. */
-function referencedTypeNames(node) {
+/** Every identifier used in a type position inside `node`, skipping omitted members. */
+function referencedTypeNames(node, omitted = [], sourceFile = undefined) {
   const names = new Set();
   const typeParameters = new Set(node.typeParameters?.map(parameter => parameter.name.text));
+  const skip = new Set(omitted);
   const visit = n => {
+    if (skip.size > 0 && ts.isPropertySignature(n) && n.name && sourceFile && skip.has(n.name.getText(sourceFile))) return;
     if (ts.isTypeReferenceNode(n)) {
       // Only the leftmost identifier of a qualified name matters; the extracted
       // sources use none, but a `ns.Type` must not be read as `Type`.
@@ -158,7 +160,7 @@ function derivedTypeGroupLines(root, group) {
       );
     }
     emitted.push(entry);
-    for (const ref of entry.text ? [] : referencedTypeNames(entry.node)) {
+    for (const ref of entry.text ? [] : referencedTypeNames(entry.node, group.omit?.[entry.name], entry.sourceFile)) {
       if (AMBIENT_TYPE_NAMES.has(ref) || seen.has(ref)) continue;
       queue.push(ref);
     }

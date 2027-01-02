@@ -60,6 +60,7 @@ import { applyPlacementAnonymization } from './anonymize-placement.js';
 import { applyScrub } from './anonymize-scrub.js';
 import { addWarning, type WarningDetailSink } from './export-warning-details.js';
 import { StepExporter } from './step-exporter.js';
+import { alignWarningDetails } from './step-export-warnings.js';
 import type { AnonymizeOptions, AnonymizeResult } from './anonymize-types.js';
 import { isPropertySetDefinitionClass } from './type-owned-psets.js';
 
@@ -310,6 +311,19 @@ export function exportAnonymizedSubset(
   const includedRootEntityCount = [...finalIncludedIds]
     .filter((id) => getIfcRootTypes().has(index.typeOf(id) ?? '')).length;
 
+  const warnings = [
+    ...placementResult.warnings,
+    ...scrubResult.warnings,
+    ...propertyReferenceResult.warnings,
+    ...exportResult.stats.warnings,
+  ];
+  const warningDetails = alignWarningDetails(warnings, [
+    ...placementResult.warningDetails,
+    ...scrubResult.warningDetails,
+    ...propertyReferenceResult.warningDetails,
+    ...(exportResult.stats.warningDetails ?? []),
+  ]);
+
   return {
     content: exportResult.content,
     guidMap: scrubResult.guidMap,
@@ -320,18 +334,8 @@ export function exportAnonymizedSubset(
       droppedPropertySetIds,
       droppedPropertyReferenceIds: propertyReferenceResult.droppedIds,
       zeroedPlacements: placementResult.zeroedPlacements,
-      warnings: [
-        ...placementResult.warnings,
-        ...scrubResult.warnings,
-        ...propertyReferenceResult.warnings,
-        ...exportResult.stats.warnings,
-      ],
-      warningDetails: [
-        ...placementResult.warningDetails,
-        ...scrubResult.warningDetails,
-        ...propertyReferenceResult.warningDetails,
-        ...(exportResult.stats.warningDetails ?? []),
-      ],
+      warnings,
+      warningDetails,
     },
   };
 }

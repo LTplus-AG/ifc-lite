@@ -3,20 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The vocabulary of a STEP export: what a caller asks for, what it gets back,
- * and the state one `export()` call threads through its phases.
- *
- * Split out of `step-exporter.ts` for #2475. These are declarations only -- no
- * behaviour lives here beyond one message builder -- which is why they could
- * move without touching a single guard.
- *
- * Two ways in, deliberately. The seven sibling modules that already imported
- * `ExportPass` / `SourceLineMutations` still import them from
- * `step-exporter.js`, which re-exports this file, so no existing call site
- * moved and the package's public entry point is untouched. Code written since
- * the split imports straight from here instead -- `step-pass-builder.ts` does
- * -- because the re-export exists to avoid churning callers, not as a channel
- * anything new should be routed through.
+ * The vocabulary of a STEP export: options, result, and per-pass state (#2475).
+ * Declarations only; re-exported from `step-exporter.ts` for existing siblings.
  */
 
 import type { RetypedAssignmentFilter } from './step-retype-type-link.js';
@@ -138,6 +126,13 @@ export interface StepExportOptions extends StepCoordinateNormalizationOptions, S
 
   /** Progress callback for async export */
   onProgress?: (progress: StepExportProgress) => void;
+  /**
+   * Called once when export finishes with warnings, receiving the English lines
+   * and one `ExportWarningDetail` per line (`routine: true` on harmless clean-up).
+   * Not called when there are no warnings; thrown errors propagate. Not
+   * available in sandbox scripts or over the remote SDK backend.
+   */
+  onWarnings?: (warnings: readonly string[], details: readonly ExportWarningDetail[]) => void;
 }
 
 /**
@@ -174,7 +169,9 @@ export interface StepExportResult {
      * happen on a plain full export with no options set at all, so it is
      * reported rather than left to be discovered by a diff.
      */
-    warnings: string[]; /** Which warning a line of `warnings` is and the values in it, for those that have a code (#14777). */ warningDetails?: ExportWarningDetail[];
+    warnings: string[];
+    /** Structured details for `warnings` (#14777). Every warning produced by ifc-lite has a matching detail; if a line ever lacks one, the save still succeeds, the text stays in `warnings`, and only the missing detail is omitted here. */
+    warningDetails?: ExportWarningDetail[];
     /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[]; /** The `warnings` about values saved without their unit (#14672). */ unitWarnings?: string[];
     /** The `warnings` for a value written rounded, or left out, where only whole numbers can stand (#14819). */ changedValues?: ChangedValue[]; /** The other `warnings` that are about single records, with their ids (#14968). A line in neither list is about the whole file, or counts records. */ recordWarnings?: RecordWarning[];
   };
@@ -197,8 +194,10 @@ export interface StepExportResult {
  * target's own omission is already the caller's own doing in every reason but
  * the unreadable-ref one, whereas the lost association is the surprise.
  */
-export const relationshipWithheldWarning = (expressId: number, type: string): ExportWarningDetail =>
-  warningDetail('relationshipWithheld', { id: expressId, type });
+export const relationshipWithheldWarning = (expressId: number, type: string, routine?: boolean): ExportWarningDetail => {
+  const detail = warningDetail('relationshipWithheld', { id: expressId, type });
+  return routine ? { ...detail, routine: true } : detail;
+};
 
 /**
  * Same withholding, for a rescued `IFCSTYLEDITEM` / `IFCSTYLEDREPRESENTATION`
@@ -209,8 +208,10 @@ export const relationshipWithheldWarning = (expressId: number, type: string): Ex
  * dangling-ref shape it withholds against is identical (a single-valued
  * attribute, e.g. `IfcStyledItem.Item`, naming an entity this export omits).
  */
-export const styleEntityWithheldWarning = (expressId: number, type: string): ExportWarningDetail =>
-  warningDetail('styleWithheld', { id: expressId, type });
+export const styleEntityWithheldWarning = (expressId: number, type: string, routine?: boolean): ExportWarningDetail => {
+  const detail = warningDetail('styleWithheld', { id: expressId, type });
+  return routine ? { ...detail, routine: true } : detail;
+};
 
 /**
  * The edits queued for a source record were dropped because its own argument
@@ -250,7 +251,7 @@ export const styleEntityWithheldWarning = (expressId: number, type: string): Exp
  * writes, which on that same conversion path can differ.
  */
 export const unreadableRecordEditsDroppedWarning = (expressId: number, type: string): string =>
-  `Entity #${expressId} (${type}): its argument list could not be read as a list of attributes, so every edit queued for it (attribute, retype and positional alike) was dropped rather than applied to a slot that may not be the one meant. The usual cause is an apostrophe inside a string attribute that was not doubled.`;
+  warningDetail('recordEditsDropped', { id: expressId, type }).message;
 
 /**
  * What `step-attribute-mutations.ts`'s `applySourceLineMutations` produced: the rewritten

@@ -14,6 +14,7 @@ import { validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/d
 import {
   escapeCsvCell,
   packRadianceBundle,
+  type ExportWarningDetail,
   type RadianceExportOptions,
   type RadianceExportResult,
   type UsdzExportOptions,
@@ -64,10 +65,14 @@ export interface ExportStepOptions {
   visibleOnly?: boolean;
   /**
    * Called once with what the export left out, changed or could not write, if
-   * there is anything. Without it, the headless SDK and the viewer print each
-   * line with `console.warn`; the viewer also shows a notice.
+   * there is anything. Receives the English warning lines and one structured
+   * `ExportWarningDetail` per line (with `routine: true` on harmless clean-up);
+   * one-argument callbacks keep working. Thrown errors propagate. Without it,
+   * the headless SDK and the viewer print each line with `console.warn`; the
+   * viewer also shows a notice. Not available in sandbox scripts or over the
+   * remote backend (callbacks cannot cross those boundaries).
    */
-  onWarnings?: (warnings: readonly string[]) => void;
+  onWarnings?: (warnings: readonly string[], details: readonly ExportWarningDetail[]) => void;
 }
 
 export interface ExportHbjsonOptions {

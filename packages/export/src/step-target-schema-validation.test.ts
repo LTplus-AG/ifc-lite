@@ -53,14 +53,20 @@ describe('TS STEP and merged target schema validation', () => {
   });
 
   it('preserves exact source FILE_SCHEMA and untouched DATA on implicit re-export', async () => {
-    for (const [token, wall] of [
-      ['IFC2X3_TC1', WALL_2X3], ['IFC4_ADD2_TC1', WALL_4], ['IFC4X3', WALL_4],
-      ['IFC4X3_ADD2', WALL_4], ['IFC4X4_DEV_20250101', WALL_4], ['IFC5', WALL_4], ['CUSTOM_VENDOR_SCHEMA', WALL_4],
+    for (const [token, wall, stepImplicitWritable] of [
+      ['IFC2X3_TC1', WALL_2X3, true], ['IFC4_ADD2_TC1', WALL_4, true], ['IFC4X3', WALL_4, true],
+      ['IFC4X3_ADD2', WALL_4, true], ['IFC4X4_DEV_20250101', WALL_4, false], ['IFC5', WALL_4, true], ['CUSTOM_VENDOR_SCHEMA', WALL_4, false],
     ] as const) {
       const store = await parseText(model(token, wall));
       const want = `FILE_SCHEMA(('${token}'));`;
+      if (stepImplicitWritable) {
+        const stepOut = dec(new StepExporter(store).export({ schema: undefined }).content);
+        expect(schemaLine(stepOut)).toBe(want);
+        expect(stepOut).toContain(wall);
+      } else {
+        expect(() => new StepExporter(store).export({ schema: undefined })).toThrow(/schema/i);
+      }
       for (const out of [
-        dec(new StepExporter(store).export({ schema: undefined as never }).content),
         exportToStep(store),
         dec(new MergedExporter([{ id: 'm', name: 'M', dataStore: store }]).export({ schema: undefined as never }).content),
       ]) {

@@ -6,6 +6,7 @@ import { copySetIdentity, setRecordId } from './step-overlay-property-base.js';
 import { isEditedMember, type LiveMember } from './step-pset-live-members.js';
 import { overlayMemberName, type SourceMember } from './step-pset-copy-on-write.js';
 import { reusedMember } from './step-renamed-members.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 /** Reason `value` cannot be written as an `IfcPropertyListValue` in `target`, or `null` when valid. */
 export function invalidPropertyListReason(value: unknown, target: IfcSchemaVersion): string | null {
@@ -35,7 +36,7 @@ function sourceListIsEmpty(live: ReadonlyMap<string, readonly LiveMember[]>, set
 export function writableListPropertySets(
   view: MutablePropertyView, entityId: number, sets: ReadonlyArray<PropertySet & { readonly renamedFrom?: string }>, sourceOf: () => PropertySet[],
   sourceOfferCounts: ReadonlyMap<string, number>, live: ReadonlyMap<string, readonly LiveMember[]>,
-  hasRenames: boolean, target: IfcSchemaVersion, report?: (warning: string) => void,
+  hasRenames: boolean, target: IfcSchemaVersion, report?: (warning: ExportWarningDetail) => void,
 ): { sets: PropertySet[]; rejected: Map<string, Set<string>>; untouched: Set<string> } {
   const rejected = new Map<string, Set<string>>(), untouched = new Set<string>();
   const badEdit = (setName: string, prop: Property) => {
@@ -69,13 +70,13 @@ export function writableListPropertySets(
         : bad.renamed || set.renamedFrom !== undefined ? 'the property or set was renamed or moved'
         : old && target === 'IFC2X3' && sourceListIsEmpty(live, set.name, prop.name) ? 'the list in the file is empty, which IFC2X3 does not allow' : null;
       if (rare !== null) {
-        report?.(`Element #${entityId}, set '${set.name}': Property '${prop.name}': ${bad.reason}; wrote fallback output because ${rare}`);
+        report?.(warningDetail('propertyListFallback', { id: entityId, set: set.name, name: prop.name, reason: bad.reason, cause: rare }));
         otherEdit = true;
         nextProps.push(prop);
         continue;
       }
       badNames.add(prop.name);
-      report?.(`Element #${entityId}, set '${set.name}': Property '${prop.name}': ${bad.reason}; edit left out`);
+      report?.(warningDetail('propertyListEditLeftOut', { id: entityId, set: set.name, name: prop.name, reason: bad.reason }));
       if (old) nextProps.push(old);
     }
     if (badNames.size === 0) { changed.add(set.name); keptNames.add(set.name); out.push(set); continue; }

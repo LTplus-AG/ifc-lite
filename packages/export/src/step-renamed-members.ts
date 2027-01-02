@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { RoundedSlots } from './rounded-records.js';
+import type { ExportWarningDetail } from './export-warning-details.js';
 import type { SourceMember } from './step-pset-copy-on-write.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { LiveMember, LiveMembers } from './step-pset-live-members.js';
@@ -142,11 +143,11 @@ export function reusedMember(view: MutablePropertyView, { id, record }: LiveMemb
 }
 
 /** A copied member record, with the values that were rounded in it and the messages about edits it refused. */
-export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots; refused: string[]; lostUnits: string[] }
+export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots; refused: ExportWarningDetail[]; lostUnits: string[] }
 
 /** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim, but not a deleted unit. */
 export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): MemberCopy {
-  const refused: string[] = [];
+  const refused: ExportWarningDetail[] = [];
   const current = currentSetRecord(ctx, source, refused);
   const record = current && readStepSlots(current.text);
   if (!current || !record || !record.slots.length) throw new Error(`Cannot rename unreadable property #${source}`);

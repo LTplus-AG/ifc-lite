@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
 import { QuantityType } from '@ifc-lite/data';
-import { StepExporter } from '@ifc-lite/export';
+import { StepExporter, type ExportWarningDetail } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { dismiss, getToasts } from '../../components/ui/toast-store.js';
@@ -47,15 +47,32 @@ describe('warnings of bim.export.ifc in the viewer (#14882)', () => {
   it('go to the caller that asks for them, and only there', async () => {
     const warn = mock.method(console, 'warn', () => {});
     const received: string[] = [];
+    const details: ExportWarningDetail[] = [];
     const before = getToasts().length;
 
-    (await ifcExport())(undefined, { onWarnings: (warnings: readonly string[]) => received.push(...warnings) });
+    (await ifcExport())(undefined, {
+      onWarnings: (warnings: readonly string[], structured: readonly ExportWarningDetail[]) => {
+        received.push(...warnings);
+        details.push(...structured);
+      },
+    });
 
     // The set held nothing else, so it and its relationship are left out and named as well.
     assert.equal(received[0], MESSAGE);
     assert.deepEqual(received.slice(1).map((line) => /\((\w+)\) was omitted/.exec(line)?.[1]), ['IFCELEMENTQUANTITY', 'IFCRELDEFINESBYPROPERTIES']);
+    assert.equal(details.length, received.length);
+    assert.deepEqual(details.map((d) => d.message), received);
+    assert.ok(details.every((d) => !('routine' in d)));
     assert.equal(getToasts().length, before);
     assert.ok(!warn.mock.calls.some(({ arguments: [text] }) => String(text).includes('Ratio')));
+  });
+
+  it('propagates errors thrown by onWarnings (step3/export-warnings)', async () => {
+    const run = await ifcExport();
+    assert.throws(
+      () => run(undefined, { onWarnings: () => { throw new Error('stop export'); } }),
+      /stop export/,
+    );
   });
 
   it('are shown and logged otherwise', async () => {

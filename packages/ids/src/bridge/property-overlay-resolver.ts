@@ -7,7 +7,8 @@ import { type IfcDataStore } from '@ifc-lite/parser';
 import type { PropertySetInfo } from '../types.js';
 
 import { fromSi, isIdentity, toSi } from './measure-conversion.js';
-import { isPredefinedProperty, ordinaryViewGroupOf } from './predefined-property-sets.js';
+import { ordinaryViewGroupOf } from './compose-property-sets.js';
+import { isPredefinedProperty } from './predefined-property-sets.js';
 import { collectAllPropertySets } from './properties.js';
 import { copyOwnUnit, ownUnitOf } from './project-property.js';
 import {

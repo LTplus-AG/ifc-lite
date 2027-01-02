@@ -63,6 +63,7 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
   const clear = useViewerStore((s) => s.clearLcaOverrides);
   const result = assessment.status === 'ready' ? assessment.result : null;
   const dataset = assessment.status === 'ready' ? assessment.dataset : null;
+  const coverage = assessment.status === 'ready' ? assessment.coverage : null;
   const indicator: IndicatorKey = dataset && !hasIndicator(dataset, storedIndicator) ? 'gwp' : storedIndicator;
   const thresholds = useLcaImpactColours(result, indicator);
   const format = (value: number) => formatLocaleNumber(locale, value, { maximumSignificantDigits: 3 });
@@ -133,6 +134,22 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
                         : t('lcaPanel.notAvailable')}
                     </span>
                   </div>
+                  {coverage && (
+                    <p className="mt-0.5 text-xs text-muted-foreground tabular-nums" data-testid="lca-coverage">
+                      {coverage.totalVolumeM3 > 0
+                        ? t('lcaPanel.coverage', {
+                          assessedElements: coverage.assessedElements,
+                          totalElements: coverage.totalElements,
+                          assessedVolume: format(coverage.assessedVolumeM3),
+                          totalVolume: format(coverage.totalVolumeM3),
+                          percent: coverage.volumePercent,
+                        })
+                        : t('lcaPanel.coverageElementsOnly', {
+                          assessedElements: coverage.assessedElements,
+                          totalElements: coverage.totalElements,
+                        })}
+                    </p>
+                  )}
                   {caps.system === 'kbob' && result.biogenicCarbon && (
                     <div className="mt-0.5 flex items-baseline justify-between text-xs text-muted-foreground">
                       <span>{t('lcaPanel.biogenicCarbon')}</span>

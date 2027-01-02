@@ -17,6 +17,7 @@ import { getViewerStoreApi, settledStoreOf, useViewerStore } from '@/store';
 import type { LcaSourceId } from '@/store/slices/lcaSlice';
 import { collectShares, collectShareSlices, lcaModelInputs, lcaShareKey } from '@/lib/lca/collect-shares';
 import { loadLcaDataset } from '@/lib/lca/dataset';
+import { assessmentCoverage, type LcaCoverage } from '@/lib/lca/labels';
 import { readElementVolumes, type ReadElementVolumes } from '@/lib/lca/volumes-reader';
 
 interface Matched {
@@ -30,7 +31,7 @@ interface Matched {
 export type LcaAssessment =
   | { status: 'loading' }
   | { status: 'error'; message: string; retry: () => void }
-  | { status: 'ready'; dataset: LcaDataset; result: LcaResult };
+  | { status: 'ready'; dataset: LcaDataset; result: LcaResult; coverage: LcaCoverage };
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -103,6 +104,7 @@ export function useLcaAssessment(read: ReadElementVolumes = readElementVolumes):
     if (error?.attempt === attempt && error.request === request.id) return { status: 'error', message: error.message, retry };
     if (!sameSourceMatched || !shares) return { status: 'loading' };
     const assignments = applyOverrides(sameSourceMatched.assignments, overrides);
-    return { status: 'ready', dataset: sameSourceMatched.dataset, result: calculate(shares, sameSourceMatched.dataset, assignments) };
+    const result = calculate(shares, sameSourceMatched.dataset, assignments);
+    return { status: 'ready', dataset: sameSourceMatched.dataset, result, coverage: assessmentCoverage(shares, result) };
   }, [error, attempt, retry, sameSourceMatched, shares, overrides, request]);
 }

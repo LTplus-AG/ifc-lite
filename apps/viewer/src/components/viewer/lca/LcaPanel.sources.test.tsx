@@ -134,9 +134,10 @@ describe('LcaPanel multi-source (KBOB & ÖKOBAUDAT)', () => {
 
     await waitFor(() => c.textContent?.includes('Dataset: ÖKOBAUDAT OBD_2024_III') ?? false, 'ÖKOBAUDAT loaded');
     assert.equal(useViewerStore.getState().lcaIndicator, 'gwp', 'unavailable UBP indicator reset to GWP');
-    // Attribution and whole-building scope note are visibly displayed.
+    // Attribution, official scope note, and element/volume coverage are visibly displayed.
     assert.match(c.querySelector('[data-testid="lca-attribution"]')?.textContent ?? '', /ÖKOBAUDAT/);
-    assert.match(c.querySelector('[data-testid="lca-scope-note"]')?.textContent ?? '', /whole buildings/);
+    assert.match(c.querySelector('[data-testid="lca-scope-note"]')?.textContent ?? '', /primarily intended for performing life cycle assessment of buildings/);
+    assert.match(c.querySelector('[data-testid="lca-coverage"]')?.textContent ?? '', /2\/2 elements · 3\/3 m³ \(100%\)/);
     // Concrete: 2 * (222 + 15) = 474; Timber: 1 * (200 + 10) = 210 -> Total (A1-A3 + C3 + C4) = 684 (D = -260 separate!)
     assert.match(c.querySelector('[data-testid="lca-total"]')?.textContent ?? '', /684 kg CO2-eq/);
     assert.match(c.querySelector('[data-testid="lca-module-A1-A3"]')?.textContent ?? '', /644 kg CO2-eq/);
@@ -173,6 +174,27 @@ describe('LcaPanel multi-source (KBOB & ÖKOBAUDAT)', () => {
     // ÖKOBAUDAT's override is still intact.
     act(() => useViewerStore.getState().setLcaSource('oekobaudat'));
     assert.equal(useViewerStore.getState().lcaOverrides.present[0]?.quantityFactor, 3);
+  });
+
+  it('flags "Reinforcement not included" when reinforced concrete is overridden to unreinforced concrete', async () => {
+    const readRc: ReadElementVolumes = (_store, entityId) => ({
+      entityId,
+      elementVolume: 10,
+      complete: true,
+      associations: [{ unresolved: false, shares: [{ materialName: 'Stahlbeton 65690', volume: 10 }] }],
+    });
+    const c = render(<LcaPanel readVolumes={readRc} />);
+    act(() => useViewerStore.getState().setLcaSource('oekobaudat'));
+    await waitFor(() => c.textContent?.includes('Dataset: ÖKOBAUDAT') ?? false, 'ÖKOBAUDAT loaded');
+    // Unassigned by default (0/2 elements, 0/20 m³ covered) so steel is never silently omitted.
+    assert.match(c.querySelector('[data-testid="lca-coverage"]')?.textContent ?? '', /0\/2 elements · 0\/20 m³ \(0%\)/);
+
+    act(() => useViewerStore.getState().setLcaOverride({
+      materialName: 'Stahlbeton 65690',
+      code: 'a71e60a5-b64b-4715-ae8a-c8c8819149d2',
+    }));
+    await waitFor(() => Boolean(c.querySelector('[data-testid="lca-no-reinforcement"]')), 'warning shown');
+    assert.match(c.querySelector('[data-testid="lca-no-reinforcement"]')?.textContent ?? '', /Reinforcement not included/);
   });
 
   it('provides EN, DE, FR and IT labels for multi-source EN 15804 controls', () => {

@@ -9,7 +9,7 @@
 
 import { useMemo, useState } from 'react';
 import { Pencil } from 'lucide-react';
-import { hasIndicator, type IndicatorKey, type LcaDataset, type LcaResult, type Override } from '@ifc-lite/lca';
+import { hasIndicator, isUnreinforcedForReinforcedConcrete, type IndicatorKey, type LcaDataset, type LcaResult, type Override } from '@ifc-lite/lca';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -64,6 +64,7 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
             ? [entryLabel, entry.standard, entry.owner].filter(Boolean).join(' · ')
             : undefined;
           const override = row.materialName ? findOverride(overrides, row.materialName) : undefined;
+          const missingRebar = Boolean(row.materialName && entry && isUnreinforcedForReinforcedConcrete(row.materialName, entry));
           const impactValue = row.impacts[activeIndicator].total;
           return [
             <tr key={`row:${key}`} className="border-t border-border align-top">
@@ -86,6 +87,11 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                 </div>
                 {entry?.standard && (
                   <span className="block truncate text-xs text-muted-foreground">{entry.standard}</span>
+                )}
+                {missingRebar && (
+                  <span className="block text-xs text-warn" data-testid="lca-no-reinforcement">
+                    {t('lcaPanel.reinforcementNotIncluded')}
+                  </span>
                 )}
               </td>
               {/* A quantity means at least one row was calculated; otherwise the sum is no impact, not zero. */}

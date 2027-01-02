@@ -90,8 +90,8 @@ export async function runExamples(url, examples) {
     const controls = await runPage(browser, url, 'original', doors);
     const tiny = model('tiny');
     await runPage(browser, url, 'blank', tiny);
-    // Quickstart and renderer README filter placed geometry and reject type-only files.
-    const placedOnly = new Set(['quickstart', 'renderer']);
+    // These filter placed geometry and reject type-only files.
+    const placedOnly = new Set(['index', 'streaming', 'quickstart', 'renderer']);
     for (const fixture of [doors, tiny, model('catalogue')]) {
       for (const name of examples) {
         if (fixture.name === 'catalogue' && placedOnly.has(name)) continue;

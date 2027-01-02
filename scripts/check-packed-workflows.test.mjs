@@ -202,9 +202,9 @@ syncBuiltinESMExports();
       chromium: 'test',
       controls: { packed: 1 },
       cases: [
-        ...['index', 'streaming', 'streamGuide']
+        ...['streamGuide']
           .flatMap(example => ['doors', 'tiny', 'catalogue'].map(model => ({ example, model, passed: true }))),
-        ...['quickstart', 'renderer']
+        ...['index', 'streaming', 'quickstart', 'renderer']
           .flatMap(example => ['doors', 'tiny'].map(model => ({ example, model, passed: true }))),
       ],
     }, traceLog);

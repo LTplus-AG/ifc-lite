@@ -6,6 +6,7 @@
  * IFC file loader — reads and parses IFC files for CLI commands.
  */
 
+import { withColumnScan } from './column-scan.js';
 import { logger } from './logger.js';
 import { readModelInput, type ModelInput } from './model-input.js';
 import { IfcParser, IfcInputError, assertParsedEntities, unwrapIfcZipWithResources, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
@@ -145,7 +146,8 @@ async function parseValidStep(bytes: Uint8Array, label: string): Promise<IfcData
       bytes.byteOffset + bytes.byteLength,
     ) as ArrayBuffer;
     const scanWarnings: string[] = [];
-    const store = await parser.parseColumnar(arrayBuffer, {
+    const store = await withColumnScan(arrayBuffer.byteLength, (wasmApi) => parser.parseColumnar(arrayBuffer, {
+      wasmApi,
       // The structured diagnostic channel, captured directly. A `scan:` line
       // says the model is SHORT: records were dropped (#3695, #7541) or
       // skipped (#3395). Like the truncation check above, that is not debug
@@ -160,7 +162,7 @@ async function parseValidStep(bytes: Uint8Array, label: string): Promise<IfcData
         if (short) scanWarnings.push(m);
         logger.warn(`Warning: ${label}: ${m}`);
       },
-    });
+    }));
     assertParsedEntities(store, bytes, label); // a DATA section of only unreadable records is not a model
     store.fileSize = bytes.byteLength;
     if (scanWarnings.length > 0) incompleteScans.set(store, scanWarnings);

@@ -7,14 +7,26 @@ import { CompactEntityIndex } from './compact-entity-index.js';
 import { widenTypeIndices, type TypeIndexArray } from './compact-entity-index-columns.js';
 import { yieldToEventLoop } from '@ifc-lite/data';
 
+/** `rows` (all without it) by ascending id and, for equal ids, file order; a scan's columns are in file order.
+ * Returns `rows` itself when they already are. A plain array, because its sort is quick on almost sorted ids. */
+export function rowsInIdOrder(ids: Uint32Array, rows?: number[]): number[] | undefined {
+  const count = rows ? rows.length : ids.length;
+  for (let i = 1; i < count; i++) {
+    if (rows ? ids[rows[i]] < ids[rows[i - 1]] : ids[i] < ids[i - 1]) {
+      return (rows ? rows.slice() : Array.from({ length: count }, (_, row) => row)).sort((a, b) => ids[a] - ids[b] || a - b);
+    }
+  }
+  return rows;
+}
+
 /** Select a stable subsequence without materializing EntityRefs (#3985).
- * The input is already sorted and validated by the shared pre-pass record walk.
+ * The input is validated by its scan; `rows` gives the order if the input is not sorted by id.
  */
 export async function selectEntityColumns(
   columns: ScannedEntityColumns,
   count: number,
   includeType?: (type: string) => boolean,
-  rows?: readonly number[],
+  rows?: ArrayLike<number>,
   chunkSize = 8192,
   budgetMs = 50,
 ): Promise<CompactEntityIndex> {

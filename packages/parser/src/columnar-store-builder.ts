@@ -64,6 +64,7 @@ export async function buildColumnarStore(
     buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
     input: ColumnarEntityInput,
     options: ColumnarParseOptions = {},
+    lazyIndexes = options.lazyIndexes === true,
 ): Promise<IfcDataStore> {
     const startTime = performance.now();
     // Unwrap resident IfcSourceBytes onto the contiguous Uint8Array fast path
@@ -138,7 +139,7 @@ export async function buildColumnarStore(
 
     emitDiagnostic(`parseLite start: totalEntities=${totalEntities} yieldInterval=${YIELD_INTERVAL_MS}ms`);
 
-    const prepared = await prepareColumnarEntities(input, options.deferPropertyAtomIndex === true, yieldIfNeeded, options.lazyIndexes === true, byteReader);
+    const prepared = await prepareColumnarEntities(input, options.deferPropertyAtomIndex === true, yieldIfNeeded, lazyIndexes, byteReader);
     if (prepared.repeatedExpressIds) {
         const message = formatRepeatedExpressIdDiagnostic(prepared.repeatedExpressIds);
         console.warn(`[IfcParser] ${message}`);
@@ -367,5 +368,7 @@ export async function scanAndBuildColumnarStore(
         if (validationLabel !== undefined) assertParsedSourceEntities({ entityCount: 0 }, input, validationLabel);
         else warnEmptyRecovery(input);
     }
-    return buildColumnarStore(buffer, entityColumns ?? entityRefs, options);
+    // `lazyIndexes` is for pre-pass columns only; those of a scan give the plain `Map`s a record scan gives.
+    // `options` goes on as it is: a copy would lose what the caller's object inherits.
+    return buildColumnarStore(buffer, entityColumns ?? entityRefs, options, scanPath === 'pre-scanned' && options.lazyIndexes === true);
 }

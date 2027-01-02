@@ -30,8 +30,7 @@ import { JsonRpcErrorCode } from '../protocol/index.js';
 import { MCPServer, OutgoingMessageSink } from '../server.js';
 import { AuthScope } from '../auth/scope.js';
 import { classifyEra } from '../sdk/era.js';
-import { normalizeOrigin } from '../bridge/guards.js';
-import { acceptsSse, assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendJson, sendUnknownSession, startSse, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
+import { acceptsSse, assertSessionLimits, jsonAnswer, normalizeAllowedOrigin, parseHostHeader, readBody, sameScope, sendJson, sendUnknownSession, startSse, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
 import { busy, refuseRequest, refuseSession, SessionTable, type Session } from './http-sessions.js';
 import { eraHeaders, headerMismatch, isModernHeader, serveStateless } from './http-stateless.js';
 
@@ -115,8 +114,8 @@ export class HttpTransport {
       this.handle(req, res).catch((err) => {
         console.error('[ifc-lite-mcp http] unhandled', err);
         if (!res.writableEnded) {
-          res.statusCode = 500;
-          res.end('Internal Server Error');
+          if (!res.headersSent) res.statusCode = 500;
+          res.end(res.headersSent ? undefined : 'Internal Server Error');
         }
       });
     });
@@ -304,19 +303,30 @@ export class HttpTransport {
       }
       const opened = await this.sessions.open(scope);
       if (typeof opened === 'string') return refuseSession(res, opened);
+      if (res.destroyed || req.socket.destroyed) {
+        this.sessions.end(opened.id);
+        return;
+      }
       session = opened;
       res.setHeader('Mcp-Session-Id', session.id);
     }
 
     if (acceptsSse(req)) {
-      // SSE upgrade — used for long-running ops that need progress streaming.
+      if (res.destroyed || req.socket.destroyed) return;
+      // Stream notifications during the call, write the final response, and close.
       startSse(res);
-      // Tracked before the dispatch so a client that leaves mid-call is removed.
       this.trackSse(session, res);
-      const response = await busy(session, () => session.server.handleMessage(message));
-      if (res.writableEnded) return;
-      if (response) writeSse(res, response);
-      else res.end(); // a notification, or a cancelled request: nothing to stream
+      try {
+        const response = await busy(session, () => session.server.handleMessage(message));
+        if (res.writableEnded || res.destroyed) return;
+        if (response) writeSse(res, response);
+        res.end();
+      } catch (err) {
+        console.error('[ifc-lite-mcp http] unhandled', err);
+        if (res.writableEnded || res.destroyed) return;
+        if (isJsonRpcRequest(message)) writeSse(res, errorResponse(message.id, JsonRpcErrorCode.InternalError, 'Internal error'));
+        res.end();
+      }
       return;
     }
 
@@ -349,6 +359,7 @@ export class HttpTransport {
       send: (message: JsonRpcMessage) => {
         // Fan out notifications + responses to every active SSE client.
         for (const sse of session.sseClients) {
+          if (sse.writableEnded || sse.destroyed) continue;
           try { writeSse(sse, message); } catch (err) {
             console.error('[ifc-lite-mcp http] event stream write failed', err);
           }
@@ -375,18 +386,4 @@ export class BearerTokenAuth implements HttpAuthenticator {
 export class AllowAllAuth implements HttpAuthenticator {
   constructor(private scope: AuthScope) {}
   authenticate(): AuthScope { return this.scope; }
-}
-
-/**
- * Browsers send an Origin in serialized form (`scheme://host[:port]`,
- * lowercase host, default port dropped), so allowlist entries are compared in
- * that form. Anything that is not a bare http(s) origin is a configuration error.
- */
-function normalizeAllowedOrigin(entry: string): string {
-  const origin = normalizeOrigin(entry);
-  // `href` keeps credentials, a path and an empty `?` or `#`; `origin` does not.
-  if (origin === null || new URL(entry).href !== `${origin}/`) {
-    throw new Error(`Invalid allowed origin "${entry}": expected http(s)://host[:port] with no path, query or credentials`);
-  }
-  return origin;
 }

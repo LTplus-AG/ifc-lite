@@ -445,7 +445,7 @@ Three details in this example decide what you see:
 - **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `isBuilt` leaves these shapes out of every batch. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
 - **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
 
-The examples below use the same `geometry` and the same filter.
+Use the following loops as alternatives inside the preceding `try` block, with a fresh renderer for each load.
 
 ## Parallel and Adaptive Processing
 
@@ -507,14 +507,7 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 ```
 
-Listen for `unitRefused` throughout the stream. An unusable project length
-unit prevents the processor from placing affected geometry. With
-`event.partial === true`, other projects can still produce meshes. If the
-field is absent, the refusal applies to the whole file. Keep the notice
-even if a later batch succeeds. A pool can report the refusal after
-`rtcOffset`, when it encounters the first affected jobs. A refused load
-can reach `complete` with zero meshes and no `batch` event, even on the
-small-file path. Treat the result as incomplete when presenting totals.
+In 20.1.0, `unitRefused` has no `partial` field. A streamed refusal can affect only some projects, and the small-file path can finish without emitting a refusal. Check that placed meshes were received. From the next release, `partial: true` means other projects have usable units. An absent `partial` on a refusal means the whole file was refused. Listen throughout the stream and treat any refusal as incomplete geometry.
 
 Other ways: `process` when you want one awaited `GeometryResult`; `processStreaming` when you must stay on the main thread.
 
@@ -910,6 +903,7 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 const model = meshes.filter(
   (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
 );
+if (!model.length) throw new Error('No placed building geometry');
 
 // The renderer batches by colour when you load the meshes.
 if (!renderer.loadGeometry(model).ok) throw new Error('GPU upload failed');
@@ -1041,6 +1035,32 @@ try {
     }
     if (event.type === 'complete' && event.skippedHungElements) {
       throw new Error('Geometry skipped some elements');
+    }
+  }
+} finally {
+  geometry.dispose();
+}
+```
+
+To stay on the main thread with a fixed batch size instead of the adaptive path, pass the batch size as the third argument to `processStreaming`:
+
+```typescript
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+const geometry = new GeometryProcessor({ enableInstancing: false });
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
+
+try {
+  await geometry.init();
+  for await (const event of geometry.processStreaming(new Uint8Array(buffer), undefined, 50)) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') {
+      if (!renderer.addMeshes(event.meshes.filter(isBuilt), true).ok) {
+        throw new Error('GPU upload failed');
+      }
     }
   }
 } finally {

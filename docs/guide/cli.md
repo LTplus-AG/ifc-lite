@@ -1852,7 +1852,7 @@ for (const s of storeys) {
 
 ### `schema` — API Schema
 
-Dump the complete SDK API schema as JSON. Useful for LLM tools to discover available methods.
+`ifc-lite schema` lists discoverable methods and usage hints, including `useWhen` and `taskTags` where available. The root and query builder reflect the direct SDK. Check other namespaces against the SDK before using them in `eval` or `run`.
 
 ```bash
 ifc-lite schema              # Full schema with params and return types
@@ -2386,7 +2386,7 @@ An LLM can discover all capabilities by running:
 
 ```bash
 ifc-lite --help          # Overview of all commands
-ifc-lite schema          # Full API schema as JSON
+ifc-lite schema          # Discover script methods and usage hints (JSON)
 ```
 
 ### Recommended CLAUDE.md Entry
@@ -2426,11 +2426,11 @@ Use `ifc-lite` CLI for BIM/IFC file operations:
 - `ifc-lite analyze <file> --viewer <port> --type <T>` - visual analysis overlay
 - `ifc-lite eval <file> "<expr>"` - evaluate SDK expressions
 - `ifc-lite ask <file> "<question>"` - natural language queries
-- `ifc-lite schema` - discover all SDK methods
+- `ifc-lite schema` - discover script methods and usage hints
 - `ifc-lite mcp [files…]` - start an MCP server (`ifc-lite mcp install --client <client>` to configure a client)
 
 Always use `--json` for machine-readable output.
-Run `ifc-lite schema` to see the full API before writing eval expressions.
+Run `ifc-lite schema` to discover script methods and usage hints before writing eval expressions.
 ```
 
 ### Best Practices for LLM Usage

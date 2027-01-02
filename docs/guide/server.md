@@ -629,8 +629,7 @@ if (symbols) {
 }
 ```
 
-Symbolic sidecars are cached under `-symbolic-v17` and full JSON responses under
-`-json-v22`, which carry direct fill provenance, each fill's authored `style` and lower-first
+Release 20.1.0 uses `-symbolic-v16` and `-json-v21`. From the next release, symbolic sidecars use `-symbolic-v17` and full JSON responses use `-json-v22`, which carry direct fill provenance, each fill's authored `style` and lower-first
 space/zone bounded ranges with labelled reference values (#13749). The Parquet geometry keys are versioned separately;
 a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.
@@ -964,6 +963,11 @@ Cache keys are derived from file content:
 
 Revision 18 retires meshes cached before the geometry fixes after 20.1.0.
 Upload the original file once to rebuild its cached entries before using a hash-only request.
+In release 20.1.0 (revision 17), the suffixes above are `-json-v21`,
+`-parquet-v30` / `-parquet-v31`, `-parquet-metadata-v18`,
+`-parquet-progress-v12`, `-datamodel-v25` / `-datamodel-rooted-v25`,
+`-symbolic-v16`, `-parquet-optimized-v14`, and
+`-parquet-optimized-metadata-v16`.
 
 The two geometry keys coexist. A request
 reaches one or the other according to its `parquet_layout` parameter (below).

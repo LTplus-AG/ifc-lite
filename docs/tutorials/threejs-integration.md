@@ -223,7 +223,9 @@ async function showModel(buffer: Uint8Array): Promise<void> {
     }
   }
 
-  for (const mesh of builtMeshes(meshes)) building.add(meshDataToThree(mesh));
+  const model = builtMeshes(meshes);
+  if (!model.length) throw new Error('No placed building geometry');
+  for (const mesh of model) building.add(meshDataToThree(mesh));
 }
 ```
 
@@ -279,9 +281,9 @@ async function showModel(buffer: Uint8Array): Promise<void> {
 ```
 
 `processAdaptive()` picks the way to load for you. Files under 2 MB arrive as a
-single `batch` event from the main thread. Larger files go through a worker
-pool, so that the page stays responsive. `processStreaming()` yields the same
-events, but always works on the main thread.
+single `batch` event on the main thread. Larger files use a worker pool when
+workers can run here, and otherwise fall back to main-thread streaming.
+`processStreaming()` yields the same events, always on the main thread.
 
 ## Batching for Performance
 

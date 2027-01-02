@@ -4,7 +4,7 @@ The `@ifc-lite/sdk` package is the scriptable BIM API behind `ifc-lite eval`, `i
 
 ## Quick Start
 
-In Node or browser scripts, open a file with `openModel` from `@ifc-lite/sdk/headless`, check `report.completeness`, target the active model with `bim.model.activeId()` (never hardcode `'default'`), query with `bim.query()`, and save with `bim.export.ifc()`:
+The example below is for Node (`node:fs/promises`); web pages using Vite should also see [Web pages: what Vite needs](#web-pages-what-vite-needs). Open a file with `openModel` from `@ifc-lite/sdk/headless`, check `report.completeness`, target the active model with `bim.model.activeId()` (never hardcode `'default'`), query with `bim.query()`, and save with `bim.export.ifc()`:
 
 ```typescript
 import { readFile, writeFile } from 'node:fs/promises';
@@ -323,7 +323,7 @@ ifc-lite schema              # full schema with params and return types
 ifc-lite schema --compact    # names and descriptions only
 ```
 
-The full `ifc-lite schema` dump lists the root `bim` methods and 14 entries for `model`, `query`, `viewer`, `mutate`, `store`, `lens`, `create`, `files`, `schedule`, `structural`, `cost`, `clash`, `ids` and `export`. It includes parameters, return types and usage hints where available. The root and `bim.query().byType('IfcWall').toArray()` reflect the direct SDK. Other entries use sandbox signatures. Check the SDK before using them in `eval` or `run`. For IDS XML use `await bim.ids.validateModel(xml)` there and `await bim.ids.validate(xml)` in the sandbox. The dump omits sandbox-only `ui`, `network` and `semantic`. If the full schema cannot load, the CLI warns, prints a reduced schema and exits with code 1. See [Using with LLM Terminals](cli.md#using-with-llm-terminals) for the wider agent workflow.
+See [CLI `schema`](cli.md#schema-api-schema) for the full namespace list, how direct SDK entries differ from sandbox signatures, and the LLM usage hints (`useWhen` and `taskTags`) that `ifc-lite schema` emits. See [Using with LLM Terminals](cli.md#using-with-llm-terminals) for the wider agent workflow.
 
 ### IFC 5D cost data
 
@@ -422,6 +422,7 @@ Search every matching occurrence set before consulting the type.
 
 The returned `store` is the parsed source snapshot; use `bim` for reads that include pending edits. References carry the session's `modelId` and a model-local `expressId`; IFC `GlobalId` values have a different identity role. Backend reads, edits and explicit query scopes reject a different model ID, even when two sessions contain the same EXPRESS IDs. [`parseModel`](parsing.md#load-step-data-without-a-viewer) documents the scan report: complete record scanning is not schema or geometry validation.
 
+<a id="web-pages-what-vite-needs"></a>
 !!! note "Web pages: what Vite needs"
     - **Vite 8:** also run `npm install @ifc-lite/sandbox`. Releases up to SDK 16.0.0 refer to that package without declaring it, so without it the development server and `vite build` stop with `failed to resolve import "@ifc-lite/sandbox"`. This applies to `@ifc-lite/sdk` and `@ifc-lite/sdk/headless`.
     - **Vite 7:** use the `vite.config.ts` from the [quick start](quickstart.md#2-or-add-to-existing-project). Without `worker: { format: 'es' }`, `vite build` stops with `Invalid value "iife" for option "worker.format"`.

@@ -177,7 +177,7 @@ a `schema:` line on `onDiagnostic` for them. All three are exported by
 
 Use these alternatives only when you need their specific behavior:
 
-- **`IfcParser.parseColumnar`** — read a damaged file on purpose without envelope checks (`parseModel` validates the envelope and calls `parseColumnar` internally, which centralizes scan selection across pre-scanned indexes, the browser worker scanner, the WASM byte scanner, and the TypeScript tokenizer fallback).
+- **`IfcParser.parseColumnar`**: use for deliberate damaged-file recovery without envelope checks. It shares the columnar scan and store-building implementation with `parseModel`, which also validates the input and returns a scan report.
 - **`WorkerParser`** (from `@ifc-lite/parser/browser`) — run columnar parsing in a Web Worker when a browser page must stay responsive. Like `parseColumnar` it does not check the file and returns no scan report: check the bytes with `validateStepInput` first, the store with `assertParsedEntities`, and watch `onDiagnostic` for refused records.
 - **`parseAuto`** — accept mixed STEP and IFC5 (IFCX) files (see [IFC5 (IFCX) Parsing](#ifc5-ifcx-parsing)).
 
@@ -321,8 +321,11 @@ try {
     if (event.type === 'unitRefused') throw new Error('Unusable length unit');
     if (event.type === 'batch') {
       meshes.push(...event.meshes.filter(isBuilt));
-      progressBar.value = event.totalSoFar;  // cumulative mesh count
+      progressBar.value = event.totalSoFar;  // cumulative mesh count (batch events carry no percentage)
     } else if (event.type === 'complete') {
+      if (event.skippedHungElements) {
+        throw new Error('Geometry skipped some elements');
+      }
       console.log(`Done: ${event.totalMeshes} meshes`);
     }
   }
@@ -330,6 +333,7 @@ try {
   geometry.dispose();
 }
 
+if (!meshes.length) throw new Error('No placed building geometry');
 if (!renderer.loadGeometry(meshes).ok) throw new Error('GPU upload failed');
 renderer.fitToView();
 renderer.render();
@@ -1323,6 +1327,68 @@ for (const system of tree) {
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
 
 `buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. By default a reference on a type is listed under the type's occurrences. Pass `buildClassificationUsageTree(store, mutationView, 'direct')` to keep each reference on its assigned entity, including types. Direct mode also includes unassigned systems declared in the STEP file. To browse direct assignments to elements only, intersect each node's `elementIds` with the model's `IfcElement` occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
+
+### Results of `IfcParser.parse()`
+
+New code should use the on-demand readers above. If you maintain code that still consumes a legacy eager `ParseResult` from `IfcParser.parse()`, pass its entity maps (not an `IfcDataStore`) to these batch extractors:
+
+```typescript
+import {
+  extractMaterials,
+  getMaterialForElement,
+  getMaterialNameForElement,
+} from '@ifc-lite/parser';
+
+const materials = extractMaterials(parseResult.entities, parseResult.entityIndex.byType);
+const materialName = getMaterialNameForElement(wallId, materials);
+const materialId = getMaterialForElement(wallId, materials);
+if (materialId !== undefined) {
+  console.log(`Material: ${materialName ?? materials.materials.get(materialId)?.name}`);
+  const layerSet = materials.materialLayerSets.get(materialId);
+  if (layerSet) {
+    for (const layerId of layerSet.layers) {
+      const layer = materials.materialLayers.get(layerId);
+      if (!layer) continue;
+      const layerMat = materials.materials.get(layer.material);
+      // layer.thickness is in the file's length unit (extractMaterialsOnDemand converts to metres)
+      console.log(`  Layer: ${layerMat?.name ?? layer.material} (${layer.thickness})`);
+    }
+  }
+}
+```
+
+```typescript
+import {
+  extractGeoreferencing,
+  transformToWorld,
+} from '@ifc-lite/parser';
+
+// Always returns an object; hasGeoreference says whether the model declares one.
+const georef = extractGeoreferencing(parseResult.entities, parseResult.entityIndex.byType);
+if (georef.hasGeoreference) {
+  console.log(georef.projectedCRS?.name, georef.mapConversion?.eastings, georef.mapConversion?.northings);
+  const world = transformToWorld([10, 20, 0], georef);
+  if (world) console.log(world);
+}
+```
+
+```typescript
+import {
+  extractClassifications,
+  getClassificationsForElement,
+  getClassificationPath,
+  groupElementsByClassification,
+} from '@ifc-lite/parser';
+
+const classifications = extractClassifications(parseResult.entities, parseResult.entityIndex.byType);
+for (const code of getClassificationsForElement(wallId, classifications)) {
+  const path = getClassificationPath(code.id, classifications);
+  console.log(`${code.identification} - ${code.name}`, path);
+}
+for (const [code, elementIds] of groupElementsByClassification(classifications)) {
+  console.log(`${code}: ${elementIds.length} elements`);
+}
+```
 
 ### Volume by material member
 

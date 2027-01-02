@@ -140,6 +140,9 @@ flowchart TD
           meshes.push(...event.meshes.filter((m) =>
             isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? '')));
         }
+        if (event.type === 'complete' && event.skippedHungElements) {
+          throw new Error('Geometry skipped some elements');
+        }
       }
     } finally {
       geometry.dispose();

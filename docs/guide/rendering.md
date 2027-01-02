@@ -558,6 +558,8 @@ in either direction.
 
 ### Basic Snap Detection
 
+Use `screenSnapRadius` (in pixels) to control the snap threshold; the legacy `snapRadius` option is deprecated and ignored.
+
 ```typescript
 // Raycast with snap detection
 canvas.addEventListener('mousemove', (e) => {
@@ -1165,7 +1167,7 @@ renderer.render({
 });
 ```
 
-The interface above is an excerpt. `RenderOptions` in `packages/renderer/src/types.ts` also carries, among others, `environment`, `extraSectionPlanes`, `clipBox`, `selectedItemId`, `hoverOutline`, `transparencyOverrides`, `ghostExceptIds`, `isInteracting`, `visualEnhancement`, `lod` and `sunShadows`.
+The interface above is an excerpt. `RenderOptions` in `packages/renderer/src/types.ts` also carries, among others, `environment`, `extraSectionPlanes`, `clipBox`, `selectedItemId`, `hoverOutline`, `transparencyOverrides`, `ghostExceptIds`, `isInteracting`, `visualEnhancement`, `lod` and `sunShadows`; `enableDepthTest` is declared on `RenderOptions` for compatibility but ignored.
 
 ## Materials and Colors
 
@@ -1277,6 +1279,7 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 const model = meshes.filter(
   (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
 );
+if (!model.length) throw new Error('No placed building geometry');
 
 // Build spatial index for frustum culling, from the same meshes the renderer gets
 const spatialIndex = buildSpatialIndex(model);

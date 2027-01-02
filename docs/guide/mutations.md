@@ -235,6 +235,8 @@ by set name and property name together (`SetName.PropertyName`) in
 generated property record. Downstream section-cut warning filtering and merged
 exports do not guarantee per-record associations for grouped list warnings.
 
+From the next release, the STEP exporter leaves out unsupported list edits in the plain case described below and reports a warning. Do not rely on this safeguard in 20.1.0.
+
 In the plain case (a property keeping its name in the only set with that name on
 the element, or a wholly new property), unsupported list edits are left out with
 a warning (naming object, set, property, and reason) while all other edits in

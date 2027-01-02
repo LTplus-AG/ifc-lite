@@ -256,8 +256,9 @@ code `INVALID_XLSX` or adds a line to `warnings`.
 It is no validator: XML that is broken in ways no program writes can still be read
 when the table itself is not affected.
 
-Reading is synchronous. Reading a large sheet can block the page, so call the
-reader in a worker when a page must stay responsive.
+Reading is synchronous. A workbook near the limits can take several seconds and
+block the page, so call the reader in a worker when files may be large and a
+page must stay responsive.
 
 A number outside the dates of Excel (day 0 to 31 December 9999) in a cell with a
 date format is read as a number, with a warning. A cell with a time-only format

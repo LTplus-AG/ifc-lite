@@ -2330,6 +2330,37 @@ export async function exportCustomWalls(path: string): Promise<CustomFormat> {
 }
 ```
 
+If you already hold an `IfcDataStore` from `parseModel()`, read names from the columnar `store.entities` table rather than calling `extractEntityAttributesOnDemand` in a loop (an index `EntityRef` from `store.entityIndex.byId` carries offsets, not a name):
+
+```typescript
+import {
+  extractPropertiesOnDemand,
+  extractQuantitiesOnDemand,
+  type IfcDataStore,
+} from '@ifc-lite/parser';
+
+interface StoreCustomFormat {
+  metadata: { schema: string; timestamp: string };
+  elements: Array<Record<string, unknown>>;
+}
+
+export function exportCustomWallsFromStore(store: IfcDataStore): StoreCustomFormat {
+  const wallIds = store.entityIndex.byType.get('IFCWALL') ?? [];
+  return {
+    metadata: {
+      schema: store.schemaVersion,
+      timestamp: new Date().toISOString(),
+    },
+    elements: wallIds.map((expressId) => ({
+      id: expressId,
+      name: store.entities.getName(expressId),
+      properties: extractPropertiesOnDemand(store, expressId),
+      quantities: extractQuantitiesOnDemand(store, expressId),
+    })),
+  };
+}
+```
+
 ## Filtered Export
 
 Export only specific entities:

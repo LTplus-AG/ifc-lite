@@ -1830,13 +1830,13 @@ importers:
       '@ifc-lite/geometry':
         specifier: workspace:^
         version: link:../geometry
+      '@webgpu/types':
+        specifier: ^0.1.44
+        version: 0.1.74
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8
         version: 2026.12.21(vitest@5.1.2(@edge-runtime/vm@3.2.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
-      '@webgpu/types':
-        specifier: ^0.1.74
-        version: 0.1.74
       dxf-parser:
         specifier: 1.1.2
         version: 1.1.2
@@ -2831,10 +2831,10 @@ importers:
       '@luma.gl/shaders':
         specifier: 10.0.6
         version: 10.0.6(apache-arrow@21.2.0)
-    devDependencies:
       '@webgpu/types':
-        specifier: ^0.1.74
+        specifier: ^0.1.44
         version: 0.1.74
+    devDependencies:
       tsx:
         specifier: ^4.23.15
         version: 4.23.16

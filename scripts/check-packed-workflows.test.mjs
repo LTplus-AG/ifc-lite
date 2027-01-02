@@ -83,6 +83,9 @@ test('packed workflow command proves consumer behavior on real IFC bytes (DX5)',
   const report = JSON.parse(result.stdout);
   assert.ok(report.packageVersions['@ifc-lite/sdk']);
   assert.ok(report.packageVersions['@ifc-lite/wasm']);
+  assert.ok(report.packageVersions['@ifc-lite/renderer']);
+  assert.ok(report.packageVersions['@ifc-lite/drawing-2d']);
+  assert.deepEqual(report.rendererDeclarationsChecked, { ts6: true, ts5: true });
   const wall = report.receipts.find(receipt => receipt.type === 'IfcWall');
   assert.equal(wall?.count, 1);
   for (const receipt of report.receipts) {

@@ -6,8 +6,16 @@
   "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "typesVersions": {
+    "<6.0": {
+      "dist/index.d.ts": [
+        "types-ts5/index.d.ts"
+      ]
+    }
+  },
   "exports": {
     ".": {
+      "types@<6.0": "./types-ts5/index.d.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
@@ -21,11 +29,11 @@
   },
   "dependencies": {
     "@ifc-lite/data": "workspace:^",
-    "@ifc-lite/geometry": "workspace:^"
+    "@ifc-lite/geometry": "workspace:^",
+    "@webgpu/types": "^0.1.44"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",
-    "@webgpu/types": "^0.1.74",
     "dxf-parser": "1.1.2",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0",
@@ -55,6 +63,7 @@
   },
   "files": [
     "dist",
+    "types-ts5",
     "README.md"
   ]
 }

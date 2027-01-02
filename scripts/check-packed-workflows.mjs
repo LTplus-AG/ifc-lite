@@ -29,10 +29,11 @@ try {
   const outside = relative(realpathSync(root), realpathSync(consumer));
   assert.ok(outside === '..' || outside.startsWith('..' + sep) || isAbsolute(outside), 'Consumer must live outside the repository');
   const { dependencies, versions } = packClosure(root, tarballs,
-    ['@ifc-lite/sdk', '@ifc-lite/parser', '@ifc-lite/geometry', '@ifc-lite/ids']);
+    ['@ifc-lite/sdk', '@ifc-lite/parser', '@ifc-lite/geometry', '@ifc-lite/ids', '@ifc-lite/renderer', '@ifc-lite/drawing-2d']);
   const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module', dependencies,
     overrides: dependencies, devDependencies: { typescript: rootManifest.devDependencies.typescript,
+      'typescript-5': 'npm:typescript@^5.9.0',
       '@types/node': rootManifest.devDependencies['@types/node'], vite: rootManifest.pnpm.overrides.vite } }, null, 2));
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], consumer);
   for (const [name, version] of Object.entries(versions)) {
@@ -45,12 +46,18 @@ try {
         `${name} still has workspace protocols in ${field}`);
     }
   }
-  for (const file of ['packed-workflow.mjs', 'packed-types.mts', 'packed-browser.mjs']) {
+  for (const file of ['packed-workflow.mjs', 'packed-types.mts', 'packed-renderer-types.mts', 'packed-browser.mjs']) {
     copyFileSync(join(root, 'scripts', 'consumer', file), join(consumer, file));
   }
   writeFileSync(join(consumer, 'tsconfig.json'), JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext',
     moduleResolution: 'NodeNext', strict: true, noEmit: true, skipLibCheck: false, types: ['node'] }, files: ['packed-types.mts'] }));
   run(process.execPath, [join(consumer, 'node_modules/typescript/bin/tsc'), '--project', 'tsconfig.json'], consumer);
+  writeFileSync(join(consumer, 'tsconfig.renderer.json'), JSON.stringify({ compilerOptions: { target: 'ES2022',
+    lib: ['ES2022', 'ESNext.Disposable', 'DOM', 'DOM.Iterable'], module: 'NodeNext',
+    moduleResolution: 'NodeNext', strict: true, noEmit: true, skipLibCheck: false, types: [] },
+    files: ['packed-renderer-types.mts'] }));
+  run(process.execPath, [join(consumer, 'node_modules/typescript/bin/tsc'), '--project', 'tsconfig.renderer.json'], consumer);
+  run(process.execPath, [join(consumer, 'node_modules/typescript-5/bin/tsc'), '--project', 'tsconfig.renderer.json'], consumer);
   const browser = JSON.parse(run(process.execPath, ['packed-browser.mjs'], consumer));
   const receipts = [];
   for (const { path, type, count } of fixtures) {
@@ -58,5 +65,11 @@ try {
     const receipt = JSON.parse(run(process.execPath, ['packed-workflow.mjs', fixture, type, String(count)], consumer));
     receipts.push({ fixture: path, sha256: createHash('sha256').update(readFileSync(fixture)).digest('hex'), ...receipt });
   }
-  process.stdout.write(JSON.stringify({ packageVersions: versions, declarationsChecked: true, browser, receipts }, null, 2) + '\n');
+  process.stdout.write(JSON.stringify({
+    packageVersions: versions,
+    declarationsChecked: true,
+    rendererDeclarationsChecked: { ts6: true, ts5: true },
+    browser,
+    receipts,
+  }, null, 2) + '\n');
 } finally { rmSync(scratch, { recursive: true, force: true }); }

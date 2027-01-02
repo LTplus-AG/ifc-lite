@@ -255,22 +255,17 @@ describe('viewerTools', () => {
       const openedTextured = await getTool('viewer_open').handler({ model_id: 'textured' }, ctx);
       const openText = (openedTextured.content[0] as { text: string }).text;
       expect(openText).toMatch(/Warning:.*omits surface textures/i);
-      const omitted = openedTextured.structuredContent?.omittedSurfaceTextures as
-        | { surfaceTextures: number; textureMaps: number; warning: string }
-        | undefined;
-      expect(omitted).toEqual({
-        surfaceTextures: 1,
-        textureMaps: 1,
-        warning: expect.stringMatching(/omits surface textures/i),
-      });
-      expect(openedTextured.structuredContent?.warnings).toEqual([omitted?.warning]);
+      expect(openText).toContain('1 surface texture');
+      expect(openText).toContain('1 texture map');
+      expect(openedTextured.structuredContent?.omittedSurfaceTextures).toBeUndefined();
 
       const texturedStatus = await getTool('viewer_status').handler({}, ctx);
       expect((texturedStatus.content[0] as { text: string }).text).toMatch(/Warning:.*omits surface textures/i);
-      expect(texturedStatus.structuredContent?.omittedSurfaceTextures).toEqual(omitted);
-      expect(texturedStatus.structuredContent?.warnings).toEqual([omitted?.warning]);
+      expect(texturedStatus.structuredContent?.omittedSurfaceTextures).toBeUndefined();
 
       await getTool('viewer_close').handler({}, ctx);
+      const closedStatus = await getTool('viewer_status').handler({}, ctx);
+      expect((closedStatus.content[0] as { text: string }).text).toBe('Viewer is closed.');
 
       const openedPlain = await getTool('viewer_open').handler({ model_id: 'plain' }, ctx);
       const plainText = (openedPlain.content[0] as { text: string }).text;

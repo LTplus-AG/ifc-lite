@@ -45,11 +45,21 @@ export interface ViewerState {
   startedAt: number;
   clientCount: number;
   selection: SelectionEvent[];
-  omittedSurfaceTextures?: {
-    surfaceTextures: number;
-    textureMaps: number;
-    warning: string;
-  };
+}
+
+const OMITTED_SURFACE_TEXTURES = Symbol.for('ifc-lite.viewer.omittedSurfaceTextures');
+
+function copyOmittedSurfaceTextures(from: object, to: object): void {
+  const summary = Reflect.get(from, OMITTED_SURFACE_TEXTURES);
+  if (summary) {
+    Object.defineProperty(to, OMITTED_SURFACE_TEXTURES, {
+      value: summary,
+      enumerable: false,
+      configurable: true,
+    });
+  } else {
+    Reflect.deleteProperty(to, OMITTED_SURFACE_TEXTURES);
+  }
 }
 
 export type SelectionListener = (selection: SelectionEvent[], model: LoadedModel | null) => void;
@@ -59,7 +69,6 @@ export class ViewerManager {
   private port = 0;
   private startedAt = 0;
   private modelId: string | null = null;
-  private omittedSurfaceTextures: ViewerState['omittedSurfaceTextures'] = undefined;
   private currentSelection: SelectionEvent[] = [];
   private listeners = new Set<SelectionListener>();
   private listeningToEvents = false;
@@ -96,7 +105,6 @@ export class ViewerManager {
       startedAt: this.startedAt,
       clientCount: this.server.clientCount(),
       selection: [...this.currentSelection],
-      ...(this.omittedSurfaceTextures ? { omittedSurfaceTextures: { ...this.omittedSurfaceTextures } } : {}),
     };
   }
 
@@ -133,7 +141,7 @@ export class ViewerManager {
     });
     this.port = resolvedPort;
     this.modelId = model.id;
-    this.omittedSurfaceTextures = this.server.omittedSurfaceTextures;
+    copyOmittedSurfaceTextures(this.server, this);
     this.startedAt = Date.now();
     this.currentSelection = [];
     this.sseParseWarned = false;
@@ -155,7 +163,7 @@ export class ViewerManager {
     this.server = null;
     this.port = 0;
     this.modelId = null;
-    this.omittedSurfaceTextures = undefined;
+    Reflect.deleteProperty(this, OMITTED_SURFACE_TEXTURES);
     this.currentSelection = [];
   }
 

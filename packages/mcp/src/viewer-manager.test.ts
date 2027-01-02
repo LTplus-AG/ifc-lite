@@ -204,7 +204,7 @@ describe('ViewerManager omitted surface texture reporting', () => {
     ].join('\n'),
   );
 
-  it('surfaces omittedSurfaceTextures for textured models and clears it for untextured models', async () => {
+  it('keeps ViewerState free of omitted-texture fields and clears the session on close/reopen', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'viewer-manager-textures-'));
     const vm = new ViewerManager(() => null);
     try {
@@ -217,17 +217,18 @@ describe('ViewerManager omitted surface texture reporting', () => {
       const plain = await loadIfcModel(plainPath);
 
       const texturedState = await vm.open(textured);
-      expect(texturedState.omittedSurfaceTextures).toEqual({
-        surfaceTextures: 1,
-        textureMaps: 1,
-        warning: expect.stringMatching(/omits surface textures/i),
-      });
-      expect(vm.state()?.omittedSurfaceTextures).toEqual(texturedState.omittedSurfaceTextures);
+      expect(Object.keys(texturedState).sort()).toEqual([
+        'clientCount', 'modelId', 'port', 'selection', 'startedAt', 'url',
+      ]);
+      expect('omittedSurfaceTextures' in texturedState).toBe(false);
       vm.close();
+      expect(vm.state()).toBeNull();
 
       const plainState = await vm.open(plain);
-      expect(plainState.omittedSurfaceTextures).toBeUndefined();
-      expect(vm.state()?.omittedSurfaceTextures).toBeUndefined();
+      expect(Object.keys(plainState).sort()).toEqual([
+        'clientCount', 'modelId', 'port', 'selection', 'startedAt', 'url',
+      ]);
+      expect('omittedSurfaceTextures' in plainState).toBe(false);
     } finally {
       vm.close();
       await rm(dir, { recursive: true, force: true });

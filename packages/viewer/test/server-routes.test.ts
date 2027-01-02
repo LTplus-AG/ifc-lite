@@ -1035,7 +1035,7 @@ describe('viewer server — omitted surface texture reporting', () => {
     'END-ISO-10303-21;',
   ].join('\n');
 
-  it('reports omitted surface textures and texture maps on ViewerServer and /api/status', TEST_TIMEOUT, async () => {
+  it('serves the HUD notice element and leaves /api/status unchanged for a textured model', TEST_TIMEOUT, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'viewer-textures-'));
     let server: ViewerServer | undefined;
     try {
@@ -1050,40 +1050,53 @@ describe('viewer server — omitted surface texture reporting', () => {
           port = boundPort;
         },
       });
-      assert.ok(server.omittedSurfaceTextures, 'textured model must populate omittedSurfaceTextures');
-      assert.equal(server.omittedSurfaceTextures.surfaceTextures, 1);
-      assert.equal(server.omittedSurfaceTextures.textureMaps, 1);
-      assert.match(server.omittedSurfaceTextures.warning, /omits surface textures/i);
+      assert.equal('omittedSurfaceTextures' in server, false);
+
+      const html = await req(port, '/');
+      assert.equal(html.status, 200);
+      assert.match(html.body.toString(), /id="texture-notice"/);
 
       const status = await json(port, '/api/status');
       assert.equal(status.status, 200);
-      assert.deepEqual(status.json.omittedSurfaceTextures, server.omittedSurfaceTextures);
+      assert.deepEqual(status.json, {
+        ok: true,
+        model: 'textured.ifc',
+        clients: 0,
+        createdSegments: 0,
+      });
     } finally {
       server?.close();
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  it('detects IfcImageTexture and IfcTextureMap omissions', TEST_TIMEOUT, async () => {
+  it('serves IfcImageTexture models without adding omittedSurfaceTextures to /api/status', TEST_TIMEOUT, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'viewer-image-textures-'));
     let server: ViewerServer | undefined;
     try {
       const filePath = join(dir, 'image-textured.ifc');
       await writeFile(filePath, TEXTURED_IMAGE_IFC);
+      let port = 0;
       server = await startViewerServer({
         filePath,
         fileName: 'image-textured.ifc',
         port: 0,
+        onReady: (boundPort) => {
+          port = boundPort;
+        },
       });
-      assert.equal(server.omittedSurfaceTextures?.surfaceTextures, 1);
-      assert.equal(server.omittedSurfaceTextures?.textureMaps, 1);
+      assert.equal('omittedSurfaceTextures' in server, false);
+
+      const status = await json(port, '/api/status');
+      assert.equal(status.status, 200);
+      assert.equal('omittedSurfaceTextures' in status.json, false);
     } finally {
       server?.close();
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  it('does not report omitted textures for untextured models even with decoy comments or strings', TEST_TIMEOUT, async () => {
+  it('does not add omittedSurfaceTextures to /api/status for untextured models even with decoy comments or strings', TEST_TIMEOUT, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'viewer-untextured-'));
     let server: ViewerServer | undefined;
     try {
@@ -1098,11 +1111,16 @@ describe('viewer server — omitted surface texture reporting', () => {
           port = boundPort;
         },
       });
-      assert.equal(server.omittedSurfaceTextures, undefined);
+      assert.equal('omittedSurfaceTextures' in server, false);
 
       const status = await json(port, '/api/status');
       assert.equal(status.status, 200);
-      assert.equal('omittedSurfaceTextures' in status.json, false);
+      assert.deepEqual(status.json, {
+        ok: true,
+        model: 'plain.ifc',
+        clients: 0,
+        createdSegments: 0,
+      });
     } finally {
       server?.close();
       await rm(dir, { recursive: true, force: true });

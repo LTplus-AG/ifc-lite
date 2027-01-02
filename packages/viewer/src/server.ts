@@ -66,12 +66,6 @@ export interface ViewerServer {
   clientCount: () => number;
   /** Created IFC segments (for export) */
   createdSegments: string[];
-  /** Surface textures and UV maps detected in the model that this lightweight viewer omits. */
-  omittedSurfaceTextures?: {
-    surfaceTextures: number;
-    textureMaps: number;
-    warning: string;
-  };
   /** Close the server */
   close: () => void;
 }
@@ -299,7 +293,6 @@ export async function startViewerServer(opts: ViewerServerOptions): Promise<View
       sseClients,
       createdSegments,
       broadcast,
-      omittedSurfaceTextures,
     })) {
       return;
     }
@@ -341,13 +334,20 @@ export async function startViewerServer(opts: ViewerServerOptions): Promise<View
         }
       }
 
-      promiseResolve({
+      const handle: ViewerServer = {
         broadcast,
         clientCount: () => sseClients.size,
         createdSegments,
-        ...(omittedSurfaceTextures ? { omittedSurfaceTextures } : {}),
         close: () => server.close(),
-      });
+      };
+      if (omittedSurfaceTextures) {
+        Object.defineProperty(handle, Symbol.for('ifc-lite.viewer.omittedSurfaceTextures'), {
+          value: omittedSurfaceTextures,
+          enumerable: false,
+          configurable: true,
+        });
+      }
+      promiseResolve(handle);
     });
   });
 }

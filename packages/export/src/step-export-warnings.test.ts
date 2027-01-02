@@ -11,7 +11,7 @@
  * - Complete 1-to-1 `stats.warningDetails` coverage across all 9 new codes, delta, snapshot, merged, and anonymized paths
  */
 
-import { PropertyValueType, QuantityType, type StepTargetIdentifier } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
@@ -528,7 +528,9 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
   });
 
   it('validates real FILE_SCHEMA declarations (including cached stores & preserveSource) when schema is omitted, and preserves source-free store versions', async () => {
-    expectTypeOf<StepExportOptions['schema']>().toEqualTypeOf<StepTargetIdentifier>();
+    // Single labels, not toEqualTypeOf: comparing the whole label type with itself never ends in the type checker.
+    expectTypeOf<'IFC4X3_RC10'>().toExtend<NonNullable<StepExportOptions['schema']>>();
+    expectTypeOf<string>().not.toExtend<NonNullable<StepExportOptions['schema']>>();
 
     // Valid FILE_SCHEMA works both freshly parsed and cache-restored (without sourceHeader).
     const { store: s2x3 } = await parseStore([`#20=IFCWALL('${guid('w2x3')}',$,'W',$,$,$,$,$);`], 'IFC2X3_TC1');

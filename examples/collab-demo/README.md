@@ -1,6 +1,6 @@
 # `@ifc-lite/collab` demo
 
-Two-tab live demo of the CRDT runtime + presence overlay.
+Two-tab live 2D board demo of the CRDT runtime + presence overlay. For a 3D Three.js collaboration demo, see [`examples/threejs-collab`](../threejs-collab/README.md). For deploying the sync server, see the [collaboration server guide](../../docs/guide/collab-server.md).
 
 > **Runs inside the ifc-lite monorepo only.** This example depends on
 > `@ifc-lite/collab` via `workspace:*` and on the locally built

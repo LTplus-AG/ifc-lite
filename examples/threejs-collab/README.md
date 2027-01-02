@@ -2,6 +2,8 @@
 
 Two-tab live 3D editing built on `@ifc-lite/collab` (the CRDT runtime) and
 `@ifc-lite/collab-server` (the websocket sync server), rendered with Three.js.
+For a minimal 2D board demo without Three.js, see [`examples/collab-demo`](../collab-demo/README.md).
+For deploying the sync server, see the [collaboration server guide](../../docs/guide/collab-server.md).
 
 **What it shows:** each entity is a real 3D box on a floor grid. Position, size,
 rotation, and color are CRDT attributes - drag a wall in tab A and the same wall

@@ -1,5 +1,7 @@
 # Headless developer workflows
 
+> **When to use these recipes:** for quick terminal work use the `ifc-lite` CLI, and for standalone Node/TypeScript scripts start with `openModel` from `@ifc-lite/sdk/headless`. The scripts here show how to compose the lower-level `@ifc-lite/*` packages directly in a custom pipeline or bounded HTTP service.
+
 Complete Node entry points for extracting IFC data, validating IDS, editing and reopening IFC, exporting geometry, and running a bounded service. They consume the public packages and share the model-loading/lifetime helper in `src/common.mts`.
 
 From the repository root:

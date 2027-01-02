@@ -4,6 +4,8 @@
 
 # Gaussian splat reuse spike
 
+> **Internal research spike for maintainers.** Not a supported starter or production feature.
+
 Research example for [Discussion #8141](https://github.com/LTplus-AG/ifc-lite/discussions/8141).
 It does not enable splats in the production viewer or CLI. It compares published
 upstream engines without implementing a Gaussian decoder, rasterizer or sorter.

@@ -2,10 +2,11 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Builds, smoke-tests and publishes the two verified-checker images:
+# Builds, smoke-tests and publishes the image with the programs for users:
 #
 #   ghcr.io/ltplus-ag/ifc-lite-rattle           docker/rattle/Dockerfile
-#   ghcr.io/ltplus-ag/ifc-lite-certify-service  apps/certify-service/Dockerfile
+#
+# The checking service has a release pin of its own and is not built here.
 #
 # workflow_dispatch  builds and tests the release named by the inputs. It is a
 #                    dry run unless `publish` is ticked, and never moves `latest`.
@@ -14,8 +15,8 @@
 #                    of the GitHub release with the same tag, and has to match
 #                    docker/rattle/rattle-ifc-linux-x86_64.tar.gz.sha256.
 #
-# The build jobs can only read. Each hands its image on as an OCI layout, and
-# `publish` copies those exact bytes to GHCR after both images passed, so what
+# The build job can only read. It hands its image on as an OCI layout, and
+# `publish` copies those exact bytes to GHCR after the image passed, so what
 # is pushed and attested is what was tested.
 
 name: Rattle containers
@@ -34,11 +35,11 @@ on:
         required: true
         type: string
       image_tag:
-        description: 'Tag for both images, for example 1.0.0'
+        description: 'Tag for the image, for example 1.0.0'
         required: true
         type: string
       publish:
-        description: 'Push both images to GHCR. Off: build and test only'
+        description: 'Push the image to GHCR. Off: build and test only'
         required: false
         default: false
         type: boolean
@@ -53,7 +54,6 @@ concurrency:
 
 env:
   RATTLE_REPOSITORY: ghcr.io/ltplus-ag/ifc-lite-rattle
-  SERVICE_REPOSITORY: ghcr.io/ltplus-ag/ifc-lite-certify-service
   # A small valid IFC4 file.
   FIXTURE: packages/validate/parity/corpus/base-ifc4.ifc
 
@@ -97,6 +97,11 @@ jobs:
               echo "::error::Publish only from $DEFAULT_BRANCH or a rattle-v* tag, not from $GITHUB_REF"
               exit 1
             fi
+            # A typing error must not give the programs the tag of another release.
+            if [[ "$PUBLISH" == true && "$url" != *"/releases/download/$tag/"* ]]; then
+              echo "::error::image_tag is $tag, but rattle_release_url names another release"
+              exit 1
+            fi
           fi
           if [[ ! "$url" =~ ^https://[^[:space:]]+$ ]]; then
             echo "::error::rattle_release_url must be an https URL"
@@ -123,6 +128,11 @@ jobs:
           URL: ${{ steps.release.outputs.url }}
           SHA256: ${{ steps.release.outputs.sha256 }}
         run: |
+          read -r expected _ < docker/rattle/rattle-ifc-linux-x86_64.tar.gz.sha256
+          if [[ "$SHA256" != "$expected" ]]; then
+            echo "::error::The archive digest differs from the repository pin"
+            exit 1
+          fi
           tarball="$RUNNER_TEMP/rattle.tar.gz"
           unpacked="$RUNNER_TEMP/unpacked"
           context="$RUNNER_TEMP/rattle-context"
@@ -136,22 +146,23 @@ jobs:
           if [[ -d "$unpacked/dist" ]]; then unpacked="$unpacked/dist"; fi
           manifest="$unpacked/SHA256SUMS"
 
-          # The service refuses every other release, so stop before either image is built.
-          pinned=$(sed -nE "s/^  manifestSha256: '([0-9a-f]{64})',$/\1/p" apps/certify-service/src/config.ts)
+          # Verify the SHA256SUMS manifest digest matches the pinned v0.3.0 release.
           actual=$(sha256sum "$manifest" | cut -d ' ' -f 1)
-          if [[ -z "$pinned" || "$actual" != "$pinned" ]]; then
-            echo "::error::SHA256SUMS is $actual, but PINNED_RELEASE in apps/certify-service/src/config.ts names '$pinned'"
+          if [[ "$actual" != "24913286a4bd8c355a834796678073c650ef3360aff882c7d3a59cbf13c8209f" ]]; then
+            echo "::error::SHA256SUMS digest $actual does not match pinned v0.3.0 manifest"
             exit 1
           fi
 
           # The Dockerfile names each file. The counts catch a release that grew or shrank.
-          mapfile -t programs < <(sed -nE 's/^[0-9a-f]{64}  (ifc-[a-z]+)$/\1/p' "$manifest")
+          mapfile -t programs < <(sed -nE 's/^[0-9a-f]{64}  (ifc-[a-z-]+)$/\1/p' "$manifest")
           mapfile -t bundles < <(sed -nE 's/^[0-9a-f]{64}  (ifc4(x3)?\.(wherebin|where\.json|typebin))$/\1/p' "$manifest")
-          if (( ${#programs[@]} != 30 || ${#bundles[@]} != 6 )); then
-            echo "::error::Expected 30 programs and 6 bundle files in SHA256SUMS, found ${#programs[@]} and ${#bundles[@]}"
+          mapfile -t profiles < <(sed -nE 's|^[0-9a-f]{64}  (mvd/[A-Z0-9_]+\.mvdbin)$|\1|p' "$manifest")
+          if (( ${#programs[@]} != 31 || ${#bundles[@]} != 6 || ${#profiles[@]} != 14 )); then
+            echo "::error::Expected 31 programs, 6 bundles and 14 profiles in SHA256SUMS, found ${#programs[@]}, ${#bundles[@]} and ${#profiles[@]}"
             exit 1
           fi
-          for file in "${programs[@]}" "${bundles[@]}" SHA256SUMS; do
+          mkdir "$context/mvd"
+          for file in "${programs[@]}" "${bundles[@]}" "${profiles[@]}" SHA256SUMS; do
             if [[ ! -f "$unpacked/$file" || -L "$unpacked/$file" ]]; then
               echo "::error::$file is missing from the release or is not a regular file"
               exit 1
@@ -159,7 +170,7 @@ jobs:
             cp -- "$unpacked/$file" "$context/$file"
           done
           cd "$context"
-          grep -E '  ifc' SHA256SUMS | sha256sum --check --strict
+          grep -E '  (ifc|mvd/)' SHA256SUMS | sha256sum --check --strict
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -194,7 +205,7 @@ jobs:
           # The same arguments as `ifc-lite validate --rattle-docker`.
           program() { docker run --rm -i --network=none --read-only --platform=linux/amd64 --entrypoint= rattle:test "/usr/local/bin/$1"; }
           # The request is the compiled schema (F4 = IFC4), a line feed, and the file.
-          { printf 'F4\n'; cat "$FIXTURE"; } | program ifc-certify > "$report"
+          { printf 'F4\n'; cat "$FIXTURE"; } | program ifc-schema-check > "$report"
           sed -n '1,2p' "$report"
           [[ "$(sed -n 1p "$report")" == 'CERTIFY 1' ]]
           # The first number is the count of checked entities.
@@ -210,96 +221,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  certify-service-image:
-    name: Build and test ifc-lite-certify-service
-    needs: rattle-image
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      digest: ${{ steps.layout.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          lfs: false
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rattle-image
-          path: ${{ runner.temp }}/rattle-image
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      # A dry run has no pushed rattle image, so the name `rattle-image` stands
-      # for the layout of the job above, by digest.
-      - name: Build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: apps/certify-service/Dockerfile
-          platforms: linux/amd64
-          build-args: RATTLE_IMAGE=rattle-image
-          build-contexts: rattle-image=oci-layout://${{ runner.temp }}/rattle-image@${{ needs.rattle-image.outputs.digest }}
-          provenance: false
-          outputs: type=oci,dest=${{ runner.temp }}/service-image,tar=false
-          labels: |
-            org.opencontainers.image.title=ifc-lite-certify-service
-            org.opencontainers.image.source=https://github.com/LTplus-AG/ifc-lite
-            org.opencontainers.image.licenses=MPL-2.0
-            org.opencontainers.image.version=${{ needs.rattle-image.outputs.image_tag }}
-            org.opencontainers.image.revision=${{ github.sha }}
-
-      - name: Load the built image
-        id: layout
-        shell: bash
-        run: |
-          layout="$RUNNER_TEMP/service-image"
-          digest=$(jq -er 'if (.manifests | length) == 1 then .manifests[0].digest else error("expected one manifest") end' "$layout/index.json")
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          skopeo copy "oci:$layout" "docker-archive:$RUNNER_TEMP/service-image.tar:certify-service:test"
-          docker load --input "$RUNNER_TEMP/service-image.tar"
-
-      - name: Start the service with a throwaway signing key
-        shell: bash
-        run: |
-          CERTIFY_SIGNING_KEY_PEM="$(openssl genpkey -algorithm ed25519)"
-          export CERTIFY_SIGNING_KEY_PEM
-          docker run --detach --name certify --platform=linux/amd64 --read-only --tmpfs /tmp:size=256m,mode=1777 \
-            --cap-drop ALL --security-opt no-new-privileges \
-            --env CERTIFY_SIGNING_KEY_PEM --publish 127.0.0.1:3006:3006 certify-service:test
-
-      - name: Smoke-test the API
-        shell: bash
-        env:
-          SERVICE: http://127.0.0.1:3006
-        run: |
-          out="$RUNNER_TEMP/smoke"
-          mkdir "$out"
-          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors --max-time 10 "$SERVICE/api/health" > "$out/health.json"
-          jq -e '.status == "ok" and .ephemeralKey == false' "$out/health.json"
-          key=$(jq -er .keyId "$out/health.json")
-          curl --fail --silent --show-error --max-time 10 "$SERVICE/.well-known/ifc-certify-keys.json" > "$out/keys.json"
-          jq -e --arg key "$key" 'any(.keys[]; .kid == $key)' "$out/keys.json"
-          # The health check starts no program. A receipt proves that they run in this image.
-          curl --fail --silent --show-error --max-time 60 --data-binary "@$FIXTURE" \
-            --header 'Content-Type: application/octet-stream' "$SERVICE/api/certify?format=receipt" > "$out/receipt.json"
-          jq -e --arg key "$key" '.signature.keyId == $key' "$out/receipt.json"
-
-      - name: Show the service log
-        if: failure()
-        run: docker logs certify
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: service-image
-          path: ${{ runner.temp }}/service-image
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
     name: Publish to GHCR
-    needs: [rattle-image, certify-service-image]
+    needs: rattle-image
     if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -311,8 +235,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '*-image'
-          path: ${{ runner.temp }}/images
+          name: rattle-image
+          path: ${{ runner.temp }}/images/rattle-image
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -321,13 +245,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push both images
+      - name: Push the image
         shell: bash
         env:
           IMAGE_TAG: ${{ needs.rattle-image.outputs.image_tag }}
           LATEST: ${{ needs.rattle-image.outputs.latest }}
           RATTLE_DIGEST: ${{ needs.rattle-image.outputs.digest }}
-          SERVICE_DIGEST: ${{ needs.certify-service-image.outputs.digest }}
         run: |
           push() {
             local layout="$RUNNER_TEMP/images/$1" repository="$2" digest="$3" tag="$4"
@@ -338,11 +261,28 @@ jobs:
             fi
             echo "- \`$repository:$tag@$digest\`" >> "$GITHUB_STEP_SUMMARY"
           }
+          # A published version never changes. The same image again is fine, for a second try after a failed step.
+          # On a brand-new GHCR repository, list-tags fails with NAME_UNKNOWN; treat only that as an empty tag list.
+          list_err="$RUNNER_TEMP/skopeo-list-tags.err"
+          if ! published=$(skopeo list-tags "docker://$RATTLE_REPOSITORY" 2>"$list_err"); then
+            if grep -Fq 'NAME_UNKNOWN' "$list_err"; then
+              published='{"Tags":[]}'
+            else
+              cat "$list_err" >&2
+              exit 1
+            fi
+          fi
+          if jq -e --arg tag "$IMAGE_TAG" 'any(.Tags[]; . == $tag)' <<< "$published" > /dev/null; then
+            existing=$(skopeo inspect --format '{{.Digest}}' "docker://$RATTLE_REPOSITORY:$IMAGE_TAG")
+            if [[ "$existing" != "$RATTLE_DIGEST" ]]; then
+              echo "::error::$RATTLE_REPOSITORY:$IMAGE_TAG is already published as $existing"
+              exit 1
+            fi
+          fi
           tags=("$IMAGE_TAG")
           if [[ "$LATEST" == true ]]; then tags+=(latest); fi
           for tag in "${tags[@]}"; do
             push rattle-image "$RATTLE_REPOSITORY" "$RATTLE_DIGEST" "$tag"
-            push service-image "$SERVICE_REPOSITORY" "$SERVICE_DIGEST" "$tag"
           done
 
       - name: Attest ifc-lite-rattle
@@ -350,13 +290,5 @@ jobs:
         with:
           subject-name: ${{ env.RATTLE_REPOSITORY }}
           subject-digest: ${{ needs.rattle-image.outputs.digest }}
-          push-to-registry: true
-          create-storage-record: false
-
-      - name: Attest ifc-lite-certify-service
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ env.SERVICE_REPOSITORY }}
-          subject-digest: ${{ needs.certify-service-image.outputs.digest }}
           push-to-registry: true
           create-storage-record: false

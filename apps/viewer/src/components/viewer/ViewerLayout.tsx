@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { InlineCommandProvider } from './inline-command-source';
 import { PersistentToolHosts } from './PersistentToolHosts';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from 'react-resizable-panels';
@@ -231,7 +232,7 @@ export function ViewerLayout() {
   useThemeDocumentClass();
   const safeMode = isSafeMode();
   return (
-    <TooltipProvider delayDuration={300}><PersistentToolHosts>
+    <TooltipProvider delayDuration={300}><PersistentToolHosts><InlineCommandProvider>
       <div className="flex flex-col h-screen h-dvh w-screen overflow-hidden bg-background text-foreground">
         <DeferredExtensionKeyboardBindings />
         <ShellStoreEffects />
@@ -394,6 +395,6 @@ export function ViewerLayout() {
             child documents; live-synced via the shared store. */}
         <PanelWindowHostLazy />
       </div>
-    </PersistentToolHosts></TooltipProvider>
+    </InlineCommandProvider></PersistentToolHosts></TooltipProvider>
   );
 }

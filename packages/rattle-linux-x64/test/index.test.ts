@@ -15,13 +15,14 @@ const temporary: string[] = [];
 afterAll(() => temporary.forEach(dir => rmSync(dir, { recursive: true, force: true })));
 
 describe('@ifc-lite/rattle-linux-x64', () => {
-  it('declares Linux x64 target metadata and all 30 release binaries + 6 bundles', () => {
+  it('declares Linux x64 target metadata and all 31 release binaries + 6 bundles', () => {
     expect(PLATFORM_PACKAGE_NAME).toBe('@ifc-lite/rattle-linux-x64');
     expect(RATTLE_PLATFORM).toBe('linux');
     expect(RATTLE_ARCH).toBe('x64');
-    expect(RATTLE_RELEASE_BINARIES).toHaveLength(30);
-    expect(new Set(RATTLE_RELEASE_BINARIES).size).toBe(30);
-    expect(RATTLE_RELEASE_BINARIES).toContain('ifc-certify');
+    expect(RATTLE_RELEASE_BINARIES).toHaveLength(31);
+    expect(new Set(RATTLE_RELEASE_BINARIES).size).toBe(31);
+    expect(RATTLE_RELEASE_BINARIES).toContain('ifc-schema-check');
+    expect(RATTLE_RELEASE_BINARIES).toContain('ifc-mvd');
     expect(RATTLE_RELEASE_BINARIES).toContain('ifc-where');
     expect(RATTLE_RELEASE_BINARIES).toContain('ifc-type');
     expect(RATTLE_RELEASE_BINARIES).toContain('ifc-exptype');
@@ -36,15 +37,24 @@ describe('@ifc-lite/rattle-linux-x64', () => {
     expect(copied.sort()).toEqual([...RATTLE_RELEASE_BINARIES, ...RATTLE_RELEASE_BUNDLES, 'SHA256SUMS'].sort());
   });
 
-  it('detects whether core binaries are executable in a bin directory', () => {
+  it.each(['ifc-schema-check', 'ifc-certify'])('detects whether core binaries are executable (%s)', unified => {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-pkg-'));
     temporary.push(dir);
     expect(hasInstalledRattleBinaries(dir)).toBe(false);
-    for (const name of ['ifc-parse', 'ifc-check', 'ifc-certify']) {
+    for (const name of ['ifc-parse', 'ifc-check']) {
       const file = join(dir, name);
       writeFileSync(file, '#!/bin/sh\nexit 0\n');
       chmodSync(file, 0o755);
     }
+    // Missing unified binary must return false.
+    expect(hasInstalledRattleBinaries(dir)).toBe(false);
+    // Non-executable unified binary must also return false.
+    const unifiedPath = join(dir, unified);
+    writeFileSync(unifiedPath, '#!/bin/sh\nexit 0\n');
+    chmodSync(unifiedPath, 0o644);
+    expect(hasInstalledRattleBinaries(dir)).toBe(false);
+    // Executable unified binary completes the core set.
+    chmodSync(unifiedPath, 0o755);
     expect(hasInstalledRattleBinaries(dir)).toBe(true);
   });
 });

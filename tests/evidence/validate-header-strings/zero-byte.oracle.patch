@@ -1,0 +1,7 @@
+diff --git a/packages/encoding/src/step-ambiguity.ts b/packages/encoding/src/step-ambiguity.ts
+--- a/packages/encoding/src/step-ambiguity.ts
++++ b/packages/encoding/src/step-ambiguity.ts
+@@ -42,2 +42,3 @@
+       if (byte < 0x20 || byte > 0x7e) {
++        if (byte === 0) return 'zero';
+         if (star) star = 2;

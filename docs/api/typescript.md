@@ -854,6 +854,8 @@ creator.addIfcWall(storey, {
 const { content } = creator.toIfc();
 ```
 
+`IfcCreator` takes lengths and coordinates in the project's `LengthUnit`. Choose `METRE` (default), `MILLIMETRE` or `FOOT`. A wall of length 10 in a foot project measures 3.048 metres. The file keeps the value 10 and assigns a foot equal to 0.3048 metres. Area and volume units remain square and cubic metres. For metres you can also write `m`, `metres`, `meter` or `meters`, ignoring case and surrounding spaces. Use the exact spellings `MILLIMETRE` and `FOOT` for the other units. Unrecognised text keeps the metre default and produces one warning per project.
+
 **Coordinates are storey-relative.** Every `addIfc*(storeyId, …)` method chains the product's `IfcLocalPlacement` to that storey's placement, and the storey placement is where `Elevation` is applied — exactly once. An element standing on the floor of a storey at `Elevation: 3` is created with `Z = 0`, not `Z = 3`; adding the elevation yourself puts it at twice the height. (`addIfcWallDoor` and `addIfcWallWindow` are the exception: their `Position` is wall-local, and they inherit the storey datum through their host wall.)
 
 ```typescript

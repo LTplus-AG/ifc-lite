@@ -5,14 +5,14 @@
 /**
  * Geometry primitive, profile, and opening parameter types for IFC creation.
  *
- * All coordinate values are in metres. All angles are in radians.
+ * IfcCreator takes coordinates in project units (metres by default). Angles are in radians.
  * Uses IFC PascalCase names per AGENTS.md. Re-exported from `./types.js`.
  */
 
-/** 3D point [x, y, z] in metres */
+/** 3D point [x, y, z] in the units of the calling API */
 export type Point3D = [number, number, number];
 
-/** 2D point [x, y] in metres */
+/** 2D point [x, y] in the units of the calling API */
 export type Point2D = [number, number];
 
 /** Axis-aligned placement: origin + optional Z direction + optional X direction */

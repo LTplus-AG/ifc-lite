@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `ifc-lite validate --verified`: runs the formally verified Rattle engine of
+ * `ifc-lite validate --verified`: runs the Rattle engine of
  * `@ifc-lite/validate/rattle` on the exact STEP bytes and reports its
  * findings, its coverage and an attestation bound to their SHA-256.
  */
@@ -33,6 +33,8 @@ export interface VerifiedSummary {
   schema: string | null;
   schemaIdentifiers: string[];
   schemaNote?: string;
+  /** Texts in the HEADER section that hold characters outside ASCII directly. The file can still be valid. */
+  headerNote?: string;
   findings: RattleFinding[];
   notEvaluated: NotEvaluated[];
   stats?: ValidationReport['stats'];
@@ -66,12 +68,13 @@ export async function runVerifiedValidation(source: Uint8Array, flags: VerifiedF
       ...(flags.rattleVerifySums !== undefined ? { verifySums: flags.rattleVerifySums } : {}),
       ...(flags.rattleSchema !== undefined ? { expressSchema: flags.rattleSchema } : {}),
     });
-    const status = report.schema === 'unsupported' ? 'unsupported'
+    const status = report.schema === 'unsupported' && report.findings.length > 0 ? 'unsupported'
       : report.findings.length > 0 ? 'invalid'
         : report.valid && report.notEvaluated.length === 0 ? 'valid' : 'not-evaluated';
     return {
       status, valid: status === 'valid', schema: report.schema, schemaIdentifiers: report.schemaIdentifiers ?? [],
       ...(report.schemaNote !== undefined ? { schemaNote: report.schemaNote } : {}),
+      ...(report.headerNote !== undefined ? { headerNote: report.headerNote } : {}),
       findings: report.findings, notEvaluated: report.notEvaluated, stats: report.stats, attestation: report.attestation,
       ...(report.ordinary !== undefined ? { ordinary: report.ordinary } : {}),
     };
@@ -145,12 +148,18 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
   const { counts, placements } = attestation;
   // This line is about the Rattle programs alone; the ordinary checker has its own line below.
   const open = verified.notEvaluated.some(entry => !isOrdinary(entry, verified));
+  // An unsupported schema is a finding. Without one, either the pre-check stopped before any program ran
+  // or a v0.3.0+ program refused the file directly with exit status 65 (NOT SUPPORTED).
+  const stopped = verified.schema === 'unsupported' && verified.findings.length === 0;
+  const programsRan = (attestation.binariesUsed?.length ?? 0) > 0;
   const result = verified.findings.length > 0 || verified.status === 'unsupported' ? `${verified.status}${open ? ', and not fully checked' : ''}`
     : open ? 'not fully checked, no violation found'
       : `no violation found, all ${Object.keys(attestation.checks).length} checks of the Rattle programs complete`;
-  process.stdout.write(`  Verified: ${result} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
+  process.stdout.write(stopped
+    ? (programsRan ? '  Verified: not checked, the verified programs refused this file as unsupported\n' : '  Verified: not checked, no program ran on this file\n')
+    : `  Verified: ${result} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
   if (attestation.transport === 'docker') {
-    process.stdout.write(`  Transport: docker (${attestation.dockerImage})\n`);
+    process.stdout.write(`  Transport: docker${attestation.dockerImage ? ` (${attestation.dockerImage})` : ''}\n`);
     if (attestation.dockerImageId) process.stdout.write(`  Image id: ${attestation.dockerImageId}\n`);
   }
   if (attestation.manifestSha256) {
@@ -165,6 +174,7 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
   process.stdout.write(`  Attribute types: ${checks['attribute-type'] === 'complete'
     ? `${attestation.typeSlotsChecked} values, ${attestation.typeFailures} failures` : checks['attribute-type']}\n`);
   if (verified.schemaNote) process.stdout.write(`  Note: ${verified.schemaNote}\n`);
+  if (verified.headerNote) process.stdout.write(`  Note: ${verified.headerNote}\n`);
   process.stdout.write(`  Not covered: ${attestation.notCovered.join('; ')}\n`);
   const { ordinary } = verified;
   if (ordinary) process.stdout.write(`  Not proved: the ordinary checker ${ordinary.checker} ${ordinaryResult(ordinary)}\n`);

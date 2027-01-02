@@ -6272,8 +6272,12 @@
     "ViewPreset: type"
   ],
   "@ifc-lite/encoding": [
+    "AMBIGUITY_REASONS: const",
+    "Ambiguity: type",
+    "OPEN_FILE_REASONS: const",
     "ParsedPropertyValue: interface",
     "RandomSource: type",
+    "ambiguityOf: function",
     "decodeIfcString: function",
     "decodeStepStringLiteral: function",
     "encodeIfcString: function",
@@ -6286,6 +6290,7 @@
     "isWhollyNumeric: function",
     "numberUnlessBlank: function",
     "parsePropertyValue: function",
+    "sourceAmbiguity: function",
     "splitStepTopLevel: function",
     "stepRecordWidthRefusal: function",
     "stepStringLiteralEnd: function",

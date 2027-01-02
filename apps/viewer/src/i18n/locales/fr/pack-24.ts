@@ -254,7 +254,21 @@ export const pack24Fr = {
   "measure.quantities.selectedPopulation": { one: "{count} élément sélectionné", other: "{count} éléments sélectionnés", many: "{count} d'éléments sélectionnés" },
   "measure.quantities.coverageCounts": "{authored} lignes de quantités saisies ; {volumes} volumes fermés prouvés ; {areas} surfaces de maillage triangulé",
   "measure.quantities.authoredIncomplete": "Certaines lignes de quantités saisies ne couvrent qu'une partie de la sélection ; leurs décomptes de contribution restent affichés à côté des totaux.",
-  "measure.quantities.noDensity": { one: "{count} élément n'a aucune masse volumique de matériau déclarée permettant de dériver une masse.", other: "{count} éléments n'ont aucune masse volumique de matériau déclarée permettant de dériver des masses.", many: "{count} d'éléments n'ont aucune masse volumique de matériau déclarée permettant de dériver des masses." },
+  "measure.quantities.noDensity": {
+    one: "{count} élément ne dispose d’aucune masse volumique utilisable pour calculer sa masse.",
+    other: "{count} éléments ne disposent d’aucune masse volumique utilisable pour calculer leur masse.",
+    many: "{count} d’éléments ne disposent d’aucune masse volumique utilisable pour calculer leur masse.",
+  },
+  "measure.quantities.densityIncomplete": {
+    one: "La masse volumique ne couvre qu’une partie de {count} élément. Sa masse ne peut pas être calculée.",
+    other: "Pour {count} éléments, la masse volumique n’est connue qu’en partie. Leur masse ne peut pas être calculée.",
+    many: "Pour {count} d’éléments, la masse volumique n’est connue qu’en partie. Leur masse ne peut pas être calculée.",
+  },
+  "measure.quantities.densityUnitUnreadable": {
+    one: "L’unité de masse volumique est illisible pour {count} élément. Sa masse ne peut pas être calculée.",
+    other: "L’unité de masse volumique est illisible pour {count} éléments. Leur masse ne peut pas être calculée.",
+    many: "L’unité de masse volumique est illisible pour {count} d’éléments. Leur masse ne peut pas être calculée.",
+  },
   "measure.quantities.authoredHeading": "Qto IFC saisies",
   "measure.quantities.computedHeading": "Calculées à partir du maillage",
   "measure.quantities.nothingFound": "Aucune Qto saisie, aucun volume de maillage fermé prouvé ni aucune surface de maillage triangulé n'est disponible pour cette sélection.",

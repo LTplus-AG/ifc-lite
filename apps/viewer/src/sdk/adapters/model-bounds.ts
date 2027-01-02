@@ -8,6 +8,7 @@ import type { AABB, EntityRef } from '@ifc-lite/sdk';
 import { AABBUtils } from '@ifc-lite/spatial';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
+import { worldBoxToRenderFrame } from '@/lib/render-frame/world-box';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toGlobalIdForRef } from '@/store/globalId';
 import { geometryForOwningModel } from '@/store/owningModelMeshes';
@@ -45,7 +46,8 @@ export function readModelBounds(store: StoreApi, ref: EntityRef): AABB | null {
   const flat = releasedGeometryMetadata()?.bounds(backingId, id)
     ?? meshBounds(geometry.meshes, state.geometryContentVersion, id)
     ?? storedFlatRenderBox(state, ref.modelId, id); // reopened from a stored copy (#14770)
-  const instanced = geometry.instancedGeometryAabbs?.get(id);
+  const instancedWorld = geometry.instancedGeometryAabbs?.get(id);
+  const instanced = instancedWorld && worldBoxToRenderFrame(instancedWorld, geometry);
   const box = flat && instanced ? AABBUtils.union(flat, instanced) : flat ?? instanced;
   if (!box) return null;
 

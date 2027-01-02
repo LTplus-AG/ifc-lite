@@ -28,6 +28,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { Download } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
+import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Progress } from '@/components/ui/progress';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -61,12 +62,10 @@ import {
 } from './export-dialog-runner';
 import { ifcxGeoreferencing, ifcxGeorefNotes } from '@/lib/geo/georef-in-file';
 
-interface ExportDialogProps {
-  surface: ExportSurface; trigger?: React.ReactNode;
-  initialChangesOnly?: boolean;
-}
+interface ExportDialogProps { surface: ExportSurface; trigger?: React.ReactNode; initialChangesOnly?: boolean }
 export function ExportDialog({ surface, trigger, initialChangesOnly = false }: ExportDialogProps) {
   const { t } = useTranslation();
+  const { confirmDialog } = useDialogs(); // In the window this is shown in.
   const models = useViewerStore((s) => s.models);
   const activeModelId = useViewerStore((s) => s.activeModelId);
   const dirtyModels = useViewerStore((s) => s.dirtyModels);
@@ -300,11 +299,12 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       canExportIfc,
       landXmlSource,
       t,
+      confirmDialog,
       surface,
       sectionOptions,
       setExportProgress,
     }),
-    [selectedModel, selectedModelId, schema, isIfc5, exportScope, includeGeometry, applyMutations, changesOnly, visibleOnly, unitReconciliation, onlyKnownProperties, getMutationView, getLocalHiddenIds, getLocalIsolatedIds, modifiedCount, models, extensionHost, outputInfo, exportAllowed, canExportIfc, landXmlSource, t, surface, sectionOptions],
+    [selectedModel, selectedModelId, schema, isIfc5, exportScope, includeGeometry, applyMutations, changesOnly, visibleOnly, unitReconciliation, onlyKnownProperties, getMutationView, getLocalHiddenIds, getLocalIsolatedIds, modifiedCount, models, extensionHost, outputInfo, exportAllowed, canExportIfc, landXmlSource, t, confirmDialog, surface, sectionOptions],
   );
 
   return (

@@ -1,6 +1,10 @@
 # @ifc-lite/create
 
-Create IFC STEP files from scratch, programmatically. `IfcCreator` writes IFC4 by default; pass `Schema: 'IFC2X3' | 'IFC4' | 'IFC4X3'` in the project parameters to pick another release. It builds a complete spatial structure (project, site, building, storeys) and adds building elements with real geometry, property sets, quantities, and materials. Inputs are in metres unless the project's `LengthUnit` is `'MILLIMETRE'`; any other value (including `'FOOT'`) still writes a metre length unit. Element coordinates are relative to the storey you add the element to: the storey placement carries `Elevation` and every element chains to it, so an element standing on a storey at `Elevation: 3` is created with `Z = 0`.
+Create IFC STEP files from scratch, programmatically. `IfcCreator` writes IFC4 by default; pass `Schema: 'IFC2X3' | 'IFC4' | 'IFC4X3'` in the project parameters to pick another release. It builds a complete spatial structure (project, site, building, storeys) and adds building elements with real geometry, property sets, quantities, and materials.
+
+`IfcCreator` takes lengths and coordinates in the project's `LengthUnit`. Choose `METRE` (default), `MILLIMETRE` or `FOOT`. A wall of length 10 in a foot project measures 3.048 metres. The file keeps the value 10 and assigns a foot equal to 0.3048 metres. Area and volume units remain square and cubic metres. For metres you can also write `m`, `metres`, `meter` or `meters`, ignoring case and surrounding spaces. Use the exact spellings `MILLIMETRE` and `FOOT` for the other units. Unrecognised text keeps the metre default and produces one warning per project.
+
+Element coordinates are relative to the storey you add the element to: the storey placement carries `Elevation` and every element chains to it, so an element standing on a storey at `Elevation: 3` is created with `Z = 0`.
 
 ## Install
 

@@ -13,21 +13,29 @@ Run every command from the repository root, after this service is on `main`. The
 
 ## 1. Publish the images
 
-The programs come from [ifc-rattle v0.1.0](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.1.0), commit `3661df5a9b2f2c6bd1f1944317291a7e4bc30fce`. The workflow runs from `main` only.
+The workflow [rattle-containers.yml](../../.github/workflows/rattle-containers.yml) publishes the verified-programs image `ghcr.io/ltplus-ag/ifc-lite-rattle` for the release pinned in [the tarball checksum](../../docker/rattle/rattle-ifc-linux-x86_64.tar.gz.sha256) (`v0.3.0`). The workflow runs from `main` only.
 
 ```bash
 gh workflow run rattle-containers.yml --repo LTplus-AG/ifc-lite --ref main \
-  -f rattle_release_url=https://github.com/LTplus-AG/ifc-rattle/releases/download/v0.1.0/rattle-ifc-linux-x86_64.tar.gz \
-  -f rattle_tarball_sha256=f8fafaeccd5b170315601399237b54907950e0e072b621bcc73083c0850dc7e3 \
-  -f image_tag=v0.1.0 \
+  -f rattle_release_url=https://github.com/LTplus-AG/ifc-rattle/releases/download/v0.3.0/rattle-ifc-linux-x86_64.tar.gz \
+  -f rattle_tarball_sha256=01a39a226922935abf245fe7a0c1026e935ba9ab59d1d41e723222044a06422d \
+  -f image_tag=v0.3.0 \
   -f publish=true
 ```
 
-This publishes `ghcr.io/ltplus-ag/ifc-lite-rattle:v0.1.0` and `ghcr.io/ltplus-ag/ifc-lite-certify-service:v0.1.0`. New GHCR packages are private, and Fly.io pulls only public images. When the run is green, an administrator makes both packages public in their settings. Then check the build provenance:
+This publishes `ghcr.io/ltplus-ag/ifc-lite-rattle:v0.3.0`. New GHCR packages are private, and Fly.io pulls only public images. When the run is green, an administrator makes the package public in its settings. Then check the build provenance:
 
 ```bash
-gh attestation verify oci://ghcr.io/ltplus-ag/ifc-lite-certify-service:v0.1.0 --repo LTplus-AG/ifc-lite
+gh attestation verify oci://ghcr.io/ltplus-ag/ifc-lite-rattle:v0.3.0 --repo LTplus-AG/ifc-lite
 ```
+
+The `certify-service` image itself is built separately from [apps/certify-service/Dockerfile](Dockerfile), which pins `ghcr.io/ltplus-ag/ifc-lite-rattle:v0.1.0` to match `PINNED_RELEASE` in [src/config.ts](src/config.ts) (`3661df5a9b2f2c6bd1f1944317291a7e4bc30fce`):
+
+```bash
+docker build --platform=linux/amd64 -f apps/certify-service/Dockerfile -t ghcr.io/ltplus-ag/ifc-lite-certify-service:v0.1.0 .
+```
+
+Note that [deploy/fly.toml](deploy/fly.toml) pulls `ghcr.io/ltplus-ag/ifc-lite-certify-service` from GHCR, so deploying to Fly.io requires either pushing the built service image to GHCR separately or pointing `deploy/fly.toml` at an existing published service image.
 
 ## 2. Make the signing key
 

@@ -18,3 +18,6 @@ export function effectiveMaterialProperties(store: IfcDataStore | null | undefin
   if (!store) return [];
   return extractMaterialPropertiesOnDemand(store, expressId, view, revision);
 }
+
+// Internal to the viewer, deliberately outside the parser's public entry points.
+export { materialDensityInputs as effectiveDensityInputs } from '../../../../../../packages/parser/src/material-properties-extractor.js';

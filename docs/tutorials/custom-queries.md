@@ -245,8 +245,8 @@ For browser-side analytics, use `sql()`:
     `store.getProperties(id)` for properties and `query.entity(id).quantities()`
     for quantities.
 
-    They carry rows for an **IFCX** store (which builds them through
-    `PropertyTableBuilder`) and for a cache written from one.
+    An **IFCX** store, or a cache written from one, can have rows in either table,
+    depending on the source data.
 
 ### STEP and IFCX stores (`entities` and `relationships`)
 
@@ -282,9 +282,9 @@ zero.
 
 ### IFCX stores with populated property and quantity tables
 
-On an IFCX store (or a cache written from one), `properties` and `quantities`
-are populated. `FireRating` is an `IfcLabel`: read `value_string` for text and
-`value_real` for numeric properties.
+Use these queries when the IFCX store, or a cache written from one, has the rows
+they need. `FireRating` is text, so read it from `value_string`. Real numbers are
+in `value_real`, integers in `value_int`.
 
 ```typescript
 // IFCX only: join with properties
@@ -326,8 +326,9 @@ const floorAreaByStorey = await query.sql(`
 `);
 ```
 
-This sums recorded quantities in the source area unit. Missing quantities
-contribute no row.
+Use this sum only when each space has one recorded `NetFloorArea` and all of them
+use the same area unit. SQL adds the plain numbers and doesn't convert units.
+Missing quantities contribute no row.
 
 ## Visualization Integration
 

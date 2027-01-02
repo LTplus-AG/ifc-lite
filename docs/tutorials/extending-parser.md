@@ -98,7 +98,8 @@ const doorDecoder = new DoorDecoder(store);
 const doors = doorDecoder.decodeAll();
 ```
 
-These are recorded quantities in file units. They can be absent even when the
+`Width` and `Height` are the numbers as recorded. Each uses its own unit if the
+file gives one, otherwise the project unit. Either can be absent even when the
 door has `OverallWidth` and `OverallHeight`. Missing `IsExternal` means unknown.
 
 ### Streaming Decoder

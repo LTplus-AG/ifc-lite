@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { compileSharedWasmModule } from '@ifc-lite/geometry';
 import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { refreshReplayPreview } from './replay-preview.js';
@@ -137,3 +138,176 @@ for (const failure of ['empty geometry', 'upload refused', 'meshing failed']) {
     assert.deepEqual(warnings, failure === 'meshing failed' ? [failure] : []);
   });
 }
+
+it('aborts promptly while shared WASM compile is pending without cancelling shared compile or mutating preview', async t => {
+  const answerBytes = Uint8Array.from([
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127,
+    3, 2, 1, 0, 7, 10, 1, 6, 97, 110, 115, 119, 101, 114, 0, 0,
+    10, 6, 1, 4, 0, 65, 42, 11,
+  ]);
+  let fetchCalls = 0;
+  let fetchSettled = false;
+  let resolveFetch!: (response: Response) => void;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (() => {
+    fetchCalls++;
+    return new Promise<Response>((resolve) => {
+      resolveFetch = (response) => {
+        fetchSettled = true;
+        resolve(response);
+      };
+    });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const options = fixture();
+  const initialPreview = options.session.previewBuffer;
+  const ac = new AbortController();
+  options.signal = ac.signal;
+  let layerTouched = 0;
+  options.liveLayer = () => ({
+    uploadTile() { layerTouched++; return true; },
+    evictTile() { layerTouched++; },
+  });
+  let warnings = 0;
+  options.onWarning = () => { warnings++; };
+  const meshMock = t.mock.method(RecyclingMesherPool.prototype, 'mesh', async () => {
+    assert.fail('aborted replay must not spawn or invoke RecyclingMesherPool.mesh');
+  });
+
+  const pending = refreshReplayPreview(options);
+  await setImmediate();
+  assert.equal(fetchCalls, 1, 'shared compile fetch started');
+  assert.equal(fetchSettled, false, 'deferred fetch is still pending');
+
+  // Abort after entry while shared compile fetch is still unresolved.
+  ac.abort(new DOMException('cancelled during compile', 'AbortError'));
+  await assert.rejects(() => pending, { name: 'AbortError' });
+  assert.equal(fetchSettled, false, 'caller rejected before the deferred fetch settled');
+  assert.equal(meshMock.mock.calls.length, 0, 'no mesher worker work started');
+  assert.equal(layerTouched, 0, 'live layer was not mutated');
+  assert.equal(warnings, 0, 'abort did not emit a warning');
+  assert.equal(options.session.previewBuffer, initialPreview, 'preview buffer was not mutated');
+
+  // Shared compile itself must not have been cancelled: resolving the deferred
+  // fetch completes the shared WebAssembly.Module with no extra fetch calls.
+  resolveFetch(new Response(answerBytes, { headers: { 'Content-Type': 'application/wasm' } }));
+  const shared = await compileSharedWasmModule();
+  assert.ok(shared instanceof WebAssembly.Module, 'shared compile completed after caller aborted');
+  assert.equal(fetchCalls, 1, 'shared compile was reused without re-fetching');
+});
+
+it('passes the shared compiled WebAssembly.Module into RecyclingMesherPool and honors abort', async t => {
+  const answerBytes = Uint8Array.from([
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127,
+    3, 2, 1, 0, 7, 10, 1, 6, 97, 110, 115, 119, 101, 114, 0, 0,
+    10, 6, 1, 4, 0, 65, 42, 11,
+  ]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(answerBytes, {
+    headers: { 'Content-Type': 'application/wasm' },
+  })) as typeof fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const options = fixture(), replacement = encoded(10), empty = new Uint32Array();
+  let seenWasmModule: WebAssembly.Module | null | undefined;
+  t.mock.method(RecyclingMesherPool.prototype, 'mesh', async function (this: RecyclingMesherPool) {
+    const source = Reflect.get(this, 'source') as { wasmModule?: WebAssembly.Module | null } | undefined;
+    seenWasmModule = source?.wasmModule;
+    return { buffer: replacement, missingDependencies: 0, missingProducts: empty, failedProducts: empty };
+  });
+  options.opfs.writeCachedTile = async () => true;
+
+  await refreshReplayPreview(options);
+  assert.ok(seenWasmModule instanceof WebAssembly.Module, 'replay preview must share the compiled WebAssembly.Module');
+
+  // Pre-aborted signal rejects without clearing preview or warning.
+  const aborted = fixture();
+  const ac = new AbortController();
+  ac.abort(new DOMException('cancelled', 'AbortError'));
+  aborted.signal = ac.signal;
+  await assert.rejects(() => refreshReplayPreview(aborted), { name: 'AbortError' });
+  assert.ok(aborted.session.previewBuffer, 'aborted replay leaves existing preview untouched');
+});
+
+it('falls back cleanly to worker self-init when shared WebAssembly.Module fails to link', async t => {
+  const answerBytes = Uint8Array.from([
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127,
+    3, 2, 1, 0, 7, 10, 1, 6, 97, 110, 115, 119, 101, 114, 0, 0,
+    10, 6, 1, 4, 0, 65, 42, 11,
+  ]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(answerBytes, {
+    headers: { 'Content-Type': 'application/wasm' },
+  })) as typeof fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const options = fixture(), replacement = encoded(10), empty = new Uint32Array();
+  const seenModules: Array<WebAssembly.Module | null | undefined> = [];
+  let disposed = 0;
+  const origDispose = RecyclingMesherPool.prototype.dispose;
+  t.mock.method(RecyclingMesherPool.prototype, 'dispose', function (this: RecyclingMesherPool) {
+    disposed++;
+    return origDispose.call(this);
+  });
+  t.mock.method(RecyclingMesherPool.prototype, 'mesh', async function (this: RecyclingMesherPool) {
+    const source = Reflect.get(this, 'source') as { wasmModule?: WebAssembly.Module | null } | undefined;
+    seenModules.push(source?.wasmModule);
+    if (seenModules.length === 1) {
+      throw new Error('LinkError: WebAssembly.instantiate(): Import #0 module="./ifc-lite_bg.js": function import requires a callable');
+    }
+    return { buffer: replacement, missingDependencies: 0, missingProducts: empty, failedProducts: empty };
+  });
+  const warnings: string[] = [];
+  options.onWarning = error => { warnings.push(error.message); };
+  options.opfs.writeCachedTile = async () => true;
+
+  await refreshReplayPreview(options);
+  assert.equal(seenModules.length, 2, 'retries once after shared module link failure');
+  assert.ok(seenModules[0] instanceof WebAssembly.Module, 'first attempt uses shared module');
+  assert.equal(seenModules[1], null, 'fallback attempt uses worker self-init (wasmModule: null)');
+  assert.equal(disposed, 2, 'disposes both the failed pool and the fallback pool');
+  assert.deepEqual(warnings, [], 'successful fallback emits no warning');
+  assert.deepEqual(options.session.previewBuffer, replacement, 'preview updates from fallback mesh');
+});
+
+it('falls back cleanly to worker self-init when worker fails to deserialize shared WebAssembly.Module mesh request', async t => {
+  const answerBytes = Uint8Array.from([
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127,
+    3, 2, 1, 0, 7, 10, 1, 6, 97, 110, 115, 119, 101, 114, 0, 0,
+    10, 6, 1, 4, 0, 65, 42, 11,
+  ]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(answerBytes, {
+    headers: { 'Content-Type': 'application/wasm' },
+  })) as typeof fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const options = fixture(), replacement = encoded(10), empty = new Uint32Array();
+  const seenModules: Array<WebAssembly.Module | null | undefined> = [];
+  let disposed = 0;
+  const origDispose = RecyclingMesherPool.prototype.dispose;
+  t.mock.method(RecyclingMesherPool.prototype, 'dispose', function (this: RecyclingMesherPool) {
+    disposed++;
+    return origDispose.call(this);
+  });
+  t.mock.method(RecyclingMesherPool.prototype, 'mesh', async function (this: RecyclingMesherPool) {
+    const source = Reflect.get(this, 'source') as { wasmModule?: WebAssembly.Module | null } | undefined;
+    seenModules.push(source?.wasmModule);
+    if (seenModules.length === 1) {
+      throw new Error('Could not deserialize IFC mesh request');
+    }
+    return { buffer: replacement, missingDependencies: 0, missingProducts: empty, failedProducts: empty };
+  });
+  const warnings: string[] = [];
+  options.onWarning = error => { warnings.push(error.message); };
+  options.opfs.writeCachedTile = async () => true;
+
+  await refreshReplayPreview(options);
+  assert.equal(seenModules.length, 2, 'retries once after worker mesh request deserialization failure');
+  assert.ok(seenModules[0] instanceof WebAssembly.Module, 'first attempt uses shared module');
+  assert.equal(seenModules[1], null, 'fallback attempt uses worker self-init (wasmModule: null)');
+  assert.equal(disposed, 2, 'disposes both the failed pool and the fallback pool');
+  assert.deepEqual(warnings, [], 'successful fallback emits no warning');
+  assert.deepEqual(options.session.previewBuffer, replacement, 'preview updates from fallback mesh');
+});

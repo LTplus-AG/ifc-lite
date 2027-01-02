@@ -22,7 +22,7 @@
  */
 
 import { initSync } from '@ifc-lite/wasm';
-import { compileSharedWasmModule, type GeometryMeshingSettings } from '@ifc-lite/geometry';
+import type { GeometryMeshingSettings } from '@ifc-lite/geometry';
 import { fastRunEvents } from './fast-geometry-run.js';
 import { postWorkerMessage } from './workerScope.js';
 
@@ -33,6 +33,7 @@ type Inbound =
 
 const post = (message: unknown) => postWorkerMessage(message);
 let running: AbortController | null = null;
+let prewarmedWasmModule: WebAssembly.Module | undefined;
 
 self.onmessage = async (event: MessageEvent<Inbound>) => {
   const message = event.data;
@@ -40,11 +41,12 @@ self.onmessage = async (event: MessageEvent<Inbound>) => {
   try {
     if (message.type === 'prewarm') {
       const exports = initSync({ module: message.wasmModule });
+      prewarmedWasmModule = message.wasmModule;
       const startedAt = performance.now();
-      // The pool path compiles its own shared module in this realm; do it now, not at the pick.
-      await compileSharedWasmModule();
       const idle = new AbortController();
-      for (const bytes of message.warmBytes) for await (const _ of fastRunEvents(bytes, message.settings, undefined, idle.signal)) { /* warm-up only */ }
+      for (const bytes of message.warmBytes) {
+        for await (const _ of fastRunEvents(bytes, message.settings, undefined, idle.signal, undefined, prewarmedWasmModule)) { /* warm-up only */ }
+      }
       post({ type: 'ready', warmMs: performance.now() - startedAt, wasmMemoryBytes: exports.memory.buffer.byteLength });
       return;
     }
@@ -56,7 +58,7 @@ self.onmessage = async (event: MessageEvent<Inbound>) => {
         (ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings) => {
           if (controller.signal.aborted) return;
           post({ type: 'entity-index', index: { ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings } });
-        });
+        }, prewarmedWasmModule);
       for await (const ev of events) {
         if (controller.signal.aborted) return;
         post({ type: 'event', event: ev });

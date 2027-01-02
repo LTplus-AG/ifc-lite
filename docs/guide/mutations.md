@@ -503,7 +503,7 @@ const imported = manager.importChangeSet(json);
 
 ## Bulk Operations
 
-For updating many entities at once, use the `BulkQueryEngine`. Evaluate property filters with `@ifc-lite/rules`, then pass the selected Express IDs in `select.expressIds`. Pass explicit `IfcTypeEnum` values in `select.entityTypes`: an empty `entityTypes` array (`[]`) disables the type filter and updates every entity in the model.
+For updating many entities at once, use the `BulkQueryEngine`. Evaluate property filters with `@ifc-lite/rules`, then pass the selected Express IDs in `select.expressIds`. Pass explicit `IfcTypeEnum` values in `select.entityTypes`: an empty `entityTypes` array (`[]`) disables the type filter. Without another active selection criterion, every eligible entity is selected. An empty `expressIds` array disables that filter in the same way, so stop when your own search found nothing.
 
 ```typescript
 import { BulkQueryEngine } from '@ifc-lite/mutations';

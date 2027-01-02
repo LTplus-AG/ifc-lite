@@ -798,7 +798,7 @@ function typeColor(typeName: string): string {
 
 // ── Scene helpers ─────────────────────────────────────────────────────
 function clearScene() {
-  clearSelection();
+  closePanel();
   dataStore      = null;
   dataStoreError = null;
   spatialRoot    = null;

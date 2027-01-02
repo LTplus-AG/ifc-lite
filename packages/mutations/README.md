@@ -286,7 +286,7 @@ restoreOverlay(mutationView, snapshot, { sourceContentHash }); // input capped a
 
 Use `@ifc-lite/rules` to evaluate property filter groups and pass the resulting Express IDs in `select.expressIds`.
 
-Pass explicit `IfcTypeEnum` values in `select.entityTypes`: an empty `entityTypes` array (`[]`) disables the type filter and updates every entity in the model.
+Pass explicit `IfcTypeEnum` values in `select.entityTypes`: an empty `entityTypes` array (`[]`) disables the type filter. Without another active selection criterion, every eligible entity is selected. An empty `expressIds` array disables that filter in the same way, so stop when your own search found nothing.
 
 Spatial filters (`storeys`, `buildings`, `sites`, `spaces`) use the supplied
 `SpatialHierarchy` for an unchanged source model. After session edits, supply a

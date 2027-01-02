@@ -60,7 +60,7 @@ In an interactive terminal, enter one command per line at the viewer prompt. Omi
 ```
 colorize IfcWall red                         # Color exact IfcWall entities red
 colorize IfcWallStandardCase red             # Repeat for standard-case walls
-isolate IfcWall IfcWallStandardCase IfcSlab  # Show only walls and slabs (add IfcSlabStandardCase if used)
+isolate IfcWall IfcWallStandardCase IfcSlab  # Ghost all other classes (add IfcSlabStandardCase if used)
 xray IfcWall 0.15                            # Make exact IfcWall entities transparent
 xray IfcWallStandardCase 0.15                # Repeat for standard-case walls
 highlight 42 43                              # Highlight entities by express ID

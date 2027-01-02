@@ -43,6 +43,17 @@ pub(crate) const PLANE_CORNER_REL: f64 = 8.0 * f64::EPSILON;
 /// Unit: relative.
 pub(crate) const CYLINDER_AXIS_REL: f64 = 1e-12;
 
+/// A corner of a cylindrical face this close to the cylinder is on it and is
+/// put on its radius: a file rounds its points. Unit: metres. In the corpus the
+/// corners are within 1e-7 m of their cylinder, or more than 2e-4 m off it.
+pub(crate) const CORNER_ON_CYLINDER_M: f64 = 1e-4;
+
+/// A cylindrical face follows a corner that the file puts this far off it, and
+/// no further: 0.5 mm with a margin for rounding. Unit: metres. It comes from
+/// the twelve solids of `ISSUE_159_kleine_Wohnung_R22.ifc` whose arcs end at the
+/// corners of arcs of another radius, 0.21 to 0.50 mm off (#14983).
+pub(crate) const CORNER_OFF_CYLINDER_MAX_M: f64 = 5.1e-4;
+
 /// Two consecutive composite-curve segment end points closer than this (per
 /// axis) are the same joint and the repeat is dropped. Unit: model units.
 pub const SEAM_EPS: f64 = 1e-9;

@@ -38,8 +38,7 @@ fn issue_14983_faces_that_prove_no_opening_stay() {
         crossed.recess(place, &[]);
     }
     for (what, plate) in [("across two halves", across), ("a floor on the plane of the top", floor), ("crossed", crossed)] {
-        let (up, down) = top(&plate.solid.mesh());
-        assert!((up + down - 14.).abs() < 1e-5, "{what}: {up} m2 up and {down} m2 down");
+        assert_uncut(what, plate, 14.);
     }
 }
 
@@ -58,11 +57,11 @@ fn issue_14983_one_plane_that_proves_nothing_keeps_every_lid() {
     assert_uncut("a plane with a wrong sense", plate, 14.);
 }
 
-/// A shell whose only round face comes out flat takes no part in any of this.
+/// A round shell is cut only if a round face of it follows its edges, and here none does.
 #[test]
-fn issue_14983_a_shell_without_a_round_face_keeps_every_lid() {
+fn issue_14983_a_shell_whose_round_face_comes_out_flat_keeps_every_lid() {
     let whole = rect(PLATE, 1.);
-    let mut plate = Plate { solid: Solid::new(), top: 0 };
+    let mut plate = Plate { solid: Solid::new(), top: 0, drum: 0 };
     plate.top = plate.solid.level(1., true);
     plate.face(plate.top, &whole);
     plate.recess(LID, &[]);
@@ -115,8 +114,10 @@ fn issue_14983_a_foot_that_crosses_itself_is_no_opening() {
     let high = plate.solid.level(2., true);
     plate.face(high, &foot(2.));
     plate.face(plate.top, &back(foot(1.)));
-    let (up, down) = top(&plate.solid.mesh());
-    assert!(up + down > 12. - 1e-5, "{up} m2 up and {down} m2 down, less than the whole top");
+    for (kind, plate) in plate.both() {
+        let (up, down) = top(&plate.solid.mesh());
+        assert!(up + down > 12. - 1e-5, "{kind}: {up} m2 up and {down} m2 down, less than the whole top");
+    }
 }
 
 #[test]

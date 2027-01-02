@@ -104,6 +104,7 @@ fn lower_plane(
         outer: place(outer, true),
         hole_points: holes.into_iter().map(|hole| place(hole, false)).collect(),
         rtc,
+        triangles: None,
     })
 }
 

@@ -36,8 +36,10 @@ mod curves;
 mod even_steps;
 pub(super) mod edge_loop;
 mod extrusion;
+pub(super) mod facing;
 pub(super) mod openings;
 pub(super) mod overlap;
+mod own_corners;
 mod parametric;
 mod pcurve_bounds;
 mod plan;
@@ -51,6 +53,7 @@ mod surfaces;
 #[cfg(test)]
 mod ramp_trim_tests;
 mod swept_basis;
+pub(super) mod turned;
 mod uv_refine;
 
 pub(super) use bspline_parse::parse_rational_weights;

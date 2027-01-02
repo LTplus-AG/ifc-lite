@@ -116,6 +116,7 @@ const api = new IfcAPI();
 const { test, skip, drainAndFinish } = createContractRunner();
 
 (await import('./wasm-contract/advanced-brep-seams.mjs')).runAdvancedBrepSeamContracts({ IfcAPI, test });
+(await import('./wasm-contract/missing-parts.mjs')).runMissingPartsContracts({ IfcAPI, test });
 runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob });
 runSkipVoidsContracts({ test, skip, IfcAPI });
 assert.equal(typeof pipelineContracts.runBudgetRefusalContract, 'function', '#9268 budget WASM contract exists');

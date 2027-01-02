@@ -54,7 +54,7 @@ function lineSpanX(svg: string): number {
   return Math.abs(Number(match[3]) - Number(match[1]));
 }
 
-describe('DrawingNamespace.exportToSVG', () => {
+describe('DrawingNamespace.exportToSVG (#16140)', () => {
   it('translates numeric scale and mm width/height into paper size and true scaled line length', async () => {
     const drawing = sampleDrawing();
     const ns = new DrawingNamespace();

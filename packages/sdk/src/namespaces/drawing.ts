@@ -312,10 +312,7 @@ export class DrawingNamespace {
     if (!options) {
       return (mod.exportToSVG as AnyFn)(drawing) as Promise<string>;
     }
-    const mapped: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(options)) {
-      mapped[key] = value;
-    }
+    const mapped: Record<string, unknown> = { ...options };
     if (typeof options.scale === 'number') {
       if (Number.isFinite(options.scale) && options.scale > 0) {
         mapped.scale = { name: `1:${options.scale}`, factor: options.scale, useCase: 'Custom scale' };

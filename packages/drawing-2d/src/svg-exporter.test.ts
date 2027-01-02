@@ -636,7 +636,7 @@ describe('SVGExporter hidden lines are dashed (overhead band #979, #12617)', () 
     expect(exportWith('cut', 'visible', 'IfcWall')).toContain('stroke-width="0.7"');
   });
 
-  it('exports annotation and hidden-category lines consistently with DXF', () => {
+  it('exports annotation and hidden-category lines consistently with DXF (#16140)', () => {
     const drawing = emptyDrawing();
     drawing.lines = [
       {

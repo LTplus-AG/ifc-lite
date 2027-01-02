@@ -1,6 +1,6 @@
 # Headless semantic records and authenticated relay
 
-The `semantic` command uses `@ifc-lite/semantic`, the same portable providers, technology-neutral profiles, and validators as the viewer's Linked records panel. It does not require GPU geometry or a running viewer. The reference profile and demonstration data use original `example.org` identifiers; they do not claim compliance with a CEN, ISO, DPP, or bSDD exchange specification.
+The `semantic` command uses `@ifc-lite/semantic`, the same portable providers, technology-neutral profiles, and validators as the viewer's [Linked records](semantic-pilot.md) panel (see [Semantic Profiles](semantic-profiles.md) for the profile schema). It does not require GPU geometry or a running viewer. The reference profile and demonstration data use original `example.org` identifiers; they do not claim compliance with a CEN, ISO, DPP, or bSDD exchange specification.
 
 The examples call `ifc-lite`, the executable of `@ifc-lite/cli`. A repository checkout does not put it on `PATH`: run `pnpm install` and `pnpm build --filter='@ifc-lite/cli...'`, then use `node packages/cli/dist/index.js` in place of `ifc-lite`.
 

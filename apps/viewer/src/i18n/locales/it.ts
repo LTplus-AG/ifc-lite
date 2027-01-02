@@ -75,6 +75,7 @@ import { pack47It } from './it/pack-47';
 import { viewportLightingIt } from './it/viewport-lighting';
 import { pack48It } from './it/pack-48';
 import { pack49It } from './it/pack-49';
+import { commandWordsIt } from './it/command-words';
 import { storeyManagerIt } from './it/storey-manager';
 import { lcaPanelIt } from './it/lca-panel';
 
@@ -136,6 +137,7 @@ export default {
   ...viewportLightingIt,
   ...pack48It,
   ...pack49It,
+  ...commandWordsIt,
   ...storeyManagerIt,
   ...lcaPanelIt,
   ...paramDefinitionIt,

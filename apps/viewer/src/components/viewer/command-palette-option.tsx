@@ -14,6 +14,7 @@ import { SURFACE_COMMANDS, type SurfaceCommandDefinition, type SurfaceCommandIdF
 import { EXPORT_SURFACE_COMMANDS, isPaletteExportOffered } from './commandPaletteExports';
 import type { Command } from './commandPaletteSearch';
 import type { CsvExportType, ExportCommandId } from './toolbar/export-commands';
+import { commandIcon } from './house-icons';
 
 type ExportPaletteId = `export:${Exclude<ExportCommandId, 'csv'>}` | `export:csv-${CsvExportType}`;
 type PaletteSurfaceId = SurfaceCommandIdFor<'palette'>;
@@ -110,7 +111,7 @@ export type RegisteredPaletteOptionProps = OptionPlacement & { commandId: Regist
 export function RegisteredPaletteOption({ commandId, projection, ...placement }: RegisteredPaletteOptionProps) {
   const { t } = useTranslation();
   const command = paletteDefinition(commandId);
-  return <OptionChrome {...placement} owner={{ commandId }} icon={command.icon}
+  return <OptionChrome {...placement} owner={{ commandId }} icon={commandIcon(command)}
     label={t(command.labelKey)} shortcut={command.shortcut}
     disabled={projection?.availability?.status === 'disabled'}
     reason={projection?.availability?.status === 'disabled' ? t(projection.availability.reasonKey) : undefined}

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useInlineCommandDemand } from './inline-command-source';
 import { useChanged } from '@/hooks/useChanged';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -15,9 +16,11 @@ import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-lay
 
 type PaletteLoad = { module: typeof import('./CommandPalette') } | { error: unknown };
 
+/** `initialQuery`: what was typed in the search box that opened the palette. */
 type CommandPaletteHostProps = ComponentProps<typeof import('./CommandPalette')['CommandPalette']>;
 
 export function CommandPaletteHost(props: CommandPaletteHostProps) {
+  const inline = useInlineCommandDemand();
   const agentStatus = useAgentBridgeState().status.kind;
   const agentActive = agentStatus === 'connected' || agentStatus === 'connecting';
   const { t } = useTranslation();
@@ -29,9 +32,9 @@ export function CommandPaletteHost(props: CommandPaletteHostProps) {
   useLayoutEffect(() => {
     if (props.open) launcher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, [props.open]);
-  if ((props.open || agentActive) && !opened) setOpened(true);
+  if ((props.open || agentActive || inline) && !opened) setOpened(true);
   // Closing clears transient input even while the bridge retains the owner.
-  if (useChanged([props.open]) && !props.open) { setPendingQuery(''); setComposing(false); }
+  if (useChanged([props.open])) { setPendingQuery(props.open ? props.initialQuery ?? '' : ''); setComposing(false); }
   useEffect(() => {
     if (!opened) return;
     let current = true;

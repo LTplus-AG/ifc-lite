@@ -143,6 +143,7 @@ export const pack28It = {
   'lists.resultsTable.exportAriaLabel': 'Esporta',
   'lists.resultsTable.exportEllipsis': 'Esporta…',
   'lists.resultsTable.exportFailed': 'Esportazione non riuscita: {message}',
+  'lists.resultsTable.saved': 'Salvato: {file}',
   'lists.resultsTable.groupedAriaLabel': 'raggruppato',
   'lists.resultsTable.groupingLevelAriaLabel': 'livello di raggruppamento {level}',
   'lists.resultsTable.expandGroupAriaLabel': 'Espandi {name}',

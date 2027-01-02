@@ -143,7 +143,7 @@ export function AboutTab() {
         {[
           'WebGPU', 'IFC2x3', 'IFC4', 'IFC4X3', 'IFC5/IFCX',
           'Federation', 'Measurements', 'Sections',
-          'Properties', 'Data tables', 'Lens rules', 'IDS',
+          'Properties', 'Data tables', 'Color by', 'IDS',
           '2D drawings', 'BCF', 'Scripting', 'AI assistant',
           'glTF export', 'CSV', 'Parquet',
         ].map((tag) => (

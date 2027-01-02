@@ -83,7 +83,7 @@ async function run(args: string[], deps?: Deps) {
 afterEach(() => { process.exitCode = 0; });
 
 const installed = locateRattleBinaries();
-const complete = Boolean(installed.binaries['ifc-certify'] && installed.binaries['ifc-exp']) && Object.keys(installed.bundles).length === 6;
+const complete = Boolean((installed.binaries['ifc-schema-check'] || installed.binaries['ifc-certify']) && installed.binaries['ifc-exp']) && Object.keys(installed.bundles).length === 6;
 
 describe.skipIf(!complete)('validate --verified with the verified programs', () => {
   const NEVER_VALID = /^ {2}VALID\b|Verified: valid/m;
@@ -145,6 +145,33 @@ describe.skipIf(!complete)('validate --verified with the verified programs', () 
     const latin1 = await check(file('latin1', 'B\xfcro'));
     expect(latin1).toMatchObject({ exitCode: 1, banner: 'INVALID' });
     expect(latin1.stdout).toMatch(/\[ERR\] string-syntax: #9000/);
+  }, 60_000);
+
+  it('leaves a malformed string in the file header open, and only notes one in UTF-8', async () => {
+    const text = readFileSync(VALID, 'latin1');
+    const named = (name: string, value: string) => {
+      const changed = text.replace(/(FILE_NAME\s*\(\s*)'[^']*'/, (_, start: string) => `${start}'${value}'`);
+      expect(changed).not.toBe(text);
+      return verified(write(`${name}.ifc`, changed));
+    };
+    const malformed = await named('header-escape', 'a\\b');
+    expect(malformed).toMatchObject({ exitCode: 2, banner: 'NOT EVALUATED' });
+    expect(malformed.stdout).toMatch(/verified-not-evaluated: STEP header strings was not evaluated: 1 string, the first in FILE_NAME at bytes \d+ to \d+, which holds a malformed escape: 'a\\b'/);
+    const utf8 = await named('header-utf8', 'B\xc3\xbcro');
+    expect(utf8).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
+    expect(utf8.stdout).toMatch(/^ {2}Note: At least one text in the file header .* such as "ü" in FILE_NAME\. /m);
+  }, 60_000);
+
+  it.each(['2;1', '3;1', '4;1'])('leaves a string in UTF-8 in the DATA section open, and still shows an error beside it: level %s', async level => {
+    const text = readFileSync(VALID, 'latin1').replace(/'2;1'/, `'${level}'`), utf8 = "#9000=IFCMATERIAL('B\xc3\xbcro',$,$);";
+    expect(text).toContain(`'${level}'`);
+    const alone = await verified(write('data-utf8.ifc', addRecords(text, utf8)));
+    expect(alone).toMatchObject({ exitCode: 2, banner: 'NOT EVALUATED' });
+    expect(alone.stdout).toMatch(/verified-not-evaluated: STEP strings was not evaluated: At least one text .* such as "ü" in #9000\. /);
+    const beside = await verified(write('data-utf8-error.ifc', addRecords(text, `${utf8}\n#9001=IFCMATERIAL($,$,$);`)));
+    expect(beside).toMatchObject({ exitCode: 1, banner: 'INVALID' });
+    expect(beside.stdout).toContain('such as "ü" in #9000');
+    expect(beside.stdout).toMatch(/\[ERR\] not-optional: #9001/);
   }, 60_000);
 
   it('does not call a file valid when the rule tables are missing beside the programs, and names both checks', async () => {
@@ -221,9 +248,9 @@ describe.skipIf(!complete)('validate --verified on rules that no verified progra
 describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('validate --verified on a latitude with 99 minutes', () => {
   const recorded = JSON.parse(readFileSync(path('../../test/fixtures/rattle-latitude.json'), 'utf8')) as Record<'source' | 'parse' | 'certify' | 'type' | 'where', string[]> & { rules: unknown };
   const site = (name: string, minutes: '09' | '99') => write(`${name}-${minutes}.ifc`, `${recorded.source.join('\n').replace('(47,09,10)', `(47,${minutes},10)`)}\n`);
-  function programs(): string {
+  function programs(unified: 'ifc-schema-check' | 'ifc-certify' = 'ifc-schema-check'): string {
     const folder = mkdtempSync(join(directory, 'recorded-'));
-    const answers = { 'ifc-parse': recorded.parse, 'ifc-certify': recorded.certify, 'ifc-type': recorded.type, 'ifc-where': recorded.where, 'ifc-check': [], 'ifc-bind': [], 'ifc-rel': [], 'ifc-project': [], 'ifc-place': [] };
+    const answers = { 'ifc-parse': recorded.parse, [unified]: recorded.certify, 'ifc-type': recorded.type, 'ifc-where': recorded.where, 'ifc-check': [], 'ifc-bind': [], 'ifc-rel': [], 'ifc-project': [], 'ifc-place': [] };
     for (const [name, lines] of Object.entries(answers)) {
       writeFileSync(join(folder, name), `#!/bin/sh\n/bin/cat > /dev/null\n${lines.length ? `/bin/cat <<'END'\n${lines.join('\n')}\nEND\n` : ''}`);
       chmodSync(join(folder, name), 0o755);
@@ -240,8 +267,8 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('validat
     expect(result.stdout).toContain('verified-not-evaluated: IfcCompoundPlaneAngleMeasure.MinutesInRange is open: ');
   });
 
-  it('exits 0 with 9 minutes, so nothing else in the file is open', async () => {
-    expect(await run([site('recorded', '09'), '--verified', '--rattle-bin', programs()])).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
+  it.each(['ifc-schema-check', 'ifc-certify'] as const)('exits 0 with 9 minutes (%s), so nothing else in the file is open', async unified => {
+    expect(await run([site('recorded', '09'), '--verified', '--rattle-bin', programs(unified)])).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
   });
 
   it.skipIf(!complete)('has the same answers from the real programs', async () => {
@@ -289,6 +316,15 @@ describe('validate --verified puts an error before an open check', () => {
     }) as unknown as RattleValidationReport,
   });
 
+  it('shows a note about the header and keeps the file valid', async () => {
+    const headerNote = '1 string, the first in FILE_NAME';
+    const noted: Deps = { validateVerified: async (...input) => ({ ...await answer([])!.validateVerified!(...input), valid: true, notEvaluated: [], headerNote }) };
+    const result = await run([VALID, '--verified'], noted);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`\n  Note: ${headerNote}\n`);
+    expect(JSON.parse((await run([VALID, '--verified', '--json'], noted)).stdout)).toMatchObject({ valid: true, verified: { valid: true, headerNote } });
+  });
+
   it.each([
     ['only an open check', VALID, [], 2, 'NOT EVALUATED'],
     ['a verified finding', VALID, [finding], 1, 'INVALID'],
@@ -300,5 +336,41 @@ describe('validate --verified puts an error before an open check', () => {
     const json = await run([file, '--verified', '--json'], answer(findings));
     expect(json.exitCode).toBe(exitCode);
     expect(JSON.parse(json.stdout)).toMatchObject({ valid: false, status: exitCode === 1 ? 'invalid' : 'not-evaluated', verified: { valid: false } });
+  });
+});
+
+describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('a file with an ambiguous text', () => {
+  it.each([['header', (text: string) => text.replace(/(FILE_NAME\s*\(\s*')/, "$1\\S\\'")], ['DATA', (text: string) => addRecords(text, "#9000=IFCMATERIAL('5\\S\\' b',$,$);")]] as const)('gives 2 and the whole advice, and no error of the programs: %s', async (_place, change) => {
+    const bin = mkdtempSync(join(tmpdir(), 'validate-ambiguous-'));
+    // Each stand-in ends with 0, and the first one reports a syntax error.
+    for (const name of ['ifc-parse', 'ifc-check', 'ifc-project', 'ifc-place', 'ifc-rel', 'ifc-bind']) writeFileSync(join(bin, name), `#!/bin/sh\n/bin/cat > /dev/null\n${name === 'ifc-parse' ? "echo 'E 46'\n" : ''}`, { mode: 0o755 });
+    try {
+      const file = write('ambiguous.ifc', change(readFileSync(VALID, 'latin1')));
+      const { exitCode, stdout } = await run([file, '--verified', '--rattle-bin', bin]);
+      expect(stdout).toContain('NOT EVALUATED:');
+      expect(stdout).toMatch(/^ {2}Verified: not checked, no program ran on this file$/m);
+      expect(stdout).toMatch(/verified-not-evaluated: whole file was not evaluated: This file writes a special character, .* and check the file again\.\n/);
+      expect(stdout).not.toContain('record-syntax');
+      expect(exitCode).toBe(2);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it('distinguishes a v0.3.0 exit-65 refusal from the pre-execution ambiguity guard', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'validate-exit65-'));
+    for (const name of ['ifc-parse', 'ifc-check', 'ifc-schema-check']) {
+      writeFileSync(join(bin, name), '#!/bin/sh\n/bin/cat > /dev/null\necho "NOT SUPPORTED"\nexit 65\n', { mode: 0o755 });
+    }
+    try {
+      const { exitCode, stdout } = await run([VALID, '--verified', '--rattle-bin', bin]);
+      expect(exitCode).toBe(2);
+      expect(stdout).toContain('NOT EVALUATED:');
+      expect(stdout).toMatch(/^ {2}Verified: not checked, the verified programs refused this file as unsupported$/m);
+      expect(stdout).not.toContain('no program ran on this file');
+      expect(stdout).toContain('verified-not-evaluated: whole file was not evaluated: The verified programs do not support this file (NOT SUPPORTED).');
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 });

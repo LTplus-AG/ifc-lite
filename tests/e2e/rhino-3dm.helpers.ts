@@ -342,7 +342,7 @@ export async function waitForModels(page: Page, count: number): Promise<void> {
 
 /** Run `export:3dm` from the command palette and return the Rhino dialog. */
 export async function openRhinoExportDialog(page: Page): Promise<Locator> {
-  await expect(page.getByRole('button', { name: /Commands…|More actions/ }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Settings|More actions/ }).first()).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
   const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
   await expect(palette).toBeVisible();

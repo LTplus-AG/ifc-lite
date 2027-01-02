@@ -46,7 +46,9 @@ type Georef = NonNullable<StepExportOptions['georefMutations']>;
 const UNSUPPORTED: Georef = { projectedCRS: { name: 'EPSG:2056', mapUnit: 'VENDOR UNIT' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } };
 const NO_POSITION: Georef = { projectedCRS: { name: 'EPSG:2056' } };
 const UNSUPPORTED_EN = 'Cannot express map unit "VENDOR UNIT" as an IfcNamedUnit: only metres (with any SI prefix), INCH, FOOT, YARD, MILE, US SURVEY FOOT and the survey units EPSG names (such as CLARKE\'S LINK) are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.';
-const UNSUPPORTED_DE = 'Die Karteneinheit „VENDOR UNIT“ lässt sich nicht als IfcNamedUnit schreiben: Unterstützt werden nur Meter (mit jedem SI-Präfix), INCH, FOOT, YARD, MILE, US SURVEY FOOT sowie die von EPSG benannten Vermessungseinheiten (z. B. CLARKE\'S LINK). IfcProjectedCRS.MapUnit blieb leer, statt fälschlich Meter anzugeben.';
+/** What the dialog shows: the result for the model first (#16106). The exporter's own English line stays as it is. */
+const UNSUPPORTED_SHOWN = 'The model may be in the wrong place on the map: the map unit "VENDOR UNIT" cannot be written as an IfcNamedUnit, so the file does not say which unit its map coordinates are in. Only metres (with any SI prefix), INCH, FOOT, YARD, MILE, US SURVEY FOOT and the survey units EPSG names (such as CLARKE\'S LINK) are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.';
+const UNSUPPORTED_DE = 'Das Modell liegt auf der Karte möglicherweise am falschen Ort: Die Karteneinheit „VENDOR UNIT“ lässt sich nicht als IfcNamedUnit schreiben. In der Datei steht deshalb nicht, in welcher Einheit die Kartenkoordinaten sind. Unterstützt werden nur Meter (mit jedem SI-Präfix), INCH, FOOT, YARD, MILE, US SURVEY FOOT sowie die von EPSG benannten Vermessungseinheiten (z. B. CLARKE\'S LINK). IfcProjectedCRS.MapUnit blieb leer, statt fälschlich Meter anzugeben.';
 const none = { hidden: new Map<string, Set<number>>(), isolated: new Map<string, Set<number> | null>() };
 
 const exportStep = async (georefMutations: Georef) => exportModelStep({
@@ -59,12 +61,12 @@ test('#14777 a listed warning of an export follows the language, its English sta
   assert.deepEqual(shownWarnings.map(englishWarning), [UNSUPPORTED_EN]);
   const root = render(<ExportWarningDetails warnings={[...shownWarnings, 'Another line of the exporter.']} open />);
   const lines = () => [...root.querySelectorAll('li')].map((line) => line.textContent);
-  assert.deepEqual(lines(), [UNSUPPORTED_EN, 'Another line of the exporter.']);
+  assert.deepEqual(lines(), [UNSUPPORTED_SHOWN, 'Another line of the exporter.']);
   act(() => setLocale('de'));
   assert.deepEqual(lines(), [UNSUPPORTED_DE, 'Another line of the exporter.']);
   for (const tag of ['fr', 'it', 'ru']) {
     act(() => setLocale(tag));
-    assert.notEqual(lines()[0], UNSUPPORTED_EN, tag);
+    assert.notEqual(lines()[0], UNSUPPORTED_SHOWN, tag);
     assert.match(lines()[0] ?? '', /VENDOR UNIT.*IfcNamedUnit.*MapUnit/, tag);
   }
 });
@@ -141,7 +143,7 @@ test('#14777 a merge of models with different units says so in the language of t
   const degrees = await lines([first, await other('b', '.MILLI.', mass('.KILO.'), ',#3'), await other('c', '$', `${mass('.KILO.')}\n${angle}`, ',#3,#4')], 'auto');
 
   setLocale('de');
-  assert.deepEqual(grams(), ['1 Modell wurde in das Projekt des ersten Modells übernommen, obwohl sich diese Einheiten unterscheiden: MASSUNIT. Beim Zusammenführen werden sie nicht umgerechnet. Die Werte werden jetzt in den Einheiten des ersten Modells gelesen.']);
+  assert.deepEqual(grams(), ['Werte können falsch sein: 1 Modell wurde in das Projekt des ersten Modells übernommen, obwohl sich diese Einheiten unterscheiden: MASSUNIT. Beim Zusammenführen werden sie nicht umgerechnet. Die Werte werden jetzt in den Einheiten des ersten Modells gelesen.']);
   assert.match(millimetres().join(' | '), /^1 Modell hat andere Einheiten als das erste Modell \(Länge\) und .* deshalb 2 Instanzen von IfcProject[^|]*$/);
   assert.match(degrees().join(' | '), /^2 Modelle haben andere Einheiten als das erste Modell \(Länge, ebener Winkel\) und .* deshalb 3 Instanzen von IfcProject[^|]*$/);
 
@@ -189,7 +191,7 @@ test('#14603 an unrewritten georeferencing property set warning follows the view
     setLocale(tag);
     const localized = shownWarning(shownWarnings[0]!);
     assert.notEqual(localized, english, tag);
-    assert.match(localized, /ePSet_MapConversion.*IfcMapConversion.*Unit/, tag);
+    for (const word of [/ePSet_MapConversion/, /\bUnit\b/, /[^_]IfcMapConversion/]) assert.match(localized, word, tag);
     assert.doesNotMatch(localized, /exportWarning/, tag);
   }
 });

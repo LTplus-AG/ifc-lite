@@ -5,7 +5,7 @@
 import type { Catalogue } from '../../registry';
 
 export const pack10It = {
-  'clashApply.reviewedNote': 'Le modifiche restano in questa revisione finché non le applichi. Le decisioni di revisione, le gravità e i topic BCF non cambiano mai con il raggruppamento.',
+  'clashApply.reviewedNote': 'Le modifiche restano in questa revisione finché non le applichi. Le decisioni di revisione, le gravità e i problemi non cambiano mai con il raggruppamento.',
   'clashApply.rename': 'Rinomina {name}',
   'clashApply.groupName': 'Nome del gruppo',
   'clashApply.saveName': 'Salva il nome',
@@ -143,7 +143,7 @@ export const pack10It = {
   "clashGroups.collapse": "Comprimi {name}",
   "clashGroups.focus": "Metti a fuoco ogni oggetto di questo gruppo",
   "clashGroups.addToGroup": "Aggiungi le interferenze selezionate a questo gruppo",
-  "clashGroups.createBcf": "Crea un argomento BCF da questo gruppo",
+  "clashGroups.createBcf": "Crea un problema da questo gruppo",
   "clashGroups.rename": "Rinomina questo gruppo",
   "clashGroups.ungroup": "Separa queste interferenze dal gruppo",
   "clashGroups.select": "Seleziona l'interferenza tra {first} e {second}",

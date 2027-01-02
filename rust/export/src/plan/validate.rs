@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::merged::extract_global_id_fast;
 use crate::step_record_frame::record_frame;
@@ -35,8 +35,25 @@ pub(crate) struct StreamValidator<'s> {
     refs: Vec<u32>,
     /// Ids [`Self::record_in_order`] has seen, and the references it has not
     /// resolved yet, `(record, reference)`, settled by [`Self::finish`].
-    seen: FxHashSet<u32>,
+    seen: SeenIds,
     forward: Vec<(u32, u32)>,
+}
+
+/// A set of record ids, held as 64-id words. Files number their records
+/// densely: without gaps, 17 million ids take about 9 MB, a hash set of them
+/// about 170 MB. Only a file with fewer than about 4 records per 64 ids would
+/// take more than the hash set (#16146).
+#[derive(Default)]
+struct SeenIds(FxHashMap<u32, u64>);
+
+impl SeenIds {
+    fn insert(&mut self, id: u32) {
+        *self.0.entry(id / 64).or_default() |= 1 << (id % 64);
+    }
+
+    fn contains(&self, id: u32) -> bool {
+        self.0.get(&(id / 64)).is_some_and(|word| word & (1 << (id % 64)) != 0)
+    }
 }
 
 impl<'s> StreamValidator<'s> {
@@ -46,7 +63,7 @@ impl<'s> StreamValidator<'s> {
             findings: Vec::new(),
             global_ids: FxHashMap::default(),
             refs: Vec::new(),
-            seen: FxHashSet::default(),
+            seen: SeenIds::default(),
             forward: Vec::new(),
         }
     }
@@ -75,7 +92,7 @@ impl<'s> StreamValidator<'s> {
         self.refs.clear();
         crate::step_text::refs_in_line(line.as_bytes(), &mut self.refs);
         for &r in &self.refs {
-            if !self.seen.contains(&r) {
+            if !self.seen.contains(r) {
                 self.forward.push((id, r));
             }
         }
@@ -120,7 +137,7 @@ impl<'s> StreamValidator<'s> {
 
     pub(crate) fn finish(mut self, more: Vec<ValidationFinding>) -> Vec<ValidationFinding> {
         let seen = &self.seen;
-        self.findings.extend(self.forward.iter().filter(|(_, r)| !seen.contains(r)).map(|&(id, r)| missing_ref(id, r)));
+        self.findings.extend(self.forward.iter().filter(|(_, r)| !seen.contains(*r)).map(|&(id, r)| missing_ref(id, r)));
         self.findings.extend(more);
         self.findings
     }

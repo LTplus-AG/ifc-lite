@@ -26,12 +26,16 @@ export interface MaterialMember extends MemberIdentity {
 
 type Mode = 'strict' | 'usage';
 interface RawMember extends MemberIdentity {
+    memberId?: number;
     category?: string;
     thickness?: number;
     fraction?: number;
 }
 
 export interface MaterialDefinition {
+    /** Resolved set, including the target of a usage. A single member is never a set. */
+    readonly setId?: number;
+    readonly tapered?: boolean;
     readonly mode: Mode;
     readonly members: readonly RawMember[];
     readonly count: number;
@@ -171,10 +175,8 @@ function decodeLayoutMembers(
         if (mode === 'strict' && rawFraction != null && fraction === undefined) unresolved = true;
         if (kind === 'constituent' && fraction === undefined) needsWidths = true;
         const thickness = kind === 'layer' ? nonnegative(fields[1]) : undefined;
-        // A layer without a usable thickness would silently take a zero share.
-        if (mode === 'strict' && kind === 'layer' && thickness === undefined) unresolved = true;
         members.push({
-            kind, index: indexOffset + index, materialId: materialId ?? null,
+            kind, index: indexOffset + index, memberId: ref, materialId: materialId ?? null,
             memberName: nameSlot === null ? undefined : name(fields[nameSlot]),
             materialName: name(material?.attributes[0]), category: name(material?.attributes[2]),
             thickness, fraction,
@@ -203,8 +205,7 @@ export function readMaterialDefinition(
             const members: RawMember[] = [];
             let count = 0;
             let indexOffset = 0;
-            // Strict volumes cannot split a tapered element from endpoint sets alone.
-            let unresolved = mode === 'strict' || endpointUnresolved;
+            let unresolved = endpointUnresolved;
             for (const { setId } of endpoints) {
                 const setRecord = read(setId);
                 if (!setRecord) {
@@ -217,7 +218,7 @@ export function readMaterialDefinition(
                 indexOffset += part.slotCount;
                 if (part.unresolved || part.members.length === 0) unresolved = true;
             }
-            return { mode, members, count, needsWidths: false, unresolved, uniqueConstituentKeys: EMPTY_KEYS };
+            return { mode, members, count, tapered: true, needsWidths: false, unresolved, uniqueConstituentKeys: EMPTY_KEYS };
         }
         // Both modes dispatch the same usage kinds. Strict reads also admit schema subtypes.
         const expected = usageTarget(typeUpper) ?? (mode === 'strict'
@@ -243,7 +244,8 @@ export function readMaterialDefinition(
         }
 
         const { members, count, needsWidths, unresolved, uniqueConstituentKeys: uniqueKeys } = decodeLayoutMembers(read, definition, id, layout, mode);
-        return { mode, members, count, needsWidths, unresolved, uniqueConstituentKeys: uniqueKeys };
+        const setId = layout.membersSlot !== null && layout.kind !== 'list' ? id : undefined;
+        return { mode, members, count, needsWidths, unresolved, uniqueConstituentKeys: uniqueKeys, setId };
     }
     return unavailable;
 }
@@ -288,5 +290,9 @@ export function weightMaterialMembers(
     }
     const allocated = kind !== 'constituent' || splitConstituents(members, definition.mode);
     const ambiguousLayers = noThickness && members.length > 1 && definition.mode === 'strict';
-    return { members, widthRefused, unresolved: definition.unresolved || !allocated || ambiguousLayers };
+    // Missing thickness or a taper prevents splitting a volume, but does
+    // not prevent identifying the materials for a common density (#16154).
+    const unknownShares = definition.mode === 'strict' && (definition.tapered
+        || definition.members.some(member => member.kind === 'layer' && member.thickness === undefined));
+    return { members, widthRefused, unresolved: definition.unresolved || !allocated || ambiguousLayers || unknownShares };
 }

@@ -2,29 +2,32 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Validates one IFC file with the formally verified Rattle programs and binds the result to the file's SHA-256. */
+/** Validates one IFC file with the Rattle programs and binds the result to the file's SHA-256. */
 
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { NotEvaluated, ValidationReport } from '../engine/findings.js';
 import { fileSchemaIdentifier, loadSchema, releaseFor, type SchemaRelease } from '../index.js';
+import { ambiguityOf } from '@ifc-lite/encoding';
 import { headerBoundaryReached } from '../runtime/step-reader.js';
+import { ambiguousReport, programUnsupportedReport } from './ambiguous.js';
 import {
   ledgerFindings, projectFinding, relationFindings, shapeFindings, type LedgerCounts, type RelationCounts,
 } from './findings.js';
 import type { DockerTransportOptions } from './docker.js';
-import { Engine, type CheckResult } from './engine.js';
+import { Engine, UNSUPPORTED_INPUT_STATUS, type CheckResult, type EngineReports } from './engine.js';
 import { loadPrograms, resolveExecution, sha256 } from './execution.js';
 import { refusalFindings } from './integrity.js';
 import type { RattleBinaries, RattleBinaryName, RattleBundleName } from './locate.js';
 import { openNumbers } from './numbers.js';
 import { runOrdinaryChecks, type OrdinaryChecks } from './ordinary.js';
-import { CHECK_LABELS, openChecks, openRules, REFUSAL_HINT, stringFindings, uncoveredFamilies } from './open-checks.js';
+import { CHECK_LABELS, openChecks, openRules, notCovered, REFUSAL_HINT, stringFindings, uncoveredFamilies } from './open-checks.js';
 import { placementFindings, type PlacementCounts } from './placements.js';
 import { readParseReport } from './protocol.js';
 import { typeFindings, whereFindings, type TypeCounts, type WhereCounts } from './rules.js';
 import { RattleExecutionError, RattleUnavailableError, type ProgramResult } from './run.js';
 import { SourceIndex, type RattleCheck, type RattleFinding } from './source-index.js';
+import { checkHeaderStrings, scanHeader } from './strings.js';
 
 export interface RattleOptions {
   /** Directory with the verified programs. See `locateRattleBinaries` for the default search. */
@@ -90,7 +93,7 @@ export interface RattleAttestation extends WhereCounts, TypeCounts {
   /** The compiled rule and type tables given to `ifc-where` and `ifc-type`. */
   bundlesUsed: Array<{ name: RattleBundleName; sha256: string }>;
   checks: Record<RattleCheck, RattleCheckStatus>;
-  /** Rule families outside the verified engine, for this file or for every file. */
+  /** What the verified engine does not check, for this file or for every file: rule families, and limits that no rule holds. */
   notCovered: string[];
   counts: LedgerCounts & RelationCounts & { shapes: { checked: number; violations: number }; findings: number };
   placements: PlacementCounts;
@@ -101,6 +104,8 @@ export interface RattleValidationReport extends ValidationReport {
   valid: boolean;
   findings: RattleFinding[];
   attestation: RattleAttestation;
+  /** Texts in the HEADER section that hold characters outside ASCII directly, in a file whose level asks for an escape. The file can still be valid. */
+  headerNote?: string;
   /** What the generated TypeScript validator did for `attestation.notCovered`. No proof covers it. Absent when it was turned off. */
   ordinary?: OrdinaryChecks;
 }
@@ -155,16 +160,34 @@ function emptyAttestation(
   };
 }
 
-/** `ifc-certify` counts its own rows. Different totals mean the adapter read them wrongly. */
-function checkSummary(summary: readonly number[], { counts, placements }: RattleAttestation): void {
+/** `ifc-schema-check` / `ifc-certify` counts its own rows. Different totals mean the adapter read them wrongly. */
+function checkSummary(summary: readonly number[], { counts, placements }: RattleAttestation, program = 'ifc-schema-check'): void {
   const { records, failedFields, abstract, wrongArity, inverse, unique, shapes } = counts;
   const read = [
     records, failedFields, abstract, wrongArity, inverse.checked, inverse.violations, unique.checked, unique.violations,
     shapes.checked, shapes.violations, summary[10], placements.rational, placements.irrational, placements.errors,
   ];
   if (read.some((count, i) => count !== summary[i])) {
-    throw new RattleExecutionError(`The rows of ifc-certify add up to ${read.join(' ')}, but its summary says ${summary.join(' ')}`);
+    throw new RattleExecutionError(`The rows of ${program} add up to ${read.join(' ')}, but its summary says ${summary.join(' ')}`);
   }
+}
+
+/** True when any program exited 65 with `NOT SUPPORTED`; throws if exit 65 wrote anything else. */
+function hasProgramUnsupported(reports: EngineReports): boolean {
+  const results = [
+    reports.parse, reports.integrity, reports.ledger, reports.shapes, reports.relations,
+    reports.project, reports.placements, reports.where, reports.types, reports.strings,
+  ];
+  let unsupported = false;
+  for (const result of results) {
+    if (typeof result !== 'object' || result === null || !('status' in result) || result.status !== UNSUPPORTED_INPUT_STATUS) continue;
+    const text = result.stdout.toString('latin1').trim();
+    if (text !== 'NOT SUPPORTED') {
+      throw new RattleExecutionError(`Verified program exited ${UNSUPPORTED_INPUT_STATUS} with unexpected output: ${text.slice(0, 80)}`);
+    }
+    unsupported = true;
+  }
+  return unsupported;
 }
 
 /** The report plus the raw material `compareWithJsValidator` needs to decide what the engine covered. */
@@ -191,6 +214,13 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   const family = declared === undefined ? undefined : releaseFor(declared);
   const attestation = emptyAttestation(source, family ?? null, transport, dockerImage, manifestSha256);
   const schemaIdentifiers = declared === undefined ? [] : [declared];
+  // Before any program runs, so that none of their answers can reach a verdict.
+  const ambiguity = ambiguityOf(source);
+  if (ambiguity) {
+    // Nothing was read from a Docker image, and its list of hashes was compared with nothing.
+    const untouched = transport === 'docker' ? emptyAttestation(source, null, transport) : attestation;
+    return { source, undecided: true, report: ambiguousReport(ambiguity, untouched, started) };
+  }
   if (!family) {
     const message = `No verified rules for FILE_SCHEMA ${declared ?? '(missing)'}`;
     attestation.counts.findings = 1;
@@ -214,7 +244,12 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   if (express) attestation.expressSchemaSha256 = sha256(express);
   const engine = new Engine(located.binaries, source, timeoutMs, runner);
   const reports = await engine.collect(mode, express, bundles);
-  const { parse: parsed, integrity, ledger, shapes, relations, project, placements, summary } = reports;
+  if (hasProgramUnsupported(reports)) {
+    attestation.bundlesUsed = bundles.used;
+    attestation.binariesUsed = await Promise.all([...engine.used].map(async ([name, path]) => ({ name, sha256: hashes?.get(name) ?? sha256(await readFile(path)) })));
+    return { source, undecided: true, report: programUnsupportedReport(attestation, started) };
+  }
+  const { parse: parsed, integrity, ledger, shapes, relations, project, placements, summary, unifiedName } = reports;
 
   const parse = readParseReport(parsed.stdout);
   const index = new SourceIndex(source, parse.rows, schema);
@@ -255,9 +290,10 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   // Status 3 means the project count passed but the graph check, reported above, failed.
   if (settle('single-project', project) && project.status === 2) findings.push(projectFinding(index));
   if (settle('placement', placements)) attestation.placements = placementFindings(index, placements.stdout, findings, notEvaluated);
-  if (summary) checkSummary(summary, attestation);
-  const strings = stringFindings(reports.strings, index, timeoutMs, explained, findings);
-  if (strings) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP strings', reason: strings });
+  if (summary) checkSummary(summary, attestation, unifiedName);
+  const headerScan = scanHeader(header);
+  const strings = stringFindings(reports.strings, index, timeoutMs, findings, unifiedName);
+  for (const reason of strings?.reasons ?? []) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP strings', reason });
   const numbers = openNumbers(index);
   if (numbers) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: numbers });
   // The optional checks run last, because they skip what an earlier check already reported.
@@ -271,12 +307,17 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   }
   if (reports.types === 'not-installed') checks['attribute-type'] = 'not-installed';
   else if (settle('attribute-type', reports.types)) Object.assign(attestation, typeFindings(index, reports.types.stdout, findings));
-  // Strings that no installed program checks are an open check, and no disagreement for `compareWithJsValidator`.
-  const undecided = notEvaluated.length > (reports.strings === 'not-installed' ? 1 : 0);
+  // Strings that no installed program can judge, or that stayed unread because of a defect found above, are an open check,
+  // and no disagreement for `compareWithJsValidator`.
+  const excused = strings && (strings.because === 'not-installed' || strings.because === 'direct' || (strings.because === 'refused' && explained));
+  const undecided = notEvaluated.length > (excused ? strings.reasons.length : 0);
+  // In a file with a syntax error nobody knows where a string of the header ends. That error is named already, and the file cannot pass.
+  const headerStrings = findings.some(({ rule }) => rule === 'record-syntax') ? {} : checkHeaderStrings(header, headerScan);
+  if (headerStrings.open) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP header strings', reason: headerStrings.open });
   notEvaluated.push(...openChecks(checks, accounted, schema.name, located.binDir));
   if (where && bundles.rules) notEvaluated.push(...openRules(index, bundles.rules, where.unknown));
   const uncovered = uncoveredFamilies(checks, schema.name, bundles.rules);
-  attestation.notCovered = uncovered.map(({ text }) => text);
+  attestation.notCovered = notCovered(checks, schema.name, bundles.rules).map(({ text }) => text);
   attestation.bundlesUsed = bundles.used;
 
   const ordinary = options.ordinaryChecks === false ? undefined
@@ -292,6 +333,7 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
       typeRuleEvaluations: counts.signChecks, milliseconds: Date.now() - started,
     },
   };
+  if (headerStrings.note) report.headerNote = headerStrings.note;
   if (declared!.toUpperCase() !== schema.upperName) report.schemaNote = `FILE_SCHEMA ${declared} was validated with the ${schema.name} tables.`;
   return { report, source, undecided, index, where, ledger: typeof ledger === 'object' && checks['field-ledger'] === 'complete' ? ledger.stdout : undefined };
 }

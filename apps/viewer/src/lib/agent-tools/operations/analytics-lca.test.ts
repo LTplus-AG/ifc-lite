@@ -47,6 +47,7 @@ interface Summary {
   indicator: string; coloursShown: boolean; canUndo: boolean; canRedo: boolean;
   dataset: { source: string; version: string };
   totals: Record<'gwp' | 'ubp21' | 'pe', number>;
+  assumedEqualShares: number;
   overrideCount: number;
   overrides: { materialName: string; code: string; quantityFactor: number }[];
   materials: { materialName: string | null; code: string | null; impact: number }[];
@@ -55,10 +56,10 @@ interface Summary {
 let context: ViewerOperationContext;
 const commit = <T,>(write: () => T): T => write();
 
-function seed(withModel = true) {
+function seed(withModel = true, source = IFC) {
   useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
   useViewerStore.setState({ models: new Map(), ifcDataStore: null, mutationViews: new Map(), mutationVersion: 0, lcaOverrides: EMPTY_HISTORY, lcaIndicator: 'gwp', lcaColoursShown: false });
-  return withModel ? new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer, { disableWorkerScan: true }).then((store) => {
+  return withModel ? new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer, { disableWorkerScan: true }).then((store) => {
     useViewerStore.setState({ models: new Map([['a', { ...fixtureModel('a'), ifcDataStore: store }]]) });
   }) : Promise.resolve();
 }
@@ -166,6 +167,12 @@ describe('LCA operations (#13356)', () => {
     assert.equal(out.indicator, 'gwp');
     assert.ok(out.totals.gwp > 0);
     assert.deepEqual(out.materials.map((m) => m.materialName).sort(), ['Beton', 'Brettschichtholz']);
+  });
+
+  it('reports the two assumed shares of a wall in lca.assess (#16154)', async () => {
+    assert.equal((await run('lca.assess')).assumedEqualShares, 0);
+    await seed(true, IFC.replace('#22=', '#24=IFCMATERIALLIST((#20,#21));\n#22=').replace('(#10),#20', '(#10),#24'));
+    assert.equal((await run('lca.assess')).assumedEqualShares, 2);
   });
 
   it('sets an override with undo, redo and clear, and refuses an empty history', async () => {

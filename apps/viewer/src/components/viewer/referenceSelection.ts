@@ -6,6 +6,7 @@ import type { PickOptions, PickResult, Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { referenceFrameStatus } from '@/lib/appearance/reference-runtime/frame.js';
 import { pickLandXmlOverlayLine } from './landXmlOverlayPick.js';
+import { pickSolidFirst } from './solidFirstPick.js';
 import { captureViewportPick, invalidateViewportPick } from './viewportPickOwnership.js';
 import { TAP_CLICK_MS, withinTapSlop } from './tapSlop.js';
 
@@ -48,6 +49,8 @@ export async function selectViewportTarget(options: {
   onIfc: (pick: PickResult | null) => void;
   onReference?: () => void;
   onRefused?: () => void;
+  /** The second half of a double-click: it means what the first click picked. */
+  repeat?: boolean;
 }): Promise<void> {
   const { renderer, x, y } = options;
   const { before, pickOptions, rect, camera, current } = captureViewportPick({
@@ -67,7 +70,8 @@ export async function selectViewportTarget(options: {
     }
   }
   if (refuseCaptureHeldPick(renderer)) { options.onRefused?.(); return; }
-  const pick = await renderer.pick(x, y, pickOptions);
+  // A click on the part that is already selected asks for the annotation drawn over it.
+  const pick = await pickSolidFirst(renderer, x, y, pickOptions, solid => !options.repeat && solid === before.selectedEntityId);
   if (!current()) return;
   useViewerStore.getState().selectAppearanceReference(null);
   if (!pick) {

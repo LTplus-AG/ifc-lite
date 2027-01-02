@@ -20,6 +20,7 @@
 import type { IfcEntity } from './entity-extractor.js';
 import type { MapConversion, ProjectedCRS } from './georef-extractor.js';
 import { getNumber, getReference, getString, isUnrepresentableNumericValue } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
 
 export type EntityResolver = (id: number) => IfcEntity | undefined;
@@ -32,7 +33,7 @@ const isType = (entity: IfcEntity | undefined, upper: string): boolean =>
 
 /** `['IFCLENGTHMEASURE', 0]` → `{ type, value }`; a bare or unrepresentable value is refused. */
 function typedMeasure(raw: unknown): { type: string; value: number } | 'unrepresentable' | null {
-  if (!Array.isArray(raw) || raw.length !== 2 || typeof raw[0] !== 'string') return null;
+  if (!isDecodedTyped(raw)) return null;
   if (isUnrepresentableNumericValue(raw[1])) return 'unrepresentable';
   const value = getNumber(raw[1]);
   return value === undefined ? null : { type: raw[0].toUpperCase(), value };
@@ -64,7 +65,7 @@ export function planeAngleUnitToDegrees(unitRef: unknown, resolve: EntityResolve
     const measureId = getReference(unit.attributes?.[3]);
     const measure = measureId === undefined ? undefined : resolve(measureId);
     const raw = measure?.attributes?.[0];
-    const value = Array.isArray(raw) ? getNumber(raw[1]) : getNumber(raw);
+    const value = isDecodedTyped(raw) ? getNumber(raw[1]) : getNumber(raw);
     const componentDegrees = planeAngleUnitToDegrees(measure?.attributes?.[1], resolve, depth + 1);
     if (value === undefined || !(value > 0) || componentDegrees === undefined) return undefined;
     return value * componentDegrees;

@@ -4,6 +4,7 @@
 
 /** The existing native material shape decoder, fed by canonical effective records (#7119). */
 import { getBoolean, getNumber, getReference } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { resolveEntityLengthUnitScale } from './unit-extractor.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { MaterialRecordReader } from './material-overlay.js';
@@ -23,8 +24,8 @@ export function isMaterialMemberOf(typeUpper: string, expectedUpper: string): bo
 
 /** Decode an IfcNormalisedRatioMeasure (bare or typed wrapper), rejecting values outside [0, 1]. */
 export function decodeConstituentFraction(value: unknown): number | undefined {
-    const raw = Array.isArray(value) && value.length === 2
-        && String(value[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? value[1] : value;
+    const raw = isDecodedTyped(value)
+        && value[0].toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? value[1] : value;
     const fraction = getNumber(raw);
     return fraction !== undefined && fraction >= 0 && fraction <= 1 ? fraction : undefined;
 }

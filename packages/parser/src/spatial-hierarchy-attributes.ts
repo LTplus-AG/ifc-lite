@@ -21,6 +21,7 @@ import {
 } from '@ifc-lite/data';
 import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import { getLongNameAttributeIndex } from './worker-schema-facts.js';
 
@@ -96,7 +97,7 @@ export function extractElevation(
     // Number from a raw value or a typed value like ['IFCLENGTHMEASURE', 3.0].
     const extractNumber = (val: unknown): number | undefined => {
       if (typeof val === 'number') return val;
-      if (Array.isArray(val) && val.length === 2 && typeof val[1] === 'number') {
+      if (isDecodedTyped(val) && typeof val[1] === 'number') {
         return val[1];
       }
       return undefined;

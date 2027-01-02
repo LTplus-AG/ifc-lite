@@ -8,7 +8,7 @@ import { holdsInteger, largeIntegerDigits } from '@ifc-lite/data';
 // source kind when it differs from the convention for caller-created arrays.
 // Ordinary IFC typed values and numeric lists need no side table entry.
 const ifcName = /^IFC[A-Z0-9_]+$/i;
-const sourceKinds = new WeakMap<unknown[], boolean>();
+const sourceKinds = new WeakMap<readonly unknown[], boolean>();
 /** Digits of a typed INTEGER whose decoded number a double had to round (#14585). */
 const roundedDigits = new WeakMap<readonly unknown[], string>();
 
@@ -22,6 +22,12 @@ export function decodedStepArray<T extends unknown[]>(items: T, typed: boolean):
 export function isDecodedTyped(value: unknown): value is [string, unknown] {
   return Array.isArray(value) && value.length === 2 && typeof value[0] === 'string'
     && (sourceKinds.get(value) ?? ifcName.test(value[0]));
+}
+
+/** Preserve whether a copied two-element array was decoded as a STEP typed value or list (#16136). */
+export function carrySourceKind(original: readonly unknown[], copy: readonly unknown[]): void {
+  const kind = sourceKinds.get(original);
+  if (kind !== undefined) sourceKinds.set(copy, kind);
 }
 
 /** Remember the digits of `literal` when the number decoded from it, `typed[1]`, is beyond 2^53. */
@@ -39,8 +45,8 @@ export function carryIntegerDigits(original: readonly unknown[], copy: readonly 
 
 /** The digits of a typed INTEGER beyond 2^53, from the file or from an edit that gave them as text. */
 export function typedIntegerDigits(value: unknown): string | null {
-  if (!Array.isArray(value) || value.length !== 2) return null;
-  return roundedDigits.get(value) ?? (holdsInteger(String(value[0])) ? largeIntegerDigits(value[1]) : null);
+  if (!isDecodedTyped(value)) return null;
+  return roundedDigits.get(value) ?? (holdsInteger(value[0]) ? largeIntegerDigits(value[1]) : null);
 }
 
 // #16153. Only malformed SingleValue records have an entry. Carry it over

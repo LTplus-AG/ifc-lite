@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { getReference } from './attribute-helpers.js';
+import { decodedStepArray } from './decoded-step-kind.js';
 import { getAttributeTypeForSchema } from './ifc-schema.js';
 import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
 import { isNumberSlot } from './real-attribute-slots.js';
@@ -14,7 +15,7 @@ export function positionalMetadataValue(value: unknown): unknown {
     if ('real' in value) return typeof value.real === 'number' && Number.isFinite(value.real) ? value.real : null;
     if ('typed' in value && value.typed !== null && typeof value.typed === 'object'
       && 'type' in value.typed && 'value' in value.typed && typeof value.typed.type === 'string') {
-      return [value.typed.type.toUpperCase(), value.typed.value];
+      return decodedStepArray([value.typed.type.toUpperCase(), value.typed.value], true);
     }
   }
   if (typeof value !== 'string') return value;

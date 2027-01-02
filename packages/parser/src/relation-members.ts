@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { strictRef } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { convertedValues } from './effective-entity-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -32,7 +33,7 @@ function memberReader(view: MetadataReadView, id: number, list: readonly unknown
   let edited: boolean | undefined;
   const fromFile = () => !(edited ??= hasViewAttributeValue(view, id, slot, name));
   // The parser reads IFCINTEGER(12) as its class and its value.
-  const typed = list.length === 2 && typeof list[0] === 'string' && /^IFC\w+$/i.test(list[0]) && fromFile();
+  const typed = isDecodedTyped(list) && fromFile();
   return (value, index) => {
     const isText = typeof value === 'string';
     if (!(typed || converted?.has(index) || (isText && fromFile()))) return strictRef(isText ? value.trim() : value);

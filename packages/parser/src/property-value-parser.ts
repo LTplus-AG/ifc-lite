@@ -19,7 +19,7 @@ import type { EntityExtractor } from './entity-extractor.js';
 import { holdsInteger, PropertyValueType } from '@ifc-lite/data';
 import type { PropertyValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { nominalTargets, typedIntegerDigits } from './decoded-step-kind.js';
+import { carrySourceKind, decodedStepArray, isDecodedTyped, nominalTargets, typedIntegerDigits } from './decoded-step-kind.js';
 import { resolvePropertyReferenceValue } from './property-reference-value.js';
 import { ComplexPropertyBudget, resolveComplexPropertyValue } from './property-complex-value.js';
 
@@ -71,8 +71,8 @@ export interface ExtractedProperty extends ParsedIfcPropertyValue {
 function sharedMemberType(members: unknown[]): string | undefined {
     let shared: string | undefined;
     for (const m of members) {
-        if (!Array.isArray(m) || m.length !== 2) return undefined;
-        const t = String(m[0]).toUpperCase();
+        if (!isDecodedTyped(m)) return undefined;
+        const t = m[0].toUpperCase();
         if (shared !== undefined && shared !== t) return undefined;
         shared = t;
     }
@@ -85,11 +85,11 @@ function memberValues(members: unknown[]): { values: string[]; types: Array<stri
     const values: string[] = [];
     const types: Array<string | undefined> = [];
     for (const m of members) {
-        const typed = Array.isArray(m) && m.length === 2;
+        const typed = isDecodedTyped(m);
         const raw = typed ? m[1] : m;
         if (raw === null || raw === undefined) continue;
         values.push(typed ? typedIntegerDigits(m) ?? String(raw) : String(raw));
-        types.push(typed ? String(m[0]).toUpperCase() : undefined);
+        types.push(typed ? m[0].toUpperCase() : undefined);
     }
     return { values, types };
 }
@@ -104,7 +104,7 @@ function memberTypesExtra(dataType: string | undefined, types: Array<string | un
  * walking arbitrary nested file graphs would add unbounded work here. */
 export function parsedWriteValue(value: IfcAttributeValue): IfcAttributeValue {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
-        if ('typed' in value) return [value.typed.type, value.typed.value];
+        if ('typed' in value) return decodedStepArray([value.typed.type, value.typed.value], true);
         if ('real' in value) return value.real;
     }
     return value;
@@ -121,8 +121,12 @@ export function parsedWriteValue(value: IfcAttributeValue): IfcAttributeValue {
  * - IfcPropertyReferenceValue: `#<id>` of the reference (slot 3); `parsePropertyValueWithComplex` reads the referenced Name instead
  */
 export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValue {
-    const attrs = (propEntity.attributes || []).map(value =>
-        Array.isArray(value) ? value.map(parsedWriteValue) : parsedWriteValue(value));
+    const attrs = (propEntity.attributes || []).map(value => {
+        if (!Array.isArray(value)) return parsedWriteValue(value);
+        const mapped = value.map(parsedWriteValue);
+        carrySourceKind(value, mapped);
+        return mapped;
+    });
     const typeUpper = propEntity.type.toUpperCase();
 
     switch (typeUpper) {
@@ -160,8 +164,8 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
             // Carry the IFC-declared measure tag so the IDS-side data
             // type comparison and unit conversion both work.
             const inferDataType = (attr: unknown): string | undefined => {
-                if (Array.isArray(attr) && attr.length === 2) {
-                    return String(attr[0]).toUpperCase();
+                if (isDecodedTyped(attr)) {
+                    return attr[0].toUpperCase();
                 }
                 return undefined;
             };
@@ -236,9 +240,9 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
             let dataType: string | undefined;
 
             // Handle typed values like IFCBOOLEAN(.T.), IFCREAL(1.5)
-            if (Array.isArray(nominalValue) && nominalValue.length === 2) {
+            if (isDecodedTyped(nominalValue)) {
                 const innerValue = nominalValue[1];
-                const typeName = String(nominalValue[0]).toUpperCase();
+                const typeName = nominalValue[0].toUpperCase();
                 dataType = typeName;
 
                 if (typeName.includes('BOOLEAN')) {
@@ -313,7 +317,7 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
 /** Extract a numeric value from a possibly typed STEP value. */
 export function extractNumericValue(attr: unknown): number | null {
     if (typeof attr === 'number') return attr;
-    if (Array.isArray(attr) && attr.length === 2 && typeof attr[1] === 'number') return attr[1];
+    if (isDecodedTyped(attr) && typeof attr[1] === 'number') return attr[1];
     return null;
 }
 

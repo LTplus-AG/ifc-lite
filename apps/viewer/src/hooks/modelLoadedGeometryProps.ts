@@ -4,6 +4,7 @@
 
 import type { GeometryDiagnostics, SkippedHungElements, StallPhase, StallPhaseHandle, TessellationQuality } from '@ifc-lite/geometry';
 import { resolve } from '@/i18n/registry';
+import { LENGTH_ON_LINE } from '@/lib/loadReport';
 
 /**
  * Read the phase a #4902 `stallPhaseHandle` reports, if any. Extracted as its
@@ -120,15 +121,19 @@ export function warnGeometryDiagnostics(
       diagnostics,
     );
   }
-  for (const refusal of (diagnostics.budgetRefusals ?? []).slice(0, 16)) {
-    console.warn(`[useIfc] ${fileName}: work budget refusal: ${refusal.budget} ` +
-      `limit=${refusal.limit} reached=${refusal.reached} product=#${refusal.productId ?? 'unknown'} ` +
+  // Sixteen of each kind: work limits, and solids drawn shorter.
+  const isShorter = ({ budget }: { budget: string }) => budget === LENGTH_ON_LINE;
+  const listed = diagnostics.budgetRefusals ?? [];
+  const refusals = [listed.filter((r) => !isShorter(r)), listed.filter(isShorter)].flatMap((kind) => kind.slice(0, 16));
+  for (const refusal of refusals) {
+    console.warn(`[useIfc] ${fileName}: ` + (isShorter(refusal)
+      ? `drawn shorter than in the file: ${refusal.budget} drawn=${refusal.limit} authored=${refusal.reached} `
+      : `work budget refusal: ${refusal.budget} limit=${refusal.limit} reached=${refusal.reached} `) + `product=#${refusal.productId ?? 'unknown'} ` +
       `${refusal.productType ?? 'unknown'} GlobalId=${refusal.GlobalId ?? 'unavailable'} source=#${refusal.sourceId}`);
   }
-  const moreRefusals = (diagnostics.totalBudgetRefusals ?? diagnostics.budgetRefusals?.length ?? 0)
-    - Math.min(16, diagnostics.budgetRefusals?.length ?? 0);
+  const moreRefusals = (diagnostics.totalBudgetRefusals ?? listed.length) - refusals.length;
   if (moreRefusals > 0) {
-    console.warn(`[useIfc] ${fileName}: work budget refusals: and ${moreRefusals} more`);
+    console.warn(`[useIfc] ${fileName}: and ${moreRefusals} more not listed (work budget refusals or solids drawn shorter than in the file)`);
   }
   if ((diagnostics.totalUnsupportedItems ?? 0) > 0) {
     console.warn(

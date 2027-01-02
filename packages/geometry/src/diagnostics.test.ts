@@ -312,3 +312,17 @@ it('issue 9268 merge preserves counted zero budget refusals and absent fields', 
   expect(absent).not.toHaveProperty('totalBudgetRefusals');
   expect(absent).not.toHaveProperty('budgetRefusals');
 });
+
+it('#16102 merge keeps the work limits apart from solids drawn shorter than in the file', () => {
+  const shorter = (productId: number) => ({ budget: 'length in mm of a sectioned solid on its line', limit: 100_000,
+    reached: 110_000, sourceId: 15, productId, productType: 'IfcBeam', GlobalId: null });
+  const work = (productId: number) => ({ budget: 'walk Items members', limit: 3, reached: 4,
+    sourceId: 8, productId, productType: 'IfcWall', GlobalId: null });
+  const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
+  const beams = make({ totalBudgetRefusals: 20, budgetRefusals: range(1, 16).map(shorter) });
+  const mixed = make({ totalBudgetRefusals: 24, budgetRefusals: [...range(21, 8).map(shorter), ...range(100, 16).map(work)] });
+  for (const merged of [mergeGeometryDiagnostics(beams, mixed), mergeGeometryDiagnostics(mixed, beams)]) {
+    expect(merged?.totalBudgetRefusals).toBe(44);
+    expect(merged?.budgetRefusals?.map((r) => r.productId)).toEqual([...range(1, 16), ...range(100, 16)]);
+  }
+});

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Choose the local frame after the world bounds are known.
 
-pub(super) fn coarse_radius(radius: f32) -> bool {
+/// Whether an f32 coordinate of this size is rounded as coarsely as the cutting
+/// grid, or more: from 128 m, as long as the grid is 1/65536 m.
+pub(crate) fn coarse_radius(radius: f32) -> bool {
     f64::from(radius.next_up() - radius) >= crate::kernel::mesh_bridge::SNAP_GRID
 }
 

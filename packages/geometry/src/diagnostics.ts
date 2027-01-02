@@ -124,7 +124,8 @@ export interface GeometryDiagnostics {
   totalUnsupportedItems?: number;
   /** `totalUnsupportedItems` broken down by IFC type, sorted desc by count. */
   unsupportedItemsByType?: Array<{ reason: string; count: number }>;
-  /** Complete safety-policy refusal count (v5); details are capped at sixteen. */
+  /** Complete safety-policy refusal count (v5); details are capped at sixteen of each kind:
+   *  work limits, and sectioned solids drawn only as far as their line goes (#16102). */
   totalBudgetRefusals?: number;
   budgetRefusals?: Array<{
     budget: string;
@@ -154,6 +155,17 @@ function compareBudgetRefusals(x: BudgetRefusalDetail, y: BudgetRefusalDetail): 
   return cmpNullable(x.productId, y.productId) || cmpNullable(x.sourceId, y.sourceId)
     || cmpNullable(x.budget, y.budget) || cmpNullable(x.limit, y.limit) || cmpNullable(x.reached, y.reached)
     || cmpNullable(x.productType, y.productType) || cmpNullable(x.GlobalId, y.GlobalId);
+}
+
+/** The engine's name for a solid that is drawn, but only as far as its line goes (#16102):
+ *  a second kind of entry beside the work limits. */
+const LENGTH_ON_LINE = 'length in mm of a sectioned solid on its line';
+
+/** The first sixteen entries of each kind, in the fixed order (Rust `keep_budget_details`). */
+function keepBudgetDetails(details: BudgetRefusalDetail[]): BudgetRefusalDetail[] {
+  const kept = { shorter: 0, work: 0 };
+  return details.sort(compareBudgetRefusals)
+    .filter(({ budget }) => kept[budget === LENGTH_ON_LINE ? 'shorter' : 'work']++ < 16);
 }
 
 /** Cap on the merged worst-hosts detail list (matches the Rust WORST_HOSTS_LIMIT). */
@@ -278,7 +290,7 @@ export function mergeGeometryDiagnostics(
       ? {
         totalBudgetRefusals: (a.totalBudgetRefusals ?? a.budgetRefusals?.length ?? 0)
           + (b.totalBudgetRefusals ?? b.budgetRefusals?.length ?? 0),
-        budgetRefusals: [...(a.budgetRefusals ?? []), ...(b.budgetRefusals ?? [])].sort(compareBudgetRefusals).slice(0, 16),
+        budgetRefusals: keepBudgetDetails([...(a.budgetRefusals ?? []), ...(b.budgetRefusals ?? [])]),
       }
       : {}),
   };

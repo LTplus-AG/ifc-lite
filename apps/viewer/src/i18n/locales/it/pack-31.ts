@@ -164,6 +164,17 @@ export const pack31It = {
     many: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
     other: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
   },
+  'loadReportPanel.drawnShorter': {
+    one: '«{name}»: {count} elemento è disegnato più corto di quanto indica il file: le sue sezioni vanno oltre la sua linea. Controlla la posizione delle sezioni nel programma da cui proviene il modello.',
+    many: '«{name}»: {count} elementi sono disegnati più corti di quanto indica il file: le loro sezioni vanno oltre le loro linee. Controlla la posizione delle sezioni nel programma da cui proviene il modello.',
+    other: '«{name}»: {count} elementi sono disegnati più corti di quanto indica il file: le loro sezioni vanno oltre le loro linee. Controlla la posizione delle sezioni nel programma da cui proviene il modello.',
+  },
+  'loadReportPanel.drawnShorterUnlisted': {
+    one: '{count} altra voce non è elencata. Anche il suo elemento può mancare o essere incompleto.',
+    many: '{count} altre voci non sono elencate. Anche i loro elementi possono mancare o essere incompleti.',
+    other: '{count} altre voci non sono elencate. Anche i loro elementi possono mancare o essere incompleti.',
+  },
+  'loadReportPanel.drawnShorterEntity': '{drawn} di {written} disegnati · #{sourceId} nel file',
   "loadReportPanel.unreadableLength": "Impossibile leggere l’unità di lunghezza di «{name}». La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
   "loadReportPanel.invalidLengthFactor": "Il fattore di conversione delle lunghezze di «{name}» non è valido. La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
   "loadReportPanel.partialLength": "Uno o più progetti in «{name}» hanno un’unità di lunghezza non valida. La loro geometria viene omessa. Gli altri progetti possono comunque essere visualizzati.",

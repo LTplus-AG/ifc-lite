@@ -234,6 +234,16 @@ export const miscPanelsBEn = {
     one: '"{name}": {count} type definition could not be read, so its type geometry was left out.',
     other: '"{name}": {count} type definitions could not be read, so their type geometry was left out.',
   },
+  // #16102: sections authored beyond the solid's line. {drawn} and {written} are lengths with their unit.
+  'loadReportPanel.drawnShorter': {
+    one: '"{name}": {count} element is drawn shorter than the file says: its sections reach beyond its line. Check where the sections are placed in the program the model comes from.',
+    other: '"{name}": {count} elements are drawn shorter than the file says: their sections reach beyond their lines. Check where the sections are placed in the program the model comes from.',
+  },
+  'loadReportPanel.drawnShorterUnlisted': {
+    one: '{count} more entry is not listed. Its element may also be missing or incomplete.',
+    other: '{count} more entries are not listed. Their elements may also be missing or incomplete.',
+  },
+  'loadReportPanel.drawnShorterEntity': '{drawn} of {written} drawn · #{sourceId} in the file',
   "loadReportPanel.unreadableLength": "The length unit in \"{name}\" cannot be read. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
   "loadReportPanel.invalidLengthFactor": "The length conversion factor in \"{name}\" is invalid. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
   "loadReportPanel.partialLength": "One or more projects in \"{name}\" have an unusable length unit. Any shapes in those projects are omitted. Other projects can still be displayed.",

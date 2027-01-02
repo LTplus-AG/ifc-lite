@@ -63,6 +63,8 @@ mod sectioned_mesh;
 mod sectioned_positions;
 use crate::alignment_arc_length::ArcLengthMap;
 use sectioned_positions::PositionAlongDirectrix;
+#[path = "sectioned_line_end.rs"]
+pub(crate) mod line_end;
 
 #[path = "sectioned_plan.rs"]
 pub(crate) mod plan;

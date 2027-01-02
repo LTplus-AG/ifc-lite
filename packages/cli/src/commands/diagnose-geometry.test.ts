@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type GeometryDiagnostics } from '@ifc-lite/geometry';
 import { isExpressId, filterWorstHosts, diagnoseGeometryCommand } from './diagnose-geometry.js';
+import { formatGeometryReport } from '../geometry-report.js';
 import { logger } from '../logger.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -60,6 +61,27 @@ describe('filterWorstHosts', () => {
 
   it('returns an empty array when nothing matches', () => {
     expect(filterWorstHosts(hosts, { productId: 999 })).toEqual([]);
+  });
+});
+
+describe('formatGeometryReport', () => {
+  it('#16102 does not call a solid drawn shorter a work budget refusal', () => {
+    const entry = { limit: 5000, reached: 5020, sourceId: 22, productId: 25, productType: 'IfcBeam', GlobalId: 'test' };
+    const report = formatGeometryReport({
+      schemaVersion: 7, totalCsgFailures: 0, productsWithFailures: 0, hostsWithOpenings: 0, silentNoOps: 0,
+      classification: { total: 0, rectangular: 0, diagonal: 0, nonRectangular: 0 },
+      failuresByReason: [], worstHosts: [],
+      rectFast: { fired: 0, openingsCut: 0, deferHostNotBox: 0, deferNotThrough: 0, deferOffFace: 0, deferNearEdge: 0, deferNoOpenings: 0 },
+      totalBudgetRefusals: 5,
+      budgetRefusals: [
+        { ...entry, budget: 'length in mm of a sectioned solid on its line' },
+        { ...entry, budget: 'walk Items members' },
+      ],
+    } as unknown as GeometryDiagnostics).split('\n');
+    const rest = 'product=#25 IfcBeam GlobalId=test source=#22';
+    expect(report).toContain(`Drawn shorter than in the file: length in mm of a sectioned solid on its line drawn=5000 authored=5020 ${rest}`);
+    expect(report).toContain(`Work budget refusal: walk Items members limit=5000 reached=5020 ${rest}`);
+    expect(report).toContain('And 3 more not listed (work budget refusals or solids drawn shorter than in the file)');
   });
 });
 

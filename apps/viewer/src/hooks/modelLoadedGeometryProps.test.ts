@@ -284,6 +284,20 @@ it('#9268 caps budget warning details and uses unknown for missing identity', ()
       budgetRefusals: Array.from({ length: 20 }, () => refusal) }));
     assert.equal(calls.length, 17);
     assert.match(String(calls[0][0]), /product=#unknown unknown GlobalId=unavailable/);
-    assert.match(String(calls[16][0]), /and 24 more/);
+    assert.match(String(calls[16][0]), /and 24 more not listed \(work budget refusals or solids drawn shorter than in the file\)/);
+  } finally { console.warn = original; }
+});
+
+it('#16102 a solid drawn shorter is not called a work budget refusal', () => {
+  const calls: unknown[][] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => { calls.push(args); };
+  try {
+    warnGeometryDiagnostics('model.ifc', diag({ budgetRefusals: [{
+      budget: 'length in mm of a sectioned solid on its line', limit: 5000, reached: 5020,
+      productId: 25, productType: 'IfcBeam', GlobalId: 'test', sourceId: 22,
+    }] }));
+    assert.deepEqual(calls, [['[useIfc] model.ifc: drawn shorter than in the file: length in mm of a sectioned solid on its line ' +
+      'drawn=5000 authored=5020 product=#25 IfcBeam GlobalId=test source=#22']]);
   } finally { console.warn = original; }
 });

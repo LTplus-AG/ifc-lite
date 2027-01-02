@@ -13,6 +13,7 @@
 //! `run_job` parameters into one, which is the same subject seen
 //! from the job side.
 
+use super::budget_report::LENGTH_ON_LINE;
 use rustc_hash::FxHashMap;
 
 type HostReport = (FxHashMap<u32, ifc_lite_geometry::HostOpeningDiagnostic>, u64);
@@ -340,20 +341,26 @@ pub(super) fn warn_if_dropped(unsupported_items: &FxHashMap<String, u64>) {
 }
 
 /// Jobs drain in whatever order the pool finishes them, and the result cache
-/// and fingerprint hash this list, so keep the sixteen smallest by a fixed key
-/// rather than the first sixteen to arrive: the same set, in the same order,
+/// and fingerprint hash this list, so keep the sixteen smallest of each kind by a
+/// fixed key rather than the first to arrive: the same set, in the same order,
 /// whatever the scheduling. Still bounded, so memory does not grow per job.
-fn keep_budget_details(kept: &mut Vec<ifc_lite_geometry::BudgetRefusal>, more: Vec<ifc_lite_geometry::BudgetRefusal>) {
-    // A sorted insert into at most sixteen, not a sort: the wasm engine links
+pub(super) fn keep_budget_details(kept: &mut Vec<ifc_lite_geometry::BudgetRefusal>, more: Vec<ifc_lite_geometry::BudgetRefusal>) {
+    // A sorted insert into at most sixteen of a kind, not a sort: the wasm engine links
     // this drain, and a slice sort costs it ~17 KB of generic sort code.
     fn key(r: &ifc_lite_geometry::BudgetRefusal) -> (Option<u32>, u32, &str, u32, u64, Option<&str>, Option<&str>) {
         (r.product_id, r.source_id, &r.budget, r.limit, r.reached, r.product_type.as_deref(), r.global_id.as_deref())
     }
     for refusal in more {
+        // Solids drawn shorter (#16102) must not take the places of work limits.
+        let shorter = refusal.budget == LENGTH_ON_LINE;
+        let same_kind = |k: &ifc_lite_geometry::BudgetRefusal| (k.budget == LENGTH_ON_LINE) == shorter;
         let at = kept.partition_point(|k| key(k) <= key(&refusal));
-        if at < 16 {
+        if kept[..at].iter().filter(|k| same_kind(k)).count() < 16 {
             kept.insert(at, refusal);
-            kept.truncate(16);
+            let over = kept.iter().enumerate().filter(|(_, k)| same_kind(k)).nth(16).map(|(i, _)| i);
+            if let Some(i) = over {
+                kept.remove(i);
+            }
         }
     }
 }

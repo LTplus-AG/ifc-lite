@@ -60,34 +60,21 @@ export function clearFlatGeometryForRebuildIn(
 }
 
 function clearFlatBuffersIn(scene: Scene, bridge: SceneClearFlatBridge): void {
+  const oldMeshes = scene.meshes;
+  const oldBatches = scene.batchedMeshes;
+  const oldTextured = scene.texturedMeshes;
+  const colorTable = bridge.entityColorTable(scene);
+
+  // Clear all logical state synchronously before touching GPU handles so a
+  // throwing destroy() cannot leave stale geometry or metadata behind.
   scene.triangleCounts.clear();
-  scene.compact?.clear();
   scene.streamWork.clear();
-  bridge.freeCodec(scene);
-  for (const mesh of scene.meshes) destroyGpuResources(mesh);
-  for (const batch of scene.batchedMeshes) destroyGpuResources(batch);
-  for (const tm of scene.texturedMeshes) {
-    tm.vertexBuffer.destroy();
-    tm.indexBuffer.destroy();
-    tm.uniformBuffer.destroy();
-    scene.releaseTexturedMeshTexture(tm);
-  }
   scene.texturedMeshes = [];
-  // Belt-and-braces: refcounting above should have emptied the registry;
-  // destroy any straggler so clear() can never leak a shared GPU texture.
-  for (const entry of scene.sharedTextures.values()) entry.texture.destroy();
-  scene.sharedTextures.clear();
-  scene.rgbaTexturePool.clear();
-  // Clear partial batch cache (destroys buffers + drops all cache maps)
-  scene.dropAllPartialCaches();
   bridge.bumpColorOverrideGeneration(scene);
-  // Destroy streaming fragments (already included in batchedMeshes, but tracked separately)
   scene.streamingFragments = [];
   scene.fragmentPieces.retainOnly([]);
   scene.colorOverrides = null;
-  const colorTable = bridge.entityColorTable(scene);
   colorTable.clear();
-  colorTable.releaseGpu();
   // Reset the shared frame origin so the next model picks its own. Retained
   // instanced templates are unaffected — their per-occurrence transforms are
   // already baked to absolute world coordinates at upload time, not relative
@@ -118,4 +105,30 @@ function clearFlatBuffersIn(scene: Scene, bridge: SceneClearFlatBridge): void {
   scene.geometryReleased = false;
   scene.ephemeralStreamingMode = false;
   scene.ephemeralConsolidate = false;
+
+  let firstError: unknown;
+  let hasError = false;
+  const guard = (fn: () => void): void => {
+    try { fn(); } catch (err) { if (!hasError) { hasError = true; firstError = err; } }
+  };
+  guard(() => scene.compact?.clear());
+  guard(() => bridge.freeCodec(scene));
+  for (const mesh of oldMeshes) guard(() => destroyGpuResources(mesh));
+  for (const batch of oldBatches) guard(() => destroyGpuResources(batch));
+  for (const tm of oldTextured) {
+    guard(() => tm.vertexBuffer.destroy());
+    guard(() => tm.indexBuffer.destroy());
+    guard(() => tm.uniformBuffer.destroy());
+    guard(() => scene.releaseTexturedMeshTexture(tm));
+  }
+  const oldShared = Array.from(scene.sharedTextures.values());
+  scene.sharedTextures.clear();
+  // Belt-and-braces: refcounting above should have emptied the registry;
+  // destroy any straggler so clear() can never leak a shared GPU texture.
+  for (const entry of oldShared) guard(() => entry.texture.destroy());
+  guard(() => scene.rgbaTexturePool.clear());
+  // Clear partial batch cache (destroys buffers + drops all cache maps)
+  guard(() => scene.dropAllPartialCaches());
+  guard(() => colorTable.releaseGpu());
+  if (hasError) throw firstError;
 }

@@ -138,6 +138,18 @@ export async function drainColdTierIn(scene: SceneResidencyLayer, bridge: SceneR
   await Promise.all(Array.from(bridge.coldRestoresInFlight(scene).values()));
 }
 
+/**
+ * Detach the replaced model's cold-storage source and forget its in-flight
+ * restores while preserving user-configured GPU and host residency budgets (#16138).
+ */
+export function detachColdStorageForReplaceIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge): void {
+  bridge.setColdProvider(scene, null);
+  bridge.coldRestoresInFlight(scene).clear();
+  bridge.setResidencyOverBudgetWarned(scene, false);
+  bridge.hostBudgetWarning(scene).emitted = false;
+  bridge.resetHostEnforceCountdown(scene, 0);
+}
+
 /** Kick off the async disk restore for a cold bucket the draw loop wants.
  *  On completion the bucket is warm again and re-queued for GPU rebuild. */
 function startColdRestoreIn(scene: SceneResidencyLayer, bridge: SceneResidencyBridge, key: string): void {
@@ -153,12 +165,16 @@ function startColdRestoreIn(scene: SceneResidencyLayer, bridge: SceneResidencyBr
   const residency = coldResidency;
   if (!residency) return;
   const promise = provider.loadMeshesInBounds(sourceBounds.min, sourceBounds.max)
-    .then((meshes) => residency.restoreColdBucket(scene, key, bucket, shell, meshes, coldResidencyDeps))
+    .then((meshes) => {
+      if (bridge.getColdProvider(scene) !== provider) return;
+      residency.restoreColdBucket(scene, key, bucket, shell, meshes, coldResidencyDeps);
+    })
     .catch((err) => {
+      if (bridge.getColdProvider(scene) !== provider) return;
       console.warn('[Scene] cold restore failed (bucket stays cold, will retry on demand):', err);
     })
     .finally(() => {
-      inFlight.delete(key);
+      if (inFlight.get(key) === promise) inFlight.delete(key);
     });
   inFlight.set(key, promise);
 }

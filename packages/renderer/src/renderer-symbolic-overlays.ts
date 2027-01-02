@@ -70,6 +70,19 @@ export class SymbolicOverlays {
         this.textPipeline = new SymbolicTextPipeline(device, format, sampleCount);
     }
 
+    /** Clear extent flags synchronously before GPU cleanup. */
+    clearLogicalContent(): void {
+        this.hasExtentFills = false;
+        this.hasExtentTexts = false;
+    }
+
+    /** Clear uploaded fills and text labels while keeping pipelines alive. */
+    clearContent(): void {
+        this.clearLogicalContent();
+        this.fillPipeline?.upload([]);
+        this.textPipeline?.upload([]);
+    }
+
     /**
      * These pipelines own their own GPU buffers, sampler, and atlas texture —
      * recreating the viewer without releasing them leaks resources on every

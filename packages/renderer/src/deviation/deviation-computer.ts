@@ -146,6 +146,8 @@ export class DeviationComputer {
      */
     private bvhFingerprint: string | null = null;
     private bvhAnchor: [number, number, number] = [0, 0, 0];
+    /** Bumped exclusively by explicit model replacement (`loadGeometry(..., { replace: true })`). */
+    private replaceGeneration = 0;
 
     /**
      * Create the compute pipeline for the BIM↔scan deviation heatmap.
@@ -221,6 +223,7 @@ export class DeviationComputer {
         if (!this.pipeline || !ctx.pointCloudRenderer) {
             throw new Error('Renderer not initialised — call init() first.');
         }
+        const replaceGen = this.replaceGeneration;
         this.computedBuffers = null;
         const nodes = Array.from(ctx.pointCloudRenderer.getInternalNodes());
         let anchor: [number, number, number];
@@ -300,6 +303,11 @@ export class DeviationComputer {
             // them.
             this.pipeline.releaseTransientParams();
         }
+        if (this.replaceGeneration !== replaceGen) {
+            const abortError = new Error('Model was replaced while deviation calculation was running.');
+            abortError.name = 'AbortError';
+            throw abortError;
+        }
         this.computedBuffers = computedBuffers;
         ctx.requestRender();
 
@@ -327,6 +335,46 @@ export class DeviationComputer {
             } : bb,
             suggestedHalfRange,
         };
+    }
+
+    /**
+     * Synchronously invalidate cached model-to-scan deviations and abort any
+     * in-flight `compute()` when the model is explicitly replaced (#16138).
+     * Never throws; GPU buffer release runs separately in `releaseGpuForReplace`.
+     */
+    invalidateLogicalForReplace(): void {
+        this.replaceGeneration++;
+        this.bvhFingerprint = null;
+        this.bvhAnchor = [0, 0, 0];
+        this.computedBuffers = null;
+    }
+
+    /**
+     * Release the replaced model's BVH/triangle GPU buffers and zero every
+     * surviving scan chunk's deviation buffer, guarding each GPU step so one
+     * failure does not skip the rest.
+     */
+    releaseGpuForReplace(
+        pointCloudRenderer: PointCloudRenderer | null,
+        device: GPUDevice | null,
+        onError?: (error: unknown) => void,
+    ): void {
+        try {
+            this.pipeline?.disposeBvh();
+        } catch (err) {
+            onError?.(err);
+        }
+        if (!pointCloudRenderer || !device) return;
+        for (const node of pointCloudRenderer.getInternalNodes()) {
+            for (const chunk of node.chunks) {
+                if (chunk.pointCount <= 0) continue;
+                try {
+                    device.queue.writeBuffer(chunk.deviationBuffer, 0, new Float32Array(chunk.pointCount));
+                } catch (err) {
+                    onError?.(err);
+                }
+            }
+        }
     }
 
     /**

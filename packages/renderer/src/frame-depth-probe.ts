@@ -40,6 +40,7 @@ export interface FrameDepthRecord {
 
 export class FrameDepthProbe {
   private frame: FrameDepthRecord | null = null;
+  private generation = 0;
   private sampler: PickDepthSample | null = null;
   private readonly readbacks: PickerReadbackOwner;
 
@@ -91,6 +92,7 @@ export class FrameDepthProbe {
     const texture = this.depthTexture();
     // A resize replaced the attachment after this frame; its content is not the frame's.
     if (texture !== frame.texture || texture.width !== frame.width || texture.height !== frame.height) return null;
+    const generation = this.generation;
     const tx = Math.min(frame.width - 1, Math.floor((x * frame.width) / frame.cssWidth));
     const ty = Math.min(frame.height - 1, Math.floor((y * frame.height) / frame.cssHeight));
 
@@ -105,7 +107,7 @@ export class FrameDepthProbe {
       this.readbacks.track(...resources);
       this.device.queue.submit([encoder.finish()]);
       await staging.mapAsync(GPUMapMode.READ);
-      if (this.readbacks.deviceLost) return null;
+      if (this.readbacks.deviceLost || generation !== this.generation) return null;
       depth = new Float32Array(staging.getMappedRange(), 0, 1)[0];
     } catch (err) {
       if (!this.readbacks.deviceLost && !isReadbackAbort(err)) throw err;
@@ -120,7 +122,14 @@ export class FrameDepthProbe {
     );
   }
 
+  /** Drop the cached frame and void in-flight probes without destroying GPU resources. */
+  invalidate(): void {
+    this.generation++;
+    this.frame = null;
+  }
+
   destroy(): void {
+    this.generation++;
     this.frame = null;
     this.readbacks.destroy();
   }

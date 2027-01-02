@@ -232,11 +232,20 @@ export class DeviationPipeline {
     return true;
   }
 
-  private disposeBvh(): void {
-    this.bvhNodesBuffer?.destroy();
-    this.trianglesBuffer?.destroy();
+  /** Release the uploaded model BVH and triangle GPU buffers without tearing down the pipeline. */
+  disposeBvh(): void {
+    const nodes = this.bvhNodesBuffer;
+    const tris = this.trianglesBuffer;
     this.bvhNodesBuffer = null;
     this.trianglesBuffer = null;
+    this.bvhNodeCount = 0;
+    this.bvhTriangleCount = 0;
+    this.bvhBounds = null;
+    let firstError: unknown;
+    let hasError = false;
+    try { nodes?.destroy(); } catch (err) { firstError = err; hasError = true; }
+    try { tris?.destroy(); } catch (err) { if (!hasError) { firstError = err; hasError = true; } }
+    if (hasError) throw firstError;
   }
 
   /**

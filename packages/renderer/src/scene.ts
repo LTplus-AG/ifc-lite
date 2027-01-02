@@ -44,7 +44,7 @@ export type SceneInternalHostMember =
   | 'authoredGeneration' | 'authoredPreparations' | 'baseColorKey' | 'batchedMeshes' | 'bindAppearanceAccess'
   | 'boundingBoxes' | 'buckets' | 'bumpPickGeometryRevision' | 'cachedMaxBufferSize' | 'clearEpoch' | 'coldBuckets'
   | 'colorKey' | 'colorOverrides' | 'compact' | 'compactPages' | 'createBatchedMesh' | 'createTexturedMesh'
-  | 'dirtyBuckets' | 'dropPartialCacheForBatch' | 'ephemeralConsolidate' | 'ephemeralStreamingMode' | 'finalizeInProgress' | 'flatBoundsUnfolded' | 'fragmentPieces'
+  | 'detachColdStorageForReplace' | 'dirtyBuckets' | 'dropPartialCacheForBatch' | 'ephemeralConsolidate' | 'ephemeralStreamingMode' | 'finalizeInProgress' | 'flatBoundsUnfolded' | 'fragmentPieces'
   | 'geometryReleased' | 'getMaxBufferSize' | 'gpuBudgetBytes' | 'hostEvictionListeners' | 'instancePool'
   | 'instanceSuppression' | 'instancedDevice' | 'instancedEntityMap' | 'instancedGhosted' | 'instancedHasTransparent'
   | 'instancedHidden' | 'instancedOverridden' | 'instancedOverrideColors' | 'instancedSelected'
@@ -259,8 +259,16 @@ export class Scene extends SceneBatchLayer {
   resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat, instanced, or GPU-tessellated piece, placements kept
   clear(): void {
     this.clearEpoch++; this.deferredInstancedCpuReleaseEpoch = null; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
-    this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); // templates & GPU batches own their buffers
-    this.clearFlatGeometry(); freeSceneCodec(this);
+    let firstError: unknown;
+    let hasError = false;
+    const guard = (fn: () => void): void => {
+      try { fn(); } catch (err) { if (!hasError) { hasError = true; firstError = err; } }
+    };
+    guard(() => this.destroyAllInstancedTemplates());
+    guard(() => this.gpuBatches.clear()); // templates & GPU batches own their buffers
+    guard(() => this.clearFlatGeometry());
+    guard(() => freeSceneCodec(this));
+    if (hasError) throw firstError;
   }
 
   /**

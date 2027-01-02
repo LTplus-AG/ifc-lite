@@ -101,4 +101,10 @@ export class BatchVisibilityCache {
     }
     return vis;
   }
+
+  clear(): void {
+    this.epoch = -1;
+    this.cache = new WeakMap();
+    this.sizes = new WeakMap();
+  }
 }

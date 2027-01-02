@@ -288,14 +288,11 @@ export function getInstancedMeshDataPiecesIn(
 
 /** Destroy every GPU-instanced template's buffers and reset all instanced bookkeeping. */
 export function destroyAllInstancedTemplatesIn(scene: SceneInstanceLayer, bridge: SceneInstancedLifecycleBridge): void {
-  for (const it of scene.instancedTemplates) {
-    if (it) destroyInstancedTemplateGpu(it);
-  }
+  const oldTemplates = scene.instancedTemplates;
   scene.instancedTemplates = [];
   scene.liveInstancedTemplates = [];
   scene.instancedTemplateCpu.length = 0;
   scene.keyedInstancing.clear();
-  scene.instancePool.reset();
   scene.instanceSuppression.forget();
   if (scene.instancedEntityMap.size) bridge.bumpInstancedEntityRevision(scene);
   scene.instancedEntityMap.clear();
@@ -314,4 +311,16 @@ export function destroyAllInstancedTemplatesIn(scene: SceneInstanceLayer, bridge
   bridge.setLastInstancedVisibilityVersion(scene, -1);
   scene.instancedVisibilityDirty = false;
   scene.instancedDevice = undefined;
+
+  let firstError: unknown;
+  let hasError = false;
+  const record = (err: unknown): void => {
+    if (!hasError) { hasError = true; firstError = err; }
+  };
+  for (const it of oldTemplates) {
+    if (!it) continue;
+    try { destroyInstancedTemplateGpu(it); } catch (err) { record(err); }
+  }
+  try { scene.instancePool.reset(); } catch (err) { record(err); }
+  if (hasError) throw firstError;
 }

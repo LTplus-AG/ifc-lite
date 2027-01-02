@@ -12,7 +12,7 @@ import { SceneGeometryLayer } from './scene-geometry-layer.js';
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
 import {
-  drainColdTierIn, enforceGpuBudgetIn, enforceHostBudgetIn, processResidencyRestoresIn, setColdGeometryProviderIn,
+  detachColdStorageForReplaceIn, drainColdTierIn, enforceGpuBudgetIn, enforceHostBudgetIn, processResidencyRestoresIn, setColdGeometryProviderIn,
   setGpuResidencyBudgetIn, setHostResidencyBudgetIn, type SceneResidencyBridge,
 } from './scene-residency.js';
 import { residentCpuBytes, type ColdGeometryProvider } from './residency.js';
@@ -92,6 +92,11 @@ export abstract class SceneResidencyLayer extends SceneGeometryLayer {
   /** Wire the cold-storage source (v13 cache chunks). Null disables the tier. */
   setColdGeometryProvider(provider: ColdGeometryProvider | null): void {
     setColdGeometryProviderIn(this, SceneResidencyLayer.residencyBridge, provider);
+  }
+
+  /** Detach the model's cold source and in-flight restores on replace, keeping budgets. */
+  /* @internal */ detachColdStorageForReplace(): void {
+    detachColdStorageForReplaceIn(this, SceneResidencyLayer.residencyBridge);
   }
 
   /**

@@ -87,4 +87,11 @@ export class LastingVisibility {
     this.isolated = isolated && new Set(isolated);
     return true;
   }
+
+  /** Clear retained hide/isolate state so a replaced model starts unfiltered. */
+  reset(): void {
+    this.version = -1;
+    this.hidden = null;
+    this.isolated = null;
+  }
 }

@@ -37,6 +37,8 @@ import type { DeviationComputer, DeviationComputeOptions, DeviationComputeResult
 import type { DeviationAssetStats } from './deviation/deviation-readback.js';
 import type { DeviationDistances } from './deviation/deviation-statistics.js';
 import { runGuardedGpuUpload, type GpuUploadOutcome } from './gpu-upload-guard.js';
+import { clearRendererModelForReplace } from './renderer-model-replace.js';
+import { VisibilityEpochTracker } from './visibility-epoch.js';
 import { RendererLifecycle } from './renderer-layer-lifecycle.js';
 
 export abstract class RendererContent extends RendererLifecycle {
@@ -64,7 +66,62 @@ export abstract class RendererContent extends RendererLifecycle {
             isDeviceLost: () => this.isDeviceLost(), device: this.device, getPipeline: () => this.pipeline,
             scene: this.scene, modelBoundsTracker: this.modelBoundsTracker, getModelBounds: () => this.modelBounds,
             camera: this.camera, reportUploadLoss: (error) => this.reportUploadLoss(error),
+            clearForReplace: () => this.clearModelForReplace(),
         };
+    }
+
+    private clearModelForReplace(): void {
+        clearRendererModelForReplace({
+            scene: this.scene,
+            overlays: this.overlays,
+            raycastEngine: this.raycastEngine,
+            pickSources: this.pickSources,
+            selection: this._selection,
+            selectionHighlight: this._selectionHighlight,
+            resetVisibilityEpochs: () => { this._visibilityEpochs = new VisibilityEpochTracker(); },
+            markerVisibility: this._markerVisibility,
+            batchVisibility: this._batchVisibility,
+            frameVisibility: this._frameVisibility,
+            fullDetail: this.fullDetail,
+            xrayEpochs: this._xrayEpochs,
+            resetRendererFlags: () => {
+                this._visibilityVersion = 0;
+                this._partialBatchEpoch = 0;
+                this._gpuVisibility = false;
+                this._xrayVersion = 0;
+                this._xrayAlpha = null;
+                this._xrayAlphaEpoch = -1;
+                this._lastColorOverrideGen = -1;
+                this._lastHadPartialSources = false;
+                this._sectionExcludedIds = new Set();
+                this._sectionFrameInput = null;
+                this._loggedSectionBounds = false;
+                this.recovery.releasedRebuild = null;
+            },
+            depthProbe: this.depthProbe,
+            hoverMeshes: this.hoverMeshes,
+            hoverBatches: this.hoverBatches,
+            entityLayers: this.entityLayers,
+            drawStream: this.drawStream,
+            deviationComputer: this.deviationComputer,
+            pointCloudRenderer: this.pointCloudRenderer,
+            getDevice: () => (this.device.isInitialized() && !this.isDeviceLost() ? this.device.getDevice() : null),
+            resetDeviationColorMode: () => {
+                if (this.pendingPointCloudOptions?.colorMode === 'deviation') {
+                    this.pendingPointCloudOptions = { ...this.pendingPointCloudOptions, colorMode: 'rgb' };
+                }
+                if (this.recovery.pointCloudOptions?.colorMode === 'deviation') {
+                    this.recovery.pointCloudOptions = { ...this.recovery.pointCloudOptions, colorMode: 'rgb' };
+                }
+                if (this.pointCloudRenderer?.getOptions().colorMode === 'deviation') {
+                    this.pointCloudRenderer.setOptions({ colorMode: 'rgb' });
+                }
+            },
+            camera: this.camera,
+            modelBoundsTracker: this.modelBoundsTracker,
+            getModelBounds: () => this.modelBounds,
+            requestRender: () => this.requestRender(),
+        });
     }
 
     private ensurePointCloudRenderer(): PointCloudRenderer {
@@ -196,9 +253,24 @@ export abstract class RendererContent extends RendererLifecycle {
         applyRendererEdlOptions(this.edlOptions, opts, () => this.requestRender());
     }
 
-    /** Load geometry from GeometryResult or MeshData array. */
-    loadGeometry(geometry: import('@ifc-lite/geometry').GeometryResult | import('@ifc-lite/geometry').MeshData[]): GpuUploadOutcome<void> {
-        return loadRendererGeometry(this.geometryUploadHost(), geometry);
+    /**
+     * Load geometry from GeometryResult or MeshData array.
+     *
+     * Appends to the current scene by default. Pass `{ replace: true }` to clear
+     * the loaded model (scene meshes, batches, instances, overlays, caches,
+     * cold source, and scan-to-model deviations) before uploading while keeping
+     * the camera pose, viewport, theme, residency budgets, and loaded scans.
+     */
+    loadGeometry(geometry: import('@ifc-lite/geometry').GeometryResult | import('@ifc-lite/geometry').MeshData[]): GpuUploadOutcome<void>;
+    loadGeometry(
+        geometry: import('@ifc-lite/geometry').GeometryResult | import('@ifc-lite/geometry').MeshData[],
+        options?: { replace?: boolean },
+    ): GpuUploadOutcome<void>;
+    loadGeometry(
+        geometry: import('@ifc-lite/geometry').GeometryResult | import('@ifc-lite/geometry').MeshData[],
+        options?: { replace?: boolean },
+    ): GpuUploadOutcome<void> {
+        return loadRendererGeometry(this.geometryUploadHost(), geometry, options);
     }
 
     /** Add multiple meshes to the scene (convenience method for streaming). */

@@ -175,4 +175,10 @@ export class FrameEntityVisibility {
     }
     return false;
   }
+
+  reset(): void {
+    this.version = -1;
+    this.image = entityVisibilityImage(null, null);
+    this.awaited = null;
+  }
 }

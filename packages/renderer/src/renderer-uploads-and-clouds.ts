@@ -88,6 +88,7 @@ export interface RendererGeometryUploadHost<TPipeline = RenderPipeline, TDevice 
     readonly getModelBounds: () => ModelBoundsBox | null;
     readonly camera: { setSceneBounds(bounds: ModelBoundsBox | null, options?: { preservePerspectivePick?: boolean }): void };
     readonly reportUploadLoss: (error: unknown) => void;
+    readonly clearForReplace?: () => void;
 }
 
 export interface RendererHighlightUploadHost {
@@ -300,12 +301,19 @@ export function applyRendererEdlOptions(
 export function loadRendererGeometry<TPipeline, TDevice>(
     host: RendererGeometryUploadHost<TPipeline, TDevice>,
     geometry: GeometryResult | MeshData[],
+    options?: { replace?: boolean },
 ): GpuUploadOutcome<void> {
     if (host.isDeviceLost()) return { ok: false, reason: 'device-lost' }; // #4885: zombie device stays "initialized"
     if (!host.device.isInitialized() || !host.getPipeline()) throw new Error('Renderer not initialized. Call init() first.');
 
     const meshes = Array.isArray(geometry) ? geometry : geometry.meshes;
+    const replace = typeof options === 'object' && options !== null && options.replace === true;
     if (meshes.length === 0) {
+        if (replace) {
+            return runGuardedGpuUpload(host.isDeviceLost, () => {
+                host.clearForReplace?.();
+            }, host.reportUploadLoss);
+        }
         console.warn('[Renderer] loadGeometry called with empty mesh array');
         return { ok: true, value: undefined };
     }
@@ -313,8 +321,17 @@ export function loadRendererGeometry<TPipeline, TDevice>(
     const pipeline = host.getPipeline();
     return runGuardedGpuUpload(host.isDeviceLost, () => {
         if (!pipeline) throw new Error('Renderer not initialized. Call init() first.');
+        if (replace) host.clearForReplace?.();
         const device = host.device.getDevice();
-        host.scene.appendToBatches(meshes, device, pipeline, false);
+        try {
+            host.scene.appendToBatches(meshes, device, pipeline, false);
+        } catch (err) {
+            if (replace) {
+                try { host.clearForReplace?.(); }
+                catch (cleanupErr) { console.warn('[Renderer] replace rollback cleanup failed:', cleanupErr); }
+            }
+            throw err;
+        }
         host.modelBoundsTracker.updateFromMeshes(meshes, (index) => host.scene.getModelTranslation(index));
         console.log(`[Renderer] Loaded ${meshes.length} meshes`);
         host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });

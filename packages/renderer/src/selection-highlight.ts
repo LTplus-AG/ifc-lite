@@ -93,6 +93,16 @@ export class SelectionSnapshot {
     return this.version;
   }
 
+  /** Drop retained selection ids and advance the version. */
+  reset(): void {
+    this.ids = NO_IDS;
+    this.sourceIds = undefined;
+    this.sourceSize = 0;
+    this.sourceId = null;
+    this.cursor = undefined;
+    this.version++;
+  }
+
   /**
    * Re-check the next ids of the same-sized `selectedIds` object; false as soon
    * as one is not in the snapshot. The size of the union is checked first: the
@@ -209,7 +219,12 @@ export class SelectionHighlight {
   /** The highlight table image the batch draws read; rewritten each frame, a no-op while unchanged. */
   private table: Uint32Array = EMPTY_TABLE;
   private awaitedTable: Promise<boolean> | null = null;
-  clear(): void { this.textured.clear(); this.batches.clear(); this.table = EMPTY_TABLE; this.pending = true; this.drawn = []; }
+  clear(): void {
+    this.textured.clear(); this.batches.clear(); this.table = EMPTY_TABLE; this.pending = true; this.drawn = [];
+    this.visible = NO_IDS; this.hadSelection = false; this.sceneMeshes = null; this.sceneMeshCount = 0;
+    this.revision = -1; this.visibilityVersion = -1; this.modelIndex = undefined;
+    this.itemFilterExpressId = undefined; this.itemFilterItemId = undefined; this.pool = false; this.awaitedTable = null;
+  }
 
   /**
    * The scene meshes that draw this frame's highlight. While every input is

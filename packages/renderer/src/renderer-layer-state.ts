@@ -327,7 +327,7 @@ export abstract class RendererState {
     // `_visibilityVersion` drives the per-batch visibility cache;
     // `_partialBatchEpoch` additionally folds colour-override and X-Ray changes
     // so the partial sub-batch cache fast path stays correct.
-    /* @internal */ protected readonly _visibilityEpochs = new VisibilityEpochTracker();
+    /* @internal */ protected _visibilityEpochs = new VisibilityEpochTracker();
     /* @internal */ protected readonly _markerVisibility = new LastingVisibility(); // corner markers ignore capture frames (#12126)
     /* @internal */ protected readonly _xrayEpochs = new XRayEpochTracker();
     /* @internal */ protected _visibilityVersion: number = 0;

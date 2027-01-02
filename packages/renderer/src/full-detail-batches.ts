@@ -67,6 +67,10 @@ class Source {
     this.list = new WeakRef(list); this.length = list.length; this.revision = revision; this.ids = ids; this.idCount = ids.size;
     this.part = ids.size === 0 ? NO_PART : new FullDetailPart(lookup(list, ids));
   }
+
+  clear(): void {
+    this.list = null; this.length = 0; this.revision = -1; this.ids = null; this.idCount = 0; this.part = NO_PART;
+  }
 }
 
 const NO_IDS: ReadonlySet<number> = new Set();
@@ -98,6 +102,11 @@ export class FullDetailBatches {
     let hoverOnly = 0;
     for (const batch of this.hover.part) if (!this.selection.part.has(batch)) hoverOnly++;
     return this.selection.part.size + hoverOnly;
+  }
+
+  clear(): void {
+    this.hoveredId = null; this.hoveredIds = NO_IDS;
+    this.selection.clear(); this.hover.clear();
   }
 }
 

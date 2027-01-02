@@ -353,6 +353,17 @@ export class XRayEpochTracker {
   getVersion(): number {
     return this.version;
   }
+
+  /** Clear cached X-Ray overrides/ghost sets and advance the epoch. */
+  reset(): void {
+    this.overrides = null;
+    this.ghostExcept = null;
+    this.ghostAlpha = DEFAULT_GHOST_ALPHA;
+    this.selected = new Set();
+    this.selectionVersion = undefined;
+    this.selectedOverridden = null;
+    this.version++;
+  }
 }
 
 const EMPTY_SELECTION: ReadonlySet<number> = new Set<number>();

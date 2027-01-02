@@ -30,24 +30,38 @@ export type FinalizeScene = Pick<Scene,
   | 'cachedMaxBufferSize' | 'getMaxBufferSize' | 'modelTranslations'
 >;
 
-/** Finalizes under way per scene. */
+/** Finalizes under way per scene, scoped by replace generation. */
 const underWay = new WeakMap<object, number>();
+const finalizeGeneration = new WeakMap<object, number>();
 
 /**
  * Raise `scene.finalizeInProgress`; the returned function takes this claim back, once. Two finalizes can overlap
  * (a second model ends while the first still settles), and the flag stays up until the last one ends.
  */
 export function claimFinalize(scene: Pick<Scene, 'finalizeInProgress'>): () => void {
+  const gen = finalizeGeneration.get(scene) ?? 0;
   underWay.set(scene, (underWay.get(scene) ?? 0) + 1);
   scene.finalizeInProgress = true;
   let held = true;
   return () => {
     if (!held) return;
     held = false;
-    const left = underWay.get(scene)! - 1;
+    if ((finalizeGeneration.get(scene) ?? 0) !== gen) return;
+    const left = Math.max(0, (underWay.get(scene) ?? 1) - 1);
     underWay.set(scene, left);
     scene.finalizeInProgress = left > 0;
   };
+}
+
+/**
+ * Synchronously end any in-flight finalize claims when the model is explicitly
+ * replaced (`loadGeometry(..., { replace: true })`, #16138), so the new model's
+ * first pick is not forced onto the pending-finalize path.
+ */
+export function cancelFinalizeForReplace(scene: Pick<Scene, 'finalizeInProgress'>): void {
+  finalizeGeneration.set(scene, (finalizeGeneration.get(scene) ?? 0) + 1);
+  underWay.set(scene, 0);
+  scene.finalizeInProgress = false;
 }
 
 function regroupStreamed(scene: FinalizeScene): FinalizeRegroup {
@@ -138,12 +152,13 @@ export function finalizeStreamingAsync(
       trace?.end(span);
       return Promise.resolve();
     }
+    const gen = finalizeGeneration.get(scene) ?? 0;
     const release = claimFinalize(scene);
     const replayEpoch = scene.replayEpoch;
     return import('./scene-ephemeral-consolidate.js').then(
       async ({ consolidateEphemeralFragments }) => {
         try {
-          if (scene.replayEpoch !== replayEpoch || !scene.ephemeralStreamingMode || !scene.ephemeralConsolidate) {
+          if ((finalizeGeneration.get(scene) ?? 0) !== gen || scene.replayEpoch !== replayEpoch || !scene.ephemeralStreamingMode || !scene.ephemeralConsolidate) {
             trace?.end(span);
             return;
           }
@@ -152,7 +167,7 @@ export function finalizeStreamingAsync(
           } catch (err) {
             console.warn('[Scene] ephemeral consolidation failed; keeping unmerged fragments:', err);
           }
-          if (scene.replayEpoch === replayEpoch && scene.ephemeralStreamingMode) {
+          if ((finalizeGeneration.get(scene) ?? 0) === gen && scene.replayEpoch === replayEpoch && scene.ephemeralStreamingMode) {
             scene.finishEphemeralStreaming();
           }
           trace?.end(span);
@@ -163,7 +178,7 @@ export function finalizeStreamingAsync(
       (err) => {
         console.warn('[Scene] failed to load ephemeral consolidation; keeping unmerged fragments:', err);
         try {
-          if (scene.replayEpoch === replayEpoch && scene.ephemeralStreamingMode) {
+          if ((finalizeGeneration.get(scene) ?? 0) === gen && scene.replayEpoch === replayEpoch && scene.ephemeralStreamingMode) {
             scene.finishEphemeralStreaming();
           }
         } finally {
@@ -184,8 +199,14 @@ export function finalizeStreamingAsync(
   // The settle's moves to buckets come first, a slice per task: the re-group below reads the buckets they
   // fill. Until then the pages and fragments draw every mesh, and nothing has been detached: there is
   // nothing to roll back, and the moves contain their own failures.
+  const gen = finalizeGeneration.get(scene) ?? 0;
   const release = claimFinalize(scene);
   const moveSlice = (sliceStart: number): Promise<void> => {
+    if ((finalizeGeneration.get(scene) ?? 0) !== gen) {
+      release();
+      trace?.end(span);
+      return Promise.resolve();
+    }
     const left = budgetMs - (performance.now() - sliceStart);
     if ((left > 0 || budgetMs <= 0) && compact.stepMoves(left)) {
       release(); // the rebuild claims it again, in this task
@@ -206,6 +227,7 @@ function rebuildStreamed(
   // Mark the rebuild as in-flight: the preamble empties streamingFragments
   // synchronously, so settle-sensitive consumers need this flag until the
   // time-sliced rebuild swaps the new batch array in.
+  const gen = finalizeGeneration.get(scene) ?? 0;
   const release = claimFinalize(scene);
 
   const oldFragments = scene.streamingFragments;
@@ -263,7 +285,23 @@ function rebuildStreamed(
       scene.streamWork.endFinalize(assembling); freeCodec();
     }
 
+    function retireCancelled(): void {
+      for (const { batch } of createdOwned) {
+        if (batch && !oldBatchSet.has(batch) && !fragmentSet.has(batch)) {
+          try { destroyGpuResources(batch); }
+          catch (err) { console.warn('[Scene] cancelled finalize batch cleanup failed:', err); }
+        }
+      }
+      release();
+      trace?.end(span);
+      resolve();
+    }
+
     function processChunk(): void {
+      if ((finalizeGeneration.get(scene) ?? 0) !== gen) {
+        retireCancelled();
+        return;
+      }
       try {
         const chunkStart = chunks === 0 ? firstSliceStart : performance.now();
         chunks++;
@@ -317,6 +355,10 @@ function rebuildStreamed(
         trace?.end(span, { batches: createdOwned.length, chunks });
         resolve();
       } catch (err) {
+        if ((finalizeGeneration.get(scene) ?? 0) !== gen) {
+          retireCancelled();
+          return;
+        }
         rollback();
         trace?.end(span, { error: true });
         reject(err);

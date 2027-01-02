@@ -77,28 +77,7 @@ export interface OverlayDrawContext {
     clip?: PickClipState | null;
 }
 
-/**
- * Whether setting a channel grows the scene AABB.
- *
- * The one behavioural difference between the line-overlay channels, and the reason
- * `setLineOverlay` is a table lookup rather than a plain forward. The
- * per-channel rationale is on `Renderer.setLineOverlay`, which is what
- * consumers read in the emitted `.d.ts`; it is not repeated here.
- *
- * The rule is "does this content DEFINE the model's extent, so that a file
- * containing only it must still be framable". It is NOT "is it behind a
- * visibility toggle" — annotations sit behind `ifcAnnotationsVisible` too and
- * they DO expand. Anyone adding a channel should answer the first
- * question, not the second.
- *
- * IfcGrid and IfcAnnotation content used to share one buffer feeding
- * `setLineOverlay('annotation', ...)`, so an annotations-off / grid-on
- * session could reach `annotation` carrying only grid lines and inflate the
- * bounds that `grid: false` exists to protect (#3359). Fixed:
- * `apps/viewer/src/hooks/symbolic-line-channels.ts` keeps the two channels
- * separate and uploads each to its like-named channel, so this table's
- * per-channel keying now matches the content it is keyed by.
- */
+/** Whether setting a channel grows the scene AABB (see `Renderer.setLineOverlay`). */
 const CHANNEL_EXPANDS_MODEL_BOUNDS: Record<LineOverlayChannel, boolean> = {
     annotation: true,
     alignment: true,
@@ -176,11 +155,34 @@ export class RendererOverlays {
 
     /** Release every overlay GPU resource. Idempotent, like `Renderer.destroy()`. */
     destroy(): void {
-        this.gpuConfig = null; this.symbolicInitialized = false; this.annotationPicker.clear(); this.extentLineChannels.clear();
+        this.gpuConfig = null; this.symbolicInitialized = false; this.annotationPicker.clear(); this.extentLineChannels.clear(); this.sectionClippedChannels.clear();
         this.sectionPlaneRenderer?.destroy(); this.sectionPlaneRenderer = null;
         this.section2DOverlayRenderer?.dispose(); this.section2DOverlayRenderer = null;
         this.symbolic.destroy();
         this.clashSolidPipeline?.destroy(); this.clashSolidPipeline = null;
+    }
+
+    /** Clear logical overlay metadata (annotation picks, extent/clip flags) without touching GPU resources. */
+    clearLogicalModelContent(): void {
+        this.annotationPicker.clear(); this.sectionClippedChannels.clear(); this.extentLineChannels.clear();
+        this.symbolic.clearLogicalContent();
+    }
+
+    /** Clear model-owned overlay GPU buffers while keeping section planes and theme. */
+    clearModelContent(onError?: (error: unknown) => void): void {
+        this.clearLogicalModelContent();
+        const run = (fn: () => void): void => {
+            try { fn(); } catch (err) { onError?.(err); }
+        };
+        const overlay = this.section2DOverlayRenderer;
+        if (overlay) {
+            run(() => overlay.clearGeometry());
+            run(() => overlay.clearExtraGeometry());
+            run(() => overlay.clearClashBoxLines3D());
+            for (const channel of LINE_OVERLAY_CHANNELS) run(() => overlay.setLineOverlay(channel, null));
+        }
+        run(() => this.clashSolidPipeline?.upload(null));
+        run(() => this.symbolic.clearContent());
     }
 
     /**
@@ -199,21 +201,8 @@ export class RendererOverlays {
             drawSectionOverlays(pass, sectionPlane, this.section2DOverlayRenderer, ctx);
         }
 
-        // Standalone IFC annotation overlay (issue #653). The line
-        // vertices were pre-lifted to world space at upload time, so
-        // this draw happens regardless of whether a section plane is
-        // active — annotations are a free-floating "drawing layer"
-        // that sits at each annotation's storey elevation.
-        //
-        // This block was previously nested inside the `if (options.sectionPlane && ...)`
-        // guard above, contradicting its own comment. Loading an
-        // annotation-only model with no section plane meant the entire
-        // overlay was skipped at draw time even though 9000+ vertices
-        // had been uploaded successfully. Pulled out to its own block.
-        //
-        // Order: fills (background) → lines (outlines on top) →
-        // texts (labels above everything).
-        // The section-clipped overlays (#8767) discard what the model's own clip removes.
+        // Standalone IFC overlays (#653) draw regardless of section state in order:
+        // fills -> line channels -> clash overlays -> text labels; clipped overlays (#8767) match model clip.
         const clippedBy = clipStatePlanes(ctx.clip);
         this.symbolic.drawFills(pass, viewProj, ctx.rteViewProj, ctx.rteCamera, clippedBy);
         // `LINE_OVERLAY_CHANNELS` is in draw order: annotation, alignment,

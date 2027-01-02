@@ -311,6 +311,7 @@ impl<'a> LayerControl<'a> {
     }
 
     /// Go on from the cut with the host on the grid.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn on_grid_instead(&self, (program, left): (LayerProgram, Left), reason: OnGrid, router: &GeometryRouter) -> State<'a> {
         own_planes::report(self.element.id, reason);
         self.with_host(program, left.on_grid, router)

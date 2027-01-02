@@ -23,10 +23,13 @@
 use super::SNAP_GRID;
 use crate::csg::Plane;
 use crate::math::aabb::Aabb3;
-use crate::math::tol::F32_ULP_SCALE;
 use crate::mesh_check::signed_volume;
-use crate::{Mesh, Point3};
+use crate::Mesh;
 use std::ops::Range;
+
+mod measure;
+pub(crate) use measure::{closed, finished, from_layer, normal, triangle};
+use measure::{loss, lowest, rounding, unsure};
 
 /// Why a wall stays on the grid.
 pub(crate) type OnGrid = &'static str;
@@ -46,64 +49,6 @@ fn one_plane(a: f64, b: f64) -> bool {
     a as f32 == b as f32
 }
 
-/// How far one rounding to `f32` moves a corner of `mesh` at most (m), also after any turn:
-/// half a step along each axis, at the distance of its furthest corner. What `f64` rounds
-/// when the origin is turned is added.
-pub(crate) fn rounding(mesh: &Mesh) -> f64 {
-    let norm = |p: [f64; 3]| p.iter().map(|c| c * c).sum::<f64>().sqrt();
-    let furthest = mesh.positions.chunks_exact(3).map(|p| norm([p[0], p[1], p[2]].map(f64::from))).fold(0.0, f64::max);
-    3.0_f64.sqrt() * (0.5 * f64::from(f32::EPSILON) * furthest + 4.0 * f64::EPSILON * norm(mesh.origin))
-}
-
-fn triangles(mesh: &Mesh) -> impl Iterator<Item = [Point3<f64>; 3]> + '_ {
-    let corner = move |i: u32| {
-        let at = i as usize * 3;
-        Point3::from([0, 1, 2].map(|k| f64::from(mesh.positions[at + k])))
-    };
-    mesh.indices.chunks_exact(3).map(move |t| [corner(t[0]), corner(t[1]), corner(t[2])])
-}
-
-/// The least height of a triangle of `mesh` (m): zero if one has no area.
-pub(crate) fn lowest(mesh: &Mesh) -> f64 {
-    triangles(mesh).fold(f64::INFINITY, |least, [a, b, c]| {
-        let longest = (b - a).norm().max((c - b).norm()).max((a - c).norm());
-        let twice = (b - a).cross(&(c - a)).norm();
-        least.min(if twice > 0.0 { twice / longest } else { 0.0 })
-    })
-}
-
-/// The most that the corners added where `planes` split the edges of `own` and `on_grid`, which
-/// have the same triangles, can change the two volumes together (m³). Each leaves its face by a
-/// rounding, and by one more for each plane that split the edge before. The corners of a
-/// triangle across an axis have one coordinate in common, which an added one keeps.
-fn loss(own: &Mesh, on_grid: &Mesh, planes: &[Plane]) -> f64 {
-    let oblique = |[a, b, c]: &[Point3<f64>; 3]| (0..3).all(|k| a[k] != b[k] || b[k] != c[k]);
-    let area = |[a, b, c]: &[Point3<f64>; 3]| 0.5 * (b - a).cross(&(c - a)).norm();
-    let roundings = [rounding(own), rounding(on_grid)];
-    let most = |(own, on_grid): ([Point3<f64>; 3], [Point3<f64>; 3])| {
-        if !oblique(&own) && !oblique(&on_grid) {
-            return 0.0;
-        }
-        // No corner is near a plane, so each plane splits the same triangles of both.
-        let splits = planes.iter().filter(|plane| {
-            let before = own.iter().filter(|p| plane.signed_distance(p) < 0.0).count();
-            before == 1 || before == 2
-        });
-        splits.count() as f64 * (area(&own) * roundings[0] + area(&on_grid) * roundings[1])
-    };
-    triangles(own).zip(triangles(on_grid)).map(most).sum()
-}
-
-/// The least distance of a corner of the cut wall `host` from the boundary of two layers (m).
-/// The tolerance of the split is a step of the grid, or `F32_ULP_SCALE` times the coordinates,
-/// which is four of these roundings. The corner left the grid by a step at
-/// most and was rounded up to three times. Two more are for the corners that the boundary adds,
-/// which have to stay apart from it after a turn.
-pub(crate) fn from_layer(host: &Mesh) -> f64 {
-    let rounding = rounding(host);
-    (F32_ULP_SCALE / (0.5 * f64::from(f32::EPSILON)) * rounding).max(SNAP_GRID) + SNAP_GRID + 5.0 * rounding
-}
-
 /// One end of an opening.
 struct Face {
     axis: usize,
@@ -119,6 +64,7 @@ struct Face {
 
 impl Face {
     /// Whether the rectangles of two faces have a point in common.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn meets(&self, other: &Self) -> bool {
         (0..2).all(|k| self.low[k] <= other.high[k] && other.low[k] <= self.high[k])
     }
@@ -130,6 +76,19 @@ impl Face {
     fn holds(&self, rest: [f64; 2]) -> bool {
         (0..2).all(|k| self.low[k] <= rest[k] && rest[k] <= self.high[k])
     }
+}
+
+/// Adds one end of an opening to `faces`, by axis, then line, then own plane, and behind those
+/// that are equal to it: the order of a stable sort. There are six for each opening, and a sort
+/// of this type would be 8 KB of the engine.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn insert(faces: &mut Vec<Face>, snapped: &[[f64; 3]; 2], axis: usize, upper: bool, own: f64) {
+    let [low, high] = [0, 1].map(|end| [1, 2].map(|k| snapped[end][(axis + k) % 3]));
+    let face = Face { axis, line: snapped[usize::from(upper)][axis], own, upper, low, high };
+    let at = faces.partition_point(|f| {
+        f.axis.cmp(&face.axis).then(f.line.total_cmp(&face.line)).then(f.own.total_cmp(&face.own)).is_le()
+    });
+    faces.insert(at, face);
 }
 
 /// See the module docs.
@@ -173,13 +132,10 @@ impl OwnPlanes {
             }
             let snapped = [min, max].map(|end| [0, 1, 2].map(|k| super::snap(end[k].max(mesh.min[k]).min(mesh.max[k]))));
             for axis in 0..3 {
-                let [low, high] = [0, 1].map(|end| [1, 2].map(|k| snapped[end][(axis + k) % 3]));
-                for (upper, own) in [(false, min[axis]), (true, max[axis])] {
-                    faces.push(Face { axis, line: snapped[usize::from(upper)][axis], own, upper, low, high });
-                }
+                insert(&mut faces, &snapped, axis, false, min[axis]);
+                insert(&mut faces, &snapped, axis, true, max[axis]);
             }
         }
-        faces.sort_by(|a, b| a.axis.cmp(&b.axis).then(a.line.total_cmp(&b.line)).then(a.own.total_cmp(&b.own)));
         let lines = [0, 1, 2].map(|axis| {
             let on = |at: f64| {
                 let start = faces.partition_point(|f| (f.axis, f.line) < (axis, at));
@@ -195,8 +151,7 @@ impl OwnPlanes {
     /// The least distance of two planes in the file (m). Each is off its line by half a grid
     /// step, and a face of the host by another half for its own storage.
     pub(crate) fn gap(&self) -> f64 {
-        let apart = self.lines.iter().flat_map(|lines| lines.windows(2)).map(|two| two[1].0 - two[0].0);
-        apart.fold(f64::INFINITY, f64::min) - 2.0 * SNAP_GRID
+        self.lines.iter().fold(f64::INFINITY, |least, lines| narrowest(least, lines)) - 2.0 * SNAP_GRID
     }
 
     /// Whether every face can have its own plane at once.
@@ -234,45 +189,52 @@ impl OwnPlanes {
         Ok(())
     }
 
+    /// The line along `axis` that a corner of the cut at `c` is on.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn line(&self, axis: usize, c: f32) -> Option<usize> {
+        // Lines are two steps apart, so at most one is within half a step. The
+        // merge can return a corner a few f32 steps off its line.
+        let (lines, c) = (&self.lines[axis], f64::from(c));
+        let i = lines.partition_point(|line| line.0 < c - 0.5 * SNAP_GRID);
+        lines.get(i).filter(|line| line.0 <= c + 0.5 * SNAP_GRID).map(|_| i)
+    }
+
+    /// The authored plane across `axis` of the corner on the lines `on`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn plane(&self, axis: usize, on: &[usize; 3]) -> Option<f64> {
+        if on[axis] == 0 {
+            return Some(-self.half[axis]);
+        }
+        if on[axis] + 1 == self.lines[axis].len() {
+            return Some(self.half[axis]);
+        }
+        let rest = [1, 2].map(|k| (axis + k) % 3).map(|other| self.lines[other][on[other]].0);
+        let faces = &self.faces[self.lines[axis][on[axis]].1.clone()];
+        // Beside every opening the corner only splits a face or an edge that
+        // runs across the line, so any plane of the line will do.
+        faces.iter().find(|face| face.holds(rest)).or(faces.first()).map(|face| face.own)
+    }
+
     /// The corners `positions` of a cut made on the grid, on the authored planes.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn place(&self, positions: &[f32]) -> Result<Vec<f64>, OnGrid> {
         const OFF: OnGrid = "a corner lies on no grid line";
-        let index = |axis: usize, c: f32| {
-            // Lines are two steps apart, so at most one is within half a step. The
-            // merge can return a corner a few f32 steps off its line.
-            let (lines, c) = (&self.lines[axis], f64::from(c));
-            let i = lines.partition_point(|line| line.0 < c - 0.5 * SNAP_GRID);
-            lines.get(i).filter(|line| line.0 <= c + 0.5 * SNAP_GRID).map(|_| i).ok_or(OFF)
-        };
         let mut placed = Vec::with_capacity(positions.len());
         for corner in positions.chunks_exact(3) {
-            let on = [index(0, corner[0])?, index(1, corner[1])?, index(2, corner[2])?];
+            let on = |axis: usize| self.line(axis, corner[axis]).ok_or(OFF);
+            let on = [on(0)?, on(1)?, on(2)?];
             for axis in 0..3 {
-                let plane = if on[axis] == 0 {
-                    -self.half[axis]
-                } else if on[axis] + 1 == self.lines[axis].len() {
-                    self.half[axis]
-                } else {
-                    let rest = [1, 2].map(|k| (axis + k) % 3).map(|other| self.lines[other][on[other]].0);
-                    let faces = &self.faces[self.lines[axis][on[axis]].1.clone()];
-                    // Beside every opening the corner only splits a face or an edge that
-                    // runs across the line, so any plane of the line will do.
-                    faces.iter().find(|face| face.holds(rest)).or(faces.first()).ok_or(OFF)?.own
-                };
-                placed.push(plane);
+                placed.push(self.plane(axis, &on).ok_or(OFF)?);
             }
         }
         Ok(placed)
     }
 }
 
-/// How far apart two volumes of `mesh` have to be before `f64` tells them apart (m³). Each
-/// triangle adds less than the cube of the reach of the mesh about its middle.
-fn unsure(mesh: &Mesh) -> f64 {
-    let (low, high) = mesh.bounds();
-    let reach = 0.5 * (high - low).map(f64::from).norm();
-    4.0 * f64::EPSILON * (mesh.indices.len() / 3) as f64 * reach.powi(3)
+/// The least distance of two of these `lines`, or `least`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn narrowest(least: f64, lines: &[(f64, Range<usize>)]) -> f64 {
+    lines.windows(2).map(|two| two[1].0 - two[0].0).fold(least, f64::min)
 }
 
 /// A cut with its corners on the planes of the file.
@@ -302,6 +264,7 @@ impl Left {
     /// one, and its volume is nearer to the file. Each corner is nearer, but far out the last rounding can move
     /// whole faces, and the errors of the grid can cancel each other. If the volumes are as
     /// good as each other the wall stays on the grid, unless the corners are the same too.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn compare(&self, own: &Mesh, on_grid: &Mesh) -> Result<(), OnGrid> {
         // Where it is cut, where it is placed, where a copy is moved to, and after the turn
         // into the frame of a site. Each time two corners can approach from both sides.
@@ -329,6 +292,7 @@ impl Left {
     }
 
     /// How much nearer to the file the volume of `own` is than that of `on_grid` (m³).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn nearer(&self, own: &Mesh, on_grid: &Mesh) -> f64 {
         let off = |mesh: &Mesh| (signed_volume(mesh).abs() - self.volume).abs();
         off(on_grid) - off(own)
@@ -342,27 +306,6 @@ impl Left {
             Err("the layers could take from the volume what the file's planes gave")
         }
     }
-}
-
-/// Whether `parts` close together, each edge used once in each direction.
-pub(crate) fn closed(parts: &[&Mesh]) -> bool {
-    crate::exact_topology::strict_closed(parts.iter().flat_map(|mesh| {
-        mesh.indices.chunks_exact(3).map(move |t| {
-            [t[0], t[1], t[2]].map(|i| {
-                let at = i as usize * 3;
-                [0, 1, 2].map(|k| mesh.origin[k] + f64::from(mesh.positions[at + k]))
-            })
-        })
-    }))
-}
-
-/// Whether the layers of a wall close and stay as they are when `processing` turns them into
-/// the frame of a site, by whatever angle, and stores them in `f32` once more.
-pub(crate) fn finished(parts: &[&Mesh]) -> Result<(), OnGrid> {
-    if parts.iter().any(|mesh| lowest(mesh) <= 2.0 * rounding(mesh)) {
-        return Err("a triangle of the finished wall is too low");
-    }
-    if closed(parts) { Ok(()) } else { Err("the finished wall does not close") }
 }
 
 /// Name the wall that stays on the grid and why, in diagnostic builds.

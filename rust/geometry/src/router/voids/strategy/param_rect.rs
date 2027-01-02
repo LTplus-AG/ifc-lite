@@ -80,6 +80,13 @@ fn turned_off(turn: &Matrix3<f64>, map: &[(usize, f64); 3], half: &[f64; 3]) -> 
     })
 }
 
+/// Whether `other` goes through the wall as `own` does, with the same sides up to `tol`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn in_line(own: &Cutter, other: &Cutter, tol: f64) -> bool {
+    let (k, same) = (own.2, |a: f64, b: f64| (a - b).abs() <= tol);
+    other.2 == k && (0..3).all(|i| i == k || (same(own.0[i], other.0[i]) && same(own.1[i], other.1[i])))
+}
+
 /// Whether every opening is cut with the ends it has in the file. `cut` are the boxes
 /// after joining, aligning and lengthening. An end may only be missing there if another
 /// opening with the same sides goes on from it.
@@ -88,14 +95,11 @@ fn cut_as_authored(openings: &[Cutter], cut: &[Cutter], tol: f64) -> bool {
     let same = |a: f64, b: f64| (a - b).abs() <= tol;
     openings.iter().all(|own| {
         let k = own.2;
-        let in_line = |other: &Cutter| {
-            other.2 == k && (0..3).all(|i| i == k || (same(own.0[i], other.0[i]) && same(own.1[i], other.1[i])))
-        };
         let goes_on = |end: f64, from: fn(&Cutter) -> &[f64; 3]| {
-            openings.iter().any(|other| in_line(other) && same(from(other)[k], end))
+            openings.iter().any(|other| in_line(own, other, tol) && same(from(other)[k], end))
         };
         cut.iter().any(|now| {
-            in_line(now)
+            in_line(own, now, tol)
                 && now.0[k] <= own.0[k] + tol
                 && own.1[k] <= now.1[k] + tol
                 && (same(now.0[k], own.0[k]) || goes_on(own.0[k], |other| &other.1))
@@ -119,13 +123,7 @@ fn storage_rounding(mesh: &Mesh, host: &RectParam) -> f64 {
 /// that moved across the opposite edge of its triangle keeps every edge paired.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn faces_as_before(indices: &[u32], on_grid: &[f32], placed: &[f32], r: &Matrix3<f64>) -> bool {
-    let normal = |positions: &[f32], t: &[u32]| {
-        let [a, b, c] = [t[0], t[1], t[2]].map(|i| {
-            let i = i as usize * 3;
-            Vector3::new(positions[i], positions[i + 1], positions[i + 2]).map(f64::from)
-        });
-        (b - a).cross(&(c - a))
-    };
+    let normal = |positions: &[f32], t: &[u32]| own_planes::normal(&own_planes::triangle(positions, t));
     // A mirroring frame turns every triangle round; the caller rewinds them all.
     let sense = r.determinant().signum();
     indices.chunks_exact(3).all(|t| {
@@ -225,7 +223,7 @@ impl Execution {
         }
         let mut stats = crate::rect_fast::RectFastStats::default();
         let mut lines = [const { Vec::new() }; 3];
-        let cut_f = crate::rect_fast::cut_on_grid(&host_f, &host_f, &boxes, 0.0, &mut stats, Some(&mut lines))?;
+        let cut_f = crate::rect_fast::cut_on_grid(&host_f, &host_f, &boxes, 0.0, &mut stats, &mut lines)?;
         let mut merged = if overhang || boxes.len() < opening_count {
             // Keep the conforming grid if merging a thin web or shared jamb would tear it.
             crate::rect_fast::consolidate_keeping_closed(cut_f)

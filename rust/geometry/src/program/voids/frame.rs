@@ -94,6 +94,8 @@ impl<'a> VoidControl<'a> {
     }
 }
 
+/// Both the cut and its twin go through here, by one copy of it in the engine.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn place_output(output: &mut ProductOutput, at: &RootPlacement, router: &GeometryRouter) {
     match output {
         ProductOutput::Parts(parts) => {

@@ -5,6 +5,7 @@
 use super::super::{cut_on_grid, snap, RectFastStats};
 use super::*;
 use crate::kernel::{arrangement::box_mesh, mesh_bridge::tris_to_mesh};
+use crate::Point3;
 
 const HALF: [f64; 3] = [3.0, 0.085, 1.35];
 const MEET: &str = "openings that meet differ";
@@ -16,7 +17,7 @@ fn cut(openings: &[Opening]) -> (Vec<f32>, [Vec<f64>; 3], Aabb3) {
     let host = tris_to_mesh(&box_mesh(HALF.map(|h| -h), HALF));
     let boxes: Vec<_> = openings.iter().map(|&(min, max, _)| (min, max)).collect();
     let mut lines = [const { Vec::new() }; 3];
-    let mesh = cut_on_grid(&host, &host, &boxes, 0.0, &mut RectFastStats::default(), Some(&mut lines))
+    let mesh = cut_on_grid(&host, &host, &boxes, 0.0, &mut RectFastStats::default(), &mut lines)
         .expect("the analytic cut fires");
     (mesh.positions, lines, Aabb3::from_f32_positions(&host.positions))
 }

@@ -15,7 +15,7 @@ use nalgebra::Point3;
 pub(super) fn touches_interface(mesh: &Mesh, planes: &[Plane], corners: usize) -> bool {
     let clipper = ClippingProcessor::new();
     planes.iter().any(|plane| {
-        let eps = clipper.clip_eps(mesh, plane);
+        let eps = clipper.half_eps(mesh, plane);
         let on_plane = |&index: &u32| {
             let at = index as usize * 3;
             mesh.positions.get(at..at + 3).is_some_and(|p| {
@@ -32,9 +32,10 @@ pub(super) fn touches_interface(mesh: &Mesh, planes: &[Plane], corners: usize) -
 /// `geometry_id` is the corresponding layer's `material_id` (0 if the
 /// layer was an air gap / had no associated material).
 ///
-/// Slabs without a surface (plane missed the mesh, or clipper returned nothing
-/// but slivers) are dropped — callers should treat an empty result as "fall back to
-/// unsliced mesh".
+/// A slab without a surface (plane missed the mesh, or clipper returned nothing
+/// but slivers) is no layer. Its slivers go to the slab beside it, so the slabs
+/// together are all of `mesh`. Callers should treat an empty result as "fall back
+/// to unsliced mesh".
 pub(super) fn slice_mesh_into_layers(
     mesh: &Mesh,
     visual_layers: &[VisualLayer],
@@ -76,6 +77,8 @@ pub(super) fn slice_mesh_into_layers(
     // fresh `Mesh` (origin [0,0,0]); the input mesh + planes are in the element's
     // local frame (#1114), so the origin is restored on each band below.
     let mut remainder = mesh.clone();
+    // What comes before the first slab with a surface.
+    let mut slivers = Mesh::new();
 
     for (i, layer) in visual_layers.iter().enumerate() {
         let before_next: Option<&Plane> = if i + 1 == visual_layers.len() {
@@ -108,9 +111,13 @@ pub(super) fn slice_mesh_into_layers(
         slab.origin = mesh.origin;
 
         // Slivers of the host that lie on an interface can end up on either side
-        // of it. A slab of nothing else is no layer.
+        // of it, and so can the tip of a rib that ends there. A slab of nothing else
+        // is no layer, but without it the slab beside it stays open (#16112).
         if slab.has_surface() {
+            slab.merge(&std::mem::take(&mut slivers));
             out.sub_meshes.push(SubMesh::new(layer.material_id, slab));
+        } else {
+            out.sub_meshes.last_mut().map_or(&mut slivers, |last| &mut last.mesh).merge(&slab);
         }
     }
 

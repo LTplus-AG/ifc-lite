@@ -178,3 +178,48 @@ fn issue_14768_bodies_that_share_a_face_and_overlap_stay_closed() {
         assert!(behind.is_empty());
     }
 }
+
+/// A wall of 0.3 m x 4 m x 3 m with a recess from its far side to `floor`, closed
+/// and turned by `angle`.
+fn recessed(floor: f32, angle: f32) -> Mesh {
+    let (far, [y0, y1], [z0, z1]) = (0.3, [1., 2.], [0.7, 2.2]);
+    let mut mesh = Mesh::new();
+    for (x, [y0, y1], [z0, z1]) in [(0., [0., 4.], [0., 3.]), (far, [0., 4.], [0., 3.]), (far, [y0, y1], [z0, z1]), (floor, [y0, y1], [z0, z1])] {
+        for (y, z) in [(y0, z0), (y1, z0), (y1, z1), (y0, z1)] {
+            mesh.positions.extend([x * angle.cos() - y * angle.sin(), x * angle.sin() + y * angle.cos(), z]);
+        }
+    }
+    let mut ring = |from: u32, to: u32| {
+        for a in 0..4 {
+            let b = (a + 1) % 4;
+            mesh.indices.extend([from + a, from + b, to + b, from + a, to + b, to + a]);
+        }
+    };
+    ring(0, 4); // the four outer sides
+    ring(4, 8); // the far side, round the recess
+    ring(8, 12); // the sides of the recess
+    mesh.indices.extend([0, 2, 1, 0, 3, 2, 12, 13, 14, 12, 14, 15]);
+    mesh
+}
+
+#[test]
+fn issue_16109_a_recess_floor_beside_a_boundary_leaves_no_gap_between_the_layers() {
+    let grid = 1. / 65_536.;
+    for angle in [0., 0.3, 1.2, 2.9] {
+        for off in [-3., -1.01, -0.99, -0.5, -0.1, 0., 0.1, 0.5, 0.99, 1.01, 3.] {
+            let wall = recessed(0.125, angle);
+            assert!(directed_closed_exact(&wall));
+            let normal = Vector3::new(f64::from(angle.cos()), f64::from(angle.sin()), 0.);
+            let plane = Plane::new(Point3::from(normal * (0.125 + off * grid)), normal);
+            let kept = [&plane, &plane.reversed()].map(|plane| ClippingProcessor::new().clip_half(&wall, plane).unwrap());
+            let both = together(&kept[0], &kept[1]);
+            assert!(directed_closed_exact(&both), "turned by {angle}, {off} steps off");
+            assert!((area(&both) - area(&wall)).abs() < 1e-5, "turned by {angle}, {off} steps off");
+            if off.abs() < 0.99 {
+                // No strip between the floor and the boundary in either layer.
+                let thin = |half: &Mesh| half.indices.chunks_exact(3).any(|t| half.is_below_the_grid([t[0], t[1], t[2]]));
+                assert!(!kept.iter().any(thin), "turned by {angle}, {off} steps off");
+            }
+        }
+    }
+}

@@ -91,6 +91,8 @@ fn a_wall_beside_a_layer_that_only_touches_it_keeps_its_own_layer() {
     for (content, expected_area, offset, thicknesses, id, diag) in [
         (WALL, 28.2, -0.15, &[0.3, 0.1][..], 100, ok),
         (WALL, 28.2, -0.25, &[0.1, 0.3], 101, ok),
+        // The wall ends 8 um past the boundary: less than a step of the grid, so it touches.
+        (WALL, 28.2, -0.15, &[0.299992, 0.1], 100, ok),
         (WALL, 28.2, -0.15, &[0.4, 0.1], 6, "skip:cut-produced-<2"),
         // The layer that only touches the wall is the middle one.
         (WALL, 28.2, -0.15, &[0.3, 0.1, 0.1], 100, ok),

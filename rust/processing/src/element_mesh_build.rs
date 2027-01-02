@@ -41,7 +41,11 @@ pub(super) fn build_mesh_data(
     // Backstop for f32 vertex-storage collapse, at the single funnel for every
     // element MeshData, tallying what it removed — `produce_element_meshes`
     // drains that tally both into the result and into the closure retraction.
-    degenerate::clean(&mut mesh);
+    if id_is_material {
+        degenerate::clean_layer(&mut mesh);
+    } else {
+        degenerate::clean(&mut mesh);
+    }
     // Source vertex weld, second half (#4103). See `mesh_weld`'s module doc for
     // why a world-frame weld must not touch shared geometry, and `mesh_weld::weld`'s
     // for what legitimately arrives here.

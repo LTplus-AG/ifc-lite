@@ -156,12 +156,11 @@ export interface MeshData {
    * Types view draws orphan types (1) and instanced templates (2).
    * Use `selectModelMeshes` from `@ifc-lite/geometry/geometry-class` for Model view. */
   geometryClass?: number;
-  /** Per-element local-frame origin (WebGL Y-up, metres): world position of
-   *  vertex i = `origin + positions[3i..3i+3]`. Present when the wasm pipeline
-   *  emits a per-element frame (building-scale f32 precision); absent/[0,0,0]
-   *  means `positions` are already absolute world coords (legacy / native /
-   *  caches predating local frame). The renderer reconstructs world via a
-   *  per-batch model-matrix translate. */
+  /** Per-element origin in Y-up render metres. Add it once to each local
+   *  vertex in `positions` to get a render-frame point. An absent origin
+   *  means zero. For IFC world metres, convert that point with `viewerToIfcAxes`
+   *  and add `renderFrameWorldOffset(coordinateInfo)`. Both helpers are in
+   *  `@ifc-lite/geometry/world-frame`. */
   origin?: [number, number, number];
   /** Stable key for CPU caches that must distinguish *occurrences* sharing one
    *  `expressId`. GPU-instanced occurrences are materialized on demand as one
@@ -176,7 +175,7 @@ export interface MeshData {
    *  were BEFORE the element's `IfcLocalPlacement` was baked in (issue #1474).
    *  Absent when not captured (e.g. an instancing template, or a mesh built
    *  outside the standard element pipeline). Unrelated to `origin`, which is
-   *  a *world*-space translation captured AFTER placement, purely for f32
+   *  a render-frame translation captured AFTER placement, purely for f32
    *  precision — don't conflate the two. */
   localBounds?: { min: [number, number, number]; max: [number, number, number] };
   /** The resolved `IfcLocalPlacement` chain applied to this mesh (issue
@@ -316,7 +315,7 @@ export interface PointCloudAsset {
   /** Federation index — set when multiple models are loaded. */
   modelIndex?: number;
   /** Local-frame origin (renderer Y-up, metres), the same contract as
-   *  {@link MeshData.origin}: world position of point i =
+   *  {@link MeshData.origin}: render position of point i =
    *  `origin + chunk.positions[3i..3i+3]`, and `chunk.bbox` is relative to it.
    *  Kept in f64 so a cloud far from the origin (national-grid coordinates,
    *  where one f32 step is 0.25 m) keeps its millimetres. Absent means the

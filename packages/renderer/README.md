@@ -47,7 +47,7 @@ try {
   );
   if (!model.length) throw new Error('No placed parts');
   const upload = renderer.loadGeometry(model);
-  if (!upload.ok) throw new Error(upload.reason);
+  if (upload.ok === false) throw new Error(upload.reason);
   renderer.fitToView();
   renderer.render();
 } catch (error) {

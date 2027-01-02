@@ -78,7 +78,7 @@ export function buildSpatialQueryMethods(): MethodSchema[] {
     },
     {
       name: 'decomposes',
-      doc: 'Get parts of an entity via IfcRelAggregates/IfcRelNests (pass { transitive: true } for every level, nearest first; omits the entity itself and does not follow spatial containment)',
+      doc: 'Get parts of an entity via IfcRelAggregates/IfcRelNests (pass { transitive: true } for every level, nearest first, omitting the entity itself; does not follow spatial containment)',
       args: ['dump', 'dump'],
       paramNames: ['entity', 'options'],
       tsParamTypes: ['BimEntity', '{ transitive?: boolean } | undefined'],

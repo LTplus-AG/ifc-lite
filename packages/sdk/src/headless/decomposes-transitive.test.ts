@@ -147,22 +147,21 @@ describe('bim.decomposes transitive option (#16138)', () => {
     expect(entityData).toHaveBeenCalledTimes(4);
   });
 
-  it('ignores non-options second arguments such as Array.prototype.map indices', async () => {
+  it('keeps refs.map(readBim.decomposes) working and ignores non-options second arguments', async () => {
     const session = await openModel(bytes(threeLevelIfc()), { modelId: 'model' });
     try {
+      const readBim = createHeadlessReadBim(session.store, 'model');
       const root: EntityRef = { modelId: 'model', expressId: 20 };
       const level1: EntityRef = { modelId: 'model', expressId: 21 };
       const refs = [root, level1];
 
       const expected = refs.map((r) => session.bim.decomposes(r));
-      const mapped = refs.map((r, i) => session.bim.decomposes(r, i as never));
+      const mapped = refs.map(readBim.decomposes);
       expect(mapped).toEqual(expected);
 
-      expect(session.bim.decomposes(root, null as never)).toEqual(expected[0]);
-      expect(session.bim.decomposes(root, true as never)).toEqual(expected[0]);
-      expect(session.bim.decomposes(root, 'true' as never)).toEqual(expected[0]);
-      expect(session.bim.decomposes(root, [] as never)).toEqual(expected[0]);
-      expect(session.bim.decomposes(root, { transitive: 1 as never })).toEqual(expected[0]);
+      for (const nonOptions of [0, 1, null, true, 'true', [], { transitive: 1 }]) {
+        expect(Reflect.apply(session.bim.decomposes, session.bim, [root, nonOptions])).toEqual(expected[0]);
+      }
       expect(Object.keys(mapped[0][0])).toEqual(Object.keys(expected[0][0]));
     } finally {
       session.close();

@@ -2212,7 +2212,8 @@ declare const bim: {
     contains(entity: BimEntity): BimEntity[];
     /** Get the parent aggregate of an entity */
     decomposedBy(entity: BimEntity): BimEntity | null;
-    /** Get parts of an entity via IfcRelAggregates/IfcRelNests (pass { transitive: true } for every level, nearest first; omits the entity itself and does not follow spatial containment) */
+    /** Get parts of an entity via IfcRelAggregates/IfcRelNests (pass { transitive: true } for every level, nearest first, omitting the entity itself; does not follow spatial containment) */
+    decomposes(entity: BimEntity): BimEntity[];
     decomposes(entity: BimEntity, options?: { transitive?: boolean }): BimEntity[];
     /** Get the containing building storey of an entity */
     storey(entity: BimEntity): BimEntity | null;

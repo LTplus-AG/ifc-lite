@@ -247,19 +247,22 @@ export class QueryReader {
    * Parts of `ref` via `IfcRelAggregates` and `IfcRelNests`, reflecting the
    * current state including unsaved edits.
    *
-   * Returns `EntityData[]` of direct parts when called without options. With
-   * `{ transitive: true }`, walks every level breadth-first (nearest level
-   * first), returning each descendant once and ending cycles quietly.
+   * Returns `EntityData[]` of direct parts when called without options (a
+   * direct self-link is kept as today). With `{ transitive: true }`, walks
+   * every level breadth-first (nearest level first), omits `ref` itself,
+   * returns each descendant once, and ends cycles quietly.
    *
-   * Does not include `ref` itself, and does not follow spatial containment
-   * (`IfcRelContainedInSpatialStructure` — use `contains`) or openings/voids
-   * (`IfcRelVoidsElement` — use `related`).
+   * Does not follow spatial containment (`IfcRelContainedInSpatialStructure` —
+   * use `contains`) or openings/voids (`IfcRelVoidsElement` — use `related`).
    *
    * ```ts
    * const all = [ref, ...bim.decomposes(ref, { transitive: true }).map((e) => e.ref)];
+   * // Requires a viewer host:
    * bim.viewer.colorize(all, '#ff0000'); // or hide(all), isolate(all), select(all), flyTo(all)
    * ```
    */
+  decomposes(ref: EntityRef): EntityData[];
+  decomposes(ref: EntityRef, options?: { transitive?: boolean }): EntityData[];
   decomposes(ref: EntityRef, options?: { transitive?: boolean }): EntityData[] {
     const transitive =
       options !== null &&

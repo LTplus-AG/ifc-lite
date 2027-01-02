@@ -105,8 +105,15 @@ function normalizeOptional(tsType) {
   return { type: tsType, optional: false };
 }
 
+/**
+ * Methods that previously took one argument and gained an optional second
+ * options object; emit the one-argument overload alongside the full signature
+ * so callbacks such as `entities.map(bim.query.decomposes)` still type-check.
+ */
+const ONE_ARG_CALLBACK_OVERLOADS = new Set(['query.decomposes']);
+
 /** Generate a TypeScript method signature from a MethodSchema */
-function methodSignature(m) {
+function methodSignature(nsName, m) {
   const params = [];
 
   for (let i = 0; i < m.args.length; i++) {
@@ -135,7 +142,12 @@ function methodSignature(m) {
     returnType = 'unknown';
   }
 
-  return `    /** ${m.doc} */\n    ${m.name}(${params.join(', ')}): ${returnType};`;
+  const doc = `    /** ${m.doc} */`;
+  const full = `    ${m.name}(${params.join(', ')}): ${returnType};`;
+  if (ONE_ARG_CALLBACK_OVERLOADS.has(`${nsName}.${m.name}`) && params.length >= 2) {
+    return `${doc}\n    ${m.name}(${params[0]}): ${returnType};\n${full}`;
+  }
+  return `${doc}\n${full}`;
 }
 
 let derivedLines;
@@ -309,7 +321,7 @@ for (const ns of NAMESPACE_SCHEMAS) {
   lines.push(`  /** ${ns.doc} */`);
   lines.push(`  ${ns.name}: {`);
   for (const method of ns.methods) {
-    lines.push(methodSignature(method));
+    lines.push(methodSignature(ns.name, method));
   }
   lines.push('  };');
 }

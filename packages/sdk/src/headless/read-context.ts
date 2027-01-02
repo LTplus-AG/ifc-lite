@@ -48,11 +48,13 @@ export interface HeadlessReadBim {
   contains(ref: EntityRef): EntityData[];
   decomposedBy(ref: EntityRef): EntityData | null;
   /**
-   * Parts of `ref` via `IfcRelAggregates` and `IfcRelNests`. Pass
-   * `{ transitive: true }` for every level, nearest first, each element once
-   * (cycles ended quietly). Omits `ref` itself and does not follow spatial
-   * containment or openings/voids.
+   * Parts of `ref` via `IfcRelAggregates` and `IfcRelNests`. Without options,
+   * returns direct parts (a direct self-link is kept as today). Pass
+   * `{ transitive: true }` for every level, nearest first, omitting `ref`
+   * itself, each descendant once (cycles ended quietly). Does not follow
+   * spatial containment or openings/voids.
    */
+  decomposes(ref: EntityRef): EntityData[];
   decomposes(ref: EntityRef, options?: { transitive?: boolean }): EntityData[];
   storey(ref: EntityRef): EntityData | null;
   path(ref: EntityRef): EntityData[];
@@ -82,7 +84,7 @@ export function createHeadlessReadBim(
     containedIn: (ref) => core.containedIn(ref),
     contains: (ref) => core.contains(ref),
     decomposedBy: (ref) => core.decomposedBy(ref),
-    decomposes: (ref, options) => core.decomposes(ref, options),
+    decomposes: (ref: EntityRef, options?: { transitive?: boolean }): EntityData[] => core.decomposes(ref, options),
     storey: (ref) => core.storey(ref),
     path: (ref) => core.path(ref),
     storeys: () => core.storeys(),

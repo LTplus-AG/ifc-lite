@@ -4,6 +4,7 @@
 
 /**
  * Browser-side wrapper around `parser.worker.ts`.
+ * For a normal STEP or IFCZIP file use parseModel and check report.completeness.
  *
  * Lifecycle:
  *   1. Caller allocates a SharedArrayBuffer for the IFC bytes (so that the

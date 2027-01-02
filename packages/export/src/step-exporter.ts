@@ -386,9 +386,9 @@ export class StepExporter {
 }
 
 /**
- * Quick export function for simple use cases.
- * Returns content as a string (may fail for very large files due to V8 string limit).
- * For large files, use StepExporter directly and work with the Uint8Array content.
+ * Export a parsed store with no overlay edits. Returns STEP text.
+ * When the model has a MutablePropertyView, use new StepExporter(store, view).export({ schema: store.schemaVersion, applyMutations: true }).
+ * Very large files may fail the V8 string limit; then use StepExporter and the Uint8Array content.
  */
 export function exportToStep(dataStore: IfcDataStore, options?: Partial<StepExportOptions>): string {
   const result = new StepExporter(dataStore).export({

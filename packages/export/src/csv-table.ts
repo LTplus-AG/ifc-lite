@@ -38,6 +38,7 @@ export function csvCellOf(value: unknown, delimiter = ','): string {
   return escapeCsvCell(raw, { delimiter, quoteWhitespacePadded: true });
 }
 
+/** Serialise rows to CSV. For a list people read use ifc-lite schedule; for raw rows use ifc-lite export --format csv or bim.export.csv. */
 export function tableToCsv<Row extends object>(
   columns: readonly TableColumn<Row>[],
   rows: readonly Row[],

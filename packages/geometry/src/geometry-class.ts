@@ -79,7 +79,8 @@ export function isModelViewGeometryClass(geometryClass: number, hasPlacedGeometr
   return true;
 }
 
-/** The meshes the Model view draws, in input order: what a 2D drawing cuts (#2058). */
+/** The meshes the Model view draws, in input order: what a 2D drawing cuts (#2058).
+ * For a normal load draw placed parts only (isPlacedGeometryClass). Use this for a type library. */
 export function selectModelMeshes<T extends { geometryClass?: number }>(meshes: readonly T[]): T[] {
   const hasPlacedGeometry = meshes.some((m) => isPlacedGeometryClass(geometryClassOf(m)));
   return meshes.filter((m) => isModelViewGeometryClass(geometryClassOf(m), hasPlacedGeometry));

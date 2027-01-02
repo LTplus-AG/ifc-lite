@@ -110,6 +110,8 @@ export interface IDSValidationSummary {
   passedSpecifications: number;
   /** Specifications that failed */
   failedSpecifications: number;
+  /** Subset of failures without a definite violation because a check was unreadable. */
+  notEvaluatedSpecifications?: number;
   /** Total entities checked across all specifications */
   totalEntitiesChecked: number;
   /** Entities that passed all requirements */

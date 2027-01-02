@@ -13,7 +13,9 @@ npm install @ifc-lite/sdk
 ```ts
 import { openModel } from '@ifc-lite/sdk/headless';
 
-const model = await openModel(await fetch('model.ifc').then(r => r.arrayBuffer()));
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const model = await openModel(await response.arrayBuffer());
 try {
   if (model.report.completeness !== 'complete') throw new Error('Incomplete or unknown record coverage');
   const walls = model.bim.query().byType('IfcWall').toArray();
@@ -35,8 +37,8 @@ For embedded or remote contexts, continue using `createBimContext({ backend })` 
 
 ## Namespaces
 
-- `bim.query()` - fluent entity queries by type, property, quantity
-- `bim.model` / `bim.mutate` / `bim.store` - model info, edits, raw store access
+- `bim.query()` - fluent entity queries by type, property, quantity (`bim.query.byType()` is sandbox-only; use `bim.query().byType(...)` in scripts and apps)
+- `bim.model` / `bim.mutate` / `bim.store` - model info, edits, raw store access. Use `bim.model.activeId()` and handle `null` when no model is active (never hardcode `'default'`).
 - `bim.store.setPositionalAttribute` / `bim.mutate.setAttribute` - renaming a
   property set (`Name`, index 2) throws `SetRenameConflictError` from
   `@ifc-lite/mutations` when a pending edit or deletion of one of its members
@@ -141,9 +143,9 @@ real native host producers. Capture starts before evaluation, binds full source
 SHA-256 and owner/store/view revision, then retains cloned native facts/counts.
 Reads revalidate source ownership, withhold entire out-of-scope target envelopes
 and report incomplete/unsupported/bounded coverage. These live captures do not
-claim portable historical recovery. See [the native capture contract](../../docs/guide/scripting-sdk.md#native-review-capture-lifecycle).
+claim portable historical recovery. See [the native capture contract](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/scripting-sdk.md#native-review-capture-lifecycle).
 
-Native Review capture retention separates 32 pending operations from 32 settled producer/definition/source contexts. Successful reruns replace matching contexts; failures abandon pending reservations and preserve earlier matching facts as historical evidence. Distinct-context eviction reports unknown omitted history rather than complete coverage. Operation ordering is established before source proof awaits. See [the retention and failure contract](../../docs/guide/scripting-sdk.md#native-review-capture-lifecycle).
+Native Review capture retention separates 32 pending operations from 32 settled producer/definition/source contexts. Successful reruns replace matching contexts; failures abandon pending reservations and preserve earlier matching facts as historical evidence. Distinct-context eviction reports unknown omitted history rather than complete coverage. Operation ordering is established before source proof awaits. See [the retention and failure contract](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/scripting-sdk.md#native-review-capture-lifecycle).
 
 ### Portable saved evidence
 

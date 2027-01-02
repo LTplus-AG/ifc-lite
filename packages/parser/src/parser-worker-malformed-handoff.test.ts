@@ -304,7 +304,11 @@ describe('parser.worker.ts entity-index wait on an out-of-core source', () => {
     if (source instanceof SharedArrayBuffer) expect(vi.getTimerCount()).toBe(1);
     vi.advanceTimersByTime(61_000);
     vi.useRealTimers();
-    return warn.mock.calls.some(([m]) => String(m).includes('entity-index timeout'));
+    const timeouts = warn.mock.calls.map(String).filter(line => line.includes('entity-index timeout'));
+    if (source instanceof SharedArrayBuffer) {
+      expect(timeouts).toEqual([expect.stringMatching(/geometry.*60000ms.*scan/i)]);
+    }
+    return timeouts.length > 0;
   }
 
   it('a resident source still gives up after 60 s (control: the fake clock drives the timeout)', async () => {
@@ -324,4 +328,18 @@ describe('parser.worker.ts entity-index wait on an out-of-core source', () => {
     await settle();
     assertParsed();
   }, 30_000);
+});
+
+it('explains an empty recovery after an empty index handoff (#16104)', async () => {
+  const source = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=garbage;ENDSEC;END-ISO-10303-21;').buffer;
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    post({ type: 'parse', id: 'bad', source, waitForEntityIndex: true });
+    post({ type: 'set-entity-index', ids: new Uint32Array(), starts: new Uint32Array(), lengths: new Uint32Array() });
+    await settle();
+    assertParsed();
+    expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/no record.*parseModel/)]);
+  } finally {
+    warn.mockRestore();
+  }
 });

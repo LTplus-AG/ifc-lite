@@ -26,6 +26,7 @@ import type {
   ParentInfo,
 } from '../types.js';
 
+import { registerSourceEvidence } from './source-evidence.js';
 import { flattenMaterials } from './materials.js';
 import { createExternalReferenceContext, resolveClassifications, type ExternalReferenceContext } from './classifications.js';
 import { resolvePartOfAncestors } from './ancestors.js';
@@ -380,5 +381,6 @@ export function createDataAccessor(
     },
   };
 
+  registerSourceEvidence(store, accessor);
   return accessor;
 }

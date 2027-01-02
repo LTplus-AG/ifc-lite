@@ -88,6 +88,10 @@ describe('host failures on a real parsed model (#7482)', () => {
     expect([walls.status, walls.error]).toEqual(['pass', undefined]);
     expect(pattern.status).toBe('fail');
     expect(pattern.error).toMatch(/^Specification could not be evaluated: unsafe regex pattern rejected/);
+    expect(pattern.notEvaluated).toEqual([{ expressId: null, reason: pattern.error }]);
+    expect(report.summary).toMatchObject({
+      failedSpecifications: 1, notEvaluatedSpecifications: 1, passedSpecifications: 2,
+    });
     expect([slabs.status, slabs.error]).toEqual(['pass', undefined]);
   });
 
@@ -158,6 +162,8 @@ describe('host failures on a real parsed model (#7482)', () => {
     const [walls, slabs, wallsAgain] = outcome(report);
     expect(walls).toEqual(baseline[0]);
     expect(slabs).toEqual(['Slabs have a Name', 'fail', 0, 0, 0, 'Specification could not be evaluated: the thrown object cannot be converted to text']);
+    expect(report.specificationResults[1].notEvaluated).toEqual([{ expressId: null, reason: slabs[5] }]);
+    expect(report.summary.notEvaluatedSpecifications).toBe(1);
     expect(wallsAgain).toEqual(baseline[2]);
   });
 });

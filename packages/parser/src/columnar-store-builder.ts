@@ -12,6 +12,7 @@
  * serializes the raw columns back to the host.
  */
 
+import { assertParsedSourceEntities, warnEmptyRecovery } from './empty-step-input.js';
 import { newSelectionRelationshipIndex } from './selection-relationship-index.js';
 import { indexPropertyRelationships } from './index-property-relationships.js';
 import { buildColumnarEntitiesAndHierarchy } from './columnar-entity-table.js';
@@ -177,25 +178,31 @@ export async function buildColumnarStore(
 
     // === EXTRACT LENGTH UNIT SCALE ===
     options.onProgress?.({ phase: 'extracting units', percent: 85 });
-    const { scale: lengthUnitScale, source: lengthUnitSource } = resolveLengthUnit(byteReader, entityIndex, undefined, emitDiagnostic); // #7395
+    // No project is expected in an empty DATA section. Keep the usual
+    // unconfirmed metadata but skip missing-project noise on empty scans.
+    const { scale: lengthUnitScale, source: lengthUnitSource } = resolveLengthUnit(
+        byteReader, entityIndex, undefined, totalEntities ? emitDiagnostic : undefined, totalEntities ? undefined : () => {},
+    );
 
     // === BUILD SPATIAL HIERARCHY ===
     options.onProgress?.({ phase: 'building hierarchy', percent: 90 });
 
     let spatialHierarchy: SpatialHierarchy | undefined;
-    try {
-        const hierarchyBuilder = new SpatialHierarchyBuilder();
-        spatialHierarchy = hierarchyBuilder.build(
-            entityTable,
-            hierarchyRelGraph,
-            strings,
-            byteReader,
-            entityIndex,
-            lengthUnitScale
-        );
-        logPhase('spatial hierarchy');
-    } catch (error) {
-        console.warn('[ColumnarParser] Failed to build spatial hierarchy:', error);
+    if (totalEntities) {
+        try {
+            const hierarchyBuilder = new SpatialHierarchyBuilder();
+            spatialHierarchy = hierarchyBuilder.build(
+                entityTable,
+                hierarchyRelGraph,
+                strings,
+                byteReader,
+                entityIndex,
+                lengthUnitScale
+            );
+            logPhase('spatial hierarchy');
+        } catch (error) {
+            console.warn('[ColumnarParser] Failed to build spatial hierarchy:', error);
+        }
     }
 
     // === EMIT SPATIAL HIERARCHY EARLY ===
@@ -351,8 +358,14 @@ export async function scanAndBuildColumnarStore(
     buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
     options: EntityScanOptions & ColumnarParseOptions = {},
     workerScan?: WorkerScanFn,
+    validationLabel?: string,
 ): Promise<IfcDataStore> {
     const { entityRefs, entityColumns, processed, elapsedMs, scanPath } = await scanColumnarEntitiesCore(buffer, options, workerScan);
     parserScanLog.debug(`Fast scan: ${processed} entities in ${elapsedMs.toFixed(0)}ms (path=${scanPath})`);
+    if (!(entityColumns?.expressIds.length ?? entityRefs.length)) {
+        const input = isSourceBytes(buffer) ? buffer : new Uint8Array(buffer);
+        if (validationLabel !== undefined) assertParsedSourceEntities({ entityCount: 0 }, input, validationLabel);
+        else warnEmptyRecovery(input);
+    }
     return buildColumnarStore(buffer, entityColumns ?? entityRefs, options);
 }

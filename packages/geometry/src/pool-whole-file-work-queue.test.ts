@@ -35,6 +35,8 @@ function installWholeFilePool(script: {
   chunks: Array<{ jobs: Uint32Array; affinity?: Uint32Array }>;
   /** Worker indices that hold their first slice until released manually. */
   stallWorker?: number;
+  unitRefused?: boolean;
+  projectUnits?: import('./project-unit-batches.js').ProjectUnitColumns;
   /** Keep first wave in flight on worker 0 until chunk 2 arrives. */
   holdFirstWave?: boolean;
 }) {
@@ -75,13 +77,15 @@ function installWholeFilePool(script: {
         if (msg.type === 'prepass-streaming') {
           queueMicrotask(() => {
             const emit = (event: Record<string, unknown>) => reply({ type: 'prepass-stream', event });
-            emit({ type: 'meta', unitScale: 1, rtcOffset: new Float64Array(3), needsShift: false });
+            emit({ type: 'meta', unitScale: script.unitRefused ? NaN : 1, unitRefused: script.unitRefused,
+              rtcOffset: new Float64Array(3), needsShift: false });
             emit({ type: 'entity-index', ids: Uint32Array.of(1), starts: Uint32Array.of(0), lengths: Uint32Array.of(12) });
             emit({
               type: 'styles',
               styleIds: new Uint32Array(0), styleColors: new Uint8Array(0),
               voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0),
             });
+            if (script.projectUnits) emit({ type: 'project-units', ...script.projectUnits });
             let totalJobs = 0;
             for (const c of script.chunks) {
               totalJobs += Math.floor(c.jobs.length / 3);
@@ -157,6 +161,64 @@ afterEach(() => {
 });
 
 describe('whole-file multi-worker demand-driven work queue', () => {
+  it('keeps a whole-file unit refusal after rtcOffset with no job chunks (#7678, #16104)', async () => {
+    installWholeFilePool({ chunks: [], unitRefused: true });
+    const sab = new SharedArrayBuffer(64 * 1024);
+    const events = [];
+    for await (const event of processParallel(new Uint8Array(sab), new CoordinateHandler(), undefined, sab,
+      { workerCountOverride: 2, outOfCore: false })) events.push(event.type);
+    expect(events).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
+  });
+
+  it('waits for the project units before treating a refused first project as a whole-file refusal (#16104)', async () => {
+    installWholeFilePool({
+      chunks: [], unitRefused: true,
+      projectUnits: {
+        jobIds: new Uint32Array(), jobClasses: new Uint32Array(),
+        lengthScales: Float64Array.of(NaN, 1), planeAngles: Float64Array.of(1, 1),
+      },
+    });
+    const sab = new SharedArrayBuffer(64 * 1024);
+    for await (const event of processParallel(new Uint8Array(sab), new CoordinateHandler(), undefined, sab,
+      { workerCountOverride: 2, outOfCore: false })) expect(event.type).not.toBe('unitRefused');
+    expect(vi.mocked(console.warn).mock.calls.map(String).filter(line => /length unit/i.test(line))).toEqual([]);
+  });
+
+  it.each([0, 1])('skips no products for an unscheduled unit class with %i valid jobs (#16104)', async count => {
+    installWholeFilePool({
+      chunks: count ? [{ jobs: makeJobs(count, 10) }] : [],
+      projectUnits: {
+        jobIds: Uint32Array.of(11), jobClasses: Uint32Array.of(1),
+        lengthScales: Float64Array.of(1, NaN), planeAngles: Float64Array.of(1, 1),
+      },
+    });
+    const sab = new SharedArrayBuffer(64 * 1024);
+    for await (const event of processParallel(new Uint8Array(sab), new CoordinateHandler(), undefined, sab,
+      { workerCountOverride: 2, outOfCore: false })) expect(event.type).not.toBe('unitRefused');
+    expect(vi.mocked(console.warn).mock.calls.map(String).filter(line => /length unit/i.test(line))).toEqual([]);
+  });
+
+  it('reports one partial length unit refusal over multiple job chunks (#16104)', async () => {
+    installWholeFilePool({
+      chunks: [{ jobs: makeJobs(2, 10) }, { jobs: makeJobs(2, 20) }],
+      projectUnits: {
+        jobIds: Uint32Array.of(11, 21), jobClasses: Uint32Array.of(1, 1),
+        lengthScales: Float64Array.of(1, NaN), planeAngles: Float64Array.of(1, 1),
+      },
+    });
+    const sab = new SharedArrayBuffer(64 * 1024);
+    const events = [];
+    for await (const event of processParallel(new Uint8Array(sab), new CoordinateHandler(), undefined, sab,
+      { workerCountOverride: 2, outOfCore: false })) {
+      events.push(event.type);
+      if (event.type === 'unitRefused') expect(event.partial).toBe(true);
+    }
+    expect(events.filter(type => type === 'unitRefused')).toHaveLength(1);
+    expect(events).toContain('complete');
+    expect(vi.mocked(console.warn).mock.calls.map(String).filter(line => /length unit/i.test(line)))
+      .toEqual([expect.stringMatching(/2 products.*#11.*#21/)]);
+  });
+
   it('lets fast workers steal unique-job slices around a slow straggler while capping in-flight slices at <=2', async () => {
     const total = 4096;
     const jobs = makeJobs(total, 1);

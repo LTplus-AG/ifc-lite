@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import { reviveJsonMeshTypedArrays } from './json-mesh-typed-arrays.js';
 import { pollCachedData } from './poll-cached-data.js';
 import { bodyBudgetMs } from './request-deadline.js';
 import { withNarrowedCoordinateSpace,
@@ -150,7 +151,9 @@ export class IfcServerClient {
       throw await this.handleError(response);
     }
 
-    return withNarrowedCoordinateSpace<ParseResponse>(await response.json());
+    const parsed = await response.json();
+    reviveJsonMeshTypedArrays(parsed);
+    return withNarrowedCoordinateSpace<ParseResponse>(parsed);
   }
 
   /**
@@ -348,7 +351,9 @@ export class IfcServerClient {
       throw await this.handleError(response);
     }
 
-    return withNarrowedCoordinateSpace<ParseResponse>(await response.json());
+    const parsed = await response.json();
+    reviveJsonMeshTypedArrays(parsed);
+    return withNarrowedCoordinateSpace<ParseResponse>(parsed);
   }
 
   /** Decode an error response from the server (the `{ error, code }` envelope). */

@@ -15,7 +15,12 @@
  * the two against each other on real reporter output.
  */
 
-import type { IDSReportInput } from '@ifc-lite/bcf';
+import type {
+  IDSEntityResultInput,
+  IDSReportInput,
+  IDSRequirementResultInput,
+  IDSSpecResultInput,
+} from '@ifc-lite/bcf';
 
 /** The topic cap the viewer passes to `createBCFFromIDSReport` (its package default). */
 export const IDS_BCF_MAX_TOPICS = 1000;
@@ -27,6 +32,29 @@ export interface IdsBcfTopicEstimateInput {
   includePassingEntities: boolean;
 }
 
+function isNotEvaluatedRequirement(
+  spec: IDSSpecResultInput,
+  entity: IDSEntityResultInput,
+  req: IDSRequirementResultInput,
+): boolean {
+  if (req.status !== 'fail' || !req.failureReason || !spec.notEvaluated?.length) return false;
+  return spec.notEvaluated.some(
+    gap => (gap.expressId === null || gap.expressId === entity.expressId) && gap.reason === req.failureReason,
+  );
+}
+
+function hasProvenEntityFailure(spec: IDSSpecResultInput, entity: IDSEntityResultInput): boolean {
+  if (entity.passed) return false;
+  if (!spec.notEvaluated?.length) return true;
+  const failed = entity.requirementResults.filter(r => r.status === 'fail');
+  return failed.length === 0 || failed.some(r => !isNotEvaluatedRequirement(spec, entity, r));
+}
+
+function needsCardinalityFallback(spec: IDSSpecResultInput, provenFailedCount: number): boolean {
+  return spec.entityResults.length === 0 ||
+    (Boolean(spec.notEvaluated?.length) && provenFailedCount === 0 && spec.cardinalityResult?.passed === false);
+}
+
 /** Topics the report yields for `settings` before the cap is applied. */
 export function estimateIdsBcfTopicCount(
   report: Pick<IDSReportInput, 'specificationResults'>,
@@ -34,25 +62,34 @@ export function estimateIdsBcfTopicCount(
 ): number {
   let count = 0;
   for (const spec of report.specificationResults) {
+    if (spec.notEvaluated?.length) {
+      count++;
+      if (spec.error) continue;
+    }
     switch (topicGrouping) {
       case 'per-specification':
         if (spec.status === 'fail') count++;
         break;
-      case 'per-entity':
+      case 'per-entity': {
         if (spec.status === 'not_applicable') break;
-        if (spec.status === 'fail' && spec.entityResults.length === 0) { count++; break; }
+        const provenFailedCount = spec.entityResults.filter(e => hasProvenEntityFailure(spec, e)).length;
+        if (spec.status === 'fail' && needsCardinalityFallback(spec, provenFailedCount)) count++;
         for (const entity of spec.entityResults) {
-          if (!entity.passed || includePassingEntities) count++;
+          if (hasProvenEntityFailure(spec, entity) || (entity.passed && includePassingEntities)) count++;
         }
         break;
-      case 'per-requirement':
+      }
+      case 'per-requirement': {
         if (spec.status !== 'fail') break;
-        if (spec.entityResults.length === 0) { count++; break; }
-        for (const entity of spec.entityResults) {
-          if (entity.passed) continue;
-          for (const req of entity.requirementResults) if (req.status === 'fail') count++;
+        const provenFailedEntities = spec.entityResults.filter(e => hasProvenEntityFailure(spec, e));
+        if (needsCardinalityFallback(spec, provenFailedEntities.length)) { count++; break; }
+        for (const entity of provenFailedEntities) {
+          for (const req of entity.requirementResults) {
+            if (req.status === 'fail' && !isNotEvaluatedRequirement(spec, entity, req)) count++;
+          }
         }
         break;
+      }
     }
   }
   return count;

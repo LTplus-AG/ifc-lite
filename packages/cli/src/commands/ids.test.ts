@@ -207,3 +207,78 @@ describe('idsCommand zero-specification ruleset (#5190)', () => {
     }
   });
 });
+
+// #15686: an unreadable restriction is neither a clean pass nor proof of a violation.
+const unresolved = `<specification name="Unreadable" ifcVersion="IFC4">
+  <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+  <requirements><attribute cardinality="prohibited"><name><simpleValue>Name</simpleValue></name>
+    <value><xs:restriction base="xs:integer"><xs:minInclusive value="9007199254740993"/></xs:restriction></value>
+  </attribute></requirements></specification>`;
+function prohibition(entity: string, props = '') {
+  return `<specification name="Prohibited" ifcVersion="IFC4"><applicability minOccurs="0" maxOccurs="0">
+    <entity><name><simpleValue>${entity}</simpleValue></name></entity>${props}</applicability></specification>`;
+}
+async function validateText(rules: string, json = false) {
+  const file = join(scratchDir, 'input.ids');
+  writeFileSync(file, `<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+    <info><title>Probe</title></info><specifications>${rules}</specifications></ids>`);
+  const chunks = capturedStdout();
+  const previous = process.exitCode;
+  try {
+    await idsCommand([PASS_IFC, file, ...(json ? ['--json'] : [])]);
+    return { code: process.exitCode, text: chunks.join('') };
+  } finally {
+    process.exitCode = previous;
+  }
+}
+
+describe('IDS evaluation gaps', () => {
+  // #4259: this fixture has a GlobalId but no Name, so check the populated attribute.
+  const refused = `<specification name="Refused pattern" ifcVersion="IFC4">
+    <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+    <requirements><attribute><name><simpleValue>GlobalId</simpleValue></name>
+      <value><xs:restriction base="xs:string"><xs:pattern value="(a+)+b"/></xs:restriction></value>
+    </attribute></requirements></specification>`;
+
+  it('exits 2 for a refused pattern and explains the incomplete check', async () => {
+    const out = await validateText(refused);
+    expect(out.code).toBe(2);
+    expect(out.text).toContain('Result: NOT EVALUATED');
+    expect(out.text).toContain('unsafe regex pattern rejected');
+  });
+
+  it('reports a refused pattern as a rule-wide gap in JSON', async () => {
+    const out = await validateText(refused, true);
+    expect(out.code).toBe(2);
+    expect(JSON.parse(out.text)).toMatchObject({
+      summary: { failedSpecifications: 1, notEvaluatedSpecifications: 1 },
+      report: { specificationResults: [{ notEvaluated: [
+        { expressId: null, reason: expect.stringContaining('unsafe regex pattern rejected') },
+      ] }] },
+    });
+  });
+
+  it('reports the reason and exits 2 when only verification failed', async () => {
+    const out = await validateText(unresolved);
+    expect(out.code).toBe(2);
+    expect(out.text).toContain('0/1 passed, 1 not evaluated');
+    expect(out.text).toContain('9007199254740993');
+    expect(out.text).toContain('Result: NOT EVALUATED');
+  });
+
+  it('retains evidence in JSON and gives proven failures priority', async () => {
+    const out = await validateText(unresolved + prohibition('IFCWALL'), true);
+    expect(out.code).toBe(1);
+    const json = JSON.parse(out.text);
+    expect(json.summary).toMatchObject({ failedSpecifications: 2, notEvaluatedSpecifications: 1 });
+    expect(json.report.specificationResults[0].notEvaluated[0].reason).toContain('9007199254740993');
+  });
+
+  it('warns on unknown names without changing an empty prohibition', async () => {
+    const out = await validateText(prohibition('IFCWALLL') + prohibition('IFCWALL',
+      '<property><propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet><baseName><simpleValue>IsExternall</simpleValue></baseName></property>'));
+    expect(out.code).toBe(0);
+    expect(out.text).toMatch(/warning.*IFCWALLL/i);
+    expect(out.text).toMatch(/warning.*IsExternall/i);
+  });
+});

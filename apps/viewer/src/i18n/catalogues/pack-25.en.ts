@@ -14,6 +14,7 @@ export const pack25En = {
   'idsPanel.status.passed': 'Passed',
   'idsPanel.status.failed': 'Failed',
   'idsPanel.status.notApplicable': 'Not Applicable',
+  'idsPanel.status.couldNotCheck': 'Could not be checked',
   'idsPanel.entities': { one: '{countDisplay} entity', other: '{countDisplay} entities' },
   'idsPanel.passedCount': { one: '{countDisplay} passed', other: '{countDisplay} passed' },
   'idsPanel.failedCount': { one: '{countDisplay} failed', other: '{countDisplay} failed' },

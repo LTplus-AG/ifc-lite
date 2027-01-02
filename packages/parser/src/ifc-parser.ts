@@ -12,6 +12,7 @@
  */
 
 import type { IfcEntity, ParseResult } from './types.js';
+import { warnEmptyRecovery } from './empty-step-input.js';
 import { EntityIndexBuilder } from './entity-index.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { PropertyExtractor } from './property-extractor.js';
@@ -111,6 +112,7 @@ export class IfcParser {
     const relationships = relationshipExtractor.extractRelationships();
     options.onProgress?.({ phase: 'relationships', percent: 100 });
 
+    if (!entities.size) warnEmptyRecovery(uint8Buffer);
     return {
       entities,
       propertySets,
@@ -137,6 +139,16 @@ export class IfcParser {
     options: ParseOptions = {},
   ): Promise<IfcDataStore> {
     // Scan and build columnar structures, then attach on-demand property/quantity accessors.
-    return attachOnDemandReadAccessors(await scanAndBuildColumnarStore(buffer, options, scanEntitiesInWorker));
+    return parseColumnarSource(buffer, options);
   }
+}
+
+/** Validating entry points supply a label so an unreadable DATA section fails
+ * before a partial store can reach onSpatialReady. */
+export async function parseColumnarSource(
+  buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
+  options: ParseOptions,
+  validationLabel?: string,
+): Promise<IfcDataStore> {
+  return attachOnDemandReadAccessors(await scanAndBuildColumnarStore(buffer, options, scanEntitiesInWorker, validationLabel));
 }

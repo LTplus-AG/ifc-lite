@@ -250,9 +250,8 @@ export { getAttributeNames, getAttributeNamesAcrossSchemas, getAttributeNamesFor
 export * from './native-metadata-public.js';
 export { readPredefinedPropertySet, type PredefinedPropertyValue } from './predefined-property-set.js';
 export { IfcParser, type ParseOptions } from './ifc-parser.js';
-import { IfcParser, type ParseOptions } from './ifc-parser.js';
+import { parseColumnarSource, type ParseOptions } from './ifc-parser.js';
 import type { IfcDataStore } from './columnar-parser.js';
-import { assertParsedEntities } from './parse-model.js';
 
 // Import for auto-parser
 import { parseIfcx, detectFormat, type IfcxParseResult, type MeshData as IfcxMeshData } from '@ifc-lite/ifcx';
@@ -294,9 +293,7 @@ export async function parseAuto(
   }
 
   if (format === 'ifc') {
-    const parser = new IfcParser();
-    const data = await parser.parseColumnar(buffer, options);
-    assertParsedEntities(data, new Uint8Array(buffer)); // a DATA section of only unreadable records is not a model
+    const data = await parseColumnarSource(buffer, options, 'input');
     return {
       format: 'ifc',
       data,

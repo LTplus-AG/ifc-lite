@@ -11,7 +11,7 @@ The **Cache CLI Binaries** workflow attaches prebuilt binaries to [GitHub releas
 Set `tag` and `archive` to the release tag and downloaded filename for your platform (archives are named `ifc-build-cache-<target>.tar.gz`, for `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-x64`, `darwin-arm64` and `win32-x64`):
 
 ```sh
-tag=cache-cli-v30.1.0
+tag=${CACHE_RELEASE_TAG:?Set CACHE_RELEASE_TAG to the exact downloaded release tag}
 archive=ifc-build-cache-linux-x64.tar.gz
 gh attestation verify "$archive" --repo LTplus-AG/ifc-lite \
   --signer-workflow LTplus-AG/ifc-lite/.github/workflows/cache-cli-binaries.yml \

@@ -14,6 +14,7 @@ export const pack22Ru = {
   "idsPanel.status.passed": "Пройдено",
   "idsPanel.status.failed": "Не пройдено",
   "idsPanel.status.notApplicable": "Неприменимо",
+  'idsPanel.status.couldNotCheck': 'Не удалось проверить',
   "idsPanel.entities": {
     one: "{countDisplay} сущность",
     many: "{countDisplay} сущностей",

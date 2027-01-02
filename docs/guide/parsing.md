@@ -134,21 +134,12 @@ Existing tolerant `IfcParser.parseColumnar` behavior is unchanged. Its optional 
 
 ### Basic Parsing
 
-```typescript
-import { IfcParser } from '@ifc-lite/parser';
-
-const parser = new IfcParser();
-const buffer = await fetch('model.ifc').then(r => r.arrayBuffer());
-
-// Columnar parse (returns IfcDataStore - recommended for all STEP files)
-const store = await parser.parseColumnar(buffer);
-```
-
-`parseColumnar()` is the canonical IFC STEP path. It centralizes scan selection
-across pre-scanned indexes, the browser worker scanner, the WASM byte scanner,
-and the TypeScript tokenizer fallback, then builds an `IfcDataStore` for
-on-demand extraction. `parse()` remains as a compatibility adapter for callers
-that still need the older eager `ParseResult` shape.
+Start with [parseModel](#load-step-data-without-a-viewer). It validates the
+envelope and uses `parseColumnar` internally (`parseColumnar` centralizes scan
+selection across pre-scanned indexes, the browser worker scanner, the WASM byte
+scanner, and the TypeScript tokenizer fallback). Reserve the lower-level
+`parseColumnar` examples below for intentional recovery when you have already
+checked the envelope and inspect `onScanReport`.
 
 For schema detection without building the entity store, pass the STEP bytes and
 their parsed header to `detectSchemaVersion(bytes, parseSourceHeader(bytes))`.
@@ -390,31 +381,19 @@ members and deleted relationships. Without a view, extraction reads the saved
 model. SDK `bim.properties()` and `bim.typeProperties()` use the session view
 automatically, including explicitly empty type names.
 
-Combine them with `mergeInheritedPropertySets`. IFC inherits **per property, not
-per property set**: an occurrence and its type routinely both carry a set of the
-same name holding different properties, so replacing the whole set on a name
-collision would hide every type-only property in it.
+For a single value, look only in sets with the name you want, such as
+`Pset_WallCommon`: [first all such sets on the element, then those on its type](developer-workflows.md#edit-a-copy-and-verify-it).
+Do this separately for each property so you know whether the value came from
+the element or its type and can detect duplicate or conflicting entries.
 
-```typescript
-import {
-  extractPropertiesOnDemand,
-  extractTypePropertiesOnDemand,
-  mergeInheritedPropertySets
-} from '@ifc-lite/parser';
+Use `mergeInheritedPropertySets(own, inherited)` for a display grouped by set,
+with the sets from `extractPropertiesOnDemand` first and those from
+`extractTypePropertiesOnDemand(store, wallId)?.properties ?? []` second:
 
-const own = extractPropertiesOnDemand(store, wallId);
-const inherited = extractTypePropertiesOnDemand(store, wallId)?.properties ?? [];
-
-const psets = mergeInheritedPropertySets(own, inherited);
-```
-
-- Where both sides define the same **property** name, the occurrence wins — it is
-  the more specific definition.
+- IFC inherits per property, not per property set. Where both sides define the same property in a set of the same name, the occurrence wins; properties that only the type's set has are added to it.
+- In 20.1.0, it checks each occurrence set row separately, so if an element has two sets of the same name and only the second defines a property, the first row still receives the type's value.
 - An inherited set whose name the occurrence does not use is appended as-is.
-- If the occurrence carries several sets of one name (one per
-  `IfcRelDefinesByProperties`), the inherited properties are merged into every
-  one of them.
-- Neither argument is mutated, so cached extractor results stay reusable.
+- Neither input array is mutated, so cached extractor results stay reusable.
 
 ### How On-Demand Works
 
@@ -1235,8 +1214,7 @@ groups.forEach((elementIds, code) => {
 
 Use `extractMaterialVolumes(store, entityId, view?)` to get an element's volume in
 cubic metres and a share for each material member. It tries `NetVolume`, then
-`GrossVolume` on the occurrence before checking the type. Missing or
-unconvertible volumes return `null`. Measured zero stays zero.
+`GrossVolume` on the occurrence before checking the type. Missing or unconvertible volumes return `null`. A refused unit can still be followed by a usable value. Check `volumeSource` and `complete`. Measured zero stays zero.
 
 Each association splits the **same** element volume. Choose the association
 you need before summing its shares. Repeated materials keep their original
@@ -1264,8 +1242,8 @@ do not define volume proportions along the taper.
 A single material receives the whole volume.
 
 Check both `complete` and `elementVolume !== null` before using the result
-for totals. `complete` is about the material split; an element with no
-volume quantity can still be complete. A measured zero counts.
+for totals. `complete` covers both read failures and material splits. An element with no
+volume quantity can still be complete. For a [net total](developer-workflows.md#what-the-total-covers), require `volumeSource === 'NetVolume'` as well. A measured zero counts.
 
 An association is `unresolved` if it lacks or skips member records, if a
 usage names something other than a set, if any constituent has a present

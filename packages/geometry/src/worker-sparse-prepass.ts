@@ -12,6 +12,7 @@
  */
 
 import type { IfcAPI } from '@ifc-lite/wasm';
+import { checkEmptyGeometryInput } from './empty-geometry-input.js';
 import { byteSourceFromBacking, type SharedSourceBacking } from './blocked-source.js';
 import {
   createSparseInstallScratch, ensureSparseClosure, findIndexRow, installSparseIds,
@@ -391,6 +392,7 @@ export function runSparsePrepass(
         emit({ type: 'jobs', jobs: written === typeJobIds.length ? jobs : jobs.slice(0, written * 3) });
       }
     }
+    if (!totalJobs) checkEmptyGeometryInput(source);
     emit({ type: 'complete', totalJobs, omittedTypeRecords });
   } finally {
     api.sparseEnd();

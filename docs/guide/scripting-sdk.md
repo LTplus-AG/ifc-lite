@@ -346,24 +346,18 @@ Use the direct path for your own scripts; use the sandbox when the code comes fr
 
 Import `openModel` from `@ifc-lite/sdk/headless` to use STEP or IFCZIP bytes without importing MCP or constructing a backend. In Node, pass a Buffer from `readFile`; in a browser, pass fetched bytes. The factory performs no file/network I/O and initializes no renderer or geometry runtime.
 
-```typescript
-import { readFile, writeFile } from 'node:fs/promises';
-import { openModel } from '@ifc-lite/sdk/headless';
-
-const model = await openModel(await readFile('model.ifc'), { modelId: 'architecture', modelName: 'model.ifc' });
-try {
-  if (model.report.completeness !== 'complete') throw new Error('Record coverage is incomplete or unknown');
-  const walls = model.bim.query().byType('IfcWall').toArray();
-  const wall = walls[0];
-  if (!wall) throw new Error('The input has no IfcWall occurrences');
-  model.bim.mutate.setProperty(wall.ref, 'Pset_WallCommon', 'FireRating', 'REI 120');
-  await writeFile('edited.ifc', model.bim.export.ifc());
-} finally {
-  model.close();
-}
-```
+Start with the [wall reader](https://github.com/LTplus-AG/ifc-lite#parse-an-ifc-file)
+or [Edit a copy and verify it](developer-workflows.md#edit-a-copy-and-verify-it) for complete scripts.
+Pass optional `{ modelId, modelName }` to `openModel` to name the session.
+`bim.properties(ref)` and `bim.quantities(ref)` read the occurrence.
+Check `bim.typeProperties(ref)?.properties` and `.quantities` for inherited entries.
+Search every matching occurrence set before consulting the type.
 
 The returned `store` is the parsed source snapshot; use `bim` for reads that include pending edits. References carry the session's `modelId` and a model-local `expressId`; IFC `GlobalId` values have a different identity role. Backend reads, edits and explicit query scopes reject a different model ID, even when two sessions contain the same EXPRESS IDs. [`parseModel`](parsing.md#load-step-data-without-a-viewer) documents the scan report: complete record scanning is not schema or geometry validation.
+
+!!! note "Web pages: what Vite needs"
+    - **Vite 8:** also run `npm install @ifc-lite/sandbox`. Releases up to SDK 16.0.0 refer to that package without declaring it, so without it the development server and `vite build` stop with `failed to resolve import "@ifc-lite/sandbox"`. This applies to `@ifc-lite/sdk` and `@ifc-lite/sdk/headless`.
+    - **Vite 7:** use the `vite.config.ts` from the [quick start](quickstart.md#2-or-add-to-existing-project). Without `worker: { format: 'es' }`, `vite build` stops with `Invalid value "iife" for option "worker.format"`.
 
 Use `model.capability('store.roomCommand')` before offering a backend operation. `supported` describes an implemented/configured method, not guaranteed success for every input or environment. Unavailable calls through this session throw `UnsupportedOperationError` with code `UNSUPPORTED_OPERATION`, operation and reason. Data-only sessions do not silently accept viewer commands. Advanced hosts can supply Room/Align geometry providers through `options.backend`; MCP supplies its existing native providers to the shared `HeadlessBackend`.
 
@@ -375,12 +369,18 @@ The CLI and MCP compose the shared `@ifc-lite/sdk/headless` implementation. Quer
 
 `bim.georef` reads and writes a model's georeferencing on headless contexts (`openModel`, the CLI, MCP). IFC4 and IFC4X3 get `IfcProjectedCRS` + `IfcMapConversion` (IFC4X3 with `FactorX/Y/Z`: `IfcMapConversionScaled`); IFC2X3 gets the `ePSet_MapConversion` / `ePSet_ProjectedCRS` property sets on IfcSite (updates preserve an existing host). A write is held in the session and lands in the file with the next `bim.export.ifc()`.
 
+This example requires a model whose declared project length unit is **metres** and **real survey values** for your site (for a model in another unit such as millimetres, set `Scale` to the project-to-map unit ratio multiplied by the survey scale factor):
+
 ```typescript
 import { readFile, writeFile } from 'node:fs/promises';
 import { openModel } from '@ifc-lite/sdk/headless';
 
 const model = await openModel(await readFile('model.ifc'));
 try {
+  if (model.report.completeness !== 'complete') throw new Error('Incomplete or unknown scan');
+  if (model.store.lengthUnitSource !== 'declared' || model.store.lengthUnitScale !== 1) {
+    throw new Error('This example requires declared metre project units');
+  }
   const result = model.bim.georef.set({
     ProjectedCRS: { Name: 'EPSG:2056', GeodeticDatum: 'CH1903+', VerticalDatum: 'LN02', MapUnit: 'METRE' },
     MapConversion: { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400, Scale: 1 },
@@ -389,7 +389,7 @@ try {
   console.log(result.mapUnit, result.notes);
   model.bim.georef.update({ MapConversion: { OrthogonalHeight: 401 } });
   console.log(model.bim.georef.get().MapConversion);
-  await writeFile('georeferenced.ifc', model.bim.export.ifc());
+  await writeFile('georeferenced.ifc', model.bim.export.ifc(), { flag: 'wx' });
 } finally {
   model.close();
 }

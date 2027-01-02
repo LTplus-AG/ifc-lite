@@ -5,11 +5,17 @@
 import { isKeywordLeadByte, isSpaceByte, skipComment, skipStringLiteral, skipTrivia } from './step-lexing.js';
 import { headerScan, skipOutsideRecord } from './step-header-quotes.js';
 
+export interface StepEnvelope {
+  data: boolean;
+  footer: boolean;
+  dataContent: boolean;
+}
+
 /**
  * Check section markers in their lexical context without decoding the whole file.
  * `dataContent`: the DATA section holds something other than whitespace and comments.
  */
-export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer: boolean; dataContent: boolean } {
+export function inspectStepEnvelope(bytes: Uint8Array): StepEnvelope {
   const len = bytes.length;
   let depth = 0;
   let header = false;

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 
 const path = process.argv[2];
 if (!path || !existsSync(path)) {
@@ -16,7 +16,8 @@ if (!path || !existsSync(path)) {
 }
 const bytes = readFileSync(path);
 const input = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-const store = await new IfcParser().parseColumnar(input);
+const { store, report } = await parseModel(input, { label: path });
+assert.equal(report.completeness, 'complete');
 const doors = store.entityIndex.byType.get('IFCDOOR') ?? [];
 assert.equal(store.schemaVersion, 'IFC4');
 assert.equal(doors.length, 5);

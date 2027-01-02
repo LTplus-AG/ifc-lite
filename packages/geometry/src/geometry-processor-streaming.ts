@@ -15,13 +15,14 @@ import { processParallel, type ProcessParallelOptions } from './geometry-paralle
 import { GeometryProcessorCore } from './geometry-processor-core.js';
 import type { DynamicBatchConfig, StreamingGeometryEvent } from './geometry-processor-events.js';
 import type { ProcessAdaptiveOptions } from './geometry-processor-options.js';
-import { processStreamingBytes } from './geometry-wasm-streaming.js';
+import { adaptiveRefusalEvents, processStreamingBytes } from './geometry-wasm-streaming.js';
 import { snapshotWorkerWasm } from './geometry-worker-init.js';
 import { initMainThreadEngine } from './main-engine-init.js';
 import { omittedTypeRecordsField } from './omitted-type-records.js';
 import type { StallPhaseHandle } from './stall-phase.js';
 import type { MeshData } from './types.js';
 import { acquireWasmStreamingOperation } from './wasm-streaming-guard.js';
+import { DEFAULT_PARALLEL_THRESHOLD } from './geometry-route-warning.js';
 import { canRunWorkerPool, hasWorkerMemory } from './worker-count.js';
 
 export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
@@ -150,6 +151,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
     } else {
       // Yield start event FIRST so UI can update before heavy processing
       // (the native branch above emits its own `start` / `model-open` pair).
+      this.warnRoute(buffer.length, 'main');
       yield { type: 'start', totalEstimate: buffer.length / 1000 };
 
       // Yield to main thread before heavy processing begins
@@ -270,6 +272,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
     }
     // Initialize main-thread bridge unless caller explicitly opted into deferring it.
     if (!this.deferMainThreadInit && !this.bridge?.isInitialized()) await this.init();
+    if (!signal?.aborted) this.warnRoute(buffer.byteLength || fileOptions?.file?.size || 0, 'pool');
     yield* processParallel(buffer, new CoordinateHandler(), sharedRtcOffset, existingSab, {
       onEntityIndex,
       sourceFingerprint,
@@ -297,7 +300,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
     buffer: Uint8Array,
     options: ProcessAdaptiveOptions = {}
   ): AsyncGenerator<StreamingGeometryEvent> {
-    const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
+    const sizeThreshold = options.sizeThreshold ?? DEFAULT_PARALLEL_THRESHOLD;
     // A streamed File load passes an empty buffer: size it by the file (#13015).
     const effectiveBytes = options.file && buffer.length === 0 ? options.file.size : buffer.length;
     const useParallel = effectiveBytes >= sizeThreshold && canRunWorkerPool(effectiveBytes, this.workerOptions.workerFactory);
@@ -338,7 +341,10 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
         console.timeEnd('[GeometryProcessor] native-adaptive-sync');
       } else {
         // WASM PATH — Family-A pre-pass + job batches (SAB-safe, bytes in).
-        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = await this.collectMeshesViaPrePassAsync(syncBuffer, coordinates, options.sharedRtcOffset));
+        this.warnRoute(effectiveBytes, 'main');
+        const result = await this.collectMeshesViaPrePassAsync(syncBuffer, coordinates, options.sharedRtcOffset);
+        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = result);
+        if (yield* adaptiveRefusalEvents(result, coordinates)) return;
       }
 
       // Process coordinate shifts

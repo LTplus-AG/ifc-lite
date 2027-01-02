@@ -38,8 +38,12 @@ export interface ByteStreamingPrePassResult {
 }
 
 /**
- * Streamed once, right after `rtcOffset`, when the model's length-unit factor
- * is unusable (#7678): every element is refused, so the stream carries no
- * geometry. The data model is unaffected.
+ * Streamed once when an unusable length unit affects scheduled products.
+ * Full streams and worker pools also report a whole-file refusal with no jobs.
+ * Geometry from other projects with usable units can still follow.
  */
-export interface UnitRefusedEvent { type: 'unitRefused' }
+export interface UnitRefusedEvent {
+  type: 'unitRefused';
+  /** Other projects have usable length units. */
+  partial?: boolean;
+}

@@ -131,5 +131,6 @@ function printHumanTable(report: ValidationReport, rulesPath: string): void {
     );
   }
 
-  process.stdout.write(`\n  ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed\n\n`);
+  const unreadable = report.specificationResults.filter(spec => spec.error !== undefined).length;
+  process.stdout.write(`\n  ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed, ${unreadable} not evaluated\n\n`);
 }

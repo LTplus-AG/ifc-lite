@@ -158,7 +158,7 @@ function awaitEntityIndex(
       settled = true;
       signal?.removeEventListener('abort', onAbort);
       entityIndexWaiter = null;
-      console.warn(`[parser.worker] entity-index timeout after ${timeoutMs}ms — falling back to WASM scan`);
+      console.warn(`[parser.worker] entity-index timeout: geometry did not hand over its entity index within ${timeoutMs}ms. Running a separate WASM scan. Only set waitForEntityIndex for a load that will call setEntityIndex.`);
       resolve(null);
     }, timeoutMs);
     signal?.addEventListener('abort', onAbort, { once: true });

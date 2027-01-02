@@ -234,3 +234,13 @@ describe('ifc-lite check — tri-state exit code (#5138)', () => {
     expect(process.exitCode).toBe(0);
   });
 });
+
+it('check keeps exit 2 for evaluation errors even alongside a violation (#5138)', async () => {
+  const { modelPath, rulesPath } = writeFixtures(tmpDir(), TWO_WALLS.replace('Wall B', 'Wall A'), ruleSet(true));
+  const write = silenceOutput();
+  await checkCommand([modelPath, '--rules', rulesPath]);
+  const out = write.mock.calls.map(c => String(c[0])).join('');
+  expect(out).toContain('[FAIL]');
+  expect(out).toContain('1 not evaluated');
+  expect(process.exitCode).toBe(2);
+});

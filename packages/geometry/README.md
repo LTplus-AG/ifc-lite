@@ -21,7 +21,7 @@ const result = await processor.process(buffer);
 
 console.log(`${result.meshes.length} meshes, ${result.totalTriangles} triangles`);
 // Each mesh: { expressId, origin, positions: Float32Array, normals, indices: Uint32Array, color, ifcType }
-// Positions are relative to `origin`: world position = (origin ?? [0, 0, 0]) + position (Y up, metres)
+// Render position (Y-up, metres) = origin + position. An absent origin means zero.
 ```
 
 ## Stream geometry (recommended for large models)
@@ -71,22 +71,15 @@ Unset / `'medium'` reproduces the engine's historical densities byte-for-byte. L
 
 ## Coordinate handling
 
-```typescript
-const buffer = new Uint8Array(await file.arrayBuffer());
-const result = await processor.process(buffer);
-
-// Models with large world coordinates (geo-referenced) get auto-shifted
-// to keep float precision inside the renderer.
-if (result.coordinateInfo?.hasLargeCoordinates) {
-  const { x, y, z } = result.coordinateInfo.originShift;
-  console.log(`Origin shifted by [${x}, ${y}, ${z}] for renderer precision`);
-}
-```
+To [recover IFC world coordinates from a mesh vertex](https://ifclite.dev/docs/guide/geometry/#from-a-mesh-vertex-to-ifc-coordinates), add the mesh origin, rotate to IFC Z-up with `viewerToIfcAxes`, then add `renderFrameWorldOffset(result.coordinateInfo)`.
 
 The mesh pre-pass also publishes its exact IFC Z-up, metre-based `RtcFrame` as
 `coordinateInfo.wasmRtcFrame`. Pass that frame to auxiliary parsers for the
-same loaded model so grids, alignments, and symbolic geometry use the mesh
-origin exactly:
+same loaded model so grids, alignments, and symbolic geometry use the same
+RTC offset. If `originShift` is nonzero, subtract it from each Y-up grid
+and alignment point. Symbols store plan positions as `(renderX, renderZ)`
+pairs with a separate elevation. Subtract `originShift.x` from the first
+coordinate, `originShift.z` from the second and `originShift.y` from `worldY`.
 
 ```typescript
 const bytes = new Uint8Array(await file.arrayBuffer());

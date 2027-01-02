@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { IfcParser, type IfcDataStore, type ParseOptions } from './index.js';
+import { parseColumnarSource, type ParseOptions } from './ifc-parser.js';
+import type { IfcDataStore } from './columnar-parser.js';
 import type { EntityScanReport } from './scan-report.js';
 import {
   IfcInputError,
@@ -30,11 +31,10 @@ export async function parseModel(input: Uint8Array | ArrayBuffer, options: Parse
   const bytes = await validateStepInput(input, options.label);
   let report: EntityScanReport | undefined;
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const store = await new IfcParser().parseColumnar(buffer, {
+  const store = await parseColumnarSource(buffer, {
     ...options,
     onScanReport(value) { report = value; options.onScanReport?.(value); },
-  });
+  }, options.label ?? 'input');
   if (!report) throw new Error('Parser completed without a record-scan report');
-  assertParsedEntities(store, bytes, options.label);
   return { store, report };
 }

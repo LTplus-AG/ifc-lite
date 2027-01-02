@@ -77,6 +77,8 @@ export interface IDSSpecResultInput {
   passedCount: number;
   failedCount: number;
   entityResults: IDSEntityResultInput[];
+  error?: string;
+  notEvaluated?: ReadonlyArray<{ expressId: number | null; reason: string }>;
   /**
    * Present when the specification declares minOccurs/maxOccurs. A
    * cardinality-only failure (e.g. a required entity type entirely
@@ -129,9 +131,11 @@ export function createCardinalityFailureTopic(
   failureTopicType: string,
 ): BCFTopic {
   const message = specResult.cardinalityResult?.message ?? 'Cardinality requirement not satisfied';
+  const count = specResult.cardinalityResult?.actualCount ?? specResult.applicableCount;
+  const noun = count === 1 ? 'entity' : 'entities';
   return createTopic({
     title: `${specResult.specification.name}: cardinality requirement not met`,
-    description: `Specification: ${specResult.specification.name}\n${specResult.specification.description ?? ''}\n\n${message} (0 applicable entities matched).`,
+    description: `Specification: ${specResult.specification.name}\n${specResult.specification.description ?? ''}\n\n${message} (${count} applicable ${noun} matched).`,
     author,
     topicType: failureTopicType,
     topicStatus: 'Open',
@@ -199,10 +203,13 @@ export function buildEntityDescription(
   return lines.join('\n');
 }
 
-export function buildSpecDescription(specResult: IDSSpecResultInput): string {
+export function buildSpecDescription(
+  specResult: IDSSpecResultInput,
+  failedCount = specResult.failedCount,
+): string {
   const lines: string[] = [];
 
-  lines.push(`IDS Specification Failure — ${specResult.failedCount} of ${specResult.applicableCount} entities failed`);
+  lines.push(`IDS Specification Failure — ${failedCount} of ${specResult.applicableCount} entities failed`);
 
   if (specResult.specification.description) {
     lines.push('');
@@ -212,7 +219,10 @@ export function buildSpecDescription(specResult: IDSSpecResultInput): string {
   lines.push('');
   lines.push(`Applicable: ${specResult.applicableCount}`);
   lines.push(`Passed: ${specResult.passedCount}`);
-  lines.push(`Failed: ${specResult.failedCount}`);
+  lines.push(`Failed: ${failedCount}`);
+  if (specResult.cardinalityResult?.passed === false) {
+    lines.push(`Cardinality: ${specResult.cardinalityResult.message}`);
+  }
 
   return lines.join('\n');
 }

@@ -381,22 +381,29 @@ describe('viewer bim.store.removeWithParts (#16138)', () => {
     const undoBefore = (state().undoStacks.get(MODEL) ?? []).map((m) => m.id);
     const origToGlobalId = state().toGlobalId;
     const origMirrorRestore = state().mirrorEntityRestore;
+    const origRoomId = state().collabRoomId;
     const origRoomModels = state().collabRoomModels;
     const origCanEdit = state().canCollabEdit;
     t.after(() => useViewerStore.setState({
       toGlobalId: origToGlobalId,
       mirrorEntityRestore: origMirrorRestore,
+      collabRoomId: origRoomId,
       collabRoomModels: origRoomModels,
       canCollabEdit: origCanEdit,
     }));
 
     let flushThrows = 0;
+    let mullionRefusals = 0;
     useViewerStore.setState({
+      collabRoomId: 'recovery-test',
       collabRoomModels: new Map([[MODEL, roomSlotRef(0)]]),
       canCollabEdit: () => true,
       // Undo fails when restoring MULLION (last mutation popped from top).
       mirrorEntityRestore: (_modelId, entityId) => {
-        if (entityId === MULLION) throw new Error('room refused mullion restore');
+        if (entityId === MULLION) {
+          mullionRefusals++;
+          throw new Error('room refused mullion restore');
+        }
         return true;
       },
       // During recovery, both unmeshed deletes (PANEL before CW2.Name, SUB_PART before CW2.Description) throw on hide lookup while tombstoned.
@@ -411,6 +418,7 @@ describe('viewer bim.store.removeWithParts (#16138)', () => {
 
     state().undo(MODEL);
 
+    assert.equal(mullionRefusals, 1, 'the room must refuse the first restore, or recovery never runs');
     assert.equal(flushThrows, 2, 'recovery delete flush must have thrown twice (before each unrelated edit)');
     assert.equal(view.getAttributeMutationsForEntity(CW2).find((a) => a.name === 'Name')?.value, 'Edited-1', 'first unrelated edit restored despite flush throw');
     assert.equal(view.getAttributeMutationsForEntity(CW2).find((a) => a.name === 'Description')?.value, 'Edited-2', 'second unrelated edit restored despite second flush throw');

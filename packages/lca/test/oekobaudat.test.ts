@@ -451,14 +451,16 @@ describe('source-scoped ÖKOBAUDAT lexical matching', () => {
       { elementId: 4, ifcType: 'IfcReinforcingBar', materialName: 'Reinforcing steel rebar', quantities: { kg: 100 } },
       { elementId: 5, ifcType: 'IfcSlab', materialName: 'Beton Holz Verbund', quantities: { m3: 2 } },
       { elementId: 6, ifcType: 'IfcCovering', materialName: 'Granitoptik Fliese', quantities: { m2: 10 } },
+      { elementId: 7, ifcType: 'IfcWall', materialName: 'Solid 397409098', quantities: { m3: 10 } },
     ];
     const { assignments } = await matchMaterials(shares, ds);
     expect(assignments.get('Concrete - Cast In Situ')?.code).toBe('55550001-0000-0000-0000-000000000001');
     expect(assignments.get('Béton armé C30/37')?.code).toBe('55550002-0000-0000-0000-000000000002');
     expect(assignments.get('Glulam beam')?.code).toBe('55550003-0000-0000-0000-000000000003');
     expect(assignments.get('Reinforcing steel rebar')?.code).toBe('55550004-0000-0000-0000-000000000004');
-    // Multi-material and stone-look names stay unassigned for review.
+    // Multi-material, stone-look, and generic CAD placeholder names stay unassigned for review.
     expect(assignments.get('Beton Holz Verbund')).toBeUndefined();
     expect(assignments.get('Granitoptik Fliese')).toBeUndefined();
+    expect(assignments.get('Solid 397409098')).toBeUndefined();
   });
 });

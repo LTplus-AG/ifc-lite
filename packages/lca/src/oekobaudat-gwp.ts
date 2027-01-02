@@ -14,7 +14,7 @@ import type {
 
 export const OEKOBAUDAT_TERMS_URL = 'https://www.oekobaudat.de/en/guidance/data-users.html';
 export const OEKOBAUDAT_SCOPE_NOTE =
-  'ÖKOBAUDAT is intended for life cycle assessment of whole buildings, not of individual building products. Responsibility for dataset content remains with the respective dataset owner (BMWSB / BBSR).';
+  'ÖKOBAUDAT is intended for life cycle assessment of whole buildings, not of individual building products.';
 
 export const OEKOBAUDAT_CAPABILITIES: SourceCapabilities = Object.freeze({
   system: 'en15804',

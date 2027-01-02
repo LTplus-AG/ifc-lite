@@ -172,6 +172,12 @@ const ALLOWED_FAMILY_COMBO = new Set([
 const NON_ARCHITECTURAL_GROUPS = new Set(['Gebäudetechnik', 'End of Life', 'Sonstige']);
 const SERVICE_PREFIX = /^(?:pumpen von|verbrennung|nutzung\s*-|eloxieren von|transport\b)/i;
 const GRANULATE_WORD = /\b(?:granulat|schuettung|schüttung)\b/i;
+const MODIFIED_WOOD = /\b(?:acetyliert|acetylated|thermisch behandelt|thermally treated)\b/i;
+/** Generic CAD/BIM placeholder words that never name a building material on their own. */
+const GENERIC_PLACEHOLDERS = new Set([
+  'solid', 'default', 'generic', 'material', 'standard', 'normal', 'basic', 'unknown', 'none', 'unnamed',
+  'fill', 'gradient', 'radial', 'hatch', 'virtual', 'white', 'black', 'grey', 'gray', 'layer', 'surface',
+]);
 
 /** Prefer generic & representative datasets over brand-specific EPDs when query names no brand. */
 function datasetTypeMultiplier(material: LcaMaterial, queryWords: readonly string[]): number {
@@ -293,6 +299,8 @@ export function oekobaudatUndecided(materialName: string, material: LcaMaterial)
   const cleaned = lexicalName(read);
   const words = tokens(cleaned);
   if (words.length === 0) return true;
+  // Pure CAD/BIM placeholder names (`Solid 397409098`, `Default Material 01`, `Radial Gradient Fill`) must stay for review.
+  if (words.every((w) => GENERIC_PLACEHOLDERS.has(w))) return true;
   const families = matchedFamilies(words);
   if (families.size >= 2) {
     const pair = [...families].sort().join('+');
@@ -347,8 +355,10 @@ export function oekobaudatLexicalMatch(query: MatchQuery, dataset: LcaDataset, t
       const typeMul = datasetTypeMultiplier(e.material, direct);
       const serviceMul = e.isService && !(query.ifcType && /PIPE|DUCT|FLOW|ENERGY/i.test(query.ifcType)) ? 0.55 : 1;
       const granulateMul = GRANULATE_WORD.test(e.material.name.de) && !GRANULATE_WORD.test(cleaned) ? 0.7 : 1;
+      const modWoodMul = (MODIFIED_WOOD.test(e.material.name.de) || MODIFIED_WOOD.test(e.material.name.en ?? ''))
+        && !MODIFIED_WOOD.test(cleaned) ? 0.72 : 1;
       const conflictMul = numberConflicts(e, queryGroups) ? 0.45 : 1;
-      const rawScore = (base + groupBonus) * hintMul * typeMul * serviceMul * granulateMul * conflictMul;
+      const rawScore = (base + groupBonus) * hintMul * typeMul * serviceMul * granulateMul * modWoodMul * conflictMul;
       const score = Math.min(1, rawScore);
       const sharedGroups = queryGroups.reduce((n, k) => n + (e.groupKeys.has(k) ? 2 : holdsSame(e.groupKeys, k) ? 1 : 0), 0);
       const sharedLengths = [...queryLengths].filter((mm) => e.groupKeys.has(`len:${mm}`)).length;

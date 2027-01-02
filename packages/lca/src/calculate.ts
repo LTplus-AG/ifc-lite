@@ -113,16 +113,20 @@ export interface MaterialTotal {
 
 export interface LcaResult {
   datasetVersion: string;
-  source: string;
-  system: LifecycleSystem;
-  availableIndicators: readonly IndicatorKey[];
-  availableModules: readonly ModuleKey[];
+  /** Source id of the assessed dataset (e.g. `kbob`, `oekobaudat`, `openepd`). Always populated by {@link calculate}. */
+  source?: string;
+  /** Assessment system of this result (`kbob` or `en15804`). Always populated by {@link calculate}. */
+  system?: LifecycleSystem;
+  /** Indicators published by the assessed dataset. Always populated by {@link calculate}. */
+  availableIndicators?: readonly IndicatorKey[];
+  /** EN 15804 modules published by the assessed dataset (empty for KBOB). Always populated by {@link calculate}. */
+  availableModules?: readonly ModuleKey[];
   rows: LcaRow[];
   byMaterial: MaterialTotal[];
   /** Sum over calculated rows only. `incompleteRows > 0` means the totals are partial, not a bound: factors can be negative. */
   totals: Record<IndicatorKey, Factors>;
-  /** Only the indicators this dataset declares; unavailable indicators are absent (`undefined`), never 0. */
-  indicatorTotals: Partial<Record<IndicatorKey, Factors>>;
+  /** Only the indicators this dataset declares; unavailable indicators are absent (`undefined`), never 0. Always populated by {@link calculate}. */
+  indicatorTotals?: Partial<Record<IndicatorKey, Factors>>;
   /** Summed EN 15804 modules over calculated rows (`D` is strictly separate and never added to `totals.gwp.total`). */
   moduleTotals?: Partial<Record<ModuleKey, ModuleTotal>>;
   /** Summed stored/biogenic carbon in the source's own unit, separate from GWP (null when undeclared). */
@@ -156,8 +160,8 @@ export interface AssessmentComparison {
 export function compareAssessments(results: readonly LcaResult[]): AssessmentComparison {
   return {
     assessments: results.map((result) => ({
-      source: result.source,
-      system: result.system,
+      source: result.source ?? 'kbob',
+      system: result.system ?? 'kbob',
       datasetVersion: result.datasetVersion,
       result,
     })),

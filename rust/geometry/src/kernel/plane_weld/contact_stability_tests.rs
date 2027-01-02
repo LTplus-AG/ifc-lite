@@ -102,7 +102,7 @@ fn issue_7292_shared_raw_key_owner_order_and_primary_exemption_preserve_transact
         let mut proposals=[Proposal{admitted_q20_face:None,ti:0,vi:0,original:s[0],target:Some(foot),refused_face:Some(&face),initial_foot:Some(foot)},
             Proposal{admitted_q20_face:None,ti:1,vi:0,original:s[0],target:Some(foot),refused_face:Some(&face),initial_foot:Some(foot)}];
         if reverse {proposals.reverse();}budget::begin();
-        assert_eq!(rejected_keys(&owners,&proposals,&band),rustc_hash::FxHashSet::from_iter([vertex_bits(&s[0])]));
+        assert_eq!(rejected_keys(&owners,&proposals,&band).into_iter().collect::<Vec<_>>(),[vertex_bits(&s[0])]);
         proposals[0].refused_face=None;
         assert!(rejected_keys(&owners,&proposals,&band).is_empty());
     }}

@@ -166,6 +166,7 @@ mod ifc_type_table_tests {
         assert_eq!(hash_of(&unknown), hash_of(&cloned));
         let dbg = format!("{unknown:?}");
         assert!(dbg.contains("UnknownIfcType") && dbg.contains("IFC_NONEXISTENT_TEST"), "{dbg}");
+        assert_eq!(IfcType::names_from_upper(), IfcType::KNOWN_NAME_BLOB);
     }
 }
 `;

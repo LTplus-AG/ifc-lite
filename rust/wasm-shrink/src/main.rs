@@ -3,48 +3,35 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Makes a finished WebAssembly file smaller without changing what it computes:
-//! keeps one copy of identical functions and drops the debug names.
+//! keeps one copy of identical internal functions and drops the debug names.
 //!
 //! Generic code compiled for several types often ends up as the same
 //! instructions, and wasm-ld has no identical-code folding. Two functions are
 //! the same here when their type, locals and instructions match and their calls
 //! go to functions that are the same in turn, so copies that only call
-//! themselves are found too. Nothing else is rewritten: the kept bodies differ
-//! only in function numbers, and every table slot stays, so function pointers
-//! keep their values and compare as before. The result is validated.
+//! themselves are found too. Functions whose identity is externally observable
+//! (exported functions, elements of imported or exported function tables, and
+//! exported function globals) keep distinct function indices so JavaScript
+//! reference equality (`===`) is preserved. Nothing else is rewritten: the kept
+//! bodies differ only in function numbers, and every table slot stays, so
+//! function pointers keep their values and compare as before. The result is
+//! validated.
 //!
 //! The `name` section only labels functions in stack traces. wasm-bindgen writes
 //! one even into a stripped build. Other custom sections may hold function
 //! numbers that would be wrong afterwards, and no validator looks inside them,
 //! so any section not listed in `COPIED` is an error.
 
+mod scan;
+
+use scan::{parse_module, ParsedModule};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use wasm_encoder::reencode::{self, Reencode};
-use wasm_encoder::{CodeSection, Encode, FunctionSection, Module};
-use wasmparser::{
-    CustomSectionReader, FunctionBody, FunctionSectionReader, Parser, Payload, TypeRef, Validator,
-};
+use wasm_encoder::{CodeSection, FunctionSection, Module};
+use wasmparser::{CustomSectionReader, FunctionBody, FunctionSectionReader, Parser, Validator};
 
 type EncodeError = reencode::Error<Infallible>;
-
-/// Custom sections that hold no function numbers and are copied as they are.
-const COPIED: [&str; 2] = ["producers", "target_features"];
-
-/// Encodes a body with every function number set to 0 and lists those numbers.
-#[derive(Default)]
-struct Shape {
-    functions: Vec<u32>,
-}
-
-impl Reencode for Shape {
-    type Error = Infallible;
-
-    fn function_index(&mut self, function: u32) -> Result<u32, EncodeError> {
-        self.functions.push(function);
-        Ok(0)
-    }
-}
 
 /// Copies the module, leaves out the names and the dropped functions, and
 /// renumbers the rest.
@@ -113,45 +100,26 @@ fn classes<K: std::hash::Hash + Eq>(start: usize, keys: impl Iterator<Item = K>)
 }
 
 fn shrink(wasm: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let (mut imports, mut types, mut shapes) = (0, Vec::new(), Vec::new());
-    for payload in Parser::new(0).parse_all(wasm) {
-        match payload? {
-            Payload::ImportSection(section) => {
-                for import in section.into_imports() {
-                    imports += usize::from(matches!(
-                        import?.ty,
-                        TypeRef::Func(_) | TypeRef::FuncExact(_)
-                    ));
-                }
-            }
-            Payload::FunctionSection(section) => {
-                types = section.into_iter().collect::<Result<_, _>>()?;
-            }
-            Payload::CodeSectionEntry(body) => {
-                let (mut shape, mut code, mut bytes) =
-                    (Shape::default(), CodeSection::new(), Vec::new());
-                reencode::utils::parse_function_body(&mut shape, &mut code, body)?;
-                code.encode(&mut bytes);
-                shapes.push((bytes, shape.functions));
-            }
-            Payload::CustomSection(section)
-                if section.name() != "name" && !COPIED.contains(&section.name()) =>
-            {
-                return Err(format!(
-                    "custom section `{}`: check that it holds no function numbers, then add it to COPIED",
-                    section.name()
-                )
-                .into());
-            }
-            _ => {}
-        }
-    }
+    let ParsedModule {
+        imports,
+        types,
+        shapes,
+        pinned,
+    } = parse_module(wasm)?;
 
-    // Start with equal type and instructions, then split the groups until the
-    // functions they call are in the same group as well.
+    // Start with equal observable identity, type and instructions, then split
+    // the groups until the functions they call are in the same group as well.
     let mut class = classes(
         imports,
-        types.iter().zip(shapes.iter().map(|shape| &shape.0)),
+        types
+            .iter()
+            .zip(shapes.iter())
+            .enumerate()
+            .map(|(at, (ty, (bytes, _)))| {
+                let func_idx = (imports + at) as u32;
+                let identity = pinned.contains(&func_idx).then_some(func_idx);
+                (identity, ty, bytes)
+            }),
     );
     let mut count = 0;
     loop {

@@ -1073,7 +1073,7 @@ impl IfcType {
         &Self::known_names()[start..end]
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", test)))]
     #[inline]
     fn known_names() -> &'static str {
         Self::KNOWN_NAME_BLOB
@@ -1081,7 +1081,7 @@ impl IfcType {
 
     /// The engine WASM stores the letters once, in `KNOWN_UPPER_BLOB`, plus one
     /// bit per letter for its case. The first call writes the names out.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     #[inline]
     fn known_names() -> &'static str {
         static NAMES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -1092,7 +1092,7 @@ impl IfcType {
     #[cfg(any(target_arch = "wasm32", test))]
     #[cold]
     #[inline(never)]
-    pub(crate) fn names_from_upper() -> String {
+    fn names_from_upper() -> String {
         static CAPITALS: [u32; IfcType::KNOWN_NAME_BLOB.len().div_ceil(32)] = {
             let names = IfcType::KNOWN_NAME_BLOB.as_bytes();
             let mut bits = [0u32; IfcType::KNOWN_NAME_BLOB.len().div_ceil(32)];
@@ -2744,5 +2744,6 @@ mod ifc_type_table_tests {
         assert_eq!(hash_of(&unknown), hash_of(&cloned));
         let dbg = format!("{unknown:?}");
         assert!(dbg.contains("UnknownIfcType") && dbg.contains("IFC_NONEXISTENT_TEST"), "{dbg}");
+        assert_eq!(IfcType::names_from_upper(), IfcType::KNOWN_NAME_BLOB);
     }
 }

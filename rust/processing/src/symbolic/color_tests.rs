@@ -9,15 +9,18 @@
 use super::{build_styled_item_index, resolve_color_via_styles};
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 
-fn index(step: &str) -> rustc_hash::FxHashMap<u32, Vec<u32>> {
-    let content = step.as_bytes();
-    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
-    build_styled_item_index(content, &mut decoder)
+macro_rules! index {
+    ($step:expr) => {{
+        let step: &str = $step;
+        let content = step.as_bytes();
+        let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
+        build_styled_item_index(content, &mut decoder)
+    }};
 }
 
 #[test]
 fn wrappers_unwrap_in_either_file_order_and_items_keep_file_order() {
-    let styled = index(concat!(
+    let styled = index!(concat!(
         // Forward reference: the wrapper follows its styled item.
         "#1=IFCSTYLEDITEM(#100,(#2),$);",
         "#2=IFCPRESENTATIONSTYLEASSIGNMENT((#10,#11));",
@@ -54,7 +57,7 @@ fn a_style_without_a_colour_is_passed_over_for_the_next_one() {
         "#31=IFCTEXTSTYLEFORDEFINEDFONT(#32,$);",
         "#32=IFCCOLOURRGB($,1.,0.,0.);",
     );
-    let styled = index(STEP);
+    let styled = index!(STEP);
     let content = STEP.as_bytes();
     let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
     let mut color = |item| resolve_color_via_styles(item, &styled, &mut decoder);
@@ -74,7 +77,7 @@ fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
         "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));",
         "#1=IFCSTYLEDITEM($,(#2),$);",
     );
-    assert!(index(STEP).is_empty(), "the null-item styled item contributes no styles");
+    assert!(index!(STEP).is_empty(), "the null-item styled item contributes no styles");
     let data = crate::symbolic::extract_symbolic_data(STEP)
         .expect("a duplicate-id file still completes symbolic extraction");
     assert!(data.is_empty(), "nothing is drawn from the skipped item");
@@ -84,7 +87,7 @@ fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
         "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));",
         "#1=IFCSTYLEDITEM(#100,(#2),$);",
     );
-    assert_eq!(index(STEP_WITH_ITEM).get(&100), Some(&vec![2]));
+    assert_eq!(index!(STEP_WITH_ITEM).get(&100), Some(&vec![2]));
 
     // Overwritten styled item: canonical #1 is IfcWall, so the earlier IfcStyledItem must not be indexed
     // (both with a fresh decoder and when the canonical wall is already cached).
@@ -93,7 +96,7 @@ fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
         "#1=IFCWALL('w',$,'Wall',$,$,$,$,$,$);",
     );
     assert!(
-        index(OVERWRITTEN_STYLED).is_empty(),
+        index!(OVERWRITTEN_STYLED).is_empty(),
         "overwritten IfcStyledItem must not be indexed"
     );
     let content = OVERWRITTEN_STYLED.as_bytes();
@@ -112,7 +115,7 @@ fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
         "#1=IFCSTYLEDITEM(#100,(#2),$);",
     );
     assert_eq!(
-        index(OVERWRITTEN_WRAPPER).get(&100),
+        index!(OVERWRITTEN_WRAPPER).get(&100),
         Some(&vec![2]),
         "overwritten wrapper must not expand stale inner refs"
     );
@@ -123,7 +126,7 @@ fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
         "#1=IFCSTYLEDITEM(#100,(#3),$);",
     );
     assert_eq!(
-        index(DUP_STYLED).get(&100),
+        index!(DUP_STYLED).get(&100),
         Some(&vec![3]),
         "duplicate IfcStyledItem id must index only the canonical record once"
     );
@@ -146,7 +149,7 @@ fn duplicate_styled_items_order_follows_active_index_occurrence_13690() {
     let (_, _, _last_1_s, _last_1_e) = scanner.next_entity().unwrap();
 
     // Default last-wins index selects #3 then the second #1 -> [#4, #5].
-    assert_eq!(index(STEP).get(&100), Some(&vec![4, 5]));
+    assert_eq!(index!(STEP).get(&100), Some(&vec![4, 5]));
 
     // Custom index selecting the FIRST #1 before #3 -> [#2, #4].
     let mut first_wins_index = ifc_lite_core::EntityIndex::default();

@@ -122,7 +122,7 @@ export function generateCompactIfcTypeImpl(
         &Self::known_names()[start..end]
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", test)))]
     #[inline]
     fn known_names() -> &'static str {
         Self::KNOWN_NAME_BLOB
@@ -130,7 +130,7 @@ export function generateCompactIfcTypeImpl(
 
     /// The engine WASM stores the letters once, in \`KNOWN_UPPER_BLOB\`, plus one
     /// bit per letter for its case. The first call writes the names out.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     #[inline]
     fn known_names() -> &'static str {
         static NAMES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -141,7 +141,7 @@ export function generateCompactIfcTypeImpl(
     #[cfg(any(target_arch = "wasm32", test))]
     #[cold]
     #[inline(never)]
-    pub(crate) fn names_from_upper() -> String {
+    fn names_from_upper() -> String {
         static CAPITALS: [u32; IfcType::KNOWN_NAME_BLOB.len().div_ceil(32)] = {
             let names = IfcType::KNOWN_NAME_BLOB.as_bytes();
             let mut bits = [0u32; IfcType::KNOWN_NAME_BLOB.len().div_ceil(32)];

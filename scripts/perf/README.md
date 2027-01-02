@@ -67,21 +67,19 @@ API surfaces, or native hot-loop codegen:
   line, and converts order-independent internal `std::collections::HashMap`/
   `HashSet` instances to `FxHashMap`/`FxHashSet`.
 
-## One copy of identical functions in the engine WASM (`perf/wasm-size-jan-10`)
+## One copy of identical functions in the engine WASM (`perf/wasm-size-pr1`)
 
-**Shipped: `pkg/ifc-lite_bg.wasm` goes from 5,263,298 B to 5,158,150 B (−105,148 B) with the same browser meshes on five models.** Executed WASM operators: −0.015 % on `AC20`, +0.012 % on `ISSUE_129`. Base `608c05c6`; both engines built on Linux with CI's tools.
-Generic Rust code compiled for several types often ends up as identical functions, and wasm-ld cannot fold them. `rust/wasm-shrink` runs after linking: it keeps one copy, drops wasm-bindgen's `name` section and validates the result. Every table slot stays, so function pointers keep their values. Alone, it turns the base engine into 5,190,900 B (5,900 to 5,610 functions). Three source changes in the same PR save the rest: IFC type names stored once, source-boundary rings sorted by a packed `u64`, and `FxHashMap`/`FxHashSet` for more internal maps and sets. One small set in `mesh_compact_weld.rs` became a plain list of at most 64 entries instead. Only the main engine gets `wasm-shrink`; the source changes reach every WASM bundle that contains the code.
-
-The download hardly gets smaller: Brotli-11 goes from 1,500,100 to 1,491,159 B (−0.6 %), and `wasm-shrink` alone makes it 364 B larger. The gain is the uncompressed size the limit counts.
+**Verdict: bit-identical browser meshes; cuts uncompressed single-thread engine WASM size materially with flat executed-operator counts and negligible Brotli change.**
+Generic Rust code compiled for several types often ends up as identical functions, and `wasm-ld` cannot fold them. `rust/wasm-shrink` runs after linking on the main engine WASM: it folds identical internal functions, preserves externally observable identities (exported functions, observable `funcref` tables, and exported globals) as well as every table slot so function pointers keep their values, drops `wasm-bindgen`'s `name` section, and validates the output. Three source changes in the same PR provide the remaining uncompressed savings and reach every WASM bundle containing that code: deriving `IfcType` display names on `wasm32` from `KNOWN_UPPER_BLOB` plus a capital-letter bitmask, sorting source-boundary rings by a packed `u64`, and consolidating additional internal maps/sets onto `FxHashMap`/`FxHashSet` (plus replacing a bounded 64-entry set in `mesh_compact_weld.rs` with a small linear `Vec`). The win is uncompressed WASM size (which the bundle cap counts); Brotli-compressed download size barely changes because dictionary compression already absorbed most duplicate function bodies.
 
 **Rejected:**
 
-- LLVM's `mergefunc` pass: 0 B, the same file.
-- A hand-written sort for three items: only 213 B smaller, and 1.58 M more operators on `ISSUE_129` (44,346,612,188 to 44,348,189,954, two local builds on `9a35010a` that differ only in this sort).
-- Moving `hashbrown`'s table growth out of line: growth runs 1.06 % of all operators on `AC20` and 1.25 % on `ISSUE_129`, so it is hot. Counted per function in a local build of `9a35010a` with function names: all `hashbrown` functions with `rehash`, `resize` or `reserve` in their name.
-- Separate copies of `i_overlay`'s sorts: needs a patched crate, and the merge already folds the identical ones.
+- LLVM's `mergefunc` pass: no size reduction on this target (identical output).
+- A hand-written three-item sort: negligible size reduction at the cost of a measurable executed-operator increase on `ISSUE_129`.
+- Moving `hashbrown`'s table growth (`rehash`/`resize`/`reserve`) out of line: per-function operator profiling showed table growth is hot on both `AC20` and `ISSUE_129`.
+- Patching `i_overlay` to deduplicate its sorts: requires a crate patch, and post-link function merging already folds the identical copies.
 
-**Lesson:** Count executed operators for every size change, not only bytes, and look at them per function. These per-commit counts come from local builds on the older base `9a35010a`. The first version of the type-name table saved 17,771 B but ran 1.34 M more operators on `AC20` and 5.95 M more on `ISSUE_129`. Writing the names out took 1.24 M of that, once per engine start; the version that shipped takes 0.13 M and is 347 B larger. Most of the rest on `ISSUE_129` (4.68 M) is the memory allocator, most likely because smaller static data moves the start of the heap. The next change moved it the other way.
+**Lesson:** Pair uncompressed byte measurements with per-function executed-operator profiling, not bytes alone. Reconstructing `IfcType` names byte-by-byte at engine startup initially added noticeable startup operator overhead compared with word-sized capital-bitmask flipping, and shifting static data size can perturb allocator work on larger fixtures. Preserve JS-observable function and exported-table reference identities when folding functions after linking.
 
 ## Shared wasm32 stable sort for rare geometry and bindings sorts (#13918)
 

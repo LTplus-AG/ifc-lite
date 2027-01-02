@@ -517,14 +517,28 @@ fn type_name_normalization_preserves_catalog_and_unknown_unicode_3987() {
     }
 }
 
-/// The engine WASM keeps no second copy of the names: it writes them out from
-/// the upper-case ones. Natively that code only runs here.
+/// Every known schema type has an ASCII PascalCase display name that matches
+/// its uppercase keyword case-insensitively and round-trips through `from_str`.
 #[test]
-fn names_written_from_the_upper_case_ones_are_the_declared_names() {
-    let names: String = IfcType::names_from_upper();
-    let mut types: Vec<_> =
-        crate::generated::IFC_TYPES.iter().chain(crate::generated::SUPPLEMENTAL_IFC_TYPES).collect();
-    types.sort_by_key(|ty| ty.known_tag());
-    let declared: String = types.iter().map(|ty| ty.name()).collect();
-    assert_eq!(names, declared);
+fn known_type_names_match_upper_keywords_and_round_trip() {
+    for ty in crate::generated::IFC_TYPES
+        .iter()
+        .chain(crate::generated::SUPPLEMENTAL_IFC_TYPES)
+    {
+        let name = ty.name();
+        assert!(name.starts_with("Ifc"), "{name}");
+        assert!(name.is_ascii(), "{name}");
+        assert_eq!(name.to_ascii_uppercase(), ty.as_str(), "{name}");
+        assert_eq!(IfcType::from_str(name), ty.clone(), "{name}");
+    }
+    // Pin exact casing across acronyms, digits, and supplemental types.
+    assert_eq!(IfcType::IfcWall.name(), "IfcWall");
+    assert_eq!(IfcType::IfcSIUnit.name(), "IfcSIUnit");
+    assert_eq!(IfcType::IfcBSplineCurve.name(), "IfcBSplineCurve");
+    assert_eq!(IfcType::Ifc2DCompositeCurve.name(), "Ifc2DCompositeCurve");
+    assert_eq!(
+        IfcType::IfcAlignment2DHorizontal.name(),
+        "IfcAlignment2DHorizontal"
+    );
+    assert_eq!(IfcType::IfcDoorStyle.name(), "IfcDoorStyle");
 }

@@ -12,8 +12,13 @@ use wasm_encoder::{
 use wasmparser::{ElementItems, Operator, Parser, Payload};
 
 /// One import (function 0), then one `() -> ()` function per list of calls.
-/// `extra` functions get one more local. All of them are exported and in the table.
-fn module(calls: &[&[u32]], extra: &[usize]) -> Vec<u8> {
+/// `extra` functions get one more local. All are in unexported table 0; only
+/// `(name, func_index)` pairs in `exported` are exported.
+fn module_with_exports(
+    calls: &[&[u32]],
+    extra: &[usize],
+    exported: &[(&str, u32)],
+) -> Vec<u8> {
     let (mut types, mut imports, mut functions) = (
         TypeSection::new(),
         ImportSection::new(),
@@ -28,7 +33,6 @@ fn module(calls: &[&[u32]], extra: &[usize]) -> Vec<u8> {
     );
     for (at, called) in calls.iter().enumerate() {
         functions.function(0);
-        exports.export(&format!("f{at}"), ExportKind::Func, at as u32 + 1);
         let locals = if extra.contains(&at) {
             vec![(1, wasm_encoder::ValType::I32)]
         } else {
@@ -40,6 +44,9 @@ fn module(calls: &[&[u32]], extra: &[usize]) -> Vec<u8> {
         }
         body.instruction(&Instruction::End);
         code.function(&body);
+    }
+    for &(name, func_index) in exported {
+        exports.export(name, ExportKind::Func, func_index);
     }
     let size = calls.len() as u64;
     tables.table(TableType {
@@ -62,8 +69,17 @@ fn module(calls: &[&[u32]], extra: &[usize]) -> Vec<u8> {
         .section(&imports)
         .section(&functions)
         .section(&tables);
-    module.section(&exports).section(&elements).section(&code);
+    if !exported.is_empty() {
+        module.section(&exports);
+    }
+    module.section(&elements).section(&code);
     module.finish()
+}
+
+/// One import (function 0), then internal-only `() -> ()` functions in
+/// unexported table 0.
+fn module(calls: &[&[u32]], extra: &[usize]) -> Vec<u8> {
+    module_with_exports(calls, extra, &[])
 }
 
 /// The exported function numbers, the table slots and the calls of each body.
@@ -104,12 +120,22 @@ fn read(wasm: &[u8]) -> (Vec<u32>, Vec<u32>, Vec<Vec<u32>>) {
 
 #[test]
 fn copies_go_and_every_use_points_at_the_one_that_stays() {
-    // 1 and 2 are the same, so 3 and 4, which call them, are the same too.
-    let merged = shrink(&module(&[&[0], &[0], &[1, 0], &[2, 0], &[4]], &[])).unwrap();
+    // 1 and 2 are internal copies, so 3 and 4, which call them, are copies too.
+    // Exported function 5 keeps its own index while its callee renumbers to 2.
+    let merged = shrink(&module_with_exports(
+        &[&[0], &[0], &[1, 0], &[2, 0], &[4]],
+        &[],
+        &[("entry", 5)],
+    ))
+    .unwrap();
     let (exports, slots, calls) = read(&merged);
     assert_eq!(calls, [vec![0], vec![1, 0], vec![2]]);
-    assert_eq!(exports, [1, 1, 2, 2, 3]);
-    assert_eq!(slots, exports, "a table slot may not move or disappear");
+    assert_eq!(exports, [3]);
+    assert_eq!(
+        slots,
+        [1, 1, 2, 2, 3],
+        "a table slot may not move or disappear"
+    );
 }
 
 #[test]
@@ -339,7 +365,8 @@ fn start_globals_references_and_indirect_calls_follow_the_merge() {
     assert_eq!(indirect_calls, [(0, 0), (0, 1), (1, 0)]);
 }
 
-/// Every export stays under its own name, kind and place in the list.
+/// Every export stays under its own name, kind and place in the list, and
+/// distinct exported functions keep distinct indices.
 #[test]
 fn every_export_keeps_its_name() {
     let names = |wasm: &[u8]| -> Vec<String> {
@@ -353,10 +380,133 @@ fn every_export_keeps_its_name() {
             .map(|export| export.unwrap().name.to_string())
             .collect()
     };
-    let input = module(&[&[0], &[0], &[1, 0], &[2, 0]], &[]);
+    let input = module_with_exports(
+        &[&[0], &[0], &[1, 0], &[2, 0]],
+        &[],
+        &[("e0", 3), ("e1", 4)],
+    );
     let merged = shrink(&input).unwrap();
     assert!(merged.len() < input.len());
     assert_eq!(names(&merged), names(&input));
+    assert_eq!(read(&merged).0, [2, 3]);
+}
+
+/// Distinct exported functions with identical bodies must keep distinct
+/// function indices so JS `exports.a === exports.b` stays `false`, while
+/// identical internal-only functions still merge.
+#[test]
+fn exported_functions_keep_distinct_identities_while_internal_copies_merge() {
+    let input = module_with_exports(
+        &[&[0], &[0], &[0], &[0]],
+        &[],
+        &[("a", 3), ("b", 4)],
+    );
+    let merged = shrink(&input).unwrap();
+    let (exports, slots, calls) = read(&merged);
+    assert_eq!(exports, [2, 3], "distinct exports must not collapse");
+    assert_ne!(exports[0], exports[1]);
+    assert_eq!(slots, [1, 1, 2, 3], "internal copies merge, exports stay distinct");
+    assert_eq!(calls, [vec![0], vec![0], vec![0]]);
+}
+
+/// Two exports already aliasing the same original function stay aliased after
+/// shrinking, even when earlier internal merges shift its function index.
+#[test]
+fn aliased_exports_keep_shared_identity() {
+    let input = module_with_exports(&[&[0], &[0], &[0]], &[], &[("x", 3), ("y", 3)]);
+    let merged = shrink(&input).unwrap();
+    let (exports, slots, calls) = read(&merged);
+    assert_eq!(exports, [2, 2], "aliased exports must remain aliased");
+    assert_eq!(slots, [1, 1, 2]);
+    assert_eq!(calls, [vec![0], vec![0]]);
+}
+
+/// Functions placed in an exported `funcref` table keep distinct indices so
+/// `table.get(i) === table.get(j)` is preserved, while functions in an
+/// unexported `funcref` table still merge even when a separate `externref`
+/// table (like `__wbindgen_externrefs`) is exported.
+#[test]
+fn exported_funcref_table_preserves_identities_while_unexported_table_merges() {
+    let build = |exported_table: Option<(&str, u32)>, export_globals: bool| -> Vec<u8> {
+        let (mut types, mut functions, mut tables) = (
+            TypeSection::new(),
+            FunctionSection::new(),
+            TableSection::new(),
+        );
+        types.ty().function([], []);
+        let mut code = CodeSection::new();
+        for _ in 0..2 {
+            functions.function(0);
+            let mut body = Function::new([]);
+            body.instruction(&Instruction::End);
+            code.function(&body);
+        }
+        tables.table(TableType {
+            element_type: RefType::FUNCREF,
+            minimum: 2,
+            maximum: Some(2),
+            table64: false,
+            shared: false,
+        });
+        tables.table(TableType {
+            element_type: RefType::EXTERNREF,
+            minimum: 1,
+            maximum: None,
+            table64: false,
+            shared: false,
+        });
+        let mut globals = GlobalSection::new();
+        for func in [0u32, 1] {
+            globals.global(
+                GlobalType {
+                    val_type: ValType::FUNCREF,
+                    mutable: false,
+                    shared: false,
+                },
+                &ConstExpr::ref_func(func),
+            );
+        }
+        let mut exports = ExportSection::new();
+        if let Some((name, table_index)) = exported_table {
+            exports.export(name, ExportKind::Table, table_index);
+        }
+        if export_globals {
+            exports.export("g0", ExportKind::Global, 0);
+            exports.export("g1", ExportKind::Global, 1);
+        }
+        let mut elements = ElementSection::new();
+        elements.active(
+            None,
+            &ConstExpr::i32_const(0),
+            Elements::Functions(vec![0, 1].into()),
+        );
+        let mut module = Module::new();
+        module
+            .section(&types)
+            .section(&functions)
+            .section(&tables)
+            .section(&globals);
+        if exported_table.is_some() || export_globals {
+            module.section(&exports);
+        }
+        module.section(&elements).section(&code);
+        module.finish()
+    };
+
+    let exported_func_table = shrink(&build(Some(("tbl", 0)), false)).unwrap();
+    let (_, slots, calls) = read(&exported_func_table);
+    assert_eq!(slots, [0, 1], "exported funcref table slots must stay distinct");
+    assert_eq!(calls.len(), 2);
+
+    let exported_externref_only = shrink(&build(Some(("__wbindgen_externrefs", 1)), false)).unwrap();
+    let (_, slots, calls) = read(&exported_externref_only);
+    assert_eq!(slots, [0, 0], "unexported funcref table still merges");
+    assert_eq!(calls.len(), 1);
+
+    let exported_globals = shrink(&build(None, true)).unwrap();
+    let (_, slots, calls) = read(&exported_globals);
+    assert_eq!(slots, [0, 1], "exported funcref globals keep distinct targets");
+    assert_eq!(calls.len(), 2);
 }
 
 /// The custom sections of a file, in order.

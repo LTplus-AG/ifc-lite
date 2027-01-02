@@ -137,10 +137,11 @@ describe('CostPanel empty state and create estimate flow', () => {
     const createBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Create cost estimate')!;
     act(() => createBtn.click());
 
-    // Dialog portals into document.body; verify groups, real area, and "Fill in example rates".
+    // Dialog portals into document.body; verify groups, real area, single currency box (no duplicate EUR input), and "Fill in example rates".
     assert.match(document.body.textContent ?? '', /IfcWall/);
     assert.match(document.body.textContent ?? '', /20 m²/);
     assert.match(document.body.textContent ?? '', /IfcDoor/);
+    assert.equal(document.body.querySelector('input#cost-est-currency-custom'), null, 'custom currency input hidden until Other is chosen');
 
     const fillBtn = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Fill in example rates'))!;
     assert.ok(fillBtn, 'Fill in example rates button rendered');
@@ -162,10 +163,11 @@ describe('CostPanel empty state and create estimate flow', () => {
     const wallRow = Array.from(container.querySelectorAll<HTMLElement>('[role="treeitem"]')).find(el => el.textContent?.includes('IfcWall'));
     assert.ok(wallRow, 'IfcWall cost item appeared in tree');
 
-    // Selecting the IfcWall cost item selects its wall (#10) in 3D.
+    // Selecting the IfcWall cost item selects its wall (#10) in 3D and shows its element name before #10.
     act(() => wallRow!.click());
     assert.deepEqual(useViewerStore.getState().selectedEntity, { modelId: 'house', expressId: 10 });
     assert.equal(useViewerStore.getState().selectedEntityId, 10);
+    assert.match(container.textContent ?? '', /Wall 1#10|Wall 1\s+#10/, 'Assigned target renders element name before #expressId');
 
     // Inline rate editor is available in CostDetail; update rate and verify total changes.
     const rateInput = container.querySelector<HTMLInputElement>('input[aria-label*="Edit unit rate"]');

@@ -13,21 +13,20 @@
  * never coerced to `0` and never silently estimated from geometry.
  */
 
-import { QuantityType, RelationshipType } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
-import {
-  extractQuantitiesOnDemand,
-  extractTypeQuantitiesOnDemand,
-  type IfcDataStore,
-} from '@ifc-lite/parser';
-import { aggregateQuantitiesFromQsets } from '@/components/viewer/properties/material-total-quantities';
-import { effectiveQuantitySets } from '@/components/viewer/properties/effectiveSets';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { canonicalEntityType } from '@/lib/canonical-entity-type';
 import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
 import { isPhysicalObjectClass } from '@/lib/ifc-class-roles';
 import { entityUnitContexts } from '@/lib/units/entity-project-units';
 import { addDecimalStrings } from './decimal-sum';
+import {
+  makeElementQuantityReader,
+  pickElementQuantities,
+  toSiQuantityValue,
+  type QuantitySetLike,
+} from './cost-element-quantities';
 import {
   preferredBasisForClass,
   type CostGroupingMode,
@@ -63,7 +62,7 @@ export interface CostElementGroup {
   elementIds: number[];
   elementCount: number;
   quantities: Record<CostQuantityBasis, CostQuantitySummary>;
-  /** Preferred basis that has real data on this group (falls back to `'count'`). */
+  /** Preferred basis only when every element in the group carries it; otherwise `'count'`. */
   defaultBasis: CostQuantityBasis;
 }
 
@@ -87,58 +86,18 @@ export interface CostRowPreview {
 export interface CostEstimatePreview {
   rows: CostRowPreview[];
   pricedRowCount: number;
+  /** Total elements in priced groups (measured + missing). */
   pricedElementCount: number;
+  /** Elements in priced groups that actually contributed a quantity to their priced basis. */
+  pricedMeasuredElementCount: number;
+  /** Elements in priced groups missing the priced basis (`pricedElementCount - pricedMeasuredElementCount`). */
+  pricedMissingElementCount: number;
+  /** Missing-element counts grouped by physical basis for honest summary reporting. */
+  missingByBasis: Partial<Record<Exclude<CostQuantityBasis, 'count'>, number>>;
   unpricedRowCount: number;
   missingQuantityRowCount: number;
   /** Exact decimal grand total across priced rows, or `null` when no row is priced. */
   grandTotal: string | null;
-}
-
-const LENGTH_CANDIDATES = new Map<string, number>([
-  ['netlength', 0],
-  ['grosslength', 1],
-  ['length', 2],
-  ['perimeter', 3],
-]);
-
-function extractLengthFromQsets(
-  qsets: ReadonlyArray<{ quantities: ReadonlyArray<{ name: string; type: number; value: number }> }>,
-): number | undefined {
-  let bestRank = Number.POSITIVE_INFINITY;
-  let bestValue: number | undefined;
-  for (const qset of qsets) {
-    for (const q of qset.quantities) {
-      if (q.type !== QuantityType.Length || !Number.isFinite(q.value) || q.value < 0) continue;
-      const rank = LENGTH_CANDIDATES.get(q.name.toLowerCase());
-      if (rank !== undefined && rank <= bestRank) {
-        bestRank = rank;
-        bestValue = q.value;
-      }
-    }
-  }
-  return bestValue;
-}
-
-function makeQuantityReader(store: IfcDataStore, view?: MutablePropertyView | null) {
-  const baseSets = (id: number) => extractQuantitiesOnDemand(store, id);
-  const typeCache = new Map<number, ReadonlyArray<{ quantities: ReadonlyArray<{ name: string; type: number; value: number }> }>>();
-  const typeQsetsFor = (entityId: number) => {
-    if (!store.relationships) return [];
-    const typeIds = store.relationships.getRelated(entityId, RelationshipType.DefinesByType, 'inverse');
-    if (typeIds.length === 0) return [];
-    const typeId = typeIds[0];
-    let cached = typeCache.get(typeId);
-    if (!cached) {
-      cached = extractTypeQuantitiesOnDemand(store, entityId)?.quantities ?? [];
-      typeCache.set(typeId, cached);
-    }
-    return cached;
-  };
-  return (entityId: number) => {
-    const own = effectiveQuantitySets(view, entityId, baseSets);
-    if (own.some(set => set.quantities.length > 0)) return own;
-    return typeQsetsFor(entityId);
-  };
 }
 
 function resolveStoreyMetadata(
@@ -172,7 +131,7 @@ function buildGroup(
   key: string,
   ifcClass: string,
   elementIds: number[],
-  readQsets: (id: number) => ReadonlyArray<{ quantities: ReadonlyArray<{ name: string; type: number; value: number }> }>,
+  readQsets: (id: number) => ReadonlyArray<QuantitySetLike>,
   unitContexts: ReturnType<typeof entityUnitContexts>,
   storey?: { id: number; name: string; elevation: number },
 ): CostElementGroup {
@@ -185,23 +144,21 @@ function buildGroup(
     if (qsets.length === 0) continue;
     const units = unitContexts.of(id);
     const projectUnits = units.status === 'unavailable' ? null : units.value;
-    const areaUnit = projectUnits?.unitForType('AREAUNIT', 'm²') ?? null;
-    const volumeUnit = projectUnits?.unitForType('VOLUMEUNIT', 'm³') ?? null;
-    const lengthUnit = projectUnits?.unitForType('LENGTHUNIT', 'm') ?? null;
+    const picked = pickElementQuantities(qsets);
 
-    const { area, volume } = aggregateQuantitiesFromQsets(qsets);
-    const length = extractLengthFromQsets(qsets);
-
-    if (area !== undefined && Number.isFinite(area) && area >= 0 && areaUnit) {
-      areaSum += area * areaUnit.siScale;
+    const areaSi = toSiQuantityValue(picked.area, projectUnits);
+    if (areaSi !== undefined) {
+      areaSum += areaSi;
       areaCount += 1;
     }
-    if (volume !== undefined && Number.isFinite(volume) && volume >= 0 && volumeUnit) {
-      volumeSum += volume * volumeUnit.siScale;
+    const volumeSi = toSiQuantityValue(picked.volume, projectUnits);
+    if (volumeSi !== undefined) {
+      volumeSum += volumeSi;
       volumeCount += 1;
     }
-    if (length !== undefined && Number.isFinite(length) && length >= 0 && lengthUnit) {
-      lengthSum += length * lengthUnit.siScale;
+    const lengthSi = toSiQuantityValue(picked.length, projectUnits);
+    if (lengthSi !== undefined) {
+      lengthSum += lengthSi;
       lengthCount += 1;
     }
   }
@@ -215,7 +172,10 @@ function buildGroup(
   };
 
   const preferred = preferredBasisForClass(ifcClass);
-  const defaultBasis = quantities[preferred].value !== null ? preferred : 'count';
+  const defaultBasis =
+    quantities[preferred].value !== null && quantities[preferred].missingCount === 0
+      ? preferred
+      : 'count';
 
   return {
     key,
@@ -249,8 +209,10 @@ export function collectCostElementGroups(
     elementIds: number[];
   }>();
 
+  const seenIds = new Set<number>();
   for (const { expressId, type } of iterateEffectiveEntityIds(store, view)) {
-    if (!isPhysicalObjectClass(type)) continue;
+    if (seenIds.has(expressId) || !isPhysicalObjectClass(type)) continue;
+    seenIds.add(expressId);
     const ifcClass = canonicalEntityType(type);
     const storey = grouping === 'storey-class' ? storeyByElement.get(expressId) : undefined;
     const key = grouping === 'storey-class'
@@ -264,7 +226,7 @@ export function collectCostElementGroups(
     bucket.elementIds.push(expressId);
   }
 
-  const readQsets = makeQuantityReader(store, view);
+  const readQsets = makeElementQuantityReader(store, view);
   const unitContexts = entityUnitContexts(store, view);
   const groups: CostElementGroup[] = [];
   for (const [key, bucket] of buckets) {
@@ -330,6 +292,9 @@ export function computeEstimatePreview(
   const rows: CostRowPreview[] = [];
   let pricedRowCount = 0;
   let pricedElementCount = 0;
+  let pricedMeasuredElementCount = 0;
+  let pricedMissingElementCount = 0;
+  const missingByBasis: Partial<Record<Exclude<CostQuantityBasis, 'count'>, number>> = {};
   let unpricedRowCount = 0;
   let missingQuantityRowCount = 0;
   let grandTotal: string | null = null;
@@ -346,6 +311,11 @@ export function computeEstimatePreview(
     if (priced && total !== null) {
       pricedRowCount += 1;
       pricedElementCount += group.elementCount;
+      pricedMeasuredElementCount += quantity.measuredCount;
+      pricedMissingElementCount += quantity.missingCount;
+      if (quantity.missingCount > 0 && basis !== 'count') {
+        missingByBasis[basis] = (missingByBasis[basis] ?? 0) + quantity.missingCount;
+      }
       grandTotal = grandTotal === null ? total : addDecimalStrings(grandTotal, total);
     } else {
       unpricedRowCount += 1;
@@ -358,6 +328,9 @@ export function computeEstimatePreview(
     rows,
     pricedRowCount,
     pricedElementCount,
+    pricedMeasuredElementCount,
+    pricedMissingElementCount,
+    missingByBasis,
     unpricedRowCount,
     missingQuantityRowCount,
     grandTotal,

@@ -87,12 +87,20 @@ describe('cost-estimate-generator', () => {
     assert.ok(walls, 'IfcWall group present');
     assert.equal(walls.elementCount, 2);
     assert.deepEqual(walls.elementIds, [20, 21]);
-    assert.equal(walls.defaultBasis, 'area');
+    // Only 1 of 2 walls carries area, so defaultBasis must honestly fall back to 'count'
+    assert.equal(walls.defaultBasis, 'count');
     assert.equal(walls.quantities.area.value, 12.5);
     assert.equal(walls.quantities.area.measuredCount, 1);
     assert.equal(walls.quantities.area.missingCount, 1);
     assert.equal(walls.quantities.volume.value, null, 'missing volume must be null, never 0');
     assert.equal(walls.quantities.volume.missingCount, 2);
+
+    // Every slab (1 of 1) carries area, so defaultBasis uses 'area'
+    const slabs = groups.find(g => g.ifcClass === 'IfcSlab');
+    assert.ok(slabs, 'IfcSlab group present');
+    assert.equal(slabs.defaultBasis, 'area');
+    assert.equal(slabs.quantities.area.measuredCount, 1);
+    assert.equal(slabs.quantities.area.missingCount, 0);
 
     const doors = groups.find(g => g.ifcClass === 'IfcDoor');
     assert.ok(doors, 'IfcDoor group present');
@@ -151,9 +159,86 @@ describe('cost-estimate-generator', () => {
     assert.equal(doorRow.total, null);
 
     // 12.5 * 0.1 = 1.25; 40 * 0.2 = 8 -> exact grand total = 9.25
+    // Honest element coverage: 1 of 2 walls measured + 1 of 1 slab measured = 2 of 3 elements priced, 1 missing area
     assert.equal(preview.pricedRowCount, 2);
+    assert.equal(preview.pricedElementCount, 3);
+    assert.equal(preview.pricedMeasuredElementCount, 2);
+    assert.equal(preview.pricedMissingElementCount, 1);
+    assert.deepEqual(preview.missingByBasis, { area: 1 });
     assert.equal(preview.grandTotal, '9.25');
     assert.ok(exampleRateForClass('IfcWall', 'area') > 0);
+  });
+
+  it('respects explicit per-quantity units over project units and never fabricates SI for unresolved units', async () => {
+    const mixedUnitsStep = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('mixed.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0proj00000000000000090',$,'MM Project',$,$,$,$,$,#2);",
+      '#2=IFCUNITASSIGNMENT((#3));',
+      '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      '#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);',
+      "#5=IFCCONVERSIONBASEDUNIT(#6,.AREAUNIT.,'mystery',#999);",
+      '#6=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);',
+      "#20=IFCWALL('0wall00000000000000091',$,'Wall explicit m2',$,$,$,$,$,$);",
+      "#21=IFCWALL('0wall00000000000000092',$,'Wall project mm2',$,$,$,$,$,$);",
+      "#22=IFCWALL('0wall00000000000000093',$,'Wall bad unit',$,$,$,$,$,$);",
+      // Wall #20 carries an EXPLICIT m² unit (15 m²) inside a mm project
+      "#40=IFCQUANTITYAREA('NetSideArea',$,#4,15.0,$);",
+      "#41=IFCELEMENTQUANTITY('0qto000000000000000091',$,'Qto_WallBaseQuantities',$,$,(#40));",
+      "#42=IFCRELDEFINESBYPROPERTIES('0rdp000000000000000091',$,$,$,(#20),#41);",
+      // Wall #21 omits explicit unit -> inherits mm² (5_000_000 mm² = 5 m²)
+      "#43=IFCQUANTITYAREA('NetSideArea',$,$,5000000.0,$);",
+      "#44=IFCELEMENTQUANTITY('0qto000000000000000092',$,'Qto_WallBaseQuantities',$,$,(#43));",
+      "#45=IFCRELDEFINESBYPROPERTIES('0rdp000000000000000092',$,$,$,(#21),#44);",
+      // Wall #22 has an unresolvable explicit unit -> must count as missing, never fabricate SI
+      "#46=IFCQUANTITYAREA('NetSideArea',$,#5,999.0,$);",
+      "#47=IFCELEMENTQUANTITY('0qto000000000000000093',$,'Qto_WallBaseQuantities',$,$,(#46));",
+      "#48=IFCRELDEFINESBYPROPERTIES('0rdp000000000000000093',$,$,$,(#22),#47);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const store = await parseStep(mixedUnitsStep);
+    const { groups } = collectCostElementGroups(store, null, 'class');
+    const walls = groups.find(g => g.ifcClass === 'IfcWall')!;
+    assert.equal(walls.quantities.area.value, 20, '15 m² (explicit) + 5 m² (derived mm²) = 20 m², ignoring unresolved unit');
+    assert.equal(walls.quantities.area.measuredCount, 2);
+    assert.equal(walls.quantities.area.missingCount, 1);
+    assert.equal(walls.defaultBasis, 'count', 'partial coverage falls back to count');
+  });
+
+  it('does not double-count duplicate quantity sets on the same element and handles models without spatial structure', async () => {
+    const noSpatialStep = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('nospatial.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0proj00000000000000095',$,'Flat',$,$,$,$,$,#2);",
+      '#2=IFCUNITASSIGNMENT((#3,#4));',
+      '#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);',
+      "#20=IFCWALL('0wall00000000000000095',$,'Standalone Wall',$,$,$,$,$,$);",
+      "#40=IFCQUANTITYAREA('NetSideArea',$,$,18.0,$);",
+      "#41=IFCQUANTITYAREA('GrossSideArea',$,$,20.0,$);",
+      "#42=IFCELEMENTQUANTITY('0qto000000000000000095',$,'Qto_WallBaseQuantities',$,$,(#40,#41));",
+      "#43=IFCRELDEFINESBYPROPERTIES('0rdp000000000000000095',$,$,$,(#20),#42);",
+      "#44=IFCRELDEFINESBYPROPERTIES('0rdp000000000000000096',$,$,$,(#20),#42);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const store = await parseStep(noSpatialStep);
+    const { groups, hasStoreys } = collectCostElementGroups(store, null, 'class');
+    assert.equal(hasStoreys, false);
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].quantities.area.value, 18, 'duplicate qset links and Gross+Net must pick NetSideArea once, never double-count');
+    assert.equal(groups[0].defaultBasis, 'area');
   });
 
   it('extracts real quantities from the public AC20-FZK-Haus.ifc building fixture', async () => {
@@ -169,5 +254,10 @@ describe('cost-estimate-generator', () => {
     const walls = groups.find(g => g.ifcClass === 'IfcWallStandardCase' || g.ifcClass === 'IfcWall');
     assert.ok(walls && walls.elementCount > 0, 'AC20-FZK-Haus has wall elements');
     assert.ok(walls.quantities.area.value !== null && walls.quantities.area.value > 0, 'walls carry real area');
+    // AC20-FZK-Haus has 4 IfcBeam elements where only 1 has Length -> must default to 'count'
+    const beams = groups.find(g => g.ifcClass === 'IfcBeam');
+    if (beams && beams.quantities.length.missingCount > 0) {
+      assert.equal(beams.defaultBasis, 'count', 'partially-measured IfcBeam group must default to count');
+    }
   });
 });

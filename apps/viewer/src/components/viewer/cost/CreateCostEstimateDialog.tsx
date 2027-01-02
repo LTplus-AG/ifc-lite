@@ -26,19 +26,18 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
-import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import { getAllModelEntries } from '@/sdk/adapters/model-compat';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import {
   collectCostElementGroups,
-  COMMON_CURRENCIES,
   computeEstimatePreview,
   exampleRateForClass,
   type CostGroupingMode,
   type CostQuantityBasis,
   type CostRowDraft,
 } from '@/lib/cost/cost-estimate-generator';
+import { CostCurrencyField } from './CostCurrencyField';
 import { CostEstimateRowsTable, CostGroupChoice, formatDecimalAmount } from './CostEstimateRowsTable';
 import {
   checkCostAuthoringEligibility,
@@ -46,7 +45,11 @@ import {
   isValidCurrencyCode,
   type CostEstimateWriteItem,
 } from '@/lib/cost/cost-estimate-writer';
-import { costAuthoringBlockMessage } from './cost-authoring-ui';
+import {
+  costAuthoringBlockMessage,
+  formatEstimateSummarySubtitle,
+  formatPartialCoverageDescription,
+} from './cost-authoring-ui';
 
 export interface CreateCostEstimateDialogProps {
   open: boolean;
@@ -80,19 +83,15 @@ export function CreateCostEstimateDialog({
   const [selectedModelId, setSelectedModelId] = useState(fallbackModelId);
   const [grouping, setGrouping] = useState<CostGroupingMode>('class');
   const [currency, setCurrency] = useState('EUR');
+  const [currencyCustomMode, setCurrencyCustomMode] = useState(false);
   const [scheduleName, setScheduleName] = useState('');
   const [drafts, setDrafts] = useState<Record<string, CostRowDraft>>({});
   const [usedExampleRates, setUsedExampleRates] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   if (useChanged([open]) && open) {
-    setSelectedModelId(fallbackModelId);
-    setGrouping('class');
-    setCurrency('EUR');
-    setScheduleName('');
-    setDrafts({});
-    setUsedExampleRates(false);
-    setSubmitError(null);
+    setSelectedModelId(fallbackModelId); setGrouping('class'); setCurrency('EUR'); setCurrencyCustomMode(false);
+    setScheduleName(''); setDrafts({}); setUsedExampleRates(false); setSubmitError(null);
   }
 
   const effectiveModelId = modelEntries.some(m => m.id === selectedModelId) ? selectedModelId : fallbackModelId;
@@ -116,9 +115,18 @@ export function CreateCostEstimateDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion invalidates in-place edits inside mutationView
   }, [open, targetModel?.ifcDataStore, mutationView, grouping, mutationVersion]);
 
+  const effectiveGrouping: CostGroupingMode = hasStoreys ? grouping : 'class';
   const preview = useMemo(() => computeEstimatePreview(groups, drafts), [groups, drafts]);
   const currencyCode = currency.trim().toUpperCase();
   const currencyValid = isValidCurrencyCode(currencyCode);
+
+  const handleModelChange = useCallback((nextModelId: string) => {
+    setSelectedModelId(nextModelId);
+    setGrouping('class');
+    setDrafts({});
+    setUsedExampleRates(false);
+    setSubmitError(null);
+  }, []);
 
   const hasAnyRate = useMemo(
     () => Object.values(drafts).some(d => d.rateText.trim() !== ''),
@@ -186,9 +194,13 @@ export function CreateCostEstimateDialog({
     const items: CostEstimateWriteItem[] = [];
     for (const row of preview.rows) {
       if (!row.priced || row.rate === null) continue;
+      const partialDesc = row.quantity.missingCount > 0 && row.basis !== 'count'
+        ? formatPartialCoverageDescription(row.quantity.measuredCount, row.group.elementCount, row.quantity.missingCount, row.basis, locale, t)
+        : undefined;
       items.push({
         name: row.group.ifcClass,
-        ...(grouping === 'storey-class'
+        ...(partialDesc ? { description: partialDesc } : {}),
+        ...(effectiveGrouping === 'storey-class'
           ? {
             storeyKey: row.group.storeyId !== undefined ? `storey:${row.group.storeyId}` : 'storey:unassigned',
             storeyName: row.group.storeyName ?? t('costEstimate.dialog.unassignedStorey'),
@@ -213,7 +225,12 @@ export function CreateCostEstimateDialog({
     } catch (err) {
       setSubmitError(t('costEstimate.dialog.writeFailed', { reason: err instanceof Error ? err.message : String(err) }));
     }
-  }, [canSubmit, effectiveModelId, preview.rows, grouping, currencyCode, scheduleName, defaultName, usedExampleRates, t, onCreated, onOpenChange]);
+  }, [canSubmit, effectiveModelId, preview.rows, effectiveGrouping, currencyCode, scheduleName, defaultName, usedExampleRates, t, locale, onCreated, onOpenChange]);
+
+  const summarySubtitle = useMemo(
+    () => formatEstimateSummarySubtitle(preview, locale, t),
+    [preview, locale, t],
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -243,7 +260,7 @@ export function CreateCostEstimateDialog({
               {modelEntries.length > 1 && (
                 <div className="grid gap-1 sm:col-span-4">
                   <Label htmlFor="cost-est-model">{t('costEstimate.dialog.modelLabel')}</Label>
-                  <Select value={effectiveModelId} onValueChange={setSelectedModelId}>
+                  <Select value={effectiveModelId} onValueChange={handleModelChange}>
                     <SelectTrigger id="cost-est-model" className="h-8 text-xs">
                       <SelectValue />
                     </SelectTrigger>
@@ -265,35 +282,16 @@ export function CreateCostEstimateDialog({
                   onChange={e => setScheduleName(e.target.value)}
                 />
               </div>
-              <div className={modelEntries.length > 1 ? 'grid gap-1 sm:col-span-3' : 'grid gap-1 sm:col-span-4'}>
-                <Label htmlFor="cost-est-currency">{t('costEstimate.dialog.currencyLabel')}</Label>
-                <div className="flex gap-1.5">
-                  <Select
-                    value={COMMON_CURRENCIES.includes(currencyCode) ? currencyCode : 'custom'}
-                    onValueChange={v => { if (v !== 'custom') setCurrency(v); }}
-                  >
-                    <SelectTrigger className="h-8 w-24 text-xs" aria-label={t('costEstimate.dialog.currencyLabel')}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {COMMON_CURRENCIES.map(code => (
-                        <SelectItem key={code} value={code}>{code}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    id="cost-est-currency"
-                    className="h-8 flex-1 font-mono text-xs uppercase"
-                    maxLength={3}
-                    placeholder={t('costEstimate.dialog.currencyPlaceholder')}
-                    value={currency}
-                    onChange={e => setCurrency(e.target.value.toUpperCase())}
-                    aria-invalid={!currencyValid}
-                  />
-                </div>
-                {!currencyValid && (
-                  <p role="alert" className="text-2xs text-destructive">{t('costEstimate.dialog.currencyInvalid')}</p>
-                )}
+              <div className={modelEntries.length > 1 ? 'sm:col-span-3' : 'sm:col-span-4'}>
+                <CostCurrencyField
+                  id="cost-est-currency"
+                  currency={currency}
+                  customMode={currencyCustomMode}
+                  valid={currencyValid}
+                  onSelectPreset={(code) => { setCurrencyCustomMode(false); setCurrency(code); }}
+                  onSelectOther={() => { setCurrencyCustomMode(true); setCurrency(''); }}
+                  onCustomChange={setCurrency}
+                />
               </div>
             </div>
 
@@ -306,14 +304,14 @@ export function CreateCostEstimateDialog({
                     icon={<Boxes className="h-4 w-4" aria-hidden="true" />}
                     label={t('costEstimate.dialog.groupByClass')}
                     description={t('costEstimate.dialog.groupByClassDesc')}
-                    active={grouping === 'class'}
+                    active={effectiveGrouping === 'class'}
                     onSelect={() => handleGroupingChange('class')}
                   />
                   <CostGroupChoice
                     icon={<Layers className="h-4 w-4" aria-hidden="true" />}
                     label={t('costEstimate.dialog.groupByStorey')}
                     description={t('costEstimate.dialog.groupByStoreyDesc')}
-                    active={grouping === 'storey-class'}
+                    active={effectiveGrouping === 'storey-class'}
                     disabled={!hasStoreys}
                     disabledTitle={t('costEstimate.dialog.noStoreysHint')}
                     onSelect={() => handleGroupingChange('storey-class')}
@@ -348,7 +346,7 @@ export function CreateCostEstimateDialog({
             <CostEstimateRowsTable
               rows={preview.rows}
               drafts={drafts}
-              grouping={grouping}
+              grouping={effectiveGrouping}
               currencyCode={currencyCode}
               onBasisChange={handleBasisChange}
               onRateChange={handleRateChange}
@@ -358,14 +356,7 @@ export function CreateCostEstimateDialog({
             <output className="flex flex-wrap items-baseline justify-between gap-2 rounded-md bg-muted/40 px-3 py-2 text-xs">
               <div>
                 <span className="font-medium text-foreground">{t('costEstimate.dialog.summaryTotalLabel')}</span>
-                <p className="text-2xs text-muted-foreground">
-                  {preview.pricedRowCount > 0
-                    ? t('costEstimate.dialog.summaryCounts', {
-                      count: preview.pricedRowCount,
-                      elements: formatLocaleNumber(locale, preview.pricedElementCount),
-                    })
-                    : t('costEstimate.dialog.summaryEnterRateHint')}
-                </p>
+                <p className="text-2xs text-muted-foreground">{summarySubtitle}</p>
               </div>
               <div className="font-mono text-sm font-semibold tabular-nums text-foreground">
                 {preview.grandTotal !== null

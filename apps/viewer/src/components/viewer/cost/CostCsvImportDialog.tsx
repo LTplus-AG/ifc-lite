@@ -32,20 +32,22 @@ import { getAllModelEntries } from '@/sdk/adapters/model-compat';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { decodeScheduleFileBytes } from '@/components/viewer/schedule/import/decode-text';
-import { basisUnitSymbol, COMMON_CURRENCIES } from '@/lib/cost/cost-estimate-generator';
+import { basisUnitSymbol } from '@/lib/cost/cost-estimate-generator';
 import {
   COST_CSV_SAMPLE,
   csvRowsToWriteItems,
   parseCostCsv,
   type CostCsvRowIssue,
   type ParsedCostCsvResult,
+  type ParsedCostCsvRow,
 } from '@/lib/cost/cost-csv-import';
 import {
   checkCostAuthoringEligibility,
   commitCostEstimate,
   isValidCurrencyCode,
 } from '@/lib/cost/cost-estimate-writer';
-import { costAuthoringBlockMessage } from './cost-authoring-ui';
+import { CostCurrencyField } from './CostCurrencyField';
+import { costAuthoringBlockMessage, formatPartialCoverageDescription } from './cost-authoring-ui';
 
 export interface CostCsvImportDialogProps {
   open: boolean;
@@ -78,6 +80,7 @@ export function CostCsvImportDialog({
 
   const [selectedModelId, setSelectedModelId] = useState(fallbackModelId);
   const [currency, setCurrency] = useState('EUR');
+  const [currencyCustomMode, setCurrencyCustomMode] = useState(false);
   const [scheduleName, setScheduleName] = useState('');
   const [fileName, setFileName] = useState<string | null>(null);
   const [csvText, setCsvText] = useState<string | null>(null);
@@ -86,6 +89,7 @@ export function CostCsvImportDialog({
   if (useChanged([open]) && open) {
     setSelectedModelId(fallbackModelId);
     setCurrency('EUR');
+    setCurrencyCustomMode(false);
     setScheduleName('');
     setFileName(null);
     setCsvText(null);
@@ -157,10 +161,22 @@ export function CostCsvImportDialog({
 
   const canSubmit = Boolean(eligibility.eligible && currencyValid && parsed && parsed.rows.length > 0);
 
+  const formatPartialCsvDescription = useCallback((row: ParsedCostCsvRow): string | undefined => {
+    if (!row.partialCoverage || row.basis === 'count') return undefined;
+    return formatPartialCoverageDescription(
+      row.partialCoverage.measuredCount,
+      row.partialCoverage.totalCount,
+      row.partialCoverage.missingCount,
+      row.basis,
+      locale,
+      t,
+    );
+  }, [t, locale]);
+
   const handleImport = useCallback(() => {
     if (!canSubmit || !parsed || !effectiveModelId) return;
     try {
-      const items = csvRowsToWriteItems(parsed.rows);
+      const items = csvRowsToWriteItems(parsed.rows, formatPartialCsvDescription);
       const result = commitCostEstimate(useViewerStore, effectiveModelId, {
         scheduleName: scheduleName.trim() || t('costEstimate.csv.scheduleNameDefault'),
         items,
@@ -171,7 +187,7 @@ export function CostCsvImportDialog({
     } catch (err) {
       setSubmitError(t('costEstimate.csv.importFailed', { reason: err instanceof Error ? err.message : String(err) }));
     }
-  }, [canSubmit, parsed, effectiveModelId, scheduleName, t, onImported, onOpenChange]);
+  }, [canSubmit, parsed, effectiveModelId, formatPartialCsvDescription, scheduleName, t, onImported, onOpenChange]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -228,19 +244,22 @@ export function CostCsvImportDialog({
                   onChange={e => setScheduleName(e.target.value)}
                 />
               </div>
-              <div className={modelEntries.length > 1 ? 'grid gap-1 sm:col-span-3' : 'grid gap-1 sm:col-span-4'}>
-                <Label htmlFor="cost-csv-currency">{t('costEstimate.dialog.currencyLabel')}</Label>
-                <Select
-                  value={COMMON_CURRENCIES.includes(currencyCode) ? currencyCode : 'EUR'}
-                  onValueChange={setCurrency}
-                >
-                  <SelectTrigger id="cost-csv-currency" className="h-8 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {COMMON_CURRENCIES.map(code => <SelectItem key={code} value={code}>{code}</SelectItem>)}
-                  </SelectContent>
-                </Select>
+              <div className={modelEntries.length > 1 ? 'sm:col-span-3' : 'sm:col-span-4'}>
+                <CostCurrencyField
+                  id="cost-csv-currency"
+                  currency={currency}
+                  customMode={currencyCustomMode}
+                  valid={currencyValid}
+                  onSelectPreset={(code) => {
+                    setCurrencyCustomMode(false);
+                    setCurrency(code);
+                  }}
+                  onSelectOther={() => {
+                    setCurrencyCustomMode(true);
+                    setCurrency('');
+                  }}
+                  onCustomChange={setCurrency}
+                />
               </div>
             </div>
 

@@ -23,7 +23,9 @@ import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n/useTranslation';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { CostBackendMethods, CostGraphData } from '@ifc-lite/sdk';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
+import { getModelForRef } from '@/sdk/adapters/model-compat';
+import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import {
   getAssignedTargets,
   getOwningSchedules,
@@ -56,6 +58,34 @@ function DiagnosticList({ diagnostics }: { diagnostics: CostGraphData['Diagnosti
       ))}
     </ul>
   );
+}
+
+function resolveTargetElementName(
+  state: Pick<ViewerState, 'models' | 'ifcDataStore' | 'mutationViews'>,
+  target: EntityRefLike,
+): string | null {
+  const dataStore = getModelForRef(state, target.modelId)?.ifcDataStore;
+  if (!dataStore) return null;
+  const normalizedId = normalizeMutationModelId(state, target.modelId);
+  const view = state.mutationViews.get(normalizedId);
+  if (view?.hasPendingChanges()) {
+    const edited = view.getAttributeMutationsForEntity(target.expressId);
+    for (let i = edited.length - 1; i >= 0; i -= 1) {
+      if (edited[i].name === 'Name') {
+        const val = edited[i].value;
+        return typeof val === 'string' && val.trim().length > 0 ? val.trim() : null;
+      }
+    }
+    const created = view.getNewEntity(target.expressId);
+    if (created) {
+      const raw = created.attributes[2];
+      return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+    }
+  }
+  const name = dataStore.entities?.getName?.(target.expressId);
+  if (typeof name === 'string' && name.trim().length > 0) return name.trim();
+  const typeName = dataStore.entities?.getTypeName?.(target.expressId);
+  return typeof typeName === 'string' && typeName.trim().length > 0 ? typeName.trim() : null;
 }
 
 export function CostDetail({ graph, itemRef, backend, onSelectTargets }: CostDetailProps) {
@@ -191,7 +221,9 @@ export function CostDetail({ graph, itemRef, backend, onSelectTargets }: CostDet
               {editableRate.currency ? `${editableRate.currency} ` : ''}
               {editableRate.unitBasisSymbol
                 ? t('costEstimate.detail.perUnit', { unit: editableRate.unitBasisSymbol })
-                : t('costEstimate.detail.perItem')}
+                : editableRate.isPerItem
+                  ? t('costEstimate.detail.perItem')
+                  : ''}
             </span>
             <Button
               type="button"
@@ -249,16 +281,27 @@ export function CostDetail({ graph, itemRef, backend, onSelectTargets }: CostDet
         {targets.length === 0 ? (
           <div className="text-muted-foreground">{t('costPanel.noAssignedTargets')}</div>
         ) : (
-          targets.map((target) => (
-            <PlainButton
-              row
-              key={`${target.modelId}:${target.expressId}`}
-              className="mt-0.5 block truncate rounded px-1 py-0.5 hover:bg-accent"
-              onClick={() => onSelectTargets([target])}
-            >
-              #{target.expressId}
-            </PlainButton>
-          ))
+          targets.map((target) => {
+            const elementName = resolveTargetElementName({ models, ifcDataStore, mutationViews }, target);
+            return (
+              <PlainButton
+                row
+                key={`${target.modelId}:${target.expressId}`}
+                className="mt-0.5 flex w-full items-baseline gap-1.5 rounded px-1 py-0.5 text-left hover:bg-accent"
+                title={elementName ? `${elementName} #${target.expressId}` : `#${target.expressId}`}
+                onClick={() => onSelectTargets([target])}
+              >
+                {elementName ? (
+                  <>
+                    <span className="min-w-0 truncate text-foreground">{elementName}</span>
+                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">#{target.expressId}</span>
+                  </>
+                ) : (
+                  <span className="font-mono text-foreground">#{target.expressId}</span>
+                )}
+              </PlainButton>
+            );
+          })
         )}
       </div>
     </div>

@@ -65,7 +65,99 @@ export function CostEstimateRowsTable({
 
   return (
     <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border">
-      <table className="w-full border-collapse text-xs">
+      {/* Stacked card list on narrow/phone viewports so quantity, basis, rate, and subtotal stay visible without horizontal scroll */}
+      <div className="divide-y divide-border sm:hidden">
+        {rows.map(row => {
+          const groupLabel = row.group.storeyName
+            ? `${row.group.storeyName} · ${row.group.ifcClass}`
+            : row.group.ifcClass;
+          const missingQty = row.quantity.value === null;
+          const unitSym = basisUnitSymbol(row.basis);
+          const rateValue = drafts[row.group.key]?.rateText ?? '';
+          return (
+            <div key={row.group.key} className="space-y-2 p-2.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  {grouping === 'storey-class' && (
+                    <span className="block text-2xs text-muted-foreground">
+                      {row.group.storeyName ?? t('costEstimate.dialog.unassignedStorey')}
+                    </span>
+                  )}
+                  <span className="font-mono font-medium">{row.group.ifcClass}</span>
+                </div>
+                <div className="shrink-0 text-right tabular-nums">
+                  {missingQty ? (
+                    <span
+                      className="inline-flex items-center gap-1 rounded border border-warn-border bg-warn-surface px-1.5 py-0.5 text-2xs font-medium text-warn"
+                      title={t('costEstimate.dialog.quantityMissingHint')}
+                    >
+                      <AlertTriangle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      {t('costEstimate.dialog.quantityMissing')}
+                    </span>
+                  ) : (
+                    <span>
+                      {formatQuantityNumber(locale, row.quantity.value!, row.basis)}
+                      {unitSym ? ` ${unitSym}` : ''}
+                    </span>
+                  )}
+                  <div className="text-2xs text-muted-foreground">
+                    {formatLocaleNumber(locale, row.group.elementCount)} {t('costEstimate.dialog.colElements').toLowerCase()}
+                    {!missingQty && row.quantity.missingCount > 0 && (
+                      <span className="ml-1 text-warn">
+                        · {t('costEstimate.dialog.quantityPartial', {
+                          measured: row.quantity.measuredCount,
+                          total: row.group.elementCount,
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Select
+                  value={row.basis}
+                  onValueChange={v => onBasisChange(row.group.key, v as CostQuantityBasis)}
+                >
+                  <SelectTrigger
+                    className="h-7 w-28 shrink-0 px-2 text-xs"
+                    aria-label={t('costEstimate.dialog.basisSelectAria', { group: groupLabel })}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {COST_QUANTITY_BASES.map(b => (
+                      <SelectItem key={b} value={b}>{basisLabel(b)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  type="text"
+                  inputMode="decimal"
+                  className="h-7 w-20 text-right tabular-nums text-xs"
+                  value={rateValue}
+                  disabled={missingQty}
+                  placeholder="—"
+                  aria-label={t('costEstimate.dialog.rateInputAria', { group: groupLabel })}
+                  aria-invalid={row.rateInvalid}
+                  title={missingQty ? t('costEstimate.dialog.quantityMissingHint') : undefined}
+                  onChange={e => onRateChange(row.group.key, row.group.defaultBasis, e.target.value)}
+                />
+                <span className="ml-auto truncate font-mono tabular-nums text-xs">
+                  {row.total !== null
+                    ? `${formatDecimalAmount(locale, row.total)} ${currencyCode}`
+                    : <span className="text-muted-foreground">—</span>}
+                </span>
+              </div>
+              {row.rateInvalid && (
+                <div className="text-2xs text-destructive">{t('costEstimate.dialog.invalidRateHint')}</div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop / tablet table */}
+      <table className="hidden w-full border-collapse text-xs sm:table">
         <thead className="sticky top-0 z-10 border-b border-border bg-muted/90 text-left text-2xs font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur">
           <tr>
             <th className="px-2.5 py-2">{t('costEstimate.dialog.colGroup')}</th>

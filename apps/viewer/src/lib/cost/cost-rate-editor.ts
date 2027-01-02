@@ -25,6 +25,8 @@ export interface EditableCostRate {
   currency?: string;
   unitBasisId?: number;
   unitBasisSymbol?: string;
+  /** True when the rate applies per item (count or no physical quantity); false when physical basis symbol is unknown. */
+  isPerItem: boolean;
   monetaryUnitId?: number;
   appliedValueKind: 'Reference' | 'Typed';
 }
@@ -45,10 +47,31 @@ export function inspectEditableCostRate(
 
   const unitBasisId = value.UnitBasis?.expressId;
   let unitBasisSymbol: string | undefined;
+  let isPerItem = true;
   if (unitBasisId !== undefined) {
     const basisMeasure = graph.MeasuresWithUnit.find(m => m.ref.expressId === unitBasisId);
     const basisUnit = basisMeasure ? graph.Units.find(u => u.ref.expressId === basisMeasure.UnitComponent.expressId) : undefined;
-    unitBasisSymbol = basisUnit?.Symbol;
+    if (basisMeasure && basisUnit?.Symbol) {
+      const denom = Number(basisMeasure.ValueComponent);
+      unitBasisSymbol = Number.isFinite(denom) && denom !== 1
+        ? `${basisMeasure.ValueComponent} ${basisUnit.Symbol}`
+        : basisUnit.Symbol;
+    }
+    isPerItem = false;
+  } else if (item.CostQuantities && item.CostQuantities.length > 0) {
+    const qIds = new Set(item.CostQuantities.map(r => r.expressId));
+    const itemQs = graph.CostQuantities.filter(q => qIds.has(q.ref.expressId));
+    const physicalDims = new Set(
+      itemQs.map(q => q.Dimension).filter((d): d is NonNullable<typeof d> => d !== undefined && d !== 'count' && d !== 'number'),
+    );
+    if (physicalDims.size > 0) {
+      isPerItem = false;
+      if (physicalDims.size === 1) {
+        const [dim] = physicalDims;
+        const unitId = itemQs.find(q => q.Unit !== undefined)?.Unit?.expressId ?? graph.ProjectUnits?.[dim]?.expressId;
+        unitBasisSymbol = unitId !== undefined ? graph.Units.find(u => u.ref.expressId === unitId)?.Symbol : undefined;
+      }
+    }
   }
 
   if (value.AppliedValue.Kind === 'Reference') {
@@ -65,6 +88,7 @@ export function inspectEditableCostRate(
       currency: unit.Currency,
       unitBasisId,
       unitBasisSymbol,
+      isPerItem,
       monetaryUnitId: unit.ref.expressId,
       appliedValueKind: 'Reference',
     };
@@ -79,6 +103,7 @@ export function inspectEditableCostRate(
       currency: graph.Currency,
       unitBasisId,
       unitBasisSymbol,
+      isPerItem,
       appliedValueKind: 'Typed',
     };
   }

@@ -50,6 +50,8 @@ export interface ParsedCostCsvRow {
   /** `null` when quantity was omitted and unavailable from the model. */
   quantity: number | null;
   quantitySource: 'csv' | 'model' | 'missing';
+  /** Coverage metadata when `quantitySource === 'model'` and some matched elements lacked the quantity. */
+  partialCoverage?: { measuredCount: number; totalCount: number; missingCount: number };
   rate: number;
   currency: string;
   elementIds: number[];
@@ -262,6 +264,7 @@ export function parseCostCsv(
     const quantityCell = cellAt(row, 'quantity');
     let quantity: number | null = null;
     let quantitySource: ParsedCostCsvRow['quantitySource'] = 'missing';
+    let partialCoverage: ParsedCostCsvRow['partialCoverage'];
     if (quantityCell !== undefined) {
       const parsedQty = parseNonNegativeNumber(quantityCell);
       if (parsedQty === null) {
@@ -271,10 +274,17 @@ export function parseCostCsv(
       quantity = parsedQty;
       quantitySource = 'csv';
     } else if (matchedGroup) {
-      const modelQty = matchedGroup.quantities[basis].value;
-      if (modelQty !== null) {
-        quantity = modelQty;
+      const modelSummary = matchedGroup.quantities[basis];
+      if (modelSummary.value !== null) {
+        quantity = modelSummary.value;
         quantitySource = 'model';
+        if (modelSummary.missingCount > 0 && basis !== 'count') {
+          partialCoverage = {
+            measuredCount: modelSummary.measuredCount,
+            totalCount: matchedGroup.elementCount,
+            missingCount: modelSummary.missingCount,
+          };
+        }
       } else {
         warnings.push({ line, code: 'missing-model-quantity', value: `${classCell} (${basis})` });
       }
@@ -289,6 +299,7 @@ export function parseCostCsv(
       basis,
       quantity,
       quantitySource,
+      ...(partialCoverage ? { partialCoverage } : {}),
       rate,
       currency,
       elementIds: matchedGroup ? matchedGroup.elementIds : [],
@@ -299,15 +310,25 @@ export function parseCostCsv(
 }
 
 /** Convert parsed CSV rows into the canonical writer payload. */
-export function csvRowsToWriteItems(rows: readonly ParsedCostCsvRow[]): CostEstimateWriteItem[] {
-  return rows.map(row => ({
-    name: row.name,
-    ...(row.identification ? { identification: row.identification } : {}),
-    ...(row.storey ? { storeyKey: `csv-storey:${row.storey.toLowerCase()}`, storeyName: row.storey } : {}),
-    basis: row.basis,
-    quantity: row.quantity,
-    rate: row.rate,
-    currency: row.currency,
-    ...(row.elementIds.length > 0 ? { elementIds: row.elementIds } : {}),
-  }));
+export function csvRowsToWriteItems(
+  rows: readonly ParsedCostCsvRow[],
+  formatPartialDescription?: (row: ParsedCostCsvRow) => string | undefined,
+): CostEstimateWriteItem[] {
+  return rows.map(row => {
+    const description = row.partialCoverage
+      ? (formatPartialDescription?.(row)
+        ?? `Partial quantity: ${row.partialCoverage.measuredCount} of ${row.partialCoverage.totalCount} elements priced (${row.partialCoverage.missingCount} without ${row.basis})`)
+      : undefined;
+    return {
+      name: row.name,
+      ...(description ? { description } : {}),
+      ...(row.identification ? { identification: row.identification } : {}),
+      ...(row.storey ? { storeyKey: `csv-storey:${row.storey.toLowerCase()}`, storeyName: row.storey } : {}),
+      basis: row.basis,
+      quantity: row.quantity,
+      rate: row.rate,
+      currency: row.currency,
+      ...(row.elementIds.length > 0 ? { elementIds: row.elementIds } : {}),
+    };
+  });
 }

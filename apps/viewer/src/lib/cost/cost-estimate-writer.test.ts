@@ -242,8 +242,97 @@ describe('cost-estimate-writer', () => {
     const reopenedBackend = createCostBackend(() => ({ modelId: 'm1', store: reopened }));
     assert.equal(reopenedBackend.evaluateItem(reopenedBackend.data('m1').CostItems[0].ref).Amount, '2500');
 
-    // 1 undo step restores the original 1000 USD total (rate 100).
+    // 1 undo step restores the original 1000 USD total (rate 100), and redo restores 2500 USD.
     useViewerStore.getState().undo('m1');
     assert.equal(backend.evaluateItem(wallItem.ref).Amount, '1000');
+    useViewerStore.getState().redo('m1');
+    assert.equal(backend.evaluateItem(wallItem.ref).Amount, '2500');
+  });
+
+  it('keeps storey subtotals exact across create, rate edit, undo, redo, non-SI mm models, and partial descriptions through reopen', async () => {
+    const mmStep = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('mm.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0proj00000000000000088',$,'MM Model',$,$,$,$,$,#2);",
+      '#2=IFCUNITASSIGNMENT((#3));',
+      '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      "#10=IFCBEAM('0beam00000000000000088',$,'Main Beam',$,$,$,$,$,$);",
+      "#11=IFCDOOR('0door00000000000000088',$,'Entry Door',$,$,$,$,$,$);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const store = await parseStep(mmStep);
+    useViewerStore.setState({
+      models: new Map([['mm', makeModel('mm', store)]]),
+      activeModelId: 'mm',
+    });
+
+    const partialDescription = 'Partial quantity: 1 of 4 elements priced (3 without a length)';
+    commitCostEstimate(useViewerStore, 'mm', {
+      scheduleName: 'MM Estimate',
+      items: [
+        {
+          name: 'IfcBeam',
+          description: partialDescription,
+          storeyKey: 'storey:1',
+          storeyName: 'Level 0',
+          basis: 'length',
+          quantity: 5,
+          rate: 100,
+          currency: 'EUR',
+          elementIds: [10],
+        },
+        {
+          name: 'IfcDoor',
+          storeyKey: 'storey:1',
+          storeyName: 'Level 0',
+          basis: 'count',
+          quantity: 2,
+          rate: 300,
+          currency: 'EUR',
+          elementIds: [11],
+        },
+      ],
+    });
+
+    const view = useViewerStore.getState().mutationViews.get('mm')!;
+    const backend = createCostBackend(() => ({ modelId: 'mm', store, mutationView: view }));
+    const beamItem = backend.data('mm').CostItems.find(i => i.Name === 'IfcBeam')!;
+    const storeyItem = backend.data('mm').CostItems.find(i => i.Name === 'Level 0')!;
+
+    // 5 m * 100 = 500 EUR (not distorted by mm project unit!), + 2 * 300 = 600 EUR -> storey = 1100 EUR
+    assert.equal(beamItem.Description, partialDescription);
+    assert.equal(backend.evaluateItem(beamItem.ref).Amount, '500');
+    assert.equal(backend.evaluateItem(storeyItem.ref).Amount, '1100');
+
+    // Edit beam rate 100 -> 200: beam = 1000, storey = 1600
+    updateCostItemRate(useViewerStore, 'mm', beamItem.ref.expressId, 200);
+    assert.equal(backend.evaluateItem(beamItem.ref).Amount, '1000');
+    assert.equal(backend.evaluateItem(storeyItem.ref).Amount, '1600');
+
+    // Undo rate edit -> back to 500 and 1100
+    useViewerStore.getState().undo('mm');
+    assert.equal(backend.evaluateItem(beamItem.ref).Amount, '500');
+    assert.equal(backend.evaluateItem(storeyItem.ref).Amount, '1100');
+
+    // Redo rate edit -> back to 1000 and 1600
+    useViewerStore.getState().redo('mm');
+    assert.equal(backend.evaluateItem(beamItem.ref).Amount, '1000');
+    assert.equal(backend.evaluateItem(storeyItem.ref).Amount, '1600');
+
+    // Export and reopen keeps exact SI amounts and partial coverage description
+    const exported = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const reopened = await parseStep(new TextDecoder().decode(exported.content));
+    const reopenedBackend = createCostBackend(() => ({ modelId: 'mm', store: reopened }));
+    const reopenedBeam = reopenedBackend.data('mm').CostItems.find(i => i.Name === 'IfcBeam')!;
+    const reopenedStorey = reopenedBackend.data('mm').CostItems.find(i => i.Name === 'Level 0')!;
+    assert.equal(reopenedBeam.Description, partialDescription);
+    assert.equal(reopenedBackend.evaluateItem(reopenedBeam.ref).Amount, '1000');
+    assert.equal(reopenedBackend.evaluateItem(reopenedStorey.ref).Amount, '1600');
   });
 });

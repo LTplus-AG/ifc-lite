@@ -1016,7 +1016,7 @@ DATA;
                     "n={n}: expected NonRectangular (a zigzag strip is never a \
                      clean box), got a different CutterKind variant: {}",
                     match other {
-                        CutterKind::Rectangular(..) => "Rectangular",
+                        CutterKind::Rectangular(..) | CutterKind::Cavity(..) => "Rectangular",
                         CutterKind::DiagonalRectangular(..) => "DiagonalRectangular",
                         CutterKind::NonRectangular(..) => unreachable!(),
                     }
@@ -1087,7 +1087,7 @@ DATA;
                 "expected NonRectangular (128 triangles, no inferable box/frame), \
                  got a different CutterKind variant: {}",
                 match other {
-                    CutterKind::Rectangular(..) => "Rectangular",
+                    CutterKind::Rectangular(..) | CutterKind::Cavity(..) => "Rectangular",
                     CutterKind::DiagonalRectangular(..) => "DiagonalRectangular",
                     CutterKind::NonRectangular(..) => unreachable!(),
                 }

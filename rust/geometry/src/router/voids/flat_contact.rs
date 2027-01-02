@@ -113,7 +113,7 @@ pub(super) fn with_bounds(ctx: &VoidContext, picked: &dyn Fn(&CutterKind) -> boo
         .iter()
         .map(|op| match op.cutter().frame().and_then(|frame| frame.near_axis_bounds) {
             Some((min, max)) if picked(op) => {
-                CutterKind::Rectangular(min, max, op.cutter().authored_depth())
+                CutterKind::boxed(min, max, op.cutter().authored_depth(), op.cutter().kept())
             }
             _ => op.clone(),
         })

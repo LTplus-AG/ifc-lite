@@ -10,7 +10,11 @@ mod exit_cap;
 mod exit_cap_far_field;
 mod extend;
 pub(super) mod host_vertices;
+mod kept;
 mod membrane;
+
+pub(super) use extend::SKIN_MAX;
+pub(super) use kept::unmarked;
 
 use super::{CutterKind, GeometryRouter, NORMALIZE_EPSILON};
 use crate::math::aabb::Aabb3;
@@ -21,17 +25,20 @@ impl GeometryRouter {
     /// This prevents exponential triangle growth when many small openings
     /// tile a wall surface — each clip creates boundary triangles that get
     /// re-split by the next clip, causing O(2^N) growth.
+    ///
+    /// Which boxes join, and in which order they are listed, doesn't depend on
+    /// which are kept as drawn. A joined box is kept only if all its parts are.
     pub(crate) fn merge_rectangular_openings(openings: &[CutterKind]) -> Vec<CutterKind> {
         const MERGE_TOLERANCE: f64 = 0.01; // Broad phase only; never credit filled volume
 
         // Separate rectangular and non-rectangular openings
-        let mut rects: Vec<(Point3<f64>, Point3<f64>, Option<Vector3<f64>>)> = Vec::new();
+        let mut rects: Vec<(Point3<f64>, Point3<f64>, Option<Vector3<f64>>, bool)> = Vec::new();
         let mut others: Vec<CutterKind> = Vec::new();
 
         for opening in openings {
             match opening {
-                CutterKind::Rectangular(min, max, dir) => {
-                    rects.push((*min, *max, *dir));
+                CutterKind::Rectangular(min, max, dir) | CutterKind::Cavity(min, max, dir) => {
+                    rects.push((*min, *max, *dir, opening.cutter().kept()));
                 }
                 other => others.push(other.clone()),
             }
@@ -45,8 +52,8 @@ impl GeometryRouter {
             while i < rects.len() {
                 let mut j = i + 1;
                 while j < rects.len() {
-                    let (a_min, a_max, _) = &rects[i];
-                    let (b_min, b_max, _) = &rects[j];
+                    let (a_min, a_max, _, a_kept) = &rects[i];
+                    let (b_min, b_max, _, b_kept) = &rects[j];
 
                     // Check if boxes overlap or are adjacent (within tolerance)
                     let overlaps_x = a_min.x <= b_max.x + MERGE_TOLERANCE
@@ -88,7 +95,7 @@ impl GeometryRouter {
 
                     if overlaps_x && overlaps_y && overlaps_z && dirs_compatible && phantom_free {
                         // Merge into box i
-                        let dir = rects[i].2;
+                        let (dir, kept) = (rects[i].2, *a_kept && *b_kept);
                         let bounds = Aabb3 {
                             min: (*a_min).into(),
                             max: (*a_max).into(),
@@ -97,7 +104,7 @@ impl GeometryRouter {
                             min: (*b_min).into(),
                             max: (*b_max).into(),
                         });
-                        rects[i] = (bounds.min.into(), bounds.max.into(), dir);
+                        rects[i] = (bounds.min.into(), bounds.max.into(), dir, kept);
                         rects.remove(j);
                         merged = true;
                     } else {
@@ -111,7 +118,7 @@ impl GeometryRouter {
         // Reconstruct the opening list
         let mut result: Vec<CutterKind> = rects
             .into_iter()
-            .map(|(min, max, dir)| CutterKind::Rectangular(min, max, dir))
+            .map(|(min, max, dir, kept)| CutterKind::boxed(min, max, dir, kept))
             .collect();
         result.extend(others);
         result
@@ -161,6 +168,16 @@ impl GeometryRouter {
         m
     }
 
+    /// [`Self::extend_or_keep_opening_mesh`] for a cutter that isn't kept as drawn.
+    #[cfg(test)]
+    pub(super) fn extend_opening_mesh_through_host(
+        opening_mesh: &Mesh,
+        host_mesh: &Mesh,
+        dir: Vector3<f64>,
+    ) -> Mesh {
+        Self::extend_or_keep_opening_mesh(opening_mesh, host_mesh, dir, false)
+    }
+
     /// Push the opening MESH's caps a hair PAST the host along `dir` so a FLUSH
     /// cap interface becomes a clean TRANSVERSAL crossing before the exact-kernel
     /// subtract. Returns the mesh UNCHANGED unless a real flush-cap condition is
@@ -186,10 +203,15 @@ impl GeometryRouter {
     /// latter along its authored +Z extrusion would cut the wall in half. A
     /// non-flush cap (a recess inner cap, a clean transversal cap) is left in place,
     /// so a pocket is never converted to a through-hole.
-    pub(super) fn extend_opening_mesh_through_host(
+    ///
+    /// Neither cap of a cutter that is `kept` as drawn is moved (#16102). It needs no
+    /// pull-in off the floor of another opening either: each one that touches it
+    /// passes both faces of the host, so none leaves a floor there.
+    pub(super) fn extend_or_keep_opening_mesh(
         opening_mesh: &Mesh,
         host_mesh: &Mesh,
         dir: Vector3<f64>,
+        kept: bool,
     ) -> Mesh {
         // Validate raw buffers before `remove_internal_membrane` so an
         // out-of-bounds index cannot panic during deseaming and a trailing
@@ -215,6 +237,10 @@ impl GeometryRouter {
         // vertex again before anything is pushed along `d`.
         let moved =
             host_vertices::reconcile_positions_with_host_vertices(&mut deseamed, host_mesh, d);
+
+        if kept {
+            return deseamed;
+        }
 
         // Cutter extents in the penetration frame, and which caps the opening
         // actually EXITS through. Growing a cap the opening does not exit

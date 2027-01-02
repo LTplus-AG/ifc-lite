@@ -13,7 +13,7 @@ use crate::GeometryRouter;
 pub(super) fn prepare_prism(op: &CutterKind, host: &Mesh) -> Option<PrismFrame> {
     let origin = host.origin;
     match op {
-        CutterKind::Rectangular(mn, mx, dir) => {
+        CutterKind::Rectangular(mn, mx, dir) | CutterKind::Cavity(mn, mx, dir) => {
             let lo = [mn.x - origin[0], mn.y - origin[1], mn.z - origin[2]];
             let hi = [mx.x - origin[0], mx.y - origin[1], mx.z - origin[2]];
             if (0..3).any(|k| hi[k] - lo[k] < 1.0e-4 || !lo[k].is_finite() || !hi[k].is_finite()) {

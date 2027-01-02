@@ -129,7 +129,7 @@ pub(super) fn snap_to_frame_planes(host: &mut Mesh, openings: &mut [CutterKind],
     snap_mesh(host);
     for (_, op) in openings.iter_mut().enumerate().filter(|(i, _)| picked(i)) {
         match op {
-            CutterKind::Rectangular(lo, hi, _) => {
+            CutterKind::Rectangular(lo, hi, _) | CutterKind::Cavity(lo, hi, _) => {
                 snap_point(lo);
                 snap_point(hi);
             }

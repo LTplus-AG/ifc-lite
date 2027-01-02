@@ -55,7 +55,7 @@ mod prisms;
 use prisms::{cutter_footprint, ortho_frame};
 use nalgebra::Vector3;
 
-use super::admission::{accept_cut, admit_cutter, min_opening_volume};
+use super::admission::{accept_cut, admit_cutter, Settled};
 use super::geom::{mesh_is_closed_exact, mesh_signed_volume, opening_mesh_thinnest_axis_dir};
 use super::sweep::mesh_to_keep;
 use super::{CutterKind, NORMALIZE_EPSILON};
@@ -102,6 +102,8 @@ struct UnionCand {
     mesh: Mesh,
     /// Unit penetration axis (authored extrusion dir, or the mesh's thinnest axis).
     dir: Vector3<f64>,
+    /// It stays as drawn.
+    kept: bool,
     /// Extended-AABB (through-host + 1 mm pad) for the overlap graph.
     lo: [f64; 3],
     hi: [f64; 3],
@@ -131,6 +133,7 @@ impl Execution {
         &self,
         result: &mut Mesh,
         all_openings: &[&CutterKind],
+        settled: &[Settled],
         consumed: &mut [bool],
         host_mutated: &mut bool,
         unsplit_triangles: usize,
@@ -147,14 +150,14 @@ impl Execution {
         // (valid mesh, overlaps the host, above the volume floor). The footprint /
         // watertight validation happens per cluster below.
         let host_bounds = result.bounds();
-        let min_vol = min_opening_volume(self.tessellation_quality);
         let mut cands: Vec<UnionCand> = Vec::new();
         for (idx, opening) in all_openings.iter().enumerate() {
             if consumed[idx] {
                 continue;
             }
             let Some((mesh, dir_hint)) = opening.cutter().mesh_cutter() else { continue };
-            if admit_cutter(mesh, host_bounds, min_vol).is_err() {
+            let settled = settled.get(idx).copied().unwrap_or_default();
+            if admit_cutter(mesh, host_bounds, settled.floor(self.tessellation_quality)).is_err() {
                 continue;
             }
             let dir = dir_hint
@@ -166,12 +169,13 @@ impl Execution {
             }
             // Extended-AABB for the overlap graph: pierce the host along `dir`
             // exactly as the cut will, so the cluster reflects the CUT footprints.
-            let ext = GeometryRouter::extend_opening_mesh_through_host(mesh, result, dir);
+            let ext = GeometryRouter::extend_or_keep_opening_mesh(mesh, result, dir, settled.kept);
             let (elo, ehi) = ext.bounds();
             cands.push(UnionCand {
                 idx,
                 mesh: mesh.clone(),
                 dir,
+                kept: settled.kept,
                 lo: [elo.x as f64 - PAD, elo.y as f64 - PAD, elo.z as f64 - PAD],
                 hi: [ehi.x as f64 + PAD, ehi.y as f64 + PAD, ehi.z as f64 + PAD],
             });

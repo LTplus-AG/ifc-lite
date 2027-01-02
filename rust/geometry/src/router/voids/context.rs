@@ -79,7 +79,7 @@ impl VoidContext {
     pub(crate) fn rect_opening_count(&self) -> usize {
         self.merged_openings
             .iter()
-            .filter(|o| matches!(o, CutterKind::Rectangular(..)))
+            .filter(|o| matches!(o, CutterKind::Rectangular(..) | CutterKind::Cavity(..)))
             .count()
     }
 
@@ -90,7 +90,7 @@ impl VoidContext {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn all_cutters_world_framed(&self) -> bool {
         let world = |o: &CutterKind| match o {
-            CutterKind::Rectangular(..) => true,
+            CutterKind::Rectangular(..) | CutterKind::Cavity(..) => true,
             CutterKind::DiagonalRectangular(m, _) => m.origin == [0.0, 0.0, 0.0],
             CutterKind::NonRectangular(m, ..) => m.origin == [0.0, 0.0, 0.0],
         };

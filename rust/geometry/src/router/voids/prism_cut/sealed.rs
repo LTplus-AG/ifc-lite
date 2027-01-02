@@ -191,7 +191,7 @@ fn vertical_depth(opening: &CutterKind) -> Option<Vector3<f64>> {
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(super) fn shells_of(opening: &CutterKind, origin: V3) -> Vec<Mesh> {
     let mut mesh = match opening {
-        CutterKind::Rectangular(min, max, _) => {
+        CutterKind::Rectangular(min, max, _) | CutterKind::Cavity(min, max, _) => {
             let local = |p: &Point3<f64>| Point3::new(p.x - origin[0], p.y - origin[1], p.z - origin[2]);
             GeometryRouter::make_box_mesh(local(min), local(max))
         }

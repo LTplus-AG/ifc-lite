@@ -182,7 +182,9 @@ fn a_floor_modelled_as_a_wall_keeps_its_cavities() {
 
 /// The other side of that: whatever stands is cut like a wall. The two boxes of
 /// the window overlap, or the plate lacks a corner, because one box in a plain
-/// plate is cut as drawn before the question comes up.
+/// plate is cut as drawn before the question comes up. One box 20 mm short of
+/// both faces stays as drawn there too since #16102, and half a millimetre is
+/// still cut through.
 #[test]
 fn a_standing_plate_is_still_cut_through() {
     let short = [-180.0, -20.0];
@@ -191,14 +193,18 @@ fn a_standing_plate_is_still_cut_through() {
     let plate = Cast { thickness: 200.0, stands: true, ..SLAB };
     let wall = Cast { entity: "IFCWALL", wall_body: true, blocks: &windows, ..plate };
     let gable = Cast { entity: "IFCWALL", notched: true, blocks: &window, ..plate };
+    let sheet = single([-199.5, -0.5]);
+    let skinned = Cast { blocks: &sheet, ..gable };
     let upright = Cast { blocks: &windows, ..plate };
     check([
         ("window in a wall", wall, Some(&holes)),
         ("window in a turned wall", Cast { turn: 33.0, ..wall }, Some(&holes)),
         ("window in a wall, site turned", Cast { site_turn: 33.0, ..wall }, Some(&holes)),
         ("window in a turned wall, site turned", Cast { turn: 20.0, site_turn: 13.0, ..wall }, Some(&holes)),
-        ("window in a wall without a corner", gable, Some(&hole)),
-        ("window in a turned wall without a corner", Cast { turn: 33.0, ..gable }, Some(&hole)),
+        ("window in a wall without a corner", gable, None),
+        ("window in a turned wall without a corner", Cast { turn: 33.0, ..gable }, None),
+        ("the same, 0.5 mm short", skinned, Some(&hole)),
+        ("the same, 0.5 mm short, turned", Cast { turn: 33.0, ..skinned }, Some(&hole)),
         ("window in a slab stood upright", upright, Some(&holes)),
         ("window in a turned slab stood upright", Cast { turn: 33.0, ..upright }, Some(&holes)),
     ]);

@@ -6,6 +6,7 @@
 //! axis-aligned box host whose openings are all axis-aligned rectangles.
 
 use super::super::frame_snap::frame_snap_tolerance;
+use super::super::synthesis::unmarked;
 use super::super::{CutterKind, VoidContext};
 use super::inner::HostPose;
 use crate::program::openings::execute::Execution;
@@ -53,6 +54,20 @@ pub(in crate::router::voids) fn try_cut(
     Some(fast)
 }
 
+/// Whether this route, which cuts every opening however small, only refused the
+/// host because an opening stays as drawn. Then the others must not pay for that
+/// with the volume floor of the exact passes (#16102). Only the answer is used:
+/// the exact passes cut all of them and still keep that one.
+pub(in crate::router::voids) fn refused_for_a_cavity(
+    execution: &Execution, host: &Mesh, unwelded: &Mesh, ctx: &VoidContext,
+    host_bounds: ((f32, f32, f32), (f32, f32, f32)), pose: &HostPose<'_>,
+) -> bool {
+    unmarked(ctx).is_some_and(|ctx| {
+        let trial = Execution::new(execution.tessellation_quality);
+        try_cut(&trial, host, unwelded, &ctx, 0, host_bounds, pose).is_some()
+    })
+}
+
 impl Execution {
     /// Try the analytic rectangular-opening fast path. Returns the watertight
     /// cut mesh iff EVERY merged opening is an axis-aligned `Rectangular`
@@ -74,6 +89,7 @@ impl Execution {
             Vec::with_capacity(ctx.merged_openings.len());
         for op in &ctx.merged_openings {
             match op {
+                CutterKind::Cavity(omn, omx, _) => boxes.push(([omn.x, omn.y, omn.z], [omx.x, omx.y, omx.z])),
                 CutterKind::Rectangular(omn, omx, dir) => {
                     let (fmn, fmx) = match dir {
                         Some(d) => self.extend_opening_along_direction(

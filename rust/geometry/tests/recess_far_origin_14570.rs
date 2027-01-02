@@ -473,14 +473,15 @@ fn floating_through_window_still_cuts_through_far_turned_wall_14570() {
 
 /// #7921 regression guard: translating a straight wall 100 m along X only
 /// (perpendicular to the Y cut normal) must not turn an interior opening
-/// starting 11 um inside y = 0 into a recess in either storage frame.
+/// starting 11 um inside y = 0 into a recess in either storage frame. It ends
+/// half a millimetre short of the other face.
 #[test]
 fn perpendicular_shift_preserves_interior_opening_in_both_frames_14570() {
     let wall = TurnedWall {
         run: [1.0, 0.0],
         at: [100_000.0, 0.0],
         size: [10_000.0, 1000.0, 3000.0],
-        openings: vec![[0.0, 2000.0, 0.011, 500.0, 2000.0, 3100.0]],
+        openings: vec![[0.0, 2000.0, 0.011, 999.5, 2000.0, 3100.0]],
     };
     let expected_through = 10.0 * 1.0 * 3.0 - 2.0 * 1.0 * 1.0;
     check_shifted_probes(&wall, expected_through);
@@ -497,6 +498,34 @@ fn perpendicular_shift_preserves_interior_opening_in_both_frames_14570() {
         );
         if let Some((x, hits)) = shifted_blockage(&mesh, &wall) {
             panic!("perpendicular shift left material at x={x}, local_frame={local_frame}: hits={hits:?}");
+        }
+    }
+}
+
+/// The twin that ends in the middle of the wall: more than 1 mm of cover on one
+/// face is enough for the opening to stay as drawn (#16102).
+#[test]
+fn a_shifted_opening_half_way_into_the_wall_stays_half_way_16102() {
+    let wall = TurnedWall {
+        run: [1.0, 0.0],
+        at: [100_000.0, 0.0],
+        size: [10_000.0, 1000.0, 3000.0],
+        openings: vec![[0.0, 2000.0, 0.011, 500.0, 2000.0, 3100.0]],
+    };
+    let expected = 10.0 * 1.0 * 3.0 - 2.0 * (0.5 - 0.000011) * 1.0;
+    for local_frame in [false, true] {
+        let mesh = wall.cut(local_frame);
+        let volume = signed_volume(&mesh.positions, &mesh.indices);
+        assert!(
+            (volume - expected).abs() <= expected * 5.0e-4,
+            "local_frame={local_frame}: got {volume:.6} m3, expected {expected:.6} m3"
+        );
+        for x in [0.73, 1.5] {
+            let hits = ray_hits_along_wall_depth(&mesh, &wall, x, 2.43);
+            assert!(
+                hits.len() >= 2 && (hits[0] - 1.0).abs() < 5.0e-4 && (hits[1] - 0.5).abs() < 5.0e-4,
+                "local_frame={local_frame}, x={x}: the covered half is gone, hits={hits:?}"
+            );
         }
     }
 }

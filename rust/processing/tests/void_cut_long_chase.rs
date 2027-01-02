@@ -119,9 +119,12 @@ fn a_long_chase_is_not_stretched_from_floor_to_ceiling() {
 }
 
 #[test]
-fn a_window_short_of_both_faces_still_goes_through() {
-    // What the extension is for: 1 x 1 m, 5 mm short of each face.
-    let short: Opening = ([3.0, 0.005, 1.0, 4.0, 0.195, 2.0], Through, 0.0);
-    let volume = cut_volume(&[short]);
-    assert!((volume - 2.8).abs() < 2.0e-4, "{volume:.6} m3, cut through 2.8");
+fn a_window_goes_through_only_if_under_a_millimetre_short() {
+    // What the extension is for: 1 x 1 m, half a millimetre short of each face.
+    // Until #16102 5 mm went through as well. Now that is a cavity, as drawn.
+    for (what, short, exact) in [("0.5 mm short", 0.0005, 3.0 - 0.2), ("5 mm short", 0.005, 3.0 - 0.19)] {
+        let window: Opening = ([3.0, short, 1.0, 4.0, 0.2 - short, 2.0], Through, 0.0);
+        let volume = cut_volume(&[window]);
+        assert!((volume - exact).abs() < 2.0e-4, "{what}: {volume:.6} m3, exact {exact}");
+    }
 }

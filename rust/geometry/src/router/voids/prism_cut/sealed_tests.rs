@@ -174,14 +174,16 @@ fn contact_free_air_and_walls_are_left_to_the_stages() {
     notched.merge(&framed_box_mesh([1.5, -1.5, -0.2], axis_frame(), [0.5, 0.5, 0.2]));
     assert!(!splits(&notched, vec![vertical(at(1.0, -0.2))]), "free air");
 
-    // A window authored short of both wall faces is extended through instead.
+    // Only vertical cuts are sealed. A box across a wall goes on to its stages.
     let wall = framed_box_mesh([0.0; 3], axis_frame(), [2.0, 0.15, 1.5]);
     let window = framed_box_mesh([0.0; 3], axis_frame(), [0.5, 0.1, 0.5]);
     assert!(!splits(&wall, vec![opening(window, Vector3::y())]), "a horizontal opening");
 }
 
-/// #14540, #14997. The shortest side is the window height. Only the authored
-/// vertical cut may end inside this turned wall. The same slot fits a slab.
+/// #14540, #14997. The shortest side is the window height. A slot with more
+/// than 1 mm of wall on both faces keeps them. With less, one whose depth was
+/// inferred runs along the wall's normal and is cut through, and one authored
+/// vertically still ends inside. The same slot fits a slab.
 #[test]
 fn inferred_vertical_slot_uses_the_turned_wall_normal_14540() {
     use crate::mesh_check::directed_closed;
@@ -189,8 +191,8 @@ fn inferred_vertical_slot_uses_the_turned_wall_normal_14540() {
 
     let axes = rot_z_frame(33_f64.to_radians());
     let host = framed_box_mesh([0.0; 3], axes, [2.0, 0.15, 1.5]);
-    let slot = |depth: Option<Vector3<f64>>| {
-        let mesh = framed_box_mesh([0.0; 3], axes, [0.5, 0.1, 0.075]);
+    let slot = |half: f64, depth: Option<Vector3<f64>>| {
+        let mesh = framed_box_mesh([0.0; 3], axes, [0.5, half, 0.075]);
         let frame = infer_opening_frame(&mesh, depth.as_ref()).unwrap();
         assert!(frame.depth.z.abs() > 0.999);
         CutterKind::DiagonalRectangular(mesh, frame)
@@ -202,11 +204,26 @@ fn inferred_vertical_slot_uses_the_turned_wall_normal_14540() {
         assert!(directed_closed(&cut));
         assert!(router.take_csg_failures().is_empty());
         assert!((removed - expected).abs() < 0.00025, "removed {removed}, expected {expected}");
+        cut
     };
 
     let floor = framed_box_mesh([0.0; 3], axes, [2.0, 2.0, 0.2]);
-    assert!(splits(&floor, vec![slot(None)]));
-    check(&floor, slot(None), 0.2 * 0.15);
-    check(&host, slot(Some(Vector3::z())), 0.2 * 0.15);
-    check(&host, slot(None), 0.3 * 0.15);
+    assert!(splits(&floor, vec![slot(0.1, None)]));
+    check(&floor, slot(0.1, None), 0.2 * 0.15);
+    check(&host, slot(0.1, Some(Vector3::z())), 0.2 * 0.15);
+    check(&host, slot(0.1, None), 0.2 * 0.15);
+    // 0.9 mm short of both faces. A skin is too thin for the volume, so look
+    // where the corners lie: all on a face if it is cut through, and eight or
+    // more on the ends of the slot if not.
+    for (depth, removed, ends_inside) in [(None, 0.3 * 0.15, false), (Some(Vector3::z()), 0.2982 * 0.15, true)] {
+        let cut = check(&host, slot(0.1491, depth), removed);
+        let mut inside = 0;
+        for p in cut.positions.chunks_exact(3) {
+            let at = (Vector3::new(p[0], p[1], p[2]).cast::<f64>() + Vector3::from(cut.origin)).dot(&Vector3::from(axes[1]));
+            let on = |half: f64| (at.abs() - half).abs() < 1.0e-4;
+            assert!(on(0.15) || (ends_inside && on(0.1491)), "{depth:?}: corner {at} m from the middle of the wall");
+            inside += usize::from(on(0.1491));
+        }
+        assert_eq!(inside >= 8, ends_inside, "{depth:?}: {inside} corners inside the wall");
+    }
 }

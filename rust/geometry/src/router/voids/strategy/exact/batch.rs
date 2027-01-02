@@ -42,7 +42,7 @@ impl ExactState {
                         let ext = all_openings[m_idx]
                             .cutter()
                             .mesh_cutter()
-                            .and_then(|(m, dir)| GeometryRouter::batch_cutter(m, dir, result));
+                            .and_then(|(m, dir)| GeometryRouter::batch_cutter(m, dir, result, self.settled[m_idx].kept));
                         let Some(ext) = ext else {
                             admissible = false;
                             break;
@@ -53,7 +53,7 @@ impl ExactState {
                 if admissible {
                     let cutters: Vec<&Mesh> = extended.iter().map(|(_, m)| m).collect();
                     let tri_before = self.triangles_before(result);
-                    let outcome = if GeometryRouter::batch_cutters_match_sequential(result, all_openings, &extended) {
+                    let outcome = if GeometryRouter::batch_cutters_match_sequential(result, all_openings, |i| self.settled[i].kept, &extended) {
                         clipper.subtract_mesh_many_retaining_miss(result, &cutters)
                     } else {
                         clipper.subtract_mesh_many(result, &cutters)

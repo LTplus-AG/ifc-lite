@@ -9,7 +9,7 @@ use crate::{Point3, Vector3};
 
 /// The widest skin an opening may leave on both faces of a lying plate and
 /// still count as authored short of a hole. Any more is cover over a cavity.
-const SKIN_MAX: f64 = 1.0e-3;
+pub(in super::super) const SKIN_MAX: f64 = 1.0e-3;
 
 /// Enumerate the same eight corners in X, Y, Z bit order for both boxes.
 /// Using opposite corners alone fails for axes with mixed signs.

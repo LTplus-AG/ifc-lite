@@ -6,6 +6,7 @@
 //! The residual cut runs on a provisional child execution whose diagnostics
 //! reach the parent only when the whole composition is accepted.
 
+use super::strategy::HOST_STAGES;
 use super::{bool2d_path::Bool2dCut, prism_cut, topology_defect_count};
 use super::{MIXED_ROUTE_DEFECT_FLOOR, MIXED_ROUTE_DEFECT_GROWTH};
 use crate::program::openings::execute::Execution;
@@ -41,7 +42,7 @@ impl Execution {
             let provisional = Execution::new(self.tessellation_quality);
             #[cfg(feature = "opening-perf-trace")]
             crate::opening_perf_trace::record(|c| c.staged_residual_calls = c.staged_residual_calls.saturating_add(1));
-            let candidate = provisional.apply_void_context(holed, residual, element_id);
+            let candidate = provisional.run_stages(&HOST_STAGES.retryable, holed, residual, element_id);
             let Some(candidate) = prism_cut::correct_planar_overlap(&candidate, &corrections) else {
                 #[cfg(feature = "opening-perf-trace")]
                 crate::opening_perf_trace::record(|c| c.staged_correction_refusals = c.staged_correction_refusals.saturating_add(1));

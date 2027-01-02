@@ -98,8 +98,11 @@ impl Execution {
     }
 
     /// Apply the classified openings before changing the host's coordinate frame.
+    /// What stays as drawn is settled here for every cut that follows (#16102).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn apply_void_context(&self, mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
-        self.run_stages(&HOST_STAGES.retryable, mesh, ctx, element_id)
+        let kept = self.keep_cavities(&mesh, ctx);
+        self.run_stages(&HOST_STAGES.retryable, mesh, kept.as_ref().unwrap_or(ctx), element_id)
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]

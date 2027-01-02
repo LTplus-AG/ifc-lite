@@ -19,8 +19,9 @@ impl GeometryRouter {
         opening_mesh: &Mesh,
         extrusion_dir: Option<Vector3<f64>>,
         host: &Mesh,
+        kept: bool,
     ) -> Option<Mesh> {
-        let raw = Self::sequential_cutter(opening_mesh, extrusion_dir, host);
+        let raw = Self::sequential_cutter(opening_mesh, extrusion_dir, host, kept);
         let ext = raw.welded_by_position(1.0e-6);
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| {
@@ -35,16 +36,18 @@ impl GeometryRouter {
         mesh_is_closed_exact(&ext).then_some(ext)
     }
 
-    /// The same through-host cutter the sequential path would subtract.
+    /// The same through-host cutter the sequential path would subtract, or
+    /// the opening itself if it is `kept` as drawn.
     pub(super) fn sequential_cutter(
         opening_mesh: &Mesh,
         extrusion_dir: Option<Vector3<f64>>,
         host: &Mesh,
+        kept: bool,
     ) -> Mesh {
         let depth_dir = extrusion_dir
             .filter(|d| d.norm() > NORMALIZE_EPSILON)
             .unwrap_or_else(|| opening_mesh_thinnest_axis_dir(opening_mesh));
-        Self::extend_opening_mesh_through_host(opening_mesh, host, depth_dir)
+        Self::extend_or_keep_opening_mesh(opening_mesh, host, depth_dir, kept)
     }
 
     /// A batch's 1 µm weld can move vertices or drop degenerate triangles. A
@@ -53,13 +56,14 @@ impl GeometryRouter {
     pub(super) fn batch_cutters_match_sequential(
         host: &Mesh,
         openings: &[&CutterKind],
+        kept: impl Fn(usize) -> bool,
         extended: &[(usize, Mesh)],
     ) -> bool {
         extended.iter().all(|(index, welded)| {
             let Some((opening, direction)) = openings[*index].cutter().mesh_cutter() else {
                 return false;
             };
-            let raw = Self::sequential_cutter(opening, direction, host);
+            let raw = Self::sequential_cutter(opening, direction, host, kept(*index));
             mesh_to_tris(&raw) == mesh_to_tris(welded)
         })
     }

@@ -100,6 +100,7 @@ async function run(expectQuestion = false): Promise<string | null> {
   assert.equal(!!question(), expectQuestion, expectQuestion ? 'expected confirmation dialog before IFCX download' : 'unexpected confirmation dialog');
   if (question()) {
     assert.deepEqual(downloadedNames(), [], 'nothing downloaded before consent');
+    assert.match(question()!.textContent ?? '', /^Export with wrong sizes or positions\?In the exported file:/);
     click(button('Export anyway'));
     await waitFor(() => shell().includes(resolve('exportDialog.resultSuccessTitle')), 'the dialog did not finish after consent');
   }

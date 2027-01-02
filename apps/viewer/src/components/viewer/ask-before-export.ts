@@ -12,6 +12,7 @@
 import type { ExportWarningCode } from '@ifc-lite/export';
 import type { ConfirmOptions } from '@/components/ui/confirm-dialog';
 import type { UseTranslationResult } from '@/i18n';
+import { englishMessage, registerEnglish } from '@/i18n/registry';
 import type { RefusalMessage } from '@/lib/refusal';
 import { shownWarning, type ExportWarning } from '@/lib/export/shown-warning';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
@@ -126,16 +127,25 @@ export async function askBeforeExport(
     .map((warning) => ({ name, models, warning, wrong: wrongIn(warning, models, georef) }))
     .filter(({ wrong }) => scope === 'all' || wrong !== 'values'));
   const asked = judged.flat().filter(({ wrong }) => wrong !== null);
-  if (asked.length > 0 && !await confirmDialog({
-    title: t(asked.some(({ wrong }) => wrong === 'sizes') ? 'exportWarning.ask.sizesTitle' : 'exportWarning.ask.valuesTitle'),
-    description: t('exportWarning.ask.intro'),
-    lines: asked.map(({ name, warning }) => {
-      const line = shownWarning(warning, t);
-      return files.length > 1 ? t('exportWarning.ofModel', { model: name, warning: line }) : line;
-    }),
-    note: asked.some(({ warning, models }) => canUndo(warning, models)) ? t('exportWarning.ask.undo') : undefined,
-    confirmLabel: options?.confirmLabel ?? t('section2d.export.omission.continue'),
-    ...(options?.signal && { signal: options.signal }),
-  })) return null;
+  if (asked.length > 0) {
+    // Load the lazy export-warnings English catalogue before resolving `exportWarning.ask.*`
+    // and `exportWarning.ofModel`, so callers bypassing STEP warning formatting (IFCX,
+    // CityJSON local fallback) never display raw keys on a fresh English session.
+    if (!englishMessage('exportWarning.ask.sizesTitle') || !englishMessage('exportWarning.ask.valuesTitle') || !englishMessage('exportWarning.ask.intro')) {
+      const { exportWarningsEn } = await import('@/i18n/catalogues/export-warnings.en');
+      registerEnglish(exportWarningsEn);
+    }
+    if (!await confirmDialog({
+      title: t(asked.some(({ wrong }) => wrong === 'sizes') ? 'exportWarning.ask.sizesTitle' : 'exportWarning.ask.valuesTitle'),
+      description: t('exportWarning.ask.intro'),
+      lines: asked.map(({ name, warning }) => {
+        const line = shownWarning(warning, t);
+        return files.length > 1 ? t('exportWarning.ofModel', { model: name, warning: line }) : line;
+      }),
+      note: asked.some(({ warning, models }) => canUndo(warning, models)) ? t('exportWarning.ask.undo') : undefined,
+      confirmLabel: options?.confirmLabel ?? t('section2d.export.omission.continue'),
+      ...(options?.signal && { signal: options.signal }),
+    })) return null;
+  }
   return judged.map((lines) => lines.filter(({ wrong }) => wrong === null).map(({ warning }) => warning));
 }

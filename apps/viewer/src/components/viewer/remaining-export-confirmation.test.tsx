@@ -13,6 +13,8 @@ import { parseIfcx } from '@ifc-lite/ifcx';
 import { IfcParser } from '@ifc-lite/parser';
 import { ServerEntityIndex, type DataModel } from '@ifc-lite/server-client';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
+import { englishCatalogue } from '@/i18n/en';
+import { englishMessage } from '@/i18n/registry';
 import { useActivityJournal } from '@/lib/activity/activity-journal';
 import { cityJsonEngine, type CityJsonEngine } from '@/lib/export/native-cityjson';
 import type { IonUploadInput } from '@/lib/geo/cesium-ion-upload';
@@ -34,6 +36,12 @@ const shell = () => document.querySelector('[data-export-dialog-shell]')?.textCo
 const jobs = () => useActivityJournal.getState().jobs;
 const blobs: Blob[] = [];
 const createObjectURL = URL.createObjectURL;
+
+function clearAskCatalogue(): void {
+  for (const key of ['exportWarning.ask.sizesTitle', 'exportWarning.ask.valuesTitle', 'exportWarning.ask.intro', 'exportWarning.ask.undo', 'exportWarning.ofModel'] as const) {
+    delete englishCatalogue[key];
+  }
+}
 
 function button(label: string, root: ParentNode = document): HTMLButtonElement {
   const found = [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
@@ -164,9 +172,10 @@ function makeServerMmModel(): ReturnType<typeof convertServerDataModel> {
 }
 
 describe('Export-dialog IFCX confirmation (#16117)', () => {
-  it('asks on unequal factors (full) and refused georef with wall edit (changes-only); Cancel writes nothing', async () => {
-    for (const changesOnly of [false, true]) {
-      cleanup(); clearDownloads(); blobs.length = 0;
+  for (const changesOnly of [false, true]) {
+    it(`asks on ${changesOnly ? 'refused georef with wall edit (changes-only)' : 'unequal factors (full)'} with translated prompt on a fresh session; Cancel writes nothing`, async () => {
+      clearAskCatalogue();
+      assert.equal(englishMessage('exportWarning.ask.sizesTitle'), undefined);
       seed([fixtureStepModel('A', await parseStep(encoder.encode(OTHER)), { schemaVersion: 'IFC5' })]);
       act(() => {
         const s = useViewerStore.getState();
@@ -188,7 +197,7 @@ describe('Export-dialog IFCX confirmation (#16117)', () => {
       await waitFor(() => !!question() || downloadedNames().length > 0, 'IFCX prompt');
       assert.ok(question(), 'IFCX lost georeferencing must ask');
       assert.deepEqual(downloadedNames(), []);
-      assert.match(question()!.textContent ?? '', /Export with wrong sizes or positions\?/);
+      assert.match(question()!.textContent ?? '', /^Export with wrong sizes or positions\?In the exported file:/);
       click(button('Cancel', question()!));
       await waitFor(() => !question() && !jobs().length && !button('Export').disabled, 'cancel');
       assert.deepEqual(downloadedNames(), []);
@@ -200,10 +209,11 @@ describe('Export-dialog IFCX confirmation (#16117)', () => {
       const parsed = await parseIfcx(await blobs[0].arrayBuffer());
       assert.equal(parsed.georeferencing, undefined);
       if (changesOnly) assert.match(await blobs[0].text(), /Edited wall/);
-    }
-  });
+    });
+  }
 
   it('asks on server-backed non-unit length scale (values title) and stays silent on notCarried and ordinary hello-wall.ifc', async () => {
+    clearAskCatalogue();
     const serverStore = makeServerMmModel();
     seed([fixtureStepModel('srv', serverStore, { schemaVersion: 'IFC5' })]);
     render(<><ExportDialog surface="ribbon" /><ConfirmDialogHost /></>);
@@ -211,7 +221,7 @@ describe('Export-dialog IFCX confirmation (#16117)', () => {
     click(button('Export'));
     await waitFor(() => !!question() || downloadedNames().length > 0, 'server unit prompt');
     assert.ok(question(), 'server length unit note must ask');
-    assert.match(question()!.textContent ?? '', /^Export with wrong values\?.*single values/);
+    assert.match(question()!.textContent ?? '', /^Export with wrong values\?In the exported file:.*single values/);
     click(button('Cancel', question()!));
     await waitFor(() => !question() && !jobs().length && !button('Export').disabled, 'cancel');
     assert.deepEqual(downloadedNames(), []);
@@ -222,7 +232,7 @@ describe('Export-dialog IFCX confirmation (#16117)', () => {
     assert.doesNotMatch(shell(), /single values/);
 
     // Non-triggering controls: notCarried (descriptive CRS metadata) and ordinary hello-wall.ifc.
-    cleanup(); clearDownloads(); blobs.length = 0;
+    cleanup(); clearDownloads(); blobs.length = 0; useActivityJournal.setState({ jobs: [] });
     seed([fixtureStepModel('wall', await parseStep(await fileBytes(HELLO_WALL)), { schemaVersion: 'IFC5' })]);
     act(() => {
       const s = useViewerStore.getState();
@@ -351,8 +361,9 @@ describe('CityJSON and CityJSONSeq confirmation (#16117)', () => {
     });
   }
 
-  it('CityJSON asks on converter georef fallback and stays silent on ordinary georeferenced and local models', async () => {
-    // Expected georef lost by converter (referenceSystem: null) -> must ask.
+  it('CityJSON asks on converter georef fallback with translated prompt on a fresh session, and stays silent on local models', async () => {
+    clearAskCatalogue();
+    assert.equal(englishMessage('exportWarning.ask.sizesTitle'), undefined);
     mock.method(cityJsonEngine, 'load', async () => stubCityJson(null, ['CRS unsupported']));
     const bBytes = await fileBytes(BUILDING_URL);
     seed([fixtureStepModel('b', await parseStep(bBytes), { name: 'building.ifc', sourceFile: new File([new Uint8Array(bBytes)], 'building.ifc'), schemaVersion: 'IFC4' })]);
@@ -361,11 +372,12 @@ describe('CityJSON and CityJSONSeq confirmation (#16117)', () => {
     click(button('Export'));
     await waitFor(() => !!question() || downloadedNames().length > 0, 'fallback prompt');
     assert.ok(question(), 'georeferenced model falling back to local coordinates must ask');
+    assert.match(question()!.textContent ?? '', /^Export with wrong sizes or positions\?In the exported file:/);
     click(button('Cancel', question()!));
-    await waitFor(() => !question(), 'close');
+    await waitFor(() => !question() && !jobs().length, 'close');
 
     // Ordinary local-only model -> no question, downloads with converter notice.
-    cleanup(); clearDownloads(); blobs.length = 0; mock.restoreAll();
+    cleanup(); clearDownloads(); blobs.length = 0; mock.restoreAll(); useActivityJournal.setState({ jobs: [] });
     mock.method(cityJsonEngine, 'load', async () => stubCityJson(null, ['Model is not georeferenced']));
     const hBytes = await fileBytes(HELLO_WALL);
     seed([fixtureStepModel('h', await parseStep(hBytes), { name: 'hello.ifc', sourceFile: new File([new Uint8Array(hBytes)], 'hello.ifc'), schemaVersion: 'IFC4' })]);
@@ -374,6 +386,40 @@ describe('CityJSON and CityJSONSeq confirmation (#16117)', () => {
     click(button('Export'));
     await waitFor(() => downloadedNames().length === 1 || !!question(), 'local export');
     assert.equal(question(), null);
+    assert.match(shell(), /Model is not georeferenced/);
+  });
+
+  it('CityJSON asks on store-less georeferenced STEP rejected by converter and stays silent on store-less local STEP', async () => {
+    clearAskCatalogue();
+    mock.method(cityJsonEngine, 'load', async () => stubCityJson(null, ['CRS unsupported']));
+    const bBytes = await fileBytes(BUILDING_URL);
+    seed([fixtureStepModel('b', null, { name: 'building.ifc', sourceFile: new File([new Uint8Array(bBytes)], 'building.ifc'), schemaVersion: 'IFC4' })]);
+    render(<><CityJsonExportDialog surface="ribbon" /><ConfirmDialogHost /></>);
+    click(button('Export CityJSON'));
+    click(button('Export'));
+    await waitFor(() => !!question() || downloadedNames().length > 0, 'store-less georef fallback prompt');
+    assert.ok(question(), 'store-less georeferenced STEP falling back to local coordinates must ask');
+    assert.match(question()!.textContent ?? '', /^Export with wrong sizes or positions\?In the exported file:/);
+    click(button('Cancel', question()!));
+    await waitFor(() => !question() && !jobs().length && !button('Export').disabled, 'cancel store-less');
+    assert.deepEqual(downloadedNames(), []);
+    click(button('Export'));
+    await waitFor(() => !!question(), 'retry store-less');
+    click(button('Export anyway', question()!));
+    await waitFor(() => downloadedNames().length === 1, 'confirmed store-less download');
+    assert.deepEqual(downloadedNames(), ['building.city.json']);
+
+    // Store-less genuinely local STEP -> no question, downloads with converter notice.
+    cleanup(); clearDownloads(); blobs.length = 0; mock.restoreAll(); useActivityJournal.setState({ jobs: [] });
+    mock.method(cityJsonEngine, 'load', async () => stubCityJson(null, ['Model is not georeferenced']));
+    const hBytes = await fileBytes(HELLO_WALL);
+    seed([fixtureStepModel('h', null, { name: 'hello.ifc', sourceFile: new File([new Uint8Array(hBytes)], 'hello.ifc'), schemaVersion: 'IFC4' })]);
+    render(<><CityJsonExportDialog surface="ribbon" /><ConfirmDialogHost /></>);
+    click(button('Export CityJSON'));
+    click(button('Export'));
+    await waitFor(() => downloadedNames().length === 1 || !!question(), 'store-less local export');
+    assert.equal(question(), null);
+    assert.deepEqual(downloadedNames(), ['hello.city.json']);
     assert.match(shell(), /Model is not georeferenced/);
   });
 });

@@ -62,7 +62,8 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
       engine = await cityJsonEngine.load();
       const result = await produceNativeCityJson(engine, model, getMutationView, modelGeoref, sequence);
       const warnings = [...result.stepWarnings];
-      if (expectedGeoref?.hasGeoreference && result.referenceSystem === null
+      const sourceGeoreferenced = expectedGeoref ? expectedGeoref.hasGeoreference : result.sourceHasGeoref;
+      if (sourceGeoreferenced && result.referenceSystem === null
         && !warnings.some((w) => typeof w !== 'string' && /^exportWarning\.sessionLeftOut/.test(w.message?.labelKey ?? ''))) {
         warnings.push(refusal('cityJsonExport.localNotice'));
       }

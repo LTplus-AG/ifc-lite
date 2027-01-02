@@ -37,6 +37,11 @@ interface BlockColumns {
   malformedStarts: Uint32Array;
 }
 
+interface ScannedBlock {
+  block: BlockColumns;
+  sliceLength: number;
+}
+
 /** The method is looked up on the caller's `wasmApi`; an engine without it keeps the record scan. */
 interface ColumnScanApi {
   scanEntityIndexShard?: (data: Uint8Array, rangeStart: number, rangeEnd: number, withTypes: boolean) => unknown;
@@ -67,11 +72,21 @@ export function scanColumnsWithWasm(
   try {
     for (let at = 0; at >= 0 && at < bytes.length;) {
       const base = Math.max(0, at - 1); // one byte before a later block, so the scan does not look for a header there
-      const block = scanBlock(scanApi, bytes, base, at, Math.min(bytes.length, at + blockBytes), marginBytes);
-      if (!block || (rows === 0 && !firstRecordAgrees(bytes, block))) return null;
+      const to = Math.min(bytes.length, at + blockBytes);
+      const scanned = scanBlock(scanApi, bytes, base, at, to, marginBytes);
+      if (!scanned || (rows === 0 && !firstRecordAgrees(bytes, scanned.block))) return null;
+      const { block, sliceLength } = scanned;
       const end = acceptRecords(bytes, base, recordEnd, rows === 0, block);
       if (end < 0) return null;
       recordEnd = end;
+      let nextAt = -1;
+      if (block.handoff !== -1) {
+        if (!Number.isSafeInteger(block.handoff) || block.handoff < to - base || block.handoff >= sliceLength) {
+          return null;
+        }
+        nextAt = base + block.handoff;
+        if (nextAt <= at || nextAt < recordEnd || nextAt >= bytes.length || bytes[nextAt] !== HASH) return null;
+      }
       // Two spellings of one keyword are one type, named in upper case.
       const types = block.typeStrings.map((name) => {
         const upper = name.toUpperCase();
@@ -86,7 +101,7 @@ export function scanColumnsWithWasm(
       }
       blocks.push(block);
       rows += block.ids.length;
-      at = block.handoff < 0 ? -1 : base + block.handoff;
+      at = nextAt;
     }
   } catch (error) {
     console.warn('[IfcParser] WASM column scan failed, falling back to the record scan:', error);
@@ -99,13 +114,19 @@ export function scanColumnsWithWasm(
 /** Scan `[from, to)`, with more bytes behind it until the record that crosses `to` is whole; null if refused. */
 function scanBlock(
   api: ColumnScanApi, bytes: Uint8Array, base: number, from: number, to: number, marginBytes: number,
-): BlockColumns | null {
+): ScannedBlock | null {
+  const rangeStart = from - base;
+  const rangeEnd = to - base;
   for (let margin = marginBytes; ; margin = Math.min(margin * 16, MAX_MARGIN_BYTES)) {
     const readTo = Math.min(bytes.length, to + margin);
-    const block = api.scanEntityIndexShard!(bytes.subarray(base, readTo), from - base, to - base, true);
+    const sliceLength = readTo - base;
+    const block = api.scanEntityIndexShard!(bytes.subarray(base, readTo), rangeStart, rangeEnd, true);
     if (!isBlockColumns(block) || block.oversizedIdStarts.length > 0) return null;
+    if (block.handoff !== -1 && (block.handoff < rangeEnd || block.handoff >= sliceLength)) return null;
     // A record cut by the end of these bytes is reported as malformed, or there is no next record at all.
-    if (block.malformedStarts.length === 0 && (block.handoff >= 0 || readTo === bytes.length)) return block;
+    if (block.malformedStarts.length === 0 && (block.handoff >= 0 || readTo === bytes.length)) {
+      return { block, sliceLength };
+    }
     if (readTo === bytes.length || margin >= MAX_MARGIN_BYTES) return null;
   }
 }
@@ -123,17 +144,19 @@ function firstRecordAgrees(bytes: Uint8Array, block: BlockColumns): boolean {
 function acceptRecords(bytes: Uint8Array, base: number, recordEnd: number, first: boolean, block: BlockColumns): number {
   const { starts, lengths, typeIndices, typeStrings } = block;
   // UNKNOWN is the scanner's name for a keyword that is not UTF-8.
-  if (!typeStrings.every((name) => KEYWORD.test(name) && name !== 'UNKNOWN')) return -1;
+  if (!typeStrings.every((name) => typeof name === 'string' && KEYWORD.test(name) && name !== 'UNKNOWN')) return -1;
   const nameLengths = typeStrings.map((name) => name.length);
   let end = recordEnd;
   for (let i = 0; i < starts.length; i++) {
     const start = base + starts[i];
+    if (start < end) return -1;
     if (!(first && i === 0) && holdsQuoteOrHash(bytes, end, start)) return -1;
     end = start + lengths[i];
     if (lengths[i] < 2 || end > bytes.length) return -1;
     let p = start + 1;
     while (p < end && bytes[p] >= 0x30 && bytes[p] <= 0x39) p++;
     const nameLength = nameLengths[typeIndices[i]];
+    if (nameLength === undefined) return -1;
     if (p + 1 + nameLength < end && bytes[p] === EQUALS && isKeywordLeadByte(bytes[p + 1]) && bytes[p + 1 + nameLength] === LPAREN) {
       p += 1 + nameLength;
     } else {
@@ -181,7 +204,8 @@ function isBlockColumns(value: unknown): value is BlockColumns {
   const block = value as Partial<Record<keyof BlockColumns, unknown>>;
   const { ids, starts, lengths, typeIndices } = block;
   return ids instanceof Uint32Array && starts instanceof Uint32Array && lengths instanceof Uint32Array
-    && typeIndices instanceof Uint16Array && Array.isArray(block.typeStrings) && typeof block.handoff === 'number'
+    && typeIndices instanceof Uint16Array && Array.isArray(block.typeStrings)
+    && typeof block.handoff === 'number' && Number.isSafeInteger(block.handoff)
     && block.oversizedIdStarts instanceof Uint32Array && block.malformedStarts instanceof Uint32Array
     && starts.length === ids.length && lengths.length === ids.length && typeIndices.length === ids.length;
 }

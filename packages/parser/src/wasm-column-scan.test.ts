@@ -56,7 +56,12 @@ function standIn(change: (block: Record<string, unknown>) => unknown = (block) =
   };
 }
 
-afterEach(() => vi.restoreAllMocks());
+const liveWasmHandles: Array<{ free(): void }> = [];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const handle of liveWasmHandles.splice(0)) handle.free();
+});
 
 describe('parseColumnar column scan with stand-in engine', () => {
   const bytes = encode(fileOf(RECORDS));
@@ -157,6 +162,76 @@ describe('parseColumnar column scan with stand-in engine', () => {
     expect(fast.facts).toEqual(old.facts);
     expect(fast.said).toEqual(old.said);
   });
+
+  it('rejects a repeating zero handoff instead of looping or duplicating records', async () => {
+    const text = fileOf([
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);",
+      "#2=IFCWALL('0000000000000000000002',$,'W2',$,$,$,$,$,$);",
+    ]);
+    const handoffs = [0, 0, -1];
+    let step = 0;
+    const api = standIn((block) => ({ ...block, handoff: handoffs[Math.min(step++, handoffs.length - 1)] }));
+    const scan = vi.spyOn(api, 'scanEntityIndexShard');
+    const old = await read(text);
+    const fast = await read(text, api as WasmScanApi);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(fast.path).toBe('tokenizer');
+    expect(fast.facts.table).toEqual([10, 2]);
+    expect(fast.facts).toEqual(old.facts);
+  });
+
+  it.each<[string, (data: Uint8Array, block: Record<string, unknown>) => number]>([
+    ['handoff past slice.length', (data) => data.length + 1],
+    ['handoff equal to slice.length', (data) => data.length],
+    ['handoff before recordEnd', (_data, block) => (block.starts as Uint32Array)[0]],
+    ['negative handoff other than -1', () => -2],
+    ['NaN handoff', () => Number.NaN],
+    ['infinite handoff', () => Number.POSITIVE_INFINITY],
+    ['fractional handoff', () => 1.5],
+  ])('rejects invalid %s and falls back without duplicating records', async (_, badHandoff) => {
+    const text = fileOf([
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);",
+      "#2=IFCWALL('0000000000000000000002',$,'W2',$,$,$,$,$,$);",
+    ]);
+    const base = standIn();
+    const api = {
+      scanEntityIndexShard(data: Uint8Array, from: number, to: number) {
+        const block = base.scanEntityIndexShard(data, from, to) as Record<string, unknown>;
+        return { ...block, handoff: badHandoff(data, block) };
+      },
+    };
+    const scan = vi.spyOn(api, 'scanEntityIndexShard');
+    const old = await read(text);
+    const fast = await read(text, api as WasmScanApi);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(fast.path).toBe('tokenizer');
+    expect(fast.facts.table).toEqual([10, 2]);
+    expect(fast.facts).toEqual(old.facts);
+  });
+
+  it('rejects a handoff that reaches rangeEnd yet rewinds before a crossing recordEnd', { timeout: 30_000 }, async () => {
+    const prefix = `${HEAD}#10=IFCWALL('0000000000000000000010',$,'W','`;
+    const beforeBorder = (16 << 20) - prefix.length;
+    // Place '#' exactly at the 16 MiB border inside #10's string so only the recordEnd guard rejects handoff = rangeEnd.
+    const big = encode(
+      `${prefix}${'x'.repeat(beforeBorder)}#${'x'.repeat(1024)}',$,$,$,$,$);\n`
+      + `#2=IFCWALL('0000000000000000000002',$,'W2',$,$,$,$,$,$);${TAIL}`,
+    );
+    const base = standIn();
+    let calls = 0;
+    const api = {
+      scanEntityIndexShard(data: Uint8Array, from: number, to: number) {
+        const block = base.scanEntityIndexShard(data, from, to) as Record<string, unknown>;
+        return { ...block, handoff: calls++ === 0 ? to : -1 };
+      },
+    };
+    const scan = vi.spyOn(api, 'scanEntityIndexShard');
+    const fast = await read(big, api as WasmScanApi);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(fast.path).toBe('tokenizer');
+    expect(fast.facts.table).toEqual([10, 2]);
+    expect(fast.facts.count).toBe(2);
+  });
 });
 
 const WASM = fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
@@ -166,6 +241,7 @@ async function engine() {
   const { IfcAPI, initSync } = await import('@ifc-lite/wasm');
   initSync({ module: readFileSync(WASM) });
   const api = new IfcAPI();
+  liveWasmHandles.push(api);
   const columnsOnly: WasmScanApi & Pick<typeof api, 'scanEntityIndexShard'> = { scanEntityIndexShard: api.scanEntityIndexShard.bind(api) };
   const records = vi.fn(api.scanEntitiesFastBytes.bind(api));
   return { columnsOnly, both: { ...columnsOnly, scanEntitiesFastBytes: records }, recordsOnly: { scanEntitiesFastBytes: api.scanEntitiesFastBytes.bind(api) }, records };
@@ -286,5 +362,42 @@ describe.skipIf(!WASM_BUILT)('parseColumnar reads columns from the real engine',
     ]);
     const { columnsOnly } = await engine();
     expect(await read(text, columnsOnly)).toEqual({ ...(await read(text)), path: 'wasm' });
+  });
+
+  it('rejects invalid handoffs returned by a wrapper around the real engine without duplicating records', async () => {
+    const text = fileOf([
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);",
+      "#2=IFCWALL('0000000000000000000002',$,'W2',$,$,$,$,$,$);",
+    ]);
+    const old = await read(text);
+    const { columnsOnly, records } = await engine();
+    const cases: Array<() => (data: Uint8Array, block: Record<string, unknown>) => number> = [
+      () => {
+        const seq = [0, 0, -1];
+        let step = 0;
+        return () => seq[Math.min(step++, seq.length - 1)];
+      },
+      () => (data) => data.length + 1,
+      () => (_data, block) => (block.starts as Uint32Array)[0],
+    ];
+    for (const makeBadHandoff of cases) {
+      for (const withRecords of [false, true]) {
+        const badHandoff = makeBadHandoff();
+        const scan = vi.fn((data: Uint8Array, from: number, to: number, withTypes?: boolean) => {
+          const block = columnsOnly.scanEntityIndexShard(data, from, to, withTypes) as Record<string, unknown>;
+          return { ...block, handoff: badHandoff(data, block) };
+        });
+        records.mockClear();
+        const wrapped: WasmScanApi & { scanEntityIndexShard: typeof scan } = withRecords
+          ? { scanEntityIndexShard: scan, scanEntitiesFastBytes: records }
+          : { scanEntityIndexShard: scan };
+        const result = await read(text, wrapped);
+        expect(scan).toHaveBeenCalledTimes(1);
+        expect(records).toHaveBeenCalledTimes(withRecords ? 1 : 0);
+        expect(result.path).toBe(withRecords ? 'wasm' : 'tokenizer');
+        expect(result.facts.table).toEqual([10, 2]);
+        expect(result.facts).toEqual(old.facts);
+      }
+    }
   });
 });

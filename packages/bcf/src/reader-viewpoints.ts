@@ -259,6 +259,9 @@ export async function parseViewpoints(
     try {
       const content = await readEntryCapped(file, 'string', budget);
       const parsed = parseViewpointContent(content, versionId);
+      if (!parsed) {
+        warn(`Invalid viewpoint ${file.name}: missing or incomplete VisualizationInfo element`);
+      }
       parsedBcfvCache.set(entryPath, parsed);
       return parsed;
     } catch (error) {

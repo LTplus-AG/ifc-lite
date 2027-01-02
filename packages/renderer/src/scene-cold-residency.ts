@@ -58,6 +58,7 @@ export class ColdPieceMembership {
   readonly keys: string[];
   private readonly keyOwners: number[];
   private readonly sourceBounds: Map<number, Map<number, BoundingBox>>;
+  private readonly sourcePieces: Map<number, Map<number, BoundingBox[]>>;
 
   constructor(
     sources: MeshData[],
@@ -68,6 +69,7 @@ export class ColdPieceMembership {
     this.keys = sources.map(mesh => pieceKey(mesh, hashGeometry));
     this.keyOwners = sources.map(mesh => mesh.expressId);
     this.sourceBounds = new Map();
+    this.sourcePieces = new Map();
     for (const mesh of sources) {
       const box = worldAabbFromPieces([mesh]);
       if (!box) continue;
@@ -79,6 +81,13 @@ export class ColdPieceMembership {
         min: { x: Math.min(prior.min.x, box.min.x), y: Math.min(prior.min.y, box.min.y), z: Math.min(prior.min.z, box.min.z) },
         max: { x: Math.max(prior.max.x, box.max.x), y: Math.max(prior.max.y, box.max.y), z: Math.max(prior.max.z, box.max.z) },
       } : box);
+      if (prior) {
+        let pieceModels = this.sourcePieces.get(mesh.expressId);
+        if (!pieceModels) this.sourcePieces.set(mesh.expressId, pieceModels = new Map());
+        const list = pieceModels.get(modelIndex);
+        if (list) list.push(box);
+        else pieceModels.set(modelIndex, [prior, box]);
+      }
     }
   }
 
@@ -86,6 +95,7 @@ export class ColdPieceMembership {
   drop(id: number): boolean {
     if (!this.ids.delete(id)) return false;
     this.sourceBounds.delete(id);
+    this.sourcePieces.delete(id);
     let write = 0;
     for (let i = 0; i < this.keys.length; i++) {
       if (this.keyOwners[i] === id) continue;
@@ -106,6 +116,42 @@ export class ColdPieceMembership {
   /** Pre-translation source bounds per entity and model index. */
   sourceBoundsEntries(): IterableIterator<[number, ReadonlyMap<number, BoundingBox>]> {
     return this.sourceBounds.entries();
+  }
+
+  /** Pre-translation per-piece source bounds by model index when an entity owns multiple cold pieces in a model. */
+  sourcePieceBoundsOf(id: number): ReadonlyMap<number, readonly BoundingBox[]> | undefined {
+    return this.sourcePieces.get(id);
+  }
+
+  /** Per-piece/per-model placed world AABBs of `id`'s cold pieces in this bucket, or `undefined` when absent. */
+  worldBoxesOf(
+    id: number,
+    offsetOf: (modelIndex: number) => readonly [number, number, number],
+    hiddenModels?: ReadonlySet<number>,
+  ): BoundingBox[] | undefined {
+    const byModel = this.sourceBounds.get(id);
+    if (!byModel) return undefined;
+    const pieceModels = this.sourcePieces.get(id);
+    const boxes: BoundingBox[] = [];
+    for (const [modelIndex, box] of byModel) {
+      if (hiddenModels?.has(modelIndex)) continue;
+      const [dx, dy, dz] = offsetOf(modelIndex);
+      const pieces = pieceModels?.get(modelIndex);
+      if (pieces) {
+        for (const piece of pieces) {
+          boxes.push({
+            min: { x: piece.min.x + dx, y: piece.min.y + dy, z: piece.min.z + dz },
+            max: { x: piece.max.x + dx, y: piece.max.y + dy, z: piece.max.z + dz },
+          });
+        }
+      } else {
+        boxes.push({
+          min: { x: box.min.x + dx, y: box.min.y + dy, z: box.min.z + dz },
+          max: { x: box.max.x + dx, y: box.max.y + dy, z: box.max.z + dz },
+        });
+      }
+    }
+    return boxes;
   }
 
   /** Placed world AABB of `id`'s cold pieces in this bucket at current model offsets. */

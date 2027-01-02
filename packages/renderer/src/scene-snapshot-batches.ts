@@ -293,16 +293,26 @@ export function filterVisibleSelectionBoxes(
   const out = new Map<number, BoundingBox>();
   for (const [eid, box] of boxes) {
     const occ = instancedEntityMap.get(eid);
-    if (!occ || !occ.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1))) { out.set(eid, box); continue; }
     const warmPieces = meshDataMap.get(eid);
-    const flatBox = (warmPieces ? worldAabbFromPieces(warmPieces.filter((p) => !hiddenModels.has(p.modelIndex ?? 0)), eid) : undefined)
-      ?? releasedFlat?.(eid);
+    const hasHiddenOcc = occ?.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) ?? false;
+    const hasHiddenWarm = warmPieces?.some((p) => hiddenModels.has(p.modelIndex ?? 0)) ?? false;
+    if (!hasHiddenOcc && !hasHiddenWarm) { out.set(eid, box); continue; }
+    const warmBox = warmPieces ? worldAabbFromPieces(warmPieces.filter((p) => !hiddenModels.has(p.modelIndex ?? 0)), eid) : null;
+    const releasedBox = releasedFlat?.(eid);
+    const flatBox = warmBox && releasedBox
+      ? {
+        min: { x: Math.min(warmBox.min.x, releasedBox.min.x), y: Math.min(warmBox.min.y, releasedBox.min.y), z: Math.min(warmBox.min.z, releasedBox.min.z) },
+        max: { x: Math.max(warmBox.max.x, releasedBox.max.x), y: Math.max(warmBox.max.y, releasedBox.max.y), z: Math.max(warmBox.max.z, releasedBox.max.z) },
+      }
+      : (warmBox ?? releasedBox);
     if (flatBox) out.set(eid, flatBox);
-    for (const o of occ) {
-      if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
-      const cpu = cpuTemplates[o.templateIndex];
-      if (!cpu) continue;
-      instanceWorldBox(cpu, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, out, eid);
+    if (occ) {
+      for (const o of occ) {
+        if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
+        const cpu = cpuTemplates[o.templateIndex];
+        if (!cpu) continue;
+        instanceWorldBox(cpu, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, out, eid);
+      }
     }
   }
   return out;
@@ -311,8 +321,8 @@ export function filterVisibleSelectionBoxes(
 /**
  * Yield visible `[expressId, box]` entries for CPU raycast/rect selection when a
  * direct-snapshot model is hidden, keeping each surviving flat piece and visible
- * instanced occurrence as its own box so disjoint models sharing an expressId do
- * not form a single void-spanning AABB over the hidden model's footprint.
+ * instanced occurrence as its own box so disjoint models or pieces sharing an
+ * expressId do not form a single void-spanning AABB.
  */
 export function* filterVisibleSelectionBoxEntries(
   boxes: Map<number, BoundingBox>,
@@ -321,25 +331,44 @@ export function* filterVisibleSelectionBoxEntries(
   instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>,
   templates: readonly (InstancedTemplateGPU | undefined)[],
   cpuTemplates: readonly (InstancedTemplateCpu | undefined)[],
-  releasedFlat?: (id: number) => BoundingBox | undefined,
+  retainedFlatBoxes?: (id: number) => readonly BoundingBox[] | undefined,
 ): IterableIterator<readonly [number, BoundingBox]> {
   const scratch = new Map<number, BoundingBox>();
   for (const [eid, box] of boxes) {
-    const occ = instancedEntityMap.get(eid);
-    if (!occ || !occ.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1))) { yield [eid, box]; continue; }
     const warmPieces = meshDataMap.get(eid);
-    const warmBox = warmPieces ? worldAabbFromPieces(warmPieces.filter((p) => !hiddenModels.has(p.modelIndex ?? 0)), eid) : undefined;
-    if (warmBox) yield [eid, warmBox];
-    const releasedBox = releasedFlat?.(eid);
-    if (releasedBox) yield [eid, releasedBox];
-    for (const o of occ) {
-      if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
-      const cpu = cpuTemplates[o.templateIndex];
-      if (!cpu) continue;
-      scratch.clear();
-      instanceWorldBox(cpu, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, scratch, eid);
-      const occBox = scratch.get(eid);
-      if (occBox) yield [eid, occBox];
+    const retainedFlat = retainedFlatBoxes?.(eid);
+    const occ = instancedEntityMap.get(eid);
+    const warmCount = warmPieces?.length ?? 0;
+    const occCount = occ?.length ?? 0;
+    if (warmCount === 0 && retainedFlat === undefined && occCount === 0) { yield [eid, box]; continue; }
+    if (warmPieces && warmPieces.length === 1 && retainedFlat === undefined && occCount === 0 && !hiddenModels.has(warmPieces[0].modelIndex ?? 0)) {
+      yield [eid, box];
+      continue;
+    }
+    if (warmCount === 0 && retainedFlat === undefined && occ && occ.length === 1 && !hiddenModels.has(templates[occ[0].templateIndex]?.modelIndex ?? -1)) {
+      yield [eid, box];
+      continue;
+    }
+    if (warmPieces) {
+      for (const piece of warmPieces) {
+        if (hiddenModels.has(piece.modelIndex ?? 0)) continue;
+        const pieceBox = worldAabbFromPieces([piece], eid);
+        if (pieceBox) yield [eid, pieceBox];
+      }
+    }
+    if (retainedFlat) {
+      for (const flatBox of retainedFlat) yield [eid, flatBox];
+    }
+    if (occ) {
+      for (const o of occ) {
+        if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
+        const cpu = cpuTemplates[o.templateIndex];
+        if (!cpu) continue;
+        scratch.clear();
+        instanceWorldBox(cpu, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, scratch, eid);
+        const occBox = scratch.get(eid);
+        if (occBox) yield [eid, occBox];
+      }
     }
   }
 }

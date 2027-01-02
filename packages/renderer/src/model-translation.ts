@@ -11,7 +11,11 @@ import type { BoundingBox } from './scene-raycaster.js';
 import { InstancePlacements, yawEqual, type ModelYaw } from './instance-placement.js';
 import type { InstanceFrame, InstanceSource, LocalBox } from './instance-frame.js';
 import { followSourceGeometry, MeshPlacementCache } from './mesh-placement-cache.js';
-import { worldAabbFromPieces } from './scene-geometry.js'; import { forEachMeshEntityWorldAabb, unionBox } from './released-entity-bounds.js';
+import { worldAabbFromPieces } from './scene-geometry.js';
+import {
+  forEachMeshEntityWorldAabb, placedReleasedBoxes, placedReleasedUnion, recordReleasedSourceBox,
+  type ReleasedEntityBoundsMap, type ReleasedEntityPiecesMap,
+} from './released-entity-bounds.js';
 
 type Offset = readonly [number, number, number];
 type Bounds = { min: [number, number, number]; max: [number, number, number] };
@@ -77,7 +81,8 @@ export class ModelTranslations {
   private instances = new InstancePlacements();
   private frames = new Map<number, InstanceFrame>();
   private releasedBounds = new WeakMap<BoundingBox, Bounds>();
-  private releasedEntities = new Map<number, Map<number, BoundingBox>>();
+  private releasedEntities: ReleasedEntityBoundsMap = new Map();
+  private releasedPieceBoxes = new WeakMap<ReleasedEntityBoundsMap, ReleasedEntityPiecesMap>();
 
   get(modelIndex = 0): Offset { return this.offsets.get(modelIndex) ?? ZERO; }
   isPlaced(modelIndex = 0): boolean { return this.yaws.has(modelIndex) || this.get(modelIndex).some((value) => value !== 0); } // moved or turned from its source frame
@@ -189,33 +194,40 @@ export class ModelTranslations {
 
   sourceMesh(mesh: MeshData): MeshData { return this.meshes.get(mesh)?.source ?? mesh; }
 
-  forgetEntityBounds(id: number): void { this.releasedEntities.delete(id); }
+  forgetEntityBounds(id: number): void {
+    this.releasedEntities.delete(id);
+    this.releasedPieceBoxes.get(this.releasedEntities)?.delete(id);
+  }
 
   clearFlatBounds(): void {
     this.releasedEntities.clear();
+    this.releasedPieceBoxes = new WeakMap();
     this.releasedBounds = new WeakMap();
   }
 
   retainEntityBounds(pieces: ReadonlyMap<number, MeshData[]>): void {
     for (const [id, meshes] of pieces) {
-      const groups = new Map<number, MeshData[]>();
       for (const mesh of meshes) {
-        const source = this.sourceMesh(mesh), index = source.modelIndex ?? 0;
-        const group = groups.get(index) ?? []; group.push(source); groups.set(index, group);
+        const source = this.sourceMesh(mesh);
+        const box = worldAabbFromPieces([source], id);
+        if (box) recordReleasedSourceBox(this.releasedEntities, this.releasedPieceBoxes, id, source.modelIndex ?? 0, box);
       }
-      const bounds = new Map<number, BoundingBox>();
-      for (const [index, group] of groups) { const box = worldAabbFromPieces(group, id); if (box) bounds.set(index, box); }
-      if (bounds.size > 0) this.unionReleasedSourceBounds(id, bounds);
     }
   }
 
   /** Merge pre-translation source bounds per model into retained released bounds (e.g. cold buckets at CPU release). */
-  unionReleasedSourceBounds(id: number, byModel: ReadonlyMap<number, BoundingBox>): void {
-    let groups = this.releasedEntities.get(id);
-    if (!groups) this.releasedEntities.set(id, groups = new Map());
+  unionReleasedSourceBounds(
+    id: number,
+    byModel: ReadonlyMap<number, BoundingBox>,
+    piecesByModel?: ReadonlyMap<number, readonly BoundingBox[]>,
+  ): void {
     for (const [index, box] of byModel) {
-      const prior = groups.get(index);
-      groups.set(index, prior ? unionBox(prior, box) : box);
+      const pieces = piecesByModel?.get(index);
+      if (pieces && pieces.length > 0) {
+        for (const piece of pieces) recordReleasedSourceBox(this.releasedEntities, this.releasedPieceBoxes, id, index, piece);
+      } else {
+        recordReleasedSourceBox(this.releasedEntities, this.releasedPieceBoxes, id, index, box);
+      }
     }
   }
 
@@ -224,9 +236,7 @@ export class ModelTranslations {
     for (const mesh of meshes) {
       const source = this.sourceMesh(mesh), index = source.modelIndex ?? 0;
       forEachMeshEntityWorldAabb(source, (eid, box) => {
-        const groups = this.releasedEntities.get(eid) ?? new Map<number, BoundingBox>(), prior = groups.get(index);
-        groups.set(index, prior ? unionBox(prior, box) : box);
-        this.releasedEntities.set(eid, groups);
+        recordReleasedSourceBox(this.releasedEntities, this.releasedPieceBoxes, eid, index, box);
       });
     }
   }
@@ -236,18 +246,12 @@ export class ModelTranslations {
   }
 
   releasedEntityBounds(id: number, hiddenModels?: ReadonlySet<number>): BoundingBox | undefined {
-    const groups = this.releasedEntities.get(id);
-    if (!groups) return undefined;
-    const result: BoundingBox = { min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } };
-    for (const [index, box] of groups) {
-      if (hiddenModels?.has(index)) continue;
-      const delta = this.get(index);
-      for (const [axis, i] of [['x', 0], ['y', 1], ['z', 2]] as const) {
-        result.min[axis] = Math.min(result.min[axis], box.min[axis] + delta[i]);
-        result.max[axis] = Math.max(result.max[axis], box.max[axis] + delta[i]);
-      }
-    }
-    return Number.isFinite(result.min.x) ? result : undefined;
+    return placedReleasedUnion(this.releasedEntities, id, (m) => this.get(m), hiddenModels);
+  }
+
+  /** Per-piece/per-model placed released flat bounds for `id`, or `undefined` when none are retained. */
+  releasedEntityBoxes(id: number, hiddenModels?: ReadonlySet<number>): BoundingBox[] | undefined {
+    return placedReleasedBoxes(this.releasedEntities, this.releasedPieceBoxes.get(this.releasedEntities), id, (m) => this.get(m), hiddenModels);
   }
 
   sourceDrawableBounds(batch: Drawable): Bounds | undefined { return this.batches.get(batch)?.bounds ?? batch.bounds; }
@@ -346,5 +350,6 @@ export class ModelTranslations {
     this.frames.clear();
     this.releasedBounds = new WeakMap();
     this.releasedEntities.clear();
+    this.releasedPieceBoxes = new WeakMap();
   }
 }

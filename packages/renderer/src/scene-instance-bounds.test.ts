@@ -5,15 +5,18 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
+import { RenderPipeline } from './pipeline.js';
 import { Scene } from './scene.js';
 
-Object.assign(globalThis, { GPUBufferUsage: { COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64 } });
+Object.assign(globalThis, { GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64 } });
 const limits: Partial<GPUSupportedLimits> = { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 };
 const queue: Partial<GPUQueue> = {
   label: 'bounds',
   writeBuffer: () => undefined, writeTexture: () => undefined, submit: () => undefined,
   copyExternalImageToTexture: () => undefined, onSubmittedWorkDone: () => Promise.resolve(undefined),
 };
+const bindGroup: Partial<GPUBindGroup> = { label: 'bounds' };
+const bindGroupLayout: Partial<GPUBindGroupLayout> = { label: 'bounds' };
 const mockDevice: Partial<GPUDevice> = {
   limits: limits as GPUSupportedLimits,
   createBuffer: ({ size }: GPUBufferDescriptor) => {
@@ -22,9 +25,14 @@ const mockDevice: Partial<GPUDevice> = {
     };
     return buffer as GPUBuffer;
   },
+  createBindGroup: () => bindGroup as GPUBindGroup,
   queue: queue as GPUQueue,
 };
 const device = mockDevice as GPUDevice;
+const pipeline: RenderPipeline = Object.assign(Object.create(RenderPipeline.prototype), {
+  getUniformBufferSize: () => 256,
+  getBindGroupLayout: () => bindGroupLayout as GPUBindGroupLayout,
+});
 
 type RecordInput = DecodedInstancedShard['instances'][number];
 function record(entityId: number, angle = 0, tilt = 0, dx = 0): RecordInput {
@@ -145,6 +153,116 @@ it('projects only surviving model points and a released flat piece for hidden sn
   assert.equal(pick(.7, -1.8), null);
   assert.equal(pick(5, -.2), null);
   assert.equal(pick(.7, -.8)?.expressId, 7);
+  assert.equal(pick(9, -.2)?.expressId, 7);
+});
+
+// Screen (100 + 5*x, 100 - 5*z), depth (y + 1)/2 on a 200x200 viewport.
+const wideView = Float32Array.of(.05,0,0,0, 0,0,.5,0, 0,.05,0,0, 0,0,.5,1);
+
+it('keeps surviving warm flat pieces per-piece for rect-select and raycast even without a hidden instanced occurrence (#16115)', (t) => {
+  // Flat-only (no instanced occurrences): visible pieces at dx=2 (model 1) and dx=8 (model 3), hidden at dx=-20 (model 2).
+  const flatOnly = new Scene();
+  flatOnly.addMeshData({ ...flatPiece(record(7, 0, 0, 2)), modelIndex: 1 });
+  flatOnly.addMeshData({ ...flatPiece(record(7, 0, 0, -20)), modelIndex: 2 });
+  flatOnly.addMeshData({ ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3 });
+  t.mock.method(flatOnly.snapshots, 'directHiddenModelIndices', () => new Set([2]));
+  const pickFlat = (x: number, z: number) => flatOnly.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pickFlat(5, -.2), null);
+  assert.equal(pickFlat(-19, -.2), null);
+  assert.equal(pickFlat(3, -.2)?.expressId, 7);
+  assert.equal(pickFlat(9, -.2)?.expressId, 7);
+  assert.equal(flatOnly.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
+  assert.equal(flatOnly.selectRect(2, 101, 8, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...flatOnly.selectRect(112, 101, 118, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...flatOnly.selectRect(142, 101, 148, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...flatOnly.selectRect(109, 99, 151, 106, 200, 200, wideView)], [7]);
+
+  // Visible instanced occurrence (model 1) + two disjoint warm flat pieces in model 3; no instanced occurrence in hidden model 2.
+  const mixed = new Scene();
+  upload(mixed, [record(7, Math.PI / 4)], 1);
+  mixed.addMeshData({ ...flatPiece(record(7, 0, 0, 2)), modelIndex: 3 });
+  mixed.addMeshData({ ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3 });
+  t.mock.method(mixed.snapshots, 'directHiddenModelIndices', () => new Set([2]));
+  const pickMixed = (x: number, z: number) => mixed.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pickMixed(5, -.2), null);
+  assert.equal(pickMixed(3, -.2)?.expressId, 7);
+  assert.equal(pickMixed(9, -.2)?.expressId, 7);
+  assert.equal(mixed.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...mixed.selectRect(112, 101, 118, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...mixed.selectRect(142, 101, 148, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...mixed.selectRect(109, 99, 151, 106, 200, 200, wideView)], [7]);
+});
+
+it('keeps surviving released flat pieces separate across models and within one model for hidden snapshots (#16115)', (t) => {
+  const scene = new Scene();
+  upload(scene, [record(7, Math.PI / 4)], 1);
+  upload(scene, [record(7, 0, -1, -20)], 2);
+  scene.addMeshData({ ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3 });
+  scene.addMeshData({ ...flatPiece(record(7, 0, 0, 2)), modelIndex: 4 });
+  scene.releaseGeometryData();
+  t.mock.method(scene.snapshots, 'directHiddenModelIndices', () => new Set([2]));
+  const pick = (x: number, z: number) => scene.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pick(-19, 0), null);
+  assert.equal(pick(.7, -1.8), null);
+  assert.equal(pick(5, -.2), null);
+  assert.equal(pick(.7, -.8)?.expressId, 7);
+  assert.equal(pick(3, -.2)?.expressId, 7);
+  assert.equal(pick(9, -.2)?.expressId, 7);
+  assert.equal(scene.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...scene.selectRect(112, 101, 118, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...scene.selectRect(142, 101, 148, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...scene.selectRect(109, 99, 151, 106, 200, 200, wideView)], [7]);
+  const whole = scene.getBounds()!;
+  assert.equal(whole.min.x, -20);
+  assert.equal(whole.max.x, 10);
+
+  // Two released flat pieces in the same surviving model (no instanced occurrences) + hidden flat model, including post-release translation.
+  const sameModel = new Scene();
+  sameModel.addMeshData({ ...flatPiece(record(7, 0, 0, -20)), modelIndex: 2 });
+  sameModel.addMeshData({ ...flatPiece(record(7, 0, 0, 2)), modelIndex: 3 });
+  sameModel.addMeshData({ ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3 });
+  sameModel.releaseGeometryData();
+  t.mock.method(sameModel.snapshots, 'directHiddenModelIndices', () => new Set([2]));
+  const pickSame = (x: number, z: number) => sameModel.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pickSame(-19, -.2), null);
+  assert.equal(pickSame(5, -.2), null);
+  assert.equal(pickSame(3, -.2)?.expressId, 7);
+  assert.equal(pickSame(9, -.2)?.expressId, 7);
+  assert.equal(sameModel.setModelTranslation(3, [10, 0, 0]), true);
+  assert.equal(pickSame(15, -.2), null);
+  assert.equal(pickSame(13, -.2)?.expressId, 7);
+  assert.equal(pickSame(19, -.2)?.expressId, 7);
+});
+
+it('keeps surviving cold flat pieces separate before and after CPU release for hidden snapshots (#16115)', async (t) => {
+  const scene = new Scene();
+  const near = { ...flatPiece(record(7, 0, 0, 2)), modelIndex: 4 };
+  const hidden = { ...flatPiece(record(7, 0, 0, -20)), modelIndex: 2, color: [0, 0, 1, 1] as [number, number, number, number] };
+  const far = { ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3, color: [0, 1, 0, 1] as [number, number, number, number] };
+  scene.appendToBatches([near, hidden, far], device, pipeline);
+  assert.ok(scene.getEntityBoundingBox(7));
+
+  scene.setColdGeometryProvider({ loadMeshesInBounds: async () => [near, hidden, far] });
+  await scene.drainColdTier();
+  scene.setGpuResidencyBudget(1);
+  scene.setHostResidencyBudget(1);
+  for (let i = 0; i < 1000; i++) scene.beginResidencyFrame();
+  for (let i = 0; i < 240; i++) scene.enforceGpuBudget();
+  assert.equal(scene.getMeshDataPieces(7), undefined);
+  assert.ok(scene.coldBuckets.size >= 3);
+
+  t.mock.method(scene.snapshots, 'directHiddenModelIndices', () => new Set([2]));
+  assert.equal(scene.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
+  assert.equal(scene.selectRect(2, 101, 8, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...scene.selectRect(112, 101, 118, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...scene.selectRect(142, 101, 148, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...scene.selectRect(109, 99, 151, 106, 200, 200, wideView)], [7]);
+
+  scene.releaseGeometryData();
+  const pick = (x: number, z: number) => scene.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pick(-19, -.2), null);
+  assert.equal(pick(5, -.2), null);
+  assert.equal(pick(3, -.2)?.expressId, 7);
   assert.equal(pick(9, -.2)?.expressId, 7);
 });
 

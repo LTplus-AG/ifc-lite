@@ -84,12 +84,94 @@ export function unionBox(a: BoundingBox, b: BoundingBox): BoundingBox {
   };
 }
 
+/** Shift a world/source bounding box by a model translation offset. */
+export function shiftBoundingBox(box: BoundingBox, delta: readonly [number, number, number]): BoundingBox {
+  return {
+    min: { x: box.min.x + delta[0], y: box.min.y + delta[1], z: box.min.z + delta[2] },
+    max: { x: box.max.x + delta[0], y: box.max.y + delta[1], z: box.max.z + delta[2] },
+  };
+}
+
+export type ReleasedEntityBoundsMap = Map<number, Map<number, BoundingBox>>;
+export type ReleasedEntityPiecesMap = Map<number, Map<number, BoundingBox[]>>;
+
+/** Record one source flat piece box in both the per-model union map and (when multi-piece) the per-piece map. */
+export function recordReleasedSourceBox(
+  entities: ReleasedEntityBoundsMap,
+  pieceMapRegistry: WeakMap<ReleasedEntityBoundsMap, ReleasedEntityPiecesMap>,
+  id: number,
+  index: number,
+  box: BoundingBox,
+): void {
+  let groups = entities.get(id);
+  if (!groups) entities.set(id, groups = new Map());
+  const prior = groups.get(index);
+  groups.set(index, prior ? unionBox(prior, box) : box);
+  if (!prior) return;
+  let map = pieceMapRegistry.get(entities);
+  if (!map) pieceMapRegistry.set(entities, map = new Map());
+  let byModel = map.get(id);
+  if (!byModel) map.set(id, byModel = new Map());
+  const pieces = byModel.get(index);
+  if (pieces) pieces.push(box);
+  else byModel.set(index, [prior, box]);
+}
+
+/** Aggregate union AABB across surviving released models for `id`, placed at current model offsets. */
+export function placedReleasedUnion(
+  entities: ReleasedEntityBoundsMap,
+  id: number,
+  offsetOf: (modelIndex: number) => readonly [number, number, number],
+  hiddenModels?: ReadonlySet<number>,
+): BoundingBox | undefined {
+  const groups = entities.get(id);
+  if (!groups) return undefined;
+  let merged: BoundingBox | undefined;
+  for (const [index, box] of groups) {
+    if (hiddenModels?.has(index)) continue;
+    const shifted = shiftBoundingBox(box, offsetOf(index));
+    merged = merged ? unionBox(merged, shifted) : shifted;
+  }
+  return merged;
+}
+
+/** Per-piece/per-model placed released flat bounds for `id`, or `undefined` when `id` has no retained entries. */
+export function placedReleasedBoxes(
+  entities: ReleasedEntityBoundsMap,
+  pieceMap: ReleasedEntityPiecesMap | undefined,
+  id: number,
+  offsetOf: (modelIndex: number) => readonly [number, number, number],
+  hiddenModels?: ReadonlySet<number>,
+): BoundingBox[] | undefined {
+  const groups = entities.get(id);
+  if (!groups) return undefined;
+  const byModel = pieceMap?.get(id);
+  const boxes: BoundingBox[] = [];
+  for (const [index, box] of groups) {
+    if (hiddenModels?.has(index)) continue;
+    const delta = offsetOf(index);
+    const pieces = byModel?.get(index);
+    if (pieces) {
+      for (const piece of pieces) boxes.push(shiftBoundingBox(piece, delta));
+    } else {
+      boxes.push(shiftBoundingBox(box, delta));
+    }
+  }
+  return boxes;
+}
+
 export interface ColdBoundsBucket {
   readonly coldMembers?: {
     readonly ids: ReadonlySet<number>;
     worldBoundsOf(id: number, offsetOf: (modelIndex: number) => readonly [number, number, number]): BoundingBox | null;
+    worldBoxesOf?(
+      id: number,
+      offsetOf: (modelIndex: number) => readonly [number, number, number],
+      hiddenModels?: ReadonlySet<number>,
+    ): BoundingBox[] | undefined;
     hasModel?(id: number, modelIndex: number): boolean;
     sourceBoundsEntries?(): Iterable<[number, ReadonlyMap<number, BoundingBox>]>;
+    sourcePieceBoundsOf?(id: number): ReadonlyMap<number, readonly BoundingBox[]> | undefined;
   };
 }
 
@@ -113,6 +195,50 @@ export function coldFlatBoundsOf(
     if (box) merged = merged ? unionBox(merged, box) : box;
   }
   return merged;
+}
+
+/** Per-piece/per-model placed world AABBs across all cold buckets for `id`, or `undefined` when none hold it. */
+export function coldFlatBoxesOf(
+  buckets: ReadonlyMap<string, ColdBoundsBucket>,
+  coldBuckets: ReadonlySet<string>,
+  id: number,
+  offsetOf: (modelIndex: number) => readonly [number, number, number],
+  hiddenModels?: ReadonlySet<number>,
+): BoundingBox[] | undefined {
+  if (coldBuckets.size === 0) return undefined;
+  let boxes: BoundingBox[] | undefined;
+  for (const key of coldBuckets) {
+    const members = buckets.get(key)?.coldMembers;
+    if (!members) continue;
+    const part = members.worldBoxesOf
+      ? members.worldBoxesOf(id, offsetOf, hiddenModels)
+      : (() => { const b = members.worldBoundsOf(id, offsetOf); return b ? [b] : undefined; })();
+    if (!part) continue;
+    if (!boxes) boxes = [...part];
+    else boxes.push(...part);
+  }
+  return boxes;
+}
+
+/** Per-piece/per-model placed released and cold flat bounds for `id`, or `undefined` when neither holds it. */
+export function retainedFlatBoxesOf(
+  translations: {
+    get(modelIndex?: number): readonly [number, number, number];
+    releasedEntityBoxes(id: number, hiddenModels?: ReadonlySet<number>): BoundingBox[] | undefined;
+  },
+  buckets: ReadonlyMap<string, ColdBoundsBucket>,
+  coldBuckets: ReadonlySet<string>,
+  id: number,
+  hiddenModels?: ReadonlySet<number>,
+): BoundingBox[] | undefined {
+  const released = translations.releasedEntityBoxes(id, hiddenModels);
+  const cold = coldBuckets.size > 0
+    ? coldFlatBoxesOf(buckets, coldBuckets, id, (m) => translations.get(m), hiddenModels)
+    : undefined;
+  if (!released && !cold) return undefined;
+  if (!cold) return released;
+  if (!released) return cold;
+  return [...released, ...cold];
 }
 
 /** Express ids holding cold flat pieces owned by `modelIndex`. */
@@ -140,7 +266,11 @@ export function retainColdFlatBounds(
   bounds: Pick<Map<number, BoundingBox>, 'get' | 'set'>,
   translations: {
     get(modelIndex?: number): readonly [number, number, number];
-    unionReleasedSourceBounds(id: number, byModel: ReadonlyMap<number, BoundingBox>): void;
+    unionReleasedSourceBounds(
+      id: number,
+      byModel: ReadonlyMap<number, BoundingBox>,
+      piecesByModel?: ReadonlyMap<number, readonly BoundingBox[]>,
+    ): void;
   },
 ): void {
   if (coldBuckets.size === 0) return;
@@ -150,7 +280,7 @@ export function retainColdFlatBounds(
     if (!members) continue;
     if (members.sourceBoundsEntries) {
       for (const [eid, byModel] of members.sourceBoundsEntries()) {
-        translations.unionReleasedSourceBounds(eid, byModel);
+        translations.unionReleasedSourceBounds(eid, byModel, members.sourcePieceBoundsOf?.(eid));
       }
     }
     for (const eid of members.ids) {

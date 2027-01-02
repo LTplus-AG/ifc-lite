@@ -23,6 +23,7 @@ import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } 
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { ModelTranslations } from './model-translation.js';
 import { assignSnapshotPieces, filterVisibleSelectionBoxes, filterVisibleSelectionBoxEntries, FinishedBatchCapture, stageSnapshotBatches, stageSnapshotCompactPages, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
+import { retainedFlatBoxesOf } from './released-entity-bounds.js';
 import { requantizedFromBatchId } from './quantized-requantize.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import { sceneSnapshotPolicy, sceneSnapshotPolicyCompatible, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
@@ -127,7 +128,7 @@ export class SceneSnapshotLifecycle {
   }
   visibleSelectionBoxEntries(boxes: Map<number, BoundingBox>, meshDataMap: ReadonlyMap<number, MeshData[]>, instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>, templates: readonly (InstancedTemplateGPU | undefined)[], cpuTemplates: readonly (InstancedTemplateCpu | undefined)[]): Iterable<readonly [number, BoundingBox]> {
     const hidden = this.directHiddenModelIndices();
-    return hidden ? filterVisibleSelectionBoxEntries(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates, id => this.scene.modelTranslations.releasedEntityBounds(id, hidden)) : boxes;
+    return hidden ? filterVisibleSelectionBoxEntries(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates, id => retainedFlatBoxesOf(this.scene.modelTranslations, this.scene.buckets, this.scene.coldBuckets, id, hidden)) : boxes;
   }
 
   /** Destroy a committed direct snapshot's GPU batches, compact pages, and (unless `keepInstanced`) instanced templates. */

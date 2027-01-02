@@ -48,6 +48,7 @@ export function raycastScene(
     return batches ? batches.raycastAgainstCpu(cpu, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpu;
   }
 
+  const hiddenModels = scene.snapshots.directHiddenModelIndices();
   // Full triangle-level raycast with bounding-box pre-filter
   const flatHit = raycastTriangles(
     rayOrigin,
@@ -59,6 +60,7 @@ export function raycastScene(
     hiddenIds,
     isolatedIds,
     clip,
+    hiddenModels,
   );
 
   // Instanced-only occurrences live in the shard, not meshDataMap, so the CPU
@@ -72,7 +74,7 @@ export function raycastScene(
       if (!isEntityVisible(eid, hiddenIds, isolatedIds)) continue;
       const bounds = scene.getInstancedEntityBounds(eid);
       if (!bounds || !rayIntersectsBox(rayOrigin, rayDirInv, rayDirSign, bounds)) continue;
-      const pieces = scene.getInstancedMeshDataPieces(eid, scene.snapshots.directHiddenModelIndices());
+      const pieces = scene.getInstancedMeshDataPieces(eid, hiddenModels);
       if (pieces && pieces.length > 0) instancedMap.set(eid, pieces);
     }
     if (instancedMap.size > 0) {

@@ -101,6 +101,17 @@ export function readEntryCapped(
   });
 }
 
+/** Read an optional entry within the remaining budget, returning `null` if it exceeds the cap. */
+export async function readOptionalEntryCapped(entry: JSZip.JSZipObject, budget: ExpansionBudget): Promise<Uint8Array | null> {
+  const declared = readDeclaredUncompressedSize(entry);
+  if (typeof declared !== 'number' || !Number.isFinite(declared) || declared < 0 || declared > budget.limit - budget.used) return null;
+  try { return await readEntryCapped(entry, 'uint8array', budget); }
+  catch (error) {
+    if (error instanceof BCFResourceLimitError) return null;
+    throw error;
+  }
+}
+
 /**
  * Count raw zip records by scanning the buffer for local-file-header and
  * central-directory signatures. JSZip's `files` map is keyed by pathname, so

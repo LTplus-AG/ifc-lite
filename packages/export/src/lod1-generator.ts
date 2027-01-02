@@ -5,7 +5,7 @@
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { collectExportMeshes, ExportGeometryError } from './export-geometry.js';
-import { hasUnusableProjectLengthUnit } from './element-length-scales.js';
+import { extractProjectUnits, resolveLengthUnit, scanIfcEntities, type EntityRef } from '@ifc-lite/parser';
 import { ifcToViewerAxes, renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 import { extractGlbMapping } from './glb.js';
 import { generateLod0 } from './lod0-generator.js';
@@ -117,6 +117,31 @@ function buildFallbackGeometryFromLod0(lod0: Lod0Json): { meshes: MeshData[]; fa
   return { meshes, failed };
 }
 
+/** Fail closed unless the parser confirms a usable length unit for every project. */
+async function everyProjectHasConfirmedLengthUnit(buffer: ArrayBuffer): Promise<boolean> {
+  try {
+    const source = new Uint8Array(buffer);
+    const { entityRefs } = await scanIfcEntities(buffer);
+    const byId = new Map<number, EntityRef>();
+    const projectIds: number[] = [];
+    for (const ref of entityRefs) {
+      const type = String(ref.type || '').toUpperCase();
+      byId.set(ref.expressId, { ...ref, type });
+      if (type === 'IFCPROJECT') projectIds.push(ref.expressId);
+    }
+    if (projectIds.length === 0) return false;
+    const index = { byId, byType: new Map([['IFCPROJECT', projectIds]]) };
+    return projectIds.every((projectId) => {
+      const unit = resolveLengthUnit(source, index, projectId, undefined, () => {});
+      return unit.source === 'declared' && !unit.unusableFactor && Number.isFinite(unit.scale) && unit.scale > 0
+        && !extractProjectUnits(source, index, projectId).isUnreadable('LENGTHUNIT');
+    });
+  } catch {
+    // swallow-ok: fail closed — any unit-read error leaves length units unconfirmed.
+    return false;
+  }
+}
+
 export async function generateLod1(input: LodInput, options: GenerateLod1Options = {}): Promise<GenerateLod1Result> {
   // LOD0 is mandatory and used for degraded detection + fallback.
   const lod0 = await generateLod0(input);
@@ -124,6 +149,7 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
 
   const notes: string[] = [];
   let unitRefused = false;
+  let unitConfirmed = false;
   const buffer = toIfcArrayBuffer(input);
 
   try {
@@ -139,6 +165,7 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
       await gp.ensureExtras();
       const geom = await collectExportMeshes(gp, new Uint8Array(buffer));
       unitRefused = geom.unitRefused;
+      unitConfirmed = !unitRefused && (geom.meshes.length > 0 || geom.coordinateInfo !== undefined);
       if (unitRefused) notes.push('A project has an unusable length unit.');
 
       // Assemble the GLB in Rust over the meshes (no re-meshing); extractGlbMapping
@@ -183,8 +210,11 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
     return { glb, meta };
   } catch (e: unknown) {
     if (e instanceof ExportGeometryError) throw e;
-    if (unitRefused || await hasUnusableProjectLengthUnit(buffer)) {
+    if (unitRefused) {
       throw new ExportGeometryError('Meshing failed on a file with an unusable IFC length unit.', { cause: e });
+    }
+    if (!unitConfirmed && !(await everyProjectHasConfirmedLengthUnit(buffer))) {
+      throw new ExportGeometryError('Meshing failed without a confirmed usable IFC length unit.', { cause: e });
     }
     // Full failure => mandatory fallback GLB from LOD0 bboxes
     const errMsg = e instanceof Error ? e.message : String(e);

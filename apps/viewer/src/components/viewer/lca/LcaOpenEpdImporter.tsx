@@ -19,6 +19,7 @@ import {
 } from '@ifc-lite/lca';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { TranslationKey } from '@/i18n';
@@ -88,20 +89,18 @@ export function LcaOpenEpdImporter({ files, importResult, onAddFiles, onRemoveFi
           dragging ? 'border-primary bg-primary/5' : 'border-border bg-muted/20'
         }`}
       >
-        <input
+        <HiddenFileInput
           ref={inputRef}
-          type="file"
           accept=".json,application/json"
           multiple
           onChange={onInputChange}
           aria-label={t('lcaPanel.openepd.chooseFiles')}
-          className="sr-only"
           data-testid="lca-openepd-file-input"
         />
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="font-medium text-foreground">{t('lcaPanel.openepd.dropTitle')}</p>
-            <p className="text-[11px] text-muted-foreground">{t('lcaPanel.openepd.dropHint')}</p>
+            <p className="text-xs text-muted-foreground">{t('lcaPanel.openepd.dropHint')}</p>
           </div>
           <Button
             type="button"
@@ -125,7 +124,7 @@ export function LcaOpenEpdImporter({ files, importResult, onAddFiles, onRemoveFi
                 epds: importResult?.loadedEntries ?? 0,
               })}
             </span>
-            <Button type="button" size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-[11px]" onClick={onClearFiles}>
+            <Button type="button" size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-xs" onClick={onClearFiles}>
               <Trash2 className="h-3 w-3" />
               {t('lcaPanel.openepd.clearAll')}
             </Button>
@@ -134,7 +133,7 @@ export function LcaOpenEpdImporter({ files, importResult, onAddFiles, onRemoveFi
             {files.map((file) => (
               <li
                 key={file.fileName}
-                className="inline-flex max-w-full items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+                className="inline-flex max-w-full items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-xs"
               >
                 <FileJson2 className="h-3 w-3 shrink-0 text-muted-foreground" />
                 <span className="truncate">{file.fileName}</span>
@@ -161,9 +160,9 @@ export function LcaOpenEpdImporter({ files, importResult, onAddFiles, onRemoveFi
               <li key={m.code} className="space-y-0.5 border-b border-border/50 pb-1 last:border-b-0 last:pb-0">
                 <div className="flex items-center justify-between gap-1.5">
                   <span className="truncate font-medium text-foreground">{m.name.en ?? m.name.de}</span>
-                  <span className="shrink-0 text-[10px] text-muted-foreground">{m.unit}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{m.unit}</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                   <span>{m.publisher ?? t('lcaPanel.openepd.unknownPublisher')}</span>
                   <span>
                     {m.validUntil
@@ -171,7 +170,7 @@ export function LcaOpenEpdImporter({ files, importResult, onAddFiles, onRemoveFi
                       : t('lcaPanel.openepd.noValidity')}
                   </span>
                   {expired && (
-                    <Badge variant="outline" className="border-warn text-[10px] text-warn" data-testid="lca-openepd-expired">
+                    <Badge variant="outline" className="border-warn text-xs text-warn" data-testid="lca-openepd-expired">
                       {t('lcaPanel.openepd.expiredBadge')}
                     </Badge>
                   )}
@@ -192,7 +191,7 @@ export function LcaOpenEpdImporter({ files, importResult, onAddFiles, onRemoveFi
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warn" />
             <span>{t('lcaPanel.openepd.diagnosticsTitle')}</span>
           </div>
-          <ul className="space-y-0.5 text-[11px]">
+          <ul className="space-y-0.5 text-xs">
             {[...errors, ...warnings].map((diag, i) => (
               <li
                 key={`${diag.fileName}:${diag.code}:${i}`}

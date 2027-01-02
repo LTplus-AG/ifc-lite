@@ -135,27 +135,31 @@ export function pendingOverlay(model: { backend: { pendingOverlay(): PendingOver
  * query adapter, so it cannot go through `pendingOverlay` — that would need a
  * `LoadedModel`, which is the registry entry wrapped *around* the backend.
  */
+const viewOverlayCache = new WeakMap<
+  MutablePropertyView,
+  WeakMap<IfcDataStore, { revision: number; overlay: ViewOverlay }>
+>();
+
 export function overlayFromView(view: MutablePropertyView | null, store: IfcDataStore): PendingOverlay | null {
   if (!view || !view.hasPendingChanges()) return null;
-  return new ViewOverlay(view, store);
+  const revision = typeof view.getMutationRevision === 'function' ? view.getMutationRevision() : null;
+  if (revision === null) return new ViewOverlay(view, store);
+  let byStore = viewOverlayCache.get(view);
+  const cached = byStore?.get(store);
+  if (cached && cached.revision === revision) return cached.overlay;
+  const overlay = new ViewOverlay(view, store);
+  if (!byStore) {
+    byStore = new WeakMap<IfcDataStore, { revision: number; overlay: ViewOverlay }>();
+    viewOverlayCache.set(view, byStore);
+  }
+  byStore.set(store, { revision, overlay });
+  return overlay;
 }
 /**
- * **Everything derived is lazy, and the point lookup does not derive at all.**
- *
- * A fresh `ViewOverlay` is built on every overlay read — that is what keeps it
- * honest, because there is no revision counter on `MutablePropertyView` to cache
- * against and `getMutations().length` is not one (`mutation_undo` splices the
- * history, so a later write can land back on the same length). A stale overlay
- * after a mutation is a correctness bug; rebuilding is not.
- *
- * So the rebuild is made cheap instead. The constructor does no work, each
- * derived collection is computed once per instance on first use, and
- * `createdEntity` — the one called per entity by `entityData` — goes straight to
- * the view's own id map rather than materialising the whole created list.
- * Measured on a 20k-wall model with 2,000 queued creates, a 1,000-id
- * `get_entities_bulk` went from ~1,960ms to ~7ms (median of five), and
- * `getMutations()` (which copies the whole history) is no longer touched unless
- * a payload reports the count.
+ * Lazy overlay reader cached per `(view, store)` while `view.getMutationRevision()`
+ * is unchanged. Every write, removal, undo, redo, clear and restore advances that
+ * counter, so repeated `related()` / `decomposes()` calls reuse one resolved
+ * relationship overlay and one tombstone set without stale reads.
  */
 class ViewOverlay implements PendingOverlay {
   private readonly view: MutablePropertyView;

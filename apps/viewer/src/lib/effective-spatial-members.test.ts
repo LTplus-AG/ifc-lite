@@ -21,7 +21,7 @@ import {
   parseFixtureModel,
 } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
 import { effectiveSpatialMembers } from './effective-spatial-members.js';
-import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
+import { effectiveMutationRelationships, foldMutationRelated } from '@/sdk/adapters/query-overlay-relations';
 import { buildTreeForGrouping } from '@/components/viewer/hierarchy/revealGlobalId';
 import { configureMutationView } from '@/utils/configureMutationView';
 
@@ -122,5 +122,41 @@ describe('effective spatial members (#5249)', () => {
       isDeleted: (id) => view.isDeleted(id),
       typeName: (id) => id === space.expressId ? 'IFCSPACE' : store.entities.getTypeName(id),
     }), [FIXTURE_WALL_A], 'an uppercase overlay type must still be treated as a spatial child');
+  });
+
+  it('caches effectiveMutationRelationships per store and view revision across repeated reads (#16138)', async (t) => {
+    const store = await parseFixtureModel();
+    const view = new MutablePropertyView(null, 'cached');
+    view.setExpressIdWatermark(100);
+    view.setAttribute(FIXTURE_REL_CONTAINED_2, 'RelatingStructure', `#${FIXTURE_STOREY_1}`);
+    const editedIds = t.mock.method(view, 'getEditedEntityIds');
+
+    for (let i = 0; i < 10; i++) {
+      const overlay = effectiveMutationRelationships(store, view);
+      assert.equal(overlay.supersededSourceIds.has(FIXTURE_REL_CONTAINED_2), true);
+      assert.deepEqual(
+        foldMutationRelated(store, view, 'IfcRelContainedInSpatialStructure', 'forward', FIXTURE_STOREY_1),
+        [FIXTURE_WALL_B, FIXTURE_WALL_C],
+      );
+    }
+    assert.equal(editedIds.mock.callCount(), 1);
+
+    // An edit invalidates the cached overlay once.
+    view.removeAttributeMutation(FIXTURE_REL_CONTAINED_2, 'RelatingStructure');
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(
+        foldMutationRelated(store, view, 'IfcRelContainedInSpatialStructure', 'forward', FIXTURE_STOREY_1),
+        [],
+      );
+    }
+    assert.equal(editedIds.mock.callCount(), 2);
+
+    // Re-applying the edit advances the revision again and resolves once more.
+    view.setAttribute(FIXTURE_REL_CONTAINED_2, 'RelatingStructure', `#${FIXTURE_STOREY_1}`);
+    assert.deepEqual(
+      foldMutationRelated(store, view, 'IfcRelContainedInSpatialStructure', 'forward', FIXTURE_STOREY_1),
+      [FIXTURE_WALL_B, FIXTURE_WALL_C],
+    );
+    assert.equal(editedIds.mock.callCount(), 3);
   });
 });

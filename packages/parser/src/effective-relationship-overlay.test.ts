@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { IfcAttributeValue } from '@ifc-lite/data';
 import { IfcParser } from './index.js';
 import { getAttributeNamesForSchema } from './ifc-schema.js';
@@ -220,5 +220,41 @@ describe('effective relationship overlay (#5009)', () => {
     // A positional string is exported quoted, never as a reference list — even if a named edit preceded it.
     expect(effectiveRelationshipEdges(run([], [[5, '(#3,#4)']]), () => false, 2, 'IfcRelAggregates')).toEqual([]);
     expect(effectiveRelationshipEdges(run([['RelatedObjects', '(#3,#4)']], [[5, '(#3,#4)']]), () => false, 2, 'IfcRelAggregates')).toEqual([]);
+  });
+
+  it('indexes overlay relationships once per overlay and preserves self-loop and duplicate endpoint edges (#16138)', () => {
+    const relationships = Array.from({ length: 50 }, (_, index) => ({
+      relationshipId: 1000 + index,
+      relationshipType: index % 2 === 0 ? 'IfcRelAggregates' : 'IfcRelNests',
+      relating: [100 + index],
+      related: [200 + index],
+    }));
+    relationships.push({
+      relationshipId: 2000,
+      relationshipType: 'IfcRelAggregates',
+      relating: [500, 500],
+      related: [500, 501],
+    });
+    const overlay = { relationships, supersededSourceIds: new Set<number>() };
+    const iterSpy = vi.spyOn(relationships, Symbol.iterator);
+
+    for (let i = 0; i < 50; i++) {
+      const edges = effectiveRelationshipEdges(overlay, () => false, 100 + i);
+      expect(edges).toEqual([{
+        relationshipId: 1000 + i,
+        relationshipType: i % 2 === 0 ? 'IfcRelAggregates' : 'IfcRelNests',
+        direction: 'forward',
+        targetId: 200 + i,
+      }]);
+    }
+    expect(effectiveRelationshipEdges(overlay, () => false, 9999)).toEqual([]);
+    expect(effectiveRelationshipEdges(overlay, () => false, 500, 'IfcRelAggregates')).toEqual([
+      { relationshipId: 2000, relationshipType: 'IfcRelAggregates', direction: 'forward', targetId: 500 },
+      { relationshipId: 2000, relationshipType: 'IfcRelAggregates', direction: 'forward', targetId: 501 },
+      { relationshipId: 2000, relationshipType: 'IfcRelAggregates', direction: 'inverse', targetId: 500 },
+      { relationshipId: 2000, relationshipType: 'IfcRelAggregates', direction: 'inverse', targetId: 500 },
+    ]);
+    // Only the initial index build iterated the full relationship list.
+    expect(iterSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -532,6 +532,9 @@ The GeoParquet export prints the CRS (or a warning when the model is not
 georeferenced) on stderr and writes it as PROJJSON in the file's
 `geo.columns.Footprint.crs`, or `null` with a warning when it has no definition for it.
 
+`--format gltf` writes a binary GLB (the same output as `--format glb`, requiring `--out`).
+`--format ifcx` writes only the IFCX structure and known properties — no shapes/meshes, no quantities, and no STEP provenance. Use `ifc-lite convert --schema IFC5` for quantities, all properties, and STEP provenance (native IFCX entities still carry no USD meshes; see `convert` below).
+
 #### Rhino export options
 
 For `--format 3dm`, `--out` is required. Entity filters (`--type`, `--storey`,

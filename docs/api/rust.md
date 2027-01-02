@@ -1061,11 +1061,15 @@ second time for it.
 streams meshes out.
 
 ```rust
-use ifc_lite_processing::{process, Batching, ProcessingRequest, TessellationQuality};
+use ifc_lite_processing::{
+    process, run_on_geometry_pool, ProcessingRequest, TessellationQuality,
+};
 
 let request = ProcessingRequest::full_pass().quality(TessellationQuality::High);
-let result = process(&bytes, &request, &mut ());
+let result = run_on_geometry_pool(|| process(&bytes, &request, &mut ()))?;
 ```
+
+For large or deeply nested models, run `process` (and `process_path`) inside `ifc_lite_processing::run_on_geometry_pool` so Rayon jobs execute on the large-stack geometry worker pool instead of overflowing default thread stacks. Always compile native consumers with a release profile (`--release`, or `--profile server-release` inside this workspace when unwinding panics must be caught) rather than debug builds. Both `ifc-lite-server` and the C library (`rust/ffi`) also configure `mimalloc` as their default global allocator to avoid system-allocator contention across Rayon worker threads.
 
 ### Low-memory loading from a path
 

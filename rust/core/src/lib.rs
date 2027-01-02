@@ -40,13 +40,16 @@
 //! For large files, use the streaming parser to process entities in batches:
 //!
 //! ```rust,ignore
-//! use ifc_lite_core::{parse_stream, StreamConfig, ParseEvent};
+//! use futures::StreamExt;
+//! use ifc_lite_core::{parse_stream, ParseEvent, StreamConfig};
 //!
+//! # async fn run(content: &[u8]) {
 //! let config = StreamConfig::default();
-//! for event in parse_stream(content, config) {
+//! let mut stream = parse_stream(content, config);
+//! while let Some(event) = stream.next().await {
 //!     match event {
-//!         ParseEvent::Entity { id, type_name, .. } => {
-//!             println!("Entity #{}: {}", id, type_name);
+//!         ParseEvent::EntityScanned { id, ifc_type, .. } => {
+//!             println!("Entity #{}: {:?}", id, ifc_type);
 //!         }
 //!         ParseEvent::Progress { percent, .. } => {
 //!             println!("Progress: {:.1}%", percent);
@@ -54,6 +57,7 @@
 //!         _ => {}
 //!     }
 //! }
+//! # }
 //! ```
 //!
 //! ## Performance

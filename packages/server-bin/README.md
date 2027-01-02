@@ -49,7 +49,7 @@ npx @ifc-lite/server-bin
 | `PORT` | `8080` | Server port |
 | `RUST_LOG` | `info,tower_http=debug,ifc_lite_server=debug` | Log filter — e.g. `error` / `warn` / `info` / `debug` |
 | `MAX_FILE_SIZE_MB` | `500` | Max upload size |
-| `WORKER_THREADS` | CPU cores | Parallel parse threads |
+| `WORKER_THREADS` | CPU cores | Total Rayon thread budget shared across concurrent parses; each parse job gets `max(1, floor(WORKER_THREADS / IFC_MAX_CONCURRENT_PARSES))` threads, so with both variables at their defaults a single parse uses 1 thread. Set `IFC_MAX_CONCURRENT_PARSES=1` to give one parse all `WORKER_THREADS` threads |
 | `CACHE_DIR` | `/app/cache` in Docker (when `/.dockerenv` exists), else `.cache` under the current working directory | Where to persist parsed-file cache |
 | `REQUEST_TIMEOUT_SECS` | `300` | Per-request timeout |
 | `INITIAL_BATCH_SIZE` | `100` | First streaming batch size (snappy first paint) |

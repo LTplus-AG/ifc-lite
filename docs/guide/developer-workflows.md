@@ -179,14 +179,14 @@ try {
 
 ### Optional: split by material
 
-Call `addMaterialShares(store, id, q.value * scale, byMaterial, excluded)` for each counted slab above, and report `excluded` separately so an unresolved split never drops a valid net volume. `extractMaterialVolumes` splits a plain list of materials into equal parts, because the file doesn't say how much of each there is; the function below excludes such slabs. Note that a matching numeric volume alone cannot prove which quantity set `extractMaterialVolumes` read:
+Call `addMaterialShares(store, id, q.value * scale, byMaterial, excluded, estimated)` for each counted slab above, and report `excluded` separately so an unresolved split never drops a valid net volume. Report `estimated` too: the file gives these slabs only thicknesses, so their split assumes that every layer covers the whole slab. A layer with a recess has a different real volume. `extractMaterialVolumes` splits a plain list of materials into equal parts, because the file doesn't say how much of each there is; the function below excludes such slabs. Note that a matching numeric volume alone cannot prove which quantity set `extractMaterialVolumes` read:
 
 ```typescript
 import { extractMaterialVolumes, type IfcDataStore } from '@ifc-lite/parser';
 
 function addMaterialShares(
   store: IfcDataStore, id: number, slabVolumeM3: number,
-  byMaterial: Map<number, number>, excluded: number[],
+  byMaterial: Map<number, number>, excluded: number[], estimated: number[],
 ): void {
   const v = extractMaterialVolumes(store, id), shares = v.associations[0]?.shares;
   if (!v.complete || v.volumeSource !== 'NetVolume' || v.elementVolume !== slabVolumeM3 ||
@@ -195,6 +195,7 @@ function addMaterialShares(
     excluded.push(id);
     return;
   }
+  if (shares.length > 1 && shares.some(s => s.fractionSource === 'thickness' || s.fractionSource === 'width-quantity')) estimated.push(id);
   for (const { materialId, volume } of shares) {
     if (materialId !== null && volume !== null) byMaterial.set(materialId, (byMaterial.get(materialId) ?? 0) + volume);
   }

@@ -381,7 +381,8 @@ members and deleted relationships. Without a view, extraction reads the saved
 model. SDK `bim.properties()` and `bim.typeProperties()` use the session view
 automatically, including explicitly empty type names.
 
-For a single value, [search all occurrence sets before the type](developer-workflows.md#edit-a-copy-and-verify-it).
+For a single value, look only in sets with the name you want, such as
+`Pset_WallCommon`: [first all such sets on the element, then those on its type](developer-workflows.md#edit-a-copy-and-verify-it).
 Do this separately for each property so you know whether the value came from
 the element or its type and can detect duplicate or conflicting entries.
 

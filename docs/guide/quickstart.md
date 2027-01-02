@@ -182,7 +182,7 @@ async function show(file: File) {
     signal.throwIfAborted();
     if (!renderer.loadGeometry(parts).ok) throw new Error('GPU upload failed');
     renderer.fitToView();
-    renderer.render();
+    if (!renderer.renderWithResult()) throw new Error('The picture was not drawn. Choose the file again');
     cancel.disabled = true;
     statusLine.textContent = parts.length + ' parts shown. Some parts may be missing.';
     canvas.onclick = async e => {
@@ -206,7 +206,7 @@ async function show(file: File) {
 
 Run `npx vite`. Select a plain `.ifc`. Click after the picture appears, or choose another file at any time.
 
-- **What it checks:** STEP envelope and complete record scan (`parseModel`), `skippedHungElements`, an unusable length unit (`unitRefused` for larger files; small ones end without placed parts), non-empty placed building geometry (`isPlacedGeometryClass`), GPU upload outcome, and latest-click ordering after upload completes. Replacing canvas and renderer avoids `loadGeometry` appending onto a prior scene or an empty upload keeping old meshes. `enableInstancing: false` delivers repeated parts in `event.meshes` (at higher memory cost); use `selectModelMeshes` only for a type-library browser. The renderer applies `mesh.origin`.
+- **What it checks:** STEP envelope and complete record scan (`parseModel`), `skippedHungElements`, an unusable length unit (`unitRefused` for larger files; small ones end without placed parts), non-empty placed building geometry (`isPlacedGeometryClass`), GPU upload outcome, that the first picture was sent to the GPU (`renderWithResult`), and latest-click ordering after upload completes. Replacing canvas and renderer avoids `loadGeometry` appending onto a prior scene or an empty upload keeping old meshes. `enableInstancing: false` delivers repeated parts in `event.meshes` (at higher memory cost); use `selectModelMeshes` only for a type-library browser. The renderer applies `mesh.origin`.
 - **Cancelling:** when you cancel or pick another file, the old view is cleared and **the result is thrown away**; a file read or synchronous step can still finish in the background, and a cancelled stream can end normally.
 - **What it does not check:** whether every product in the file produced geometry.
 
@@ -413,10 +413,11 @@ Pass `hiddenIds`, `isolatedIds`, or `selectedIds` as sets of entity IDs to
 replacement:
 
 ```typescript
-// Hide, isolate, or highlight entities; pass isolatedIds: null to clear isolation
-renderer.render({ hiddenIds: new Set([123, 456]) });
-renderer.render({ isolatedIds: new Set([123]) });
-renderer.render({ isolatedIds: null });
+// Each call uses only the sets you pass to it, so pass hiddenIds every time
+const hiddenIds = new Set([456]);
+renderer.render({ hiddenIds });
+renderer.render({ hiddenIds, isolatedIds: new Set([123]) }); // only 123
+renderer.render({ hiddenIds, isolatedIds: null }); // all but 456
 renderer.render({
   hiddenIds: new Set([100, 101]),
   isolatedIds: new Set([200, 201, 202]),

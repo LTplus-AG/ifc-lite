@@ -111,6 +111,7 @@ it('data whose model was closed meanwhile goes nowhere', options, async () => {
   await act(async () => {
     const loading = hook!.loadFile(source('first'), { kind: 'primary', modelId: 'first' });
     await until('the first model is drawn', () => drawn('first'));
+    await first.begun.promise; // closing the model cancels a read that has not started
     // What opening several files at once does before it adds them.
     state().resetViewerState();
     state().clearAllModels();

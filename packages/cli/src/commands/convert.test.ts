@@ -541,6 +541,94 @@ END-ISO`));
       expect(stored.text.match(/=IFCTRIANGULATEDFACESET\(/g)).toHaveLength(7);
     });
 
+    // A checksum failure used to leave a partial product export looking successful (#14357).
+    async function productFixture() {
+      const document = JSON.parse(await readFile(catalog, 'utf8')) as IfcxFile;
+      const owner = document.data.find(node => node.attributes?.['ifcxparam::derived'] && node.children?.Body)!;
+      const body = document.data.find(node => node.path === owner.children!.Body)!;
+      const mesh = body.attributes!['usd::usdgeom::mesh'] as { points: number[][] };
+      const derived = owner.attributes!['ifcxparam::derived'] as Record<string, unknown>;
+      return { document, owner, body, mesh, derived };
+    }
+
+    it.each([
+      ['IFC4', [], true, false],
+      ['IFC4X3', ['--json'], false, false],
+      ['IFC4', ['--ifcx-geometry', 'solids'], true, false],
+      ['IFC4', ['--json'], false, true],
+    ] as const)('refuses a changed shape in %s products %j', async (schema, options, existing, markerOnly) => {
+      captureStdout();
+      captureStderr();
+      const { dir, src } = await makeInput();
+      const out = join(dir, 'converted.ifc');
+      const { document, owner, mesh } = await productFixture();
+      if (markerOnly) delete owner.attributes!['ifcxparam::derived'];
+      mesh.points[0]![0] = 42;
+      await writeFile(src, JSON.stringify(document));
+      if (existing) await writeFile(out, 'previous export');
+      vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`exit ${code}`); });
+      await expect(convertCommand([src, '--schema', schema, '--ifcx-mode', 'products', ...options, '--out', out])).rejects.toThrow('exit 1');
+      expect(stderrBuf).toMatch(/checksum mismatch/i);
+      expect(stderrBuf).toContain(owner.path);
+      expect(stderrBuf).toContain('Body');
+      expect(stderrBuf).toMatch(/regenerate/i);
+      expect(stdoutBuf).toBe('');
+      if (existing) expect(await readFile(out, 'utf8')).toBe('previous export');
+      else await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('keeps embedding a changed shape and passing the original IFCX through', async () => {
+      const { dir, src } = await makeInput();
+      const out = join(dir, 'converted.ifc');
+      const { document, mesh } = await productFixture();
+      mesh.points[0]![0] = 42;
+      const bytes = JSON.stringify(document);
+      await writeFile(src, bytes);
+      captureStdout();
+      captureStderr();
+      await convertCommand([src, '--schema', 'IFC4', '--out', out]);
+      expect(await readFile(out, 'utf8')).toContain('IfcLite_IfcxDocument');
+      await convertCommand([src, '--schema', 'IFC5', '--out', out]);
+      expect(await readFile(out, 'utf8')).toBe(bytes);
+    });
+
+    it.each(['missing node', 'missing edge'])('refuses a recorded shape with a %s', async reason => {
+      captureStdout();
+      captureStderr();
+      const { dir, src } = await makeInput();
+      const out = join(dir, 'converted.ifc');
+      const { document, owner, body } = await productFixture();
+      if (reason === 'missing node') document.data = document.data.filter(node => node !== body);
+      else delete owner.children!.Body;
+      await writeFile(src, JSON.stringify(document));
+      if (reason === 'missing edge') await writeFile(out, 'previous export');
+      vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`exit ${code}`); });
+      await expect(convertCommand([src, '--schema', 'IFC4X3', '--ifcx-mode', 'products', '--json', '--out', out])).rejects.toThrow('exit 1');
+      expect(stderrBuf).toContain(owner.path);
+      expect(stderrBuf).toMatch(/Body is missing/);
+      expect(stdoutBuf).toBe('');
+      if (reason === 'missing edge') expect(await readFile(out, 'utf8')).toBe('previous export');
+      else await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it.each(['no digest', 'unknown language', 'wrong ports digest'])(
+      'keeps a warning for %s without refusing the product export', async reason => {
+        const { dir, src } = await makeInput();
+        const out = join(dir, 'converted.ifc');
+        const { document, owner, derived } = await productFixture();
+        if (reason === 'no digest') delete derived.outputDigest;
+        if (reason === 'unknown language') derived.language = 'ifcx-param/99.0';
+        if (reason === 'wrong ports digest') derived.portsDigest = `sha256-${'0'.repeat(64)}`;
+        await writeFile(src, JSON.stringify(document));
+        captureStdout();
+        captureStderr();
+        await convertCommand([src, '--schema', 'IFC4', '--ifcx-mode', 'products', '--out', out, '--json']);
+        const { warnings } = JSON.parse(stdoutBuf) as { warnings: string[] };
+        expect(warnings).toContainEqual(expect.stringContaining(owner.path));
+        expect(await readFile(out, 'utf8')).toContain('IFCPROJECT(');
+      },
+    );
+
     it('reports the path of each occurrence whose ports lack a digest', async () => {
       captureStdout();
       captureStderr();

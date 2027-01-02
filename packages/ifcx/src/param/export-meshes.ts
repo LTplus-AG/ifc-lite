@@ -5,6 +5,7 @@
 import { ATTR, type ComposedNode } from '../types.js';
 import type { BakedNodeCheck, outputFaultReader } from './baked-nodes.js';
 import type { ExportElement, ExportIssueCode, ExportMesh } from './export-scene-types.js';
+import { missingReferences } from './carrier.js';
 import { isKnownRelease, PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 import { determinant, IDENTITY, localMatrix, transformPoint, type Matrix } from './matrix.js';
 
@@ -20,7 +21,7 @@ export function parseBakedName(name: string): { identifier: string; view?: strin
   return identifier === undefined ? undefined : { identifier, view, part };
 }
 
-export type Report = (code: ExportIssueCode, message: string) => void;
+export type Report = (code: ExportIssueCode, message: string, shapeError?: string) => void;
 
 /** The stored triangles, `undefined` without any, or the reason they cannot be read. */
 function triangles(value: unknown): Pick<ExportMesh, 'points' | 'indices'> | string | undefined {
@@ -102,7 +103,16 @@ export function addBakedMeshes(
     const child = node.children.get(name);
     const fault = faults.get(name);
     if (fault && !fault.usable) {
-      report('geometryNotVerified', `${name} is left out: ${child ? fault.error.message : 'the file has no such node'}`);
+      // Only a recorded output that is missing or contradicts its checksum
+      // stops CLI conversion. A dangling edge may compose to a placeholder.
+      const marker = paramRecord(child?.attributes.get(PARAM_BAKED))?.outputDigest;
+      const expected = recorded ? recorded[name] : marker;
+      let shapeError: string | undefined;
+      if (fault.error.code === 'outputDigest' && typeof expected === 'string' && expected) {
+        if (!child || missingReferences.has(child)) shapeError = `Stored shape ${name} is missing`;
+        else if (typeof marker === 'string' && marker) shapeError = `Stored shape checksum mismatch for ${name}`;
+      }
+      report('geometryNotVerified', `${name} is left out: ${child ? fault.error.message : 'the file has no such node'}`, shapeError);
       continue;
     }
     if (fault) report('geometryNotVerified', `${name} inherits from a node that the file does not hold, and is written without what that one adds`);

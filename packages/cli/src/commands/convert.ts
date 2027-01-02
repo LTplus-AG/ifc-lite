@@ -199,6 +199,16 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
     } catch (err) {
       fatal(sanitizeTerminalText(`Cannot convert ${filePath} to ${targetSchemaVersion}: ${err instanceof Error ? err.message : String(err)}`));
     }
+    // Unfinished checks also report geometryNotVerified. Only the verifier
+    // knows which warnings identify a missing or mismatched shape.
+    const shapeError = Symbol.for('ifc-lite.ifcx.storedShapeError');
+    for (const issue of result.issues) {
+      if (issue.code !== 'geometryNotVerified') continue;
+      const reason: unknown = Reflect.get(issue, shapeError);
+      if (typeof reason === 'string') {
+        fatal(sanitizeTerminalText(`${reason} at ${issue.path}. Regenerate the stored geometry and try again.`));
+      }
+    }
     const warnings = result.issues.map(({ effect, path, message }) => `${effect} ${path}: ${message}`);
     await writeFile(outPath, result.content);
     emitResult(outPath, 'IFC5', targetSchemaVersion, Buffer.byteLength(result.content), [],

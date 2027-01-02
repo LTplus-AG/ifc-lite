@@ -148,14 +148,6 @@ the alignment. Choose **Alignment** and select the axis again to resume station
 control. Flip, cut visibility, cap style, cardinal cuts, face picks and section
 boxes retain their ordinary behavior.
 
-Acceptance was exercised in the production viewer with the original OIP 2017
-`844_terrain_and_alignment.ifc` fixture (`IfcAlignment` #39). The distance field
-moved its section through 0, 10 and 20 m; flipping the cut remained active at
-20 m. An independent circular-arc calculation using the authored radius and
-start heading matched the displayed horizontal station coordinates within
-0.000001 m. The viewer screenshot records the rotated cut and active controls;
-this check uses an original authoring-tool model, not a fabricated screenshot.
-
 ## Finding a panel
 
 The right-hand activity rail and **Analyze → All panels** in the ribbon use

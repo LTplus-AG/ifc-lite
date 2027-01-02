@@ -54,7 +54,7 @@ describe('IfcQuery', () => {
       expect(ids).toEqual([1, 2]);
     });
 
-    it('walls() returns IfcWall, IfcWallStandardCase, and IfcWallElementedCase on parsed IFC4 STEP while ofType(IfcWall) stays exact', async () => {
+    it('walls() returns IfcWall, IfcWallStandardCase, and IfcWallElementedCase on parsed IFC4 STEP while ofType(IfcWall) stays exact (#16136)', async () => {
       const { store, report } = await parseModel(new TextEncoder().encode(ELEMENTED_CASE_IFC), {
         disableWorkerScan: true,
       });
@@ -71,7 +71,7 @@ describe('IfcQuery', () => {
       expect(exactWalls.map(r => r.expressId)).toEqual([10]);
     });
 
-    it('slabs() returns IfcSlab, IfcSlabStandardCase, and IfcSlabElementedCase on parsed IFC4 STEP while ofType(IfcSlab) excludes IfcSlabElementedCase', async () => {
+    it('slabs() returns IfcSlab, IfcSlabStandardCase, and IfcSlabElementedCase on parsed IFC4 STEP while ofType(IfcSlab) excludes IfcSlabElementedCase (#16136)', async () => {
       const { store, report } = await parseModel(new TextEncoder().encode(ELEMENTED_CASE_IFC), {
         disableWorkerScan: true,
       });

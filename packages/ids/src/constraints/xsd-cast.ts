@@ -205,6 +205,11 @@ export function isBooleanXsdBase(base: string | undefined): boolean {
   return baseLocalName(base) === 'boolean';
 }
 
+/** True iff the restriction `@base` declares the string value space. */
+export function isStringXsdBase(base: string | undefined): boolean {
+  return baseLocalName(base) === 'string';
+}
+
 /**
  * Measures whose EXPRESS base contradicts the `*MEASURE` / `*RATIO`
  * suffix heuristic below, or that the heuristic does not reach at all.

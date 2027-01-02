@@ -120,7 +120,7 @@ function getBoundsMismatchReason(
 
   const num = numericValueOf(actualValue);
 
-  if (num === undefined) {
+  if (num === undefined || !Number.isFinite(num)) {
     return `"${actualValue}" is not a valid number`;
   }
   if (isIntegerBase(constraint.base) && !isExactIntegerLiteral(String(actualValue).trim())) {

@@ -6,21 +6,29 @@ import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import {
   checkAttributeFacet,
+  checkPropertyFacet,
   getConstraintMismatchReason,
   matchConstraint,
   parseIDS,
   validateIDS,
   type IDSBoundsConstraint,
   type IDSEnumerationConstraint,
+  type IDSPatternConstraint,
   type IDSSimpleValue,
   type IFCDataAccessor,
 } from '../index.js';
 import { createDataAccessor } from '../bridge/data-accessor.js';
+import { createMockAccessor } from '../facets/test-helpers.js';
 
 const sv = (value: string): IDSSimpleValue => ({ type: 'simpleValue', value });
 const enumC = (values: string[], base?: string): IDSEnumerationConstraint => ({
   type: 'enumeration',
   values,
+  ...(base ? { base } : {}),
+});
+const patC = (pattern: string, base?: string): IDSPatternConstraint => ({
+  type: 'pattern',
+  pattern,
   ...(base ? { base } : {}),
 });
 
@@ -474,5 +482,135 @@ describe('datatype-aware exact integer vs float-tolerance equality (#16208)', ()
     expect(matchConstraint(sv('Infinity'), 'Infinity')).toBe(true);
     expect(matchConstraint(sv('Infinity'), 'Infinity', { stringOnly: true })).toBe(true);
     expect(matchConstraint(sv('+INF'), '+INF', { stringOnly: true })).toBe(true);
+  });
+
+  it('rejects whitespace-padded overflow literals, non-finite xs:double/xs:float bounds, and numeric-base pattern/length non-finites (#16208)', () => {
+    // Whitespace-padded overflow literals must not bypass numeric guards via exact-string shortcuts on IFCREAL.
+    const propAccessor = createMockAccessor([
+      {
+        expressId: 1,
+        type: 'IfcWall',
+        properties: [
+          { psetName: 'Pset_Test', propName: 'OverflowPos', value: ' 1e9999999 ', dataType: 'IFCREAL' },
+          { psetName: 'Pset_Test', propName: 'OverflowNeg', value: ' -1e9999999 ', dataType: 'IFCREAL' },
+          { psetName: 'Pset_Test', propName: 'FiniteReal', value: '42', dataType: 'IFCREAL' },
+          { psetName: 'Pset_Test', propName: 'LabelText', value: ' 1e9999999 ', dataType: 'IFCLABEL' },
+          { psetName: 'Pset_Test', propName: 'StampIso', value: '2024-06-15T12:00:00Z', dataType: 'IFCTIMESTAMP' },
+        ],
+      },
+    ]);
+    expect(
+      checkPropertyFacet(
+        {
+          type: 'property',
+          propertySet: sv('Pset_Test'),
+          baseName: sv('OverflowPos'),
+          dataType: sv('IFCREAL'),
+          value: enumC([' 1e9999999 ']),
+        },
+        1,
+        propAccessor,
+      ).passed,
+    ).toBe(false);
+    expect(
+      checkPropertyFacet(
+        {
+          type: 'property',
+          propertySet: sv('Pset_Test'),
+          baseName: sv('OverflowNeg'),
+          dataType: sv('IFCREAL'),
+          value: enumC([' -1e9999999 ']),
+        },
+        1,
+        propAccessor,
+      ).passed,
+    ).toBe(false);
+    // Positive controls: finite numeric IFCREAL, IFCLABEL text, and IfcTimeStamp ISO dateTime union stay intact.
+    expect(
+      checkPropertyFacet(
+        {
+          type: 'property',
+          propertySet: sv('Pset_Test'),
+          baseName: sv('FiniteReal'),
+          dataType: sv('IFCREAL'),
+          value: enumC(['42']),
+        },
+        1,
+        propAccessor,
+      ).passed,
+    ).toBe(true);
+    expect(
+      checkPropertyFacet(
+        {
+          type: 'property',
+          propertySet: sv('Pset_Test'),
+          baseName: sv('LabelText'),
+          dataType: sv('IFCLABEL'),
+          value: enumC([' 1e9999999 ']),
+        },
+        1,
+        propAccessor,
+      ).passed,
+    ).toBe(true);
+    expect(
+      checkPropertyFacet(
+        {
+          type: 'property',
+          propertySet: sv('Pset_Test'),
+          baseName: sv('StampIso'),
+          dataType: sv('IFCTIMESTAMP'),
+          value: enumC(['2024-06-15T12:00:00Z']),
+        },
+        1,
+        propAccessor,
+      ).passed,
+    ).toBe(true);
+
+    // xs:double and xs:float bounds must reject +INF / -INF / NaN / overflow actuals.
+    for (const base of ['xs:double', 'xs:float']) {
+      expect(matchConstraint({ type: 'bounds', base, minInclusive: 1 }, '+INF')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, minInclusive: 1 }, ' +INF ')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, maxExclusive: 1 }, '-INF')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, maxExclusive: 1 }, ' -INF ')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, minInclusive: 1 }, 'NaN')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, minInclusive: 1 }, '1e9999999')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, minInclusive: 1 }, ' 1e9999999 ')).toBe(false);
+      // Finite positive controls remain passing.
+      expect(matchConstraint({ type: 'bounds', base, minInclusive: 1 }, '5')).toBe(true);
+      expect(matchConstraint({ type: 'bounds', base, maxExclusive: 1 }, '0.5')).toBe(true);
+    }
+
+    // Numeric-base pattern and length-only restrictions reject non-finite actuals while passing finite literals.
+    for (const base of ['xs:double', 'xs:integer']) {
+      expect(matchConstraint(patC('.*', base), 'NaN')).toBe(false);
+      expect(matchConstraint(patC('.*', base), '+INF')).toBe(false);
+      expect(matchConstraint(patC('.*', base), '-INF')).toBe(false);
+      expect(matchConstraint(patC('.*', base), '1e9999999')).toBe(false);
+      expect(matchConstraint(patC('.*', base), ' 1e9999999 ')).toBe(false);
+      expect(matchConstraint(patC('[0-9]+', base), '123')).toBe(true);
+
+      expect(matchConstraint({ type: 'bounds', base, length: 3 }, 'NaN')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, length: 4 }, '+INF')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, minLength: 1, maxLength: 20 }, '1e9999999')).toBe(false);
+      expect(matchConstraint({ type: 'bounds', base, length: 3 }, '123')).toBe(true);
+      expect(matchConstraint({ type: 'bounds', base, minLength: 1, maxLength: 5 }, '123')).toBe(true);
+    }
+    // Positive controls for xs:string pattern/length restrictions stay unaffected.
+    expect(matchConstraint(patC('.*', 'xs:string'), 'NaN')).toBe(true);
+    expect(matchConstraint({ type: 'bounds', base: 'xs:string', length: 3 }, 'NaN')).toBe(true);
+    expect(matchConstraint({ type: 'bounds', base: 'xs:string', length: 4 }, '+INF')).toBe(true);
+  });
+
+  it('enforces exact text equality for explicit xs:string enumerations while preserving untyped numeric tolerance (#16208)', () => {
+    expect(matchConstraint(enumC(['42'], 'xs:string'), '42.0000005')).toBe(false);
+    expect(matchConstraint(enumC(['42'], 'xs:string'), '42.0')).toBe(false);
+    expect(matchConstraint(enumC(['42'], 'xs:string'), '42')).toBe(true);
+    expect(matchConstraint(enumC(['42'], 'xsd:string'), '42.0000005')).toBe(false);
+    expect(matchConstraint(enumC(['42'], 'xsd:string'), '42')).toBe(true);
+
+    // Untyped enumerations preserve standard IDS numeric tolerance while still blocking leading-zero coercion.
+    expect(matchConstraint(enumC(['42']), '42.0000005')).toBe(true);
+    expect(matchConstraint(enumC(['42']), '42')).toBe(true);
+    expect(matchConstraint(enumC(['42']), '042')).toBe(false);
   });
 });

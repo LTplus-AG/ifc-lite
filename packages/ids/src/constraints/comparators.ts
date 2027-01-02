@@ -97,17 +97,19 @@ function isFiniteNumericLiteral(
 
 /**
  * True when `actualValue` is a non-finite or datatype-incompatible numeric
- * value that must be rejected before exact-string shortcuts run.
+ * value that must be rejected before exact-string shortcuts or restriction
+ * evaluation run.
  *
  * - Non-finite JS `number` values (`Infinity`, `-Infinity`, `NaN`) are always
  *   rejected, even for untyped or `xs:string` constraints.
  * - Under an explicit numeric XSD restriction base (`xs:integer`, `xs:decimal`,
- *   `xs:double`, `xs:float`), string actuals must be finite numeric literals
- *   compatible with `effectiveNumericMode`.
+ *   `xs:double`, `xs:float`), string actuals (trimmed) must be finite numeric
+ *   literals compatible with `effectiveNumericMode`.
  * - Under a facet-derived `effectiveNumericMode` without an explicit numeric
- *   restriction base (e.g. union slots such as `IfcTimeStamp`), numeric-looking
- *   strings must be finite (and integral for `'integer'`), and non-finite
- *   special tokens (`+INF`, `-INF`, `INF`, `NaN`, `Infinity`, `-Infinity`) are
+ *   restriction base (e.g. union slots such as `IfcTimeStamp` or untyped
+ *   restrictions on `IFCREAL`/`IFCINTEGER`), trimmed numeric-looking strings
+ *   must be finite (and integral for `'integer'`), and non-finite special
+ *   tokens (`+INF`, `-INF`, `INF`, `NaN`, `Infinity`, `-Infinity`) are
  *   rejected.
  */
 export function isRejectedNumericActual(
@@ -125,14 +127,15 @@ export function isRejectedNumericActual(
   if (typeof actualValue !== 'string' || effectiveNumericMode === undefined) {
     return false;
   }
+  const trimmed = actualValue.trim();
   if (hasExplicitNumericBase) {
-    return !isFiniteNumericLiteral(actualValue, effectiveNumericMode);
+    return !isFiniteNumericLiteral(trimmed, effectiveNumericMode);
   }
-  if (NON_FINITE_NUMERIC_LITERALS.has(actualValue.trim().toLowerCase())) {
+  if (NON_FINITE_NUMERIC_LITERALS.has(trimmed.toLowerCase())) {
     return true;
   }
-  if (isWhollyNumeric(actualValue)) {
-    return !isFiniteNumericLiteral(actualValue, effectiveNumericMode);
+  if (isWhollyNumeric(trimmed)) {
+    return !isFiniteNumericLiteral(trimmed, effectiveNumericMode);
   }
   return false;
 }

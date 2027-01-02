@@ -34,7 +34,12 @@ import {
   isBooleanLiteral,
   type NumericCompareMode,
 } from './comparators.js';
-import { isNumericXsdBase, isBooleanXsdBase, numericModeFromXsdBase } from './xsd-cast.js';
+import {
+  isNumericXsdBase,
+  isBooleanXsdBase,
+  isStringXsdBase,
+  numericModeFromXsdBase,
+} from './xsd-cast.js';
 import { translateXsdRegex } from './xsd-regex.js';
 import { matchBoundsWithMode } from './bounds-integer.js';
 import { assertGuardedRegexPattern, UnsafeRegexPatternError } from '@ifc-lite/regex-guard';
@@ -61,15 +66,23 @@ export function matchOneFamily(
   if (typeof actualValue === 'number' && !Number.isFinite(actualValue)) {
     return false;
   }
+  const base = constraint.type === 'simpleValue' ? undefined : constraint.base;
+  const hasExplicitNumericBase = isNumericXsdBase(base);
+  const effectiveNumericMode = isStringXsdBase(base)
+    ? undefined
+    : (hasExplicitNumericBase ? numericModeFromXsdBase(base) : undefined) ?? numericMode;
+  if (isRejectedNumericActual(actualValue, effectiveNumericMode, hasExplicitNumericBase)) {
+    return false;
+  }
   switch (constraint.type) {
     case 'simpleValue':
-      return matchSimpleValue(constraint, actualValue, ci, stringOnly, numericMode);
+      return matchSimpleValue(constraint, actualValue, ci, stringOnly, effectiveNumericMode);
     case 'pattern':
       return matchPattern(constraint, actualValue, ci);
     case 'enumeration':
-      return matchEnumeration(constraint, actualValue, ci, stringOnly, numericMode);
+      return matchEnumeration(constraint, actualValue, ci, stringOnly, effectiveNumericMode);
     case 'bounds':
-      return matchBoundsWithMode(constraint, actualValue, numericMode);
+      return matchBoundsWithMode(constraint, actualValue, effectiveNumericMode);
     default:
       return false;
   }
@@ -128,9 +141,6 @@ function matchSimpleValue(
   numericMode?: NumericCompareMode
 ): boolean {
   const expected = constraint.value;
-  if (isRejectedNumericActual(actualValue, numericMode, false)) {
-    return false;
-  }
   const stringResult = compareString(expected, actualValue, caseInsensitive);
   if (stringResult !== undefined) return stringResult;
   // A string-typed IFC value only matches through string equality (#6117).
@@ -329,9 +339,6 @@ function matchEnumeration(
 ): boolean {
   const effectiveNumericMode =
     numericModeFromXsdBase(constraint.base) ?? numericMode;
-  if (isRejectedNumericActual(actualValue, effectiveNumericMode, isNumericXsdBase(constraint.base))) {
-    return false;
-  }
   const actualStr = String(actualValue);
   // O(1) fast path: a set hit is exactly the condition under which
   // `compareString` would have returned true for some value, so this
@@ -346,10 +353,14 @@ function matchEnumeration(
   // only numeric/boolean literals can still match in the slow walk.
   if (!sets.anyCoercible) return false;
 
+  const isExplicitStringBase = isStringXsdBase(constraint.base);
   return constraint.values.some((v) => {
     const stringResult = compareString(v, actualValue, caseInsensitive);
     if (stringResult !== undefined) return stringResult;
-    if (!blockLeadingZeroStringCoercion(v, actualValue, stringOnly, constraint.base)) {
+    if (
+      !isExplicitStringBase &&
+      !blockLeadingZeroStringCoercion(v, actualValue, stringOnly, constraint.base)
+    ) {
       const numericResult = compareNumeric(
         v,
         actualValue,

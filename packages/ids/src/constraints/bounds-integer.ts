@@ -14,7 +14,7 @@
  */
 
 import type { IDSBoundsConstraint } from '../types.js';
-import type { NumericCompareMode } from './comparators.js';
+import { isRejectedNumericActual, type NumericCompareMode } from './comparators.js';
 import {
   compareCanonicalIntegers,
   parseCanonicalInteger,
@@ -26,15 +26,7 @@ import {
   matchBounds,
   unicodeCharLength,
 } from './match-bounds.js';
-import { numericModeFromXsdBase } from './xsd-cast.js';
-
-const INFINITE_FLOAT_BASES = new Set(['double', 'float']);
-
-function baseLocalLower(base: string | undefined): string {
-  if (!base) return '';
-  const colon = base.lastIndexOf(':');
-  return (colon >= 0 ? base.slice(colon + 1) : base).toLowerCase();
-}
+import { isNumericXsdBase, isStringXsdBase, numericModeFromXsdBase } from './xsd-cast.js';
 
 function compareIntToNumberBound(
   actual: CanonicalInteger,
@@ -68,6 +60,15 @@ export function matchBoundsWithMode(
     return false;
   }
 
+  const hasExplicitNumericBase = isNumericXsdBase(constraint.base);
+  const effectiveNumericMode = isStringXsdBase(constraint.base)
+    ? undefined
+    : numericModeFromXsdBase(constraint.base) ?? numericMode;
+
+  if (isRejectedNumericActual(actualValue, effectiveNumericMode, hasExplicitNumericBase)) {
+    return false;
+  }
+
   const hasNumericBounds =
     constraint.minInclusive !== undefined ||
     constraint.maxInclusive !== undefined ||
@@ -81,19 +82,9 @@ export function matchBoundsWithMode(
     return matchBounds(constraint, actualValue);
   }
 
-  const effectiveNumericMode =
-    numericModeFromXsdBase(constraint.base) ?? numericMode;
-
   if (effectiveNumericMode !== 'integer') {
-    if (typeof actualValue === 'number' && !Number.isFinite(actualValue)) {
+    if (isRejectedNumericActual(actualValue, 'float', true)) {
       return false;
-    }
-    if (
-      typeof actualValue === 'string' &&
-      !INFINITE_FLOAT_BASES.has(baseLocalLower(constraint.base))
-    ) {
-      const trimmed = actualValue.trim();
-      if (trimmed === '+INF' || trimmed === '-INF') return false;
     }
     return matchBounds(constraint, actualValue);
   }

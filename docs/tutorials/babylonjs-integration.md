@@ -73,7 +73,7 @@ Four contracts to respect when consuming `MeshData`:
   left-handed by default, which renders the model mirrored. Set
   `scene.useRightHandedSystem = true` when you create the scene.
 
-You only need `@ifc-lite/geometry` (and its dependency `@ifc-lite/wasm`) — skip `@ifc-lite/renderer` entirely.
+You only need `@ifc-lite/parser` and `@ifc-lite/geometry` (and its dependency `@ifc-lite/wasm`) — skip `@ifc-lite/renderer` entirely.
 
 ## Quick Start
 
@@ -89,7 +89,7 @@ npm run dev
 ### Or install manually
 
 ```bash
-npm install @ifc-lite/geometry @babylonjs/core
+npm install @ifc-lite/parser @ifc-lite/geometry @babylonjs/core
 ```
 
 The blocks below build one small program. The first line of each block names its file.
@@ -104,14 +104,16 @@ import {
 } from '@babylonjs/core';
 import type { Scene } from '@babylonjs/core';
 import type { MeshData } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 export const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
 // Draw only these. Leaves out what is not built, and type geometry: shapes of IFC type objects that have no place in the building.
 export function builtMeshes(meshes: MeshData[]): MeshData[] {
-  return selectModelMeshes(meshes).filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+  return meshes.filter(
+    (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+  );
 }
 
 export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
@@ -229,6 +231,7 @@ function fitCameraToScene(): void {
 
 ```typescript
 // src/main.ts, continued
+import { parseModel } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { builtMeshes, meshDataToBabylon } from './ifc-to-babylon.js';
 
@@ -248,10 +251,18 @@ fileInput.addEventListener('change', async () => {
 });
 
 async function showModel(buffer: Uint8Array): Promise<void> {
+  const { report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') {
+    throw new Error(`Incomplete IFC scan (${report.completeness})`);
+  }
   await processor.init();
   const meshes: MeshData[] = [];
   for await (const event of processor.processAdaptive(buffer)) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
     if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
   }
 
   for (const mesh of builtMeshes(meshes)) meshDataToBabylon(mesh, scene);
@@ -261,7 +272,7 @@ async function showModel(buffer: Uint8Array): Promise<void> {
 Five details decide what you see:
 
 - **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
-- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `builtMeshes()` leaves these shapes out with `selectModelMeshes()`. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `builtMeshes()` leaves these shapes out with `isPlacedGeometryClass`. For a type library, `selectModelMeshes` keeps unused types only when the file has no placed parts.
 - **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so `builtMeshes()` leaves them out by `ifcType`.
 - **Origin:** `meshDataToBabylon()` moves every mesh by its `origin`. Without it, every element ends up around the zero point.
 - **Handedness:** the scene needs `useRightHandedSystem = true` (see [Scene Setup](#scene-setup)). Without it, the building is mirrored.
@@ -269,10 +280,12 @@ Five details decide what you see:
 ## Streaming (Progressive Display)
 
 To show geometry while it loads, draw each batch as it arrives. This `showModel()`
-**replaces** the one above, and the import of `builtMeshes` is no longer needed:
+**replaces** the one above. Keep only one import of `parseModel`, and drop the import of
+`builtMeshes`:
 
 ```typescript
 // src/main.ts, instead of showModel() above
+import { parseModel } from '@ifc-lite/parser';
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { notBuilt } from './ifc-to-babylon.js';
 
@@ -281,9 +294,16 @@ const isBuilt = (mesh: MeshData) =>
   isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
 async function showModel(buffer: Uint8Array): Promise<void> {
+  const { report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') {
+    throw new Error(`Incomplete IFC scan (${report.completeness})`);
+  }
   await processor.init();
   for await (const event of processor.processAdaptive(buffer)) {
     switch (event.type) {
+      case 'unitRefused':
+        throw new Error('Unusable length unit');
+
       case 'batch':
         for (const mesh of event.meshes) {
           if (isBuilt(mesh)) meshDataToBabylon(mesh, scene);
@@ -291,6 +311,9 @@ async function showModel(buffer: Uint8Array): Promise<void> {
         break;
 
       case 'complete':
+        if (event.skippedHungElements) {
+          throw new Error('Geometry skipped some elements');
+        }
         console.log('Geometry complete');
         break;
     }

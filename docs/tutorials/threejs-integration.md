@@ -70,7 +70,7 @@ Three contracts to respect when consuming `MeshData`:
 - **Winding order is unreliable**: IFC triangle winding is not consistently
   outward, so render with `THREE.DoubleSide` even for opaque materials.
 
-You only need `@ifc-lite/geometry` (and its dependency `@ifc-lite/wasm`) — skip `@ifc-lite/renderer` entirely.
+You only need `@ifc-lite/parser` and `@ifc-lite/geometry` (and its dependency `@ifc-lite/wasm`) — skip `@ifc-lite/renderer` entirely.
 
 ## Quick Start
 
@@ -86,7 +86,7 @@ npm run dev
 ### Or install manually
 
 ```bash
-npm install @ifc-lite/geometry three
+npm install @ifc-lite/parser @ifc-lite/geometry three
 npm install -D @types/three
 ```
 
@@ -99,14 +99,16 @@ The blocks below build one small program. The first line of each block names its
 // src/ifc-to-threejs.ts
 import * as THREE from 'three';
 import type { MeshData } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 export const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
 // Draw only these. Leaves out what is not built, and type geometry: shapes of IFC type objects that have no place in the building.
 export function builtMeshes(meshes: MeshData[]): MeshData[] {
-  return selectModelMeshes(meshes).filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+  return meshes.filter(
+    (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+  );
 }
 
 export function meshDataToThree(mesh: MeshData): THREE.Mesh {
@@ -180,6 +182,7 @@ function fitCamera(object: THREE.Object3D): void {
 
 ```typescript
 // src/main.ts, continued
+import { parseModel } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { builtMeshes, meshDataToThree } from './ifc-to-threejs.js';
 
@@ -206,10 +209,18 @@ fileInput.addEventListener('change', async () => {
 });
 
 async function showModel(buffer: Uint8Array): Promise<void> {
+  const { report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') {
+    throw new Error(`Incomplete IFC scan (${report.completeness})`);
+  }
   await processor.init();
   const meshes: MeshData[] = [];
   for await (const event of processor.processAdaptive(buffer)) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
     if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
   }
 
   for (const mesh of builtMeshes(meshes)) building.add(meshDataToThree(mesh));
@@ -219,17 +230,19 @@ async function showModel(buffer: Uint8Array): Promise<void> {
 Four details decide what you see:
 
 - **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
-- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `builtMeshes()` leaves these shapes out with `selectModelMeshes()`. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `builtMeshes()` leaves these shapes out with `isPlacedGeometryClass`. For a type library, `selectModelMeshes` keeps unused types only when the file has no placed parts.
 - **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so `builtMeshes()` leaves them out by `ifcType`.
 - **Origin:** `meshDataToThree()` moves every mesh by its `origin`. Without it, every element ends up around the zero point.
 
 ## Streaming (Progressive Display)
 
 To show geometry while it loads, draw each batch as it arrives. This `showModel()`
-**replaces** the one above, and the import of `builtMeshes` is no longer needed:
+**replaces** the one above. Keep only one import of `parseModel`, and drop the import of
+`builtMeshes`:
 
 ```typescript
 // src/main.ts, instead of showModel() above
+import { parseModel } from '@ifc-lite/parser';
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { notBuilt } from './ifc-to-threejs.js';
 
@@ -238,9 +251,16 @@ const isBuilt = (mesh: MeshData) =>
   isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
 async function showModel(buffer: Uint8Array): Promise<void> {
+  const { report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') {
+    throw new Error(`Incomplete IFC scan (${report.completeness})`);
+  }
   await processor.init();
   for await (const event of processor.processAdaptive(buffer)) {
     switch (event.type) {
+      case 'unitRefused':
+        throw new Error('Unusable length unit');
+
       case 'batch':
         for (const mesh of event.meshes) {
           if (isBuilt(mesh)) building.add(meshDataToThree(mesh));
@@ -248,6 +268,9 @@ async function showModel(buffer: Uint8Array): Promise<void> {
         break;
 
       case 'complete':
+        if (event.skippedHungElements) {
+          throw new Error('Geometry skipped some elements');
+        }
         console.log('Geometry complete');
         break;
     }
@@ -336,7 +359,7 @@ export function batchMeshesByColor(
 ### Install
 
 ```bash
-npm install @ifc-lite/geometry three @react-three/fiber @react-three/drei
+npm install @ifc-lite/parser @ifc-lite/geometry three @react-three/fiber @react-three/drei
 ```
 
 ### IFC Component
@@ -349,8 +372,9 @@ import { useEffect, useState, useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
+import { parseModel } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
@@ -378,7 +402,7 @@ function IfcMesh({ mesh }: { mesh: MeshData }) {
   );
 }
 
-function IfcModel({ url }: { url: string }) {
+function IfcModel({ url, onError }: { url: string; onError: (message: string) => void }) {
   const [meshes, setMeshes] = useState<MeshData[]>([]);
 
   useEffect(() => {
@@ -386,24 +410,40 @@ function IfcModel({ url }: { url: string }) {
 
     async function load() {
       const res = await fetch(url);
-      const buffer = new Uint8Array(await res.arrayBuffer());
+      if (!res.ok) throw new Error(res.statusText);
+      const raw = await res.arrayBuffer();
+      const { report } = await parseModel(raw);
+      if (report.completeness !== 'complete') throw new Error(`Incomplete IFC scan (${report.completeness})`);
+      const buffer = new Uint8Array(raw);
 
       const processor = new GeometryProcessor({ enableInstancing: false });
-      await processor.init();
-      const received: MeshData[] = [];
-      for await (const event of processor.processAdaptive(buffer)) {
-        if (cancelled) return;
-        if (event.type === 'batch') received.push(...event.meshes);
-      }
+      try {
+        await processor.init();
+        const received: MeshData[] = [];
+        for await (const event of processor.processAdaptive(buffer)) {
+          if (cancelled) return;
+          if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+          if (event.type === 'batch') received.push(...event.meshes);
+          if (event.type === 'complete' && event.skippedHungElements) {
+            throw new Error('Geometry skipped some elements');
+          }
+        }
 
-      const model = selectModelMeshes(received) // without type geometry
-        .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
-      if (!cancelled) setMeshes(model);
+        const model = received.filter(
+          (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+        );
+        if (model.length === 0) throw new Error('No placed building geometry');
+        if (!cancelled) setMeshes(model);
+      } finally {
+        processor.dispose();
+      }
     }
 
-    load();
+    load().catch((err) => {
+      if (!cancelled) onError(err instanceof Error ? err.message : String(err));
+    });
     return () => { cancelled = true; };
-  }, [url]);
+  }, [url, onError]);
 
   return (
     <group>
@@ -417,11 +457,13 @@ function IfcModel({ url }: { url: string }) {
 }
 
 export default function App() {
+  const [error, setError] = useState<string | null>(null);
+  if (error) return <p role="alert">Error: {error}</p>;
   return (
     <Canvas camera={{ position: [20, 15, 20], fov: 50 }}>
       <ambientLight intensity={0.6} />
       <directionalLight position={[50, 80, 50]} intensity={0.8} />
-      <IfcModel url="/model.ifc" />
+      <IfcModel url="/model.ifc" onError={setError} />
       <OrbitControls />
     </Canvas>
   );
@@ -548,7 +590,7 @@ The data store scans the raw IFC STEP text once and creates a columnar index for
 ```typescript
 // src/ifc-data.ts
 import {
-  IfcParser,
+  parseModel,
   type IfcDataStore,
   extractEntityAttributesOnDemand,
   extractPropertiesOnDemand,
@@ -556,7 +598,11 @@ import {
 } from '@ifc-lite/parser';
 
 export async function buildDataStore(buffer: ArrayBuffer): Promise<IfcDataStore> {
-  return new IfcParser().parseColumnar(buffer);
+  const { store, report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') {
+    throw new Error(`Incomplete IFC scan (${report.completeness})`);
+  }
+  return store;
 }
 ```
 
@@ -684,8 +730,8 @@ sequenceDiagram
         App->>Geometry: processAdaptive(buffer)
         Geometry->>Scene: Stream batch meshes
     and Data Pipeline
-        App->>Parser: new IfcParser().parseColumnar(buffer)
-        Parser->>App: IfcDataStore
+        App->>Parser: parseModel(buffer)
+        Parser->>App: { store, report }
         App->>App: Build spatial tree UI
     end
 

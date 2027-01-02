@@ -39,11 +39,8 @@ function isNotEvaluatedRequirement(
   req: IDSRequirementResultInput,
 ): boolean {
   if (req.status !== 'fail' || !req.failureReason || !spec.notEvaluated?.length) return false;
-  const reason = req.failureReason;
-  return spec.notEvaluated.some(gap =>
-    (gap.expressId === null || gap.expressId === entity.expressId) &&
-    (gap.reason === reason || gap.reason.startsWith(`${reason} `) ||
-      gap.reason.endsWith(` ${reason}`) || gap.reason.includes(` ${reason} `)),
+  return spec.notEvaluated.some(
+    gap => (gap.expressId === null || gap.expressId === entity.expressId) && gap.reason === req.failureReason,
   );
 }
 
@@ -119,7 +116,8 @@ export function buildTopicsPerEntity(
 
     // A cardinality-only failure (required entity type matched zero
     // times, or all failing entities were unreadable) has no proven failing
-    // entity to attach a per-entity topic to.
+    // entity to attach a per-entity topic to. Still iterate entityResults
+    // afterwards so includePassingEntities emits any passing entities.
     const provenFailedCount = specResult.entityResults.filter(e => hasProvenEntityFailure(specResult, e)).length;
     if (specResult.status === 'fail' && needsCardinalityFallback(specResult, provenFailedCount)) {
       qualifyingCount++;
@@ -128,7 +126,6 @@ export function buildTopicsPerEntity(
         project.topics.set(topic.guid, topic);
         topicCount++;
       }
-      continue;
     }
 
     for (const entity of specResult.entityResults) {

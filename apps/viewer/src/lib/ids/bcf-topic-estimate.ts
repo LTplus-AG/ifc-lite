@@ -38,11 +38,8 @@ function isNotEvaluatedRequirement(
   req: IDSRequirementResultInput,
 ): boolean {
   if (req.status !== 'fail' || !req.failureReason || !spec.notEvaluated?.length) return false;
-  const reason = req.failureReason;
-  return spec.notEvaluated.some(gap =>
-    (gap.expressId === null || gap.expressId === entity.expressId) &&
-    (gap.reason === reason || gap.reason.startsWith(`${reason} `) ||
-      gap.reason.endsWith(` ${reason}`) || gap.reason.includes(` ${reason} `)),
+  return spec.notEvaluated.some(
+    gap => (gap.expressId === null || gap.expressId === entity.expressId) && gap.reason === req.failureReason,
   );
 }
 
@@ -76,7 +73,7 @@ export function estimateIdsBcfTopicCount(
       case 'per-entity': {
         if (spec.status === 'not_applicable') break;
         const provenFailedCount = spec.entityResults.filter(e => hasProvenEntityFailure(spec, e)).length;
-        if (spec.status === 'fail' && needsCardinalityFallback(spec, provenFailedCount)) { count++; break; }
+        if (spec.status === 'fail' && needsCardinalityFallback(spec, provenFailedCount)) count++;
         for (const entity of spec.entityResults) {
           if (hasProvenEntityFailure(spec, entity) || (entity.passed && includePassingEntities)) count++;
         }

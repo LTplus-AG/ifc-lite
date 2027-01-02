@@ -75,9 +75,10 @@ export class EvaluationGaps {
       if (this.entries.size) result.cardinalityResult = undefined;
     }
     if (!this.entries.size) return result;
-    const notEvaluated = Array.from(this.entries, ([expressId, reasons]) => ({
-      expressId, reason: [...reasons].join(' '),
-    }));
+    const notEvaluated: Gap[] = [];
+    for (const [expressId, reasons] of this.entries) {
+      for (const reason of reasons) notEvaluated.push({ expressId, reason });
+    }
     const cardinality = result.cardinalityResult;
     // A lower bound may still be satisfied by unknown candidates. An
     // exceeded upper bound, or an unreachable minimum, is already proven.

@@ -131,9 +131,11 @@ export function createCardinalityFailureTopic(
   failureTopicType: string,
 ): BCFTopic {
   const message = specResult.cardinalityResult?.message ?? 'Cardinality requirement not satisfied';
+  const count = specResult.cardinalityResult?.actualCount ?? specResult.applicableCount;
+  const noun = count === 1 ? 'entity' : 'entities';
   return createTopic({
     title: `${specResult.specification.name}: cardinality requirement not met`,
-    description: `Specification: ${specResult.specification.name}\n${specResult.specification.description ?? ''}\n\n${message} (0 applicable entities matched).`,
+    description: `Specification: ${specResult.specification.name}\n${specResult.specification.description ?? ''}\n\n${message} (${count} applicable ${noun} matched).`,
     author,
     topicType: failureTopicType,
     topicStatus: 'Open',
@@ -218,6 +220,9 @@ export function buildSpecDescription(
   lines.push(`Applicable: ${specResult.applicableCount}`);
   lines.push(`Passed: ${specResult.passedCount}`);
   lines.push(`Failed: ${failedCount}`);
+  if (specResult.cardinalityResult?.passed === false) {
+    lines.push(`Cardinality: ${specResult.cardinalityResult.message}`);
+  }
 
   return lines.join('\n');
 }

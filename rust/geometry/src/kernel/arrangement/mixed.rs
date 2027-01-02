@@ -328,3 +328,7 @@ mod tests;
 #[cfg(test)]
 #[path = "mixed_lazy_tests.rs"]
 mod lazy_tests;
+
+#[cfg(test)]
+#[path = "mixed_short_ways_tests.rs"]
+mod short_ways_tests;

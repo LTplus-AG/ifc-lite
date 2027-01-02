@@ -295,3 +295,7 @@ mod classify_bvh_tests;
 #[cfg(test)]
 #[path = "issue_3353_vid_census_tests.rs"]
 mod issue_3353_vid_census_tests;
+
+#[cfg(test)]
+#[path = "classify_boundary_tests.rs"]
+mod classify_boundary_tests;

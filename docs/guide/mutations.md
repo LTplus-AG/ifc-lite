@@ -336,8 +336,10 @@ omit the third argument to visit every effective entity.
 
 ```typescript
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
+import { expandTypes } from '@ifc-lite/parser';
 
-for (const { expressId, type, overlayCreated } of iterateEffectiveEntityIds(dataStore, view, ['IFCWALL'])) {
+const wallTypes = expandTypes(['IfcWall'], dataStore.schemaVersion);
+for (const { expressId, type, overlayCreated } of iterateEffectiveEntityIds(dataStore, view, wallTypes)) {
   console.log(expressId, type, overlayCreated);
 }
 ```
@@ -383,8 +385,11 @@ zero entry when all source entities of a class were deleted or retyped.
 
 ```typescript
 import { countEffectiveEntityTypes } from '@ifc-lite/data';
+import { expandTypes } from '@ifc-lite/parser';
 
-const wallCount = countEffectiveEntityTypes(dataStore, view).get('IFCWALL') ?? 0;
+const counts = countEffectiveEntityTypes(dataStore, view);
+const wallCount = expandTypes(['IfcWall'], dataStore.schemaVersion)
+  .reduce((total, type) => total + (counts.get(type) ?? 0), 0);
 console.log(wallCount);
 ```
 
@@ -498,11 +503,11 @@ const imported = manager.importChangeSet(json);
 
 ## Bulk Operations
 
-For updating many entities at once, use the `BulkQueryEngine`. Evaluate property filters with `@ifc-lite/rules`, then pass the selected Express IDs in `select.expressIds`:
+For updating many entities at once, use the `BulkQueryEngine`. Evaluate property filters with `@ifc-lite/rules`, then pass the selected Express IDs in `select.expressIds`. Pass explicit `IfcTypeEnum` values in `select.entityTypes`: an empty `entityTypes` array (`[]`) disables the type filter and updates every entity in the model.
 
 ```typescript
 import { BulkQueryEngine } from '@ifc-lite/mutations';
-import { PropertyValueType } from '@ifc-lite/data';
+import { IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
 
 // Constructor requires EntityTable and MutablePropertyView
 const engine = new BulkQueryEngine(entityTable, mutationView);
@@ -510,7 +515,7 @@ const engine = new BulkQueryEngine(entityTable, mutationView);
 // Define a bulk query - which entities to update and how
 const query = {
   select: {
-    entityTypes: [10],    // Type enum values (e.g., IfcWall)
+    entityTypes: [IfcTypeEnum.IfcWall, IfcTypeEnum.IfcWallStandardCase],
   },
   action: {
     type: 'SET_PROPERTY' as const,

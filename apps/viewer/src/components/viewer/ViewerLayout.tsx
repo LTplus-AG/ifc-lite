@@ -233,7 +233,7 @@ export function ViewerLayout() {
   const safeMode = isSafeMode();
   return (
     <TooltipProvider delayDuration={300}><PersistentToolHosts><InlineCommandProvider>
-      <div className="flex flex-col h-screen h-dvh w-screen overflow-hidden bg-background text-foreground">
+      <div className="flex flex-col h-dvh w-screen overflow-hidden bg-background text-foreground">
         <DeferredExtensionKeyboardBindings />
         <ShellStoreEffects />
         {shortcutsDialog.requested && <ChunkErrorBoundary label="Viewer help" renderFallback={fallback => (

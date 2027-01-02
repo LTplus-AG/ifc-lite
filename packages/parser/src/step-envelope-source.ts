@@ -22,11 +22,18 @@ function matchesWordAt(buf: Uint8Array, at: number, word: string): boolean {
   return true;
 }
 
+function matchesWordCIAt(buf: Uint8Array, at: number, word: string): boolean {
+  if (at + word.length > buf.length) return false;
+  for (let j = 0; j < word.length; j++) if ((buf[at + j] & 0xdf) !== word.charCodeAt(j)) return false;
+  return true;
+}
+
 type EnvelopeKeyword = 'HEADER' | 'ENDSEC' | 'DATA' | 'END-ISO-10303-21';
 type QuoteCheck = 'none' | 'start' | 'nl' | 'trivia';
 type LenientCheck = 'none' | 'start' | 'nl' | 'trivia' | 'comment';
 type EndsecWatchBase = 'afterSep' | 'needEndsecSemi' | 'needData' | 'needDataSemi';
 type EndsecWatch = 'none' | EndsecWatchBase | 'comment';
+type EndsecOrigin = 'semi' | 'nl' | 'semiNl';
 
 /**
  * Stream a non-resident source in strictly bounded `<= step` slices.
@@ -56,7 +63,8 @@ function scanEnvelopeSource(
 
   let lenientCheck: LenientCheck = 'none', lenientCheckSawNl = false, lenientCommentStar = false;
   let endsecWatch: EndsecWatch = 'none', endsecReturn: EndsecWatchBase = 'afterSep';
-  let endsecFromNl = false, endsecCommentStar = false;
+  let endsecOrigin: EndsecOrigin = 'nl', endsecSawNl = false, endsecCommentStar = false;
+  let endsecUpper = false, dataUpper = false;
 
   let offset = 0;
   let carry: Uint8Array = new Uint8Array(0);
@@ -144,38 +152,73 @@ function scanEnvelopeSource(
             if (lenientCheck === 'start' || lenientCheck === 'nl') lenientCheck = 'trivia';
             i++; continue;
           }
-          if (opensCommentAt(buf, i)) { lenientCheck = 'comment'; lenientCommentStar = false; i += 2; continue; }
+          if (opensCommentAt(buf, i)) {
+            lenientCheck = 'comment'; lenientCheckSawNl = false; lenientCommentStar = false; i += 2; continue;
+          }
           lenientCheck = 'none'; s3 = -1; s2 = -1; s1 = -1;
-          if (lenientCheckSawNl) { endsecWatch = 'afterSep'; endsecFromNl = true; }
+          if (lenientCheckSawNl) { endsecWatch = 'afterSep'; endsecOrigin = 'nl'; endsecSawNl = false; }
           continue;
         }
 
         if (endsecWatch === 'comment') {
-          if (!endsecFromNl && byte === 59) { endsecWatch = 'afterSep'; endsecFromNl = false; endsecCommentStar = false; }
-          else if (endsecCommentStar && byte === 47) { endsecWatch = endsecReturn; endsecCommentStar = false; }
-          else endsecCommentStar = byte === 42;
+          if (endsecOrigin === 'semi' && byte === 59) {
+            endsecWatch = 'afterSep'; endsecOrigin = 'semi'; endsecSawNl = false; endsecCommentStar = false;
+          } else if (endsecCommentStar && byte === 47) {
+            endsecWatch = endsecReturn; endsecCommentStar = false;
+          } else {
+            endsecCommentStar = byte === 42;
+          }
           i++; continue;
         }
         if (endsecWatch !== 'none') {
           if (isSpaceByte(byte)) {
-            if (endsecWatch === 'afterSep' && (byte === 10 || byte === 13)) endsecFromNl = true;
+            if (byte === 10 || byte === 13) {
+              if (endsecWatch === 'afterSep') {
+                if (endsecOrigin === 'semi') endsecOrigin = 'semiNl';
+              } else {
+                endsecSawNl = true;
+              }
+            }
             i++; continue;
           }
-          if (endsecWatch !== 'afterSep' && opensCommentAt(buf, i)) {
-            endsecReturn = endsecWatch; endsecWatch = 'comment'; endsecCommentStar = false; i += 2; continue;
+          if (opensCommentAt(buf, i) && (endsecWatch !== 'afterSep' || endsecOrigin !== 'nl')) {
+            if (endsecWatch === 'afterSep') endsecOrigin = 'semi';
+            endsecReturn = endsecWatch; endsecWatch = 'comment'; endsecSawNl = false; endsecCommentStar = false;
+            i += 2; continue;
           }
-          if (endsecWatch === 'afterSep' && matchesWordAt(buf, i, 'ENDSEC')) {
-            endsecWatch = 'needEndsecSemi'; i += 6; continue;
+          if (endsecWatch === 'afterSep' && matchesWordCIAt(buf, i, 'ENDSEC')) {
+            endsecUpper = matchesWordAt(buf, i, 'ENDSEC');
+            endsecWatch = 'needEndsecSemi'; endsecSawNl = false; i += 6; continue;
           }
-          if (endsecWatch === 'needEndsecSemi' && byte === 59) { endsecWatch = 'needData'; i++; continue; }
+          if (endsecWatch === 'needEndsecSemi' && byte === 59) {
+            endsecWatch = 'needData'; endsecSawNl = false; i++; continue;
+          }
           if (endsecWatch === 'needData') {
-            if (matchesWordAt(buf, i, 'DATA')) { endsecWatch = 'needDataSemi'; i += 4; continue; }
-            if (matchesWordAt(buf, i, 'ENDSEC')) { endsecWatch = 'needEndsecSemi'; i += 6; continue; }
+            if (matchesWordCIAt(buf, i, 'DATA')) {
+              dataUpper = matchesWordAt(buf, i, 'DATA');
+              endsecWatch = 'needDataSemi'; endsecSawNl = false; i += 4; continue;
+            }
+            if (matchesWordCIAt(buf, i, 'ENDSEC')) {
+              const upper = matchesWordAt(buf, i, 'ENDSEC');
+              endsecUpper = endsecOrigin === 'semi' ? upper : (endsecUpper || upper);
+              endsecWatch = 'needEndsecSemi'; endsecSawNl = false; i += 6; continue;
+            }
           }
-          if (endsecWatch === 'needDataSemi' && byte === 59) {
+          if (endsecWatch === 'needDataSemi' && (byte === 59 || byte === 40)) {
             mode = 'normal'; endsecWatch = 'none'; lenientCheck = 'none';
-            header = false; headerEnded = true; data = true; inData = true; depth = 0; lastSyntax = 59; prevByte = 59;
+            // Match `inspectStepEnvelope` resuming right before `ENDSEC;DATA;` / `ENDSEC;DATA(`:
+            // `ENDSEC;` closes an open `HEADER;` (never synthesising one), and `DATA;` only
+            // opens the DATA section when `HEADER;` was actually opened and closed.
+            if (endsecUpper && header) { header = false; headerEnded = true; }
+            inData = false;
+            if (dataUpper && byte === 59 && headerEnded && !header) {
+              data = true; inData = true;
+            }
+            depth = byte === 40 ? 1 : 0; lastSyntax = byte; prevByte = byte;
             i++; continue;
+          }
+          if (endsecSawNl) {
+            endsecWatch = 'afterSep'; endsecOrigin = 'nl'; endsecSawNl = false; continue;
           }
           endsecWatch = 'none';
         }
@@ -186,8 +229,8 @@ function scanEnvelopeSource(
           if (i < buf.length && buf[i] === 39) { s3 = s1; s2 = 39; s1 = 39; i++; continue; }
           lenientCheck = 'start'; lenientCheckSawNl = false; continue;
         }
-        if (byte === 10 || byte === 13) { endsecWatch = 'afterSep'; endsecFromNl = true; }
-        else if (byte === 59) { endsecWatch = 'afterSep'; endsecFromNl = false; }
+        if (byte === 10 || byte === 13) { endsecWatch = 'afterSep'; endsecOrigin = 'nl'; endsecSawNl = false; }
+        else if (byte === 59) { endsecWatch = 'afterSep'; endsecOrigin = 'semi'; endsecSawNl = false; }
         s3 = s2; s2 = s1; s1 = byte; i++; continue;
       }
 

@@ -25,7 +25,7 @@ import {
     pointCloudSupport,
     pointCloudsUnavailableError,
 } from './point-cloud-support.js';
-import { runGuardedGpuUpload, type GpuUploadOutcome } from './gpu-upload-guard.js';
+import { describeGpuUploadError, runGuardedGpuUpload, type GpuUploadOutcome } from './gpu-upload-guard.js';
 
 export interface RendererEdlOptions {
     enabled: boolean;
@@ -87,7 +87,7 @@ export interface RendererGeometryUploadHost<TPipeline = RenderPipeline, TDevice 
     };
     readonly getModelBounds: () => ModelBoundsBox | null;
     readonly camera: { setSceneBounds(bounds: ModelBoundsBox | null, options?: { preservePerspectivePick?: boolean }): void };
-    readonly reportUploadLoss: (error: unknown) => void;
+    readonly reportUploadLoss: (error: unknown, options?: { silent?: boolean }) => void;
 }
 
 export interface RendererHighlightUploadHost {
@@ -303,16 +303,14 @@ function warnRefusedUpload(
     outcome: GpuUploadOutcome<void>,
 ): GpuUploadOutcome<void> {
     if (outcome.ok || meshCount === 0) return outcome;
-    const detail = outcome.reason === 'error'
-        ? (outcome.error instanceof Error ? outcome.error.message : String(outcome.error)).trim()
-        : '';
+    const detail = outcome.reason === 'error' ? describeGpuUploadError(outcome.error) : '';
+    const callSize = meshCount === 1 ? '1 shape' : `${meshCount} shapes`;
     const why = outcome.reason === 'device-lost'
-        ? 'the GPU device is lost'
+        ? 'GPU upload skipped because the GPU device is lost'
         : outcome.deviceLostAtTime
-            ? (detail ? `the GPU device was lost during upload (${detail})` : 'the GPU device was lost during upload')
-            : (detail ? `the GPU upload failed (${detail})` : 'the GPU upload failed');
-    const subject = meshCount === 1 ? '1 shape was' : `${meshCount} shapes were`;
-    console.warn(`[Renderer] ${method}: ${subject} not drawn because ${why}; check the returned GpuUploadOutcome for details.`);
+            ? `GPU upload failed because the GPU device was lost during upload${detail ? ` (${detail})` : ''} — halting rendering until re-init`
+            : `GPU upload failed${detail ? ` (${detail})` : ''}`;
+    console.warn(`[Renderer] ${method} (${callSize}): ${why}; check the returned GpuUploadOutcome for details.`);
     return outcome;
 }
 
@@ -337,7 +335,7 @@ export function loadRendererGeometry<TPipeline, TDevice>(
         host.modelBoundsTracker.updateFromMeshes(meshes, (index) => host.scene.getModelTranslation(index));
         console.log(`[Renderer] Loaded ${meshes.length} meshes`);
         host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });
-    }, host.reportUploadLoss);
+    }, (error) => host.reportUploadLoss(error, { silent: true }));
     return warnRefusedUpload('loadGeometry', meshes.length, outcome);
 }
 
@@ -357,7 +355,7 @@ export function addRendererMeshes<TPipeline, TDevice>(
         host.scene.appendToBatches(meshes, device, pipeline, isStreaming);
         host.modelBoundsTracker.updateFromMeshes(meshes, (index) => host.scene.getModelTranslation(index));
         host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });
-    }, host.reportUploadLoss);
+    }, (error) => host.reportUploadLoss(error, { silent: true }));
     return warnRefusedUpload('addMeshes', meshes.length, outcome);
 }
 

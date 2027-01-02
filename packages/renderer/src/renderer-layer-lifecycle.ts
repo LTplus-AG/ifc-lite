@@ -18,7 +18,7 @@ import {
     awaitRendererReady, createDefaultDepthProbe, createDefaultRenderPipeline, markRendererReady, rejectRendererReadyWaiters,
     runRendererInitOnce, scheduleRendererInit, subscribeRendererDeviceLost, type DeviceLostInfo,
 } from './renderer-init-lifecycle.js';
-import { isDeviceLossThrow } from './gpu-upload-guard.js';
+import { describeGpuUploadError, isDeviceLossThrow } from './gpu-upload-guard.js';
 import { cancelDeferredQuantizedProbe, deferRendererQuantizedBatches, enableRendererQuantizedBatches } from './quantized-lifecycle.js';
 import { recoverRendererDevice, rendererDeviceLostError, type DeviceRecoveryResult, type RendererRecoveryHost } from './device-recovery.js';
 import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
@@ -189,14 +189,14 @@ export abstract class RendererLifecycle extends RendererHosts {
      * `isDeviceLost()` would keep answering false and every later upload on
      * this path would keep failing against the same dead device.
      */
-    /* @internal */ protected reportUploadLoss(error: unknown): void {
+    /* @internal */ protected reportUploadLoss(error: unknown, options?: { silent?: boolean }): void {
         this.handleDeviceLost({
-            message: error instanceof Error ? error.message : String(error),
+            message: describeGpuUploadError(error) || 'GPU upload failed',
             reason: 'gpu-upload-exception',
-        });
+        }, options);
     }
 
-    private handleDeviceLost(info: DeviceLostInfo, options: { fromDevicePromise?: boolean } = {}): void {
+    private handleDeviceLost(info: DeviceLostInfo, options: { fromDevicePromise?: boolean; silent?: boolean } = {}): void {
         // Latched: only the current device's `device.lost` signal is a replacement loss; anything else is a duplicate report.
         if (this.deviceLost) { if (options.fromDevicePromise) { this.deviceLossSequence++; this.recovery.replacementLostInfo = info; } return; }
         this.deviceLossSequence++;
@@ -207,7 +207,7 @@ export abstract class RendererLifecycle extends RendererHosts {
         this.referenceImages.destroy();
         this.deviceLostGeneration = this.initGeneration;
         this.deviceLostInfo = info;
-        console.warn('[Renderer] GPU device lost — halting rendering until re-init:', info.message);
+        if (!options.silent) console.warn('[Renderer] GPU device lost — halting rendering until re-init:', info.message);
         // Readiness describes dead GPU objects: `isReady()` reports the loss
         // and `whenReady()` waiters fail rather than awaiting the init
         // this loss may have landed in the middle of. Done BEFORE the listeners

@@ -55,6 +55,27 @@ export function isDeviceLossThrow(error: unknown): boolean {
     return typeof DOMException !== 'undefined' && error instanceof DOMException;
 }
 
+/** Safe one-line reason from an arbitrary thrown value; never throws (e.g. `Object.create(null)`). */
+export function describeGpuUploadError(error: unknown): string {
+    try {
+        if (error instanceof Error) return typeof error.message === 'string' ? error.message.trim() : '';
+        if (typeof error === 'string') return error.trim();
+        if (typeof error === 'number' || typeof error === 'boolean' || typeof error === 'bigint' || typeof error === 'symbol') {
+            return String(error).trim();
+        }
+        if (error && typeof error === 'object') {
+            const message = (error as { message?: unknown }).message;
+            if (typeof message === 'string' && message.trim()) return message.trim();
+            const text = String(error).trim();
+            return text === '[object Object]' ? '' : text;
+        }
+        return '';
+    } catch {
+        // swallow-ok: arbitrary thrown values (e.g. Object.create(null) or throwing toString) must never break upload error handling
+        return '';
+    }
+}
+
 /** The outcome of one guarded upload call. */
 export type GpuUploadOutcome<T> =
     | { ok: true; value: T }

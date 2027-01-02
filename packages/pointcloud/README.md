@@ -92,6 +92,17 @@ const info = await source.open();
 // drive source.next(maxPoints) → DecodedPointChunk until it returns null
 ```
 
+Once the layout is known, the XYZ and PTS decoders keep usable points and
+warn once if rows are too short or have non-finite coordinates. The warning gives the
+number of skipped rows and up to five line numbers, counting from one.
+Blank lines, comments, scan counts and intentional sampling do not count
+as skipped rows. A file with an initial count can start a new scan after
+the declared rows, including damaged rows. A lone integer inside a scan or
+in a file without a header counts as a short row.
+The worker warns in its console once per opening,
+even if it reopens the source to sample the points or change the origin.
+`totalPointCount` still counts the points the source will deliver.
+
 PLY chunks retain complete scalar `nx`/`ny`/`nz` channels as raw, row-aligned
 `Float32Array` values. `normalState` explicitly distinguishes `supplied`,
 `absent`, and `invalid` declarations; consumers must not silently treat an

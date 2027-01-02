@@ -11,6 +11,7 @@ import type { Vec3 } from './types.js';
 import type { CameraInternalState } from './camera-state.js';
 import { MathUtils, viewBasis } from './math.js';
 import { DEFAULT_ORTHO_SIZE, isUsableBounds } from './camera-guards.js';
+import { FIT_TO_BOUNDS_OFFSET, fitBoundsAlongOffset, usableAspect } from './camera-fit-geometry.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
 
 /** Capture one camera frame for all affine source-line depth checks in a pick. */
@@ -235,28 +236,17 @@ export class CameraProjection {
     // extent to fit to, and both go straight into `position` and `target`.
     if (!isUsableBounds(min, max)) return;
 
-    const center = {
-      x: (min.x + max.x) / 2,
-      y: (min.y + max.y) / 2,
-      z: (min.z + max.z) / 2,
-    };
-    const size = {
-      x: max.x - min.x,
-      y: max.y - min.y,
-      z: max.z - min.z,
-    };
-    const maxSize = Math.max(size.x, size.y, size.z);
-    const distance = maxSize * 2.0;
-
-    this.state.camera.target = center;
-
-    // Southeast isometric view for Y-up:
-    // Position camera above and to the front-right of the model
-    this.state.camera.position = {
-      x: center.x + distance * 0.6,   // Right
-      y: center.y + distance * 0.5,   // Above
-      z: center.z + distance * 0.6,   // Front
-    };
+    const fit = fitBoundsAlongOffset({ min, max }, FIT_TO_BOUNDS_OFFSET, 2.0, {
+      up: this.state.camera.up,
+      aspect: usableAspect(this.state),
+      fov: this.state.camera.fov,
+      orthographic: this.state.projectionMode === 'orthographic',
+      orthoSize: this.state.orthoSize,
+      lensShift: this.state.lensShift,
+    });
+    if (fit.orthoSize !== undefined) this.state.orthoSize = fit.orthoSize;
+    this.state.camera.target = fit.target;
+    this.state.camera.position = fit.position;
 
     // near/far are computed dynamically in updateMatrices() based on distance
     this.updateMatrices();

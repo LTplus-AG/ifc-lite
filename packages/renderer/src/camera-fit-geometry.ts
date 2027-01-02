@@ -11,6 +11,14 @@
 
 import type { Vec3 } from './types.js';
 import type { CameraInternalState } from './camera-state.js';
+import { CAMERA_CONSTANTS } from './constants.js';
+import { usableOrthoSize } from './camera-guards.js';
+import { viewBasis } from './math.js';
+
+const FIT_SAFETY_MARGIN = 1.05;
+const MIN_PERSPECTIVE_NEAR = 0.01;
+const WORLD_UP: Vec3 = { x: 0, y: 1, z: 0 };
+const ORIGIN: Vec3 = { x: 0, y: 0, z: 0 };
 
 /** An axis-aligned box. */
 export interface FramingBounds {
@@ -89,4 +97,79 @@ export function orthoHalfHeightFor(bounds: FramingBounds, axes: ViewAxes, aspect
     half = Math.max(half, v, h / aspect);
   }
   return half;
+}
+
+const makeFixedOffset = (dir: Vec3) => ({
+  dir, len: Math.hypot(dir.x, dir.y, dir.z), defaultBasis: viewBasis(dir, ORIGIN, WORLD_UP),
+});
+
+/** Precomputed fixed offsets for `CameraProjection.fitToBounds` and `fitRendererCameraToView`. */
+export const FIT_TO_BOUNDS_OFFSET = makeFixedOffset({ x: 0.6, y: 0.5, z: 0.6 });
+export const FIT_TO_VIEW_OFFSET = makeFixedOffset({ x: 0.5, y: 0.5, z: 1.0 });
+
+/**
+ * Fit `bounds` along a fixed offset with a legacy `maxSize * multiplier` distance.
+ * Keeps the legacy pose (and orthographic zoom) bit-for-bit identical whenever every
+ * corner fits; moves back or widens `orthoSize` only when clipped (including lens shift).
+ */
+export function fitBoundsAlongOffset(
+  bounds: FramingBounds,
+  offset: { readonly dir: Vec3; readonly len: number; readonly defaultBasis: ViewAxes },
+  multiplier: number,
+  view: { up: Vec3; aspect: number; fov: number; orthographic: boolean; orthoSize: number; lensShift?: Readonly<{ x: number; y: number }> },
+): { position: Vec3; target: Vec3; orthoSize?: number } {
+  const center = centerOf(bounds.min, bounds.max);
+  const dx = bounds.max.x - bounds.min.x, dy = bounds.max.y - bounds.min.y, dz = bounds.max.z - bounds.min.z;
+  const maxSize = Math.max(dx, dy, dz);
+  const legacyDistance = maxSize * multiplier;
+  let distance = legacyDistance;
+  let orthoSize: number | undefined;
+
+  if (maxSize > 0 && Number.isFinite(view.aspect) && view.aspect > 0) {
+    const basis = view.up.x === 0 && view.up.y === 1 && view.up.z === 0
+      ? offset.defaultBasis
+      : viewBasis(offset.dir, ORIGIN, view.up);
+    if (view.orthographic) {
+      const needed = orthoHalfHeightFor(bounds, basis, view.aspect);
+      const current = usableOrthoSize(view.orthoSize);
+      if (Number.isFinite(needed) && (current === null || needed > current)) {
+        orthoSize = usableOrthoSize(needed * FIT_SAFETY_MARGIN) ?? undefined;
+      }
+    } else if (Number.isFinite(view.fov) && view.fov > 0 && offset.len > 0) {
+      const tanV = Math.tan(view.fov / 2), tanH = view.aspect * tanV;
+      if (Number.isFinite(tanV) && tanV > 0 && Number.isFinite(tanH) && tanH > 0) {
+        const hx = dx * 0.5, hy = dy * 0.5, hz = dz * 0.5;
+        const { x: fx, y: fy, z: fz } = basis.forward;
+        const { x: rx, y: ry, z: rz } = basis.right;
+        const { x: ux, y: uy, z: uz } = basis.up;
+        const maxDepth = hx * Math.abs(fx) + hy * Math.abs(fy) + hz * Math.abs(fz);
+        const nearDenom = 1 - CAMERA_CONSTANTS.NEAR_DISTANCE_FACTOR;
+        const bound = (ax: number, ay: number, az: number, s: number) =>
+          hx * Math.abs(ax * s - fx) + hy * Math.abs(ay * s - fy) + hz * Math.abs(az * s - fz);
+        const sx = view.lensShift && Number.isFinite(view.lensShift.x) ? view.lensShift.x : 0;
+        const sy = view.lensShift && Number.isFinite(view.lensShift.y) ? view.lensShift.y : 0;
+        const rLim = 1 - sx, lLim = 1 + sx, tLim = 1 - sy, bLim = 1 + sy;
+        const required = (m: number): number => {
+          let req = Math.max(MIN_PERSPECTIVE_NEAR * m + maxDepth, (maxDepth * m) / nearDenom);
+          if (rLim > 0) req = Math.max(req, bound(rx, ry, rz, m / (tanH * rLim)));
+          if (lLim > 0) req = Math.max(req, bound(rx, ry, rz, -m / (tanH * lLim)));
+          if (tLim > 0) req = Math.max(req, bound(ux, uy, uz, m / (tanV * tLim)));
+          if (bLim > 0) req = Math.max(req, bound(ux, uy, uz, -m / (tanV * bLim)));
+          return req;
+        };
+        const legacyStandoff = legacyDistance * offset.len;
+        const exact = required(1);
+        if (Number.isFinite(exact) && legacyStandoff < exact) {
+          const safe = required(FIT_SAFETY_MARGIN);
+          if (Number.isFinite(safe)) distance = safe / offset.len;
+        }
+      }
+    }
+  }
+
+  return {
+    position: { x: center.x + distance * offset.dir.x, y: center.y + distance * offset.dir.y, z: center.z + distance * offset.dir.z },
+    target: center,
+    ...(orthoSize !== undefined ? { orthoSize } : {}),
+  };
 }

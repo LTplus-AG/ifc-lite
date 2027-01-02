@@ -1,5 +1,11 @@
 # @ifc-lite/geodata-ch
 
+## 0.4.2
+
+### Patch Changes
+
+- [#16200](https://github.com/LTplus-AG/ifc-lite/pull/16200) [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8) Thanks [@louistrue](https://github.com/louistrue)! - Correct the README: examples and commands that didn't work as written, missing installation steps and links that led nowhere on npm.
+
 ## 0.4.1
 
 ### Patch Changes

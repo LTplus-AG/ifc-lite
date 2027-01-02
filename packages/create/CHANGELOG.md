@@ -1,5 +1,26 @@
 # @ifc-lite/create
 
+## 12.0.1
+
+### Patch Changes
+
+- [#16183](https://github.com/LTplus-AG/ifc-lite/pull/16183) [`a5e59ff`](https://github.com/LTplus-AG/ifc-lite/commit/a5e59ffb452adb4c67e217b551853d6dc0cd27f0) Thanks [@louistrue](https://github.com/louistrue)! - Files written with `LengthUnit: 'FOOT'` previously used metres, so if you supplied metre dimensions with that choice, the same numbers now produce a model 0.3048 times the previous size. Use `METRE` to keep the old size or give dimensions in feet. Unknown units still use metres and now produce one warning.
+
+- [#16215](https://github.com/LTplus-AG/ifc-lite/pull/16215) [`c2a17f4`](https://github.com/LTplus-AG/ifc-lite/commit/c2a17f4048db8e46c511d3e836a6dec72e4d8c9a) Thanks [@louistrue](https://github.com/louistrue)! - Validate `entity_create` entity classes and positional STEP attributes against the loaded model's active IFC schema before mutating the overlay, and serialize schema-declared STEP `BINARY` slots as ISO 10303-21 binary literals.
+  
+  **Behavior changes:**
+  - `entity_create` now refuses invalid inputs that it previously accepted (plain un-dotted enum strings such as `"DIFFERENCE"` or `"AREA"`, surplus positional arguments, omitted mandatory attributes, `"*"` on non-derived attributes, non-positive lengths/radii, malformed or unbalanced-quote `BINARY` literals, wrong 1D/2D list shapes such as non-3D rows in `IfcCartesianPointList3D`, unresolved or wrong-type `#N` references and `SELECT` members, ambiguous bare scalars, and unsupported aggregate-valued `SELECT` members such as `IfcComplexNumber`).
+  - Unknown IFC classes (e.g. `IfcWallx`), classes absent from the active model schema, and abstract supertypes in that schema now return `INVALID_INPUT` instead of `INTERNAL_ERROR`.
+  - Validated `[typeName, value]` tuples and explicit `IFCTYPE(...)` tokens in `SELECT` slots are normalized to `{ typed: { type, value } }` before staging (preserving exact integer digits beyond `Number.MAX_SAFE_INTEGER`) so accepted values survive `model_save` intact instead of exporting as `$`.
+  - `@ifc-lite/export` now serializes `BINARY` / `IfcBinary` attribute slots (such as `IfcPixelTexture.Pixel` and `IfcBlobTexture.RasterCode`) and typed `IfcBinary` markers as ISO 10303-21 double-quoted binary literals (`"0FF"`) rather than single-quoted STEP strings.
+  - `@ifc-lite/create`'s STEP record reader now preserves ISO 10303-21 `BINARY` literals (bare, in lists, and typed `IFCBINARY(...)`) when copying records.
+- Updated dependencies [[`341dfa0`](https://github.com/LTplus-AG/ifc-lite/commit/341dfa06774d8146c836c8f6e5467cf4d5f4c52f), [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`1634b9a`](https://github.com/LTplus-AG/ifc-lite/commit/1634b9accf2300f4a035e1a3e8c029a0b7f29106), [`0aef830`](https://github.com/LTplus-AG/ifc-lite/commit/0aef830d0d845a10997649c6129c6f1cdb02597d), [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`7e600c7`](https://github.com/LTplus-AG/ifc-lite/commit/7e600c7e4d67e57b628afa44131efac38f79e0e9), [`92f1b84`](https://github.com/LTplus-AG/ifc-lite/commit/92f1b84390f697812318ce4dad009cd55d429038), [`9750176`](https://github.com/LTplus-AG/ifc-lite/commit/975017682cb7959580816970a2b4cfcb60fb6e65), [`0012ff1`](https://github.com/LTplus-AG/ifc-lite/commit/0012ff130fe9513b84e14bb59d5b5cdeb5dc81c7), [`c2a17f4`](https://github.com/LTplus-AG/ifc-lite/commit/c2a17f4048db8e46c511d3e836a6dec72e4d8c9a), [`03a906c`](https://github.com/LTplus-AG/ifc-lite/commit/03a906cd9917ddb6e571dced8074c9df5ee00d0f), [`ff2bfaf`](https://github.com/LTplus-AG/ifc-lite/commit/ff2bfaf3e76584997826a5c6ee2837ce923bb5b3), [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8), [`b042ee7`](https://github.com/LTplus-AG/ifc-lite/commit/b042ee7da034374f677c896a5034a99fc1a442bb), [`7877dd7`](https://github.com/LTplus-AG/ifc-lite/commit/7877dd796afd7b896b06eea9c37a8e1b9bad1deb), [`4234a9e`](https://github.com/LTplus-AG/ifc-lite/commit/4234a9ee81b2f279dd2e4dfa68b28d374f50daa6), [`7916059`](https://github.com/LTplus-AG/ifc-lite/commit/7916059a4ea36503732ae9b5ba228d6ffc9d3db2), [`10e2113`](https://github.com/LTplus-AG/ifc-lite/commit/10e2113c512d6184c9a0e282568fa182b28ced54), [`3f26f1c`](https://github.com/LTplus-AG/ifc-lite/commit/3f26f1c8dce23ed20eada24c9e7afa4c9b1e1057), [`6fa9bc4`](https://github.com/LTplus-AG/ifc-lite/commit/6fa9bc4fad2718014ccec25a6fa171c7ed0af4e9), [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05), [`fb2ec73`](https://github.com/LTplus-AG/ifc-lite/commit/fb2ec736371ba368f05678897d53ae5308f03d99)]:
+  - @ifc-lite/parser@11.10.1
+  - @ifc-lite/geometry@12.2.0
+  - @ifc-lite/ifcx@8.0.2
+  - @ifc-lite/mutations@8.0.1
+  - @ifc-lite/export@13.0.1
+
 ## 12.0.0
 
 ### Major Changes

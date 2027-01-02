@@ -1,5 +1,21 @@
 # @ifc-lite/renderer
 
+## 9.8.1
+
+### Patch Changes
+
+- [#16188](https://github.com/LTplus-AG/ifc-lite/pull/16188) [`dce79f3`](https://github.com/LTplus-AG/ifc-lite/commit/dce79f3d4f9be310b942218d82ed0e29c51682cd) Thanks [@louistrue](https://github.com/louistrue)! - Refresh renderer bounds on first access after a full scene clear when no extent-defining overlay remains, so the next camera fit uses the current meshes and point clouds.
+
+- [#16200](https://github.com/LTplus-AG/ifc-lite/pull/16200) [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8) Thanks [@louistrue](https://github.com/louistrue)! - Correct the README: examples and commands that didn't work as written, missing installation steps and links that led nowhere on npm.
+
+- [#16264](https://github.com/LTplus-AG/ifc-lite/pull/16264) [`a6c2c30`](https://github.com/LTplus-AG/ifc-lite/commit/a6c2c302001e80ffee85c68b535d02fdda2e90d2) Thanks [@louistrue](https://github.com/louistrue)! - Clicking a visible element in perspective view while another mesh batch arrived through `addMeshes()` or `loadGeometry()` could drop the click as an empty miss because the bounds sync needlessly invalidated the camera's perspective pick snapshot. Perspective `addMeshes()` and `loadGeometry()` uploads now preserve in-flight perspective pick snapshots while still updating orthographic near/far planes and keeping lane-route and clear/edit readback guards intact.
+
+- [#16242](https://github.com/LTplus-AG/ifc-lite/pull/16242) [`e0fa54c`](https://github.com/LTplus-AG/ifc-lite/commit/e0fa54cb8a3476b793a5324e897157e02ca49a6e) Thanks [@louistrue](https://github.com/louistrue)! - Move `@webgpu/types` from `devDependencies` to `dependencies` and ship TypeScript < 6.0 declaration entry points that reference it, so projects on TypeScript 5.x with strict settings and `skipLibCheck: false` can import `@ifc-lite/renderer` (all four entry points) and `@ifc-lite/drawing-2d` without installing or configuring `@webgpu/types` themselves. Projects on TypeScript 6.0 and newer continue to receive the plain `dist/*.d.ts` files so the built-in `DOM` WebGPU declarations do not collide with `@webgpu/types`.
+  
+  A project on TypeScript 5.x that already depends on `@webgpu/types` needs a single installed version of it, `0.1.44` or a later `0.1.x`; two different copies declare the same globals twice.
+- Updated dependencies [[`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`0012ff1`](https://github.com/LTplus-AG/ifc-lite/commit/0012ff130fe9513b84e14bb59d5b5cdeb5dc81c7), [`03a906c`](https://github.com/LTplus-AG/ifc-lite/commit/03a906cd9917ddb6e571dced8074c9df5ee00d0f), [`3f26f1c`](https://github.com/LTplus-AG/ifc-lite/commit/3f26f1c8dce23ed20eada24c9e7afa4c9b1e1057), [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05)]:
+  - @ifc-lite/geometry@12.2.0
+
 ## 9.8.0
 
 ### Minor Changes

@@ -1,5 +1,12 @@
 # @ifc-lite/certify-service
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [[`22475ea`](https://github.com/LTplus-AG/ifc-lite/commit/22475eacaf0675de8a8c780843e992e23972b81f), [`a8e16d3`](https://github.com/LTplus-AG/ifc-lite/commit/a8e16d3b5801ce8a1a90a967e50b2eb6173c0196)]:
+  - @ifc-lite/validate@0.5.0
+
 ## 0.1.2
 
 ### Patch Changes

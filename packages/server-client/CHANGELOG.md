@@ -1,5 +1,15 @@
 # @ifc-lite/server-client
 
+## 6.6.1
+
+### Patch Changes
+
+- [#16250](https://github.com/LTplus-AG/ifc-lite/pull/16250) [`2e40333`](https://github.com/LTplus-AG/ifc-lite/commit/2e4033347529497df35a0d67bbe152abe2693d2a) Thanks [@louistrue](https://github.com/louistrue)! - The example for `parse` now places each mesh at its `origin`. Without it, meshes far from the model's zero point were drawn in the wrong place.
+
+- [#16244](https://github.com/LTplus-AG/ifc-lite/pull/16244) [`5b5006c`](https://github.com/LTplus-AG/ifc-lite/commit/5b5006cd6a86c2093acab11ff14e17602c0472e0) Thanks [@louistrue](https://github.com/louistrue)! - JSON parse, parseStream, and getCached now return mesh positions, normals, and indices as the typed arrays MeshData already declares.
+
+- [#16121](https://github.com/LTplus-AG/ifc-lite/pull/16121) [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05) Thanks [@louistrue](https://github.com/louistrue)! - The streaming example in the README leaves out rooms, zones, openings and virtual elements, which are not built parts and can cover walls and doors, and the shapes of IFC types that have no place in the building. The short example in the package's code comment no longer draws every mesh as it comes; it points to the README.
+
 ## 6.6.0
 
 ### Minor Changes

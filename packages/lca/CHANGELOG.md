@@ -1,5 +1,13 @@
 # @ifc-lite/lca
 
+## 0.4.0
+
+### Minor Changes
+
+- [#16174](https://github.com/LTplus-AG/ifc-lite/pull/16174) [`c6f277e`](https://github.com/LTplus-AG/ifc-lite/commit/c6f277ece83576de7f0a52d3efc4252495947c86) Thanks [@louistrue](https://github.com/louistrue)! - Life cycle assessments now flag conflicting material assignments as unresolved. Matching assignments still count once.
+  
+  The viewer and CLI flag assumed equal splits without changing totals. LCA rows can report `fractionSource`. CLI reports include `summary.assumedEqualShares` in JSON and `AssumedEqualShares` in CSV.
+
 ## 0.3.2
 
 ### Patch Changes

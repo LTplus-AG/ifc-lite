@@ -1,5 +1,66 @@
 # @ifc-lite/mcp
 
+## 0.47.0
+
+### Minor Changes
+
+- [#16213](https://github.com/LTplus-AG/ifc-lite/pull/16213) [`808cf96`](https://github.com/LTplus-AG/ifc-lite/commit/808cf96c3fe1ec21b89fd5cd8e5c9428b1a91160) Thanks [@louistrue](https://github.com/louistrue)! - Report unreadable IDS inputs and unverifiable bounds as not-evaluated instead of silently passing prohibiting rules:
+  
+  - `@ifc-lite/ids`: fail closed on unverifiable numeric or unparseable restriction bounds before applying `prohibited` inversion, preserve source STEP reference and unit-context evidence through applicability and requirement evaluation (including nested complex members and type-inherited sets), and expose optional `SpecificationResult.notEvaluated` and `IDSValidationSummary.notEvaluatedSpecifications` while keeping fail-closed `status: 'fail'` compatibility and definite-failure precedence.
+  - `@ifc-lite/cli`: exit with code `2` from `ids` when no specification genuinely failed and at least one could not be evaluated, surface unreadable-input details, and report unknown IFC entity or standard property warnings.
+  - `@ifc-lite/mcp`: include `notEvaluatedSpecifications` and IDS structure warnings in `ids_validate` results, and honor cancellation signals during validation.
+  - `@ifc-lite/bcf`: emit dedicated "could not be checked" topics for incomplete IDS specifications while emitting failure topics only for proven violations when both occur.
+
+- [#16272](https://github.com/LTplus-AG/ifc-lite/pull/16272) [`2806c1e`](https://github.com/LTplus-AG/ifc-lite/commit/2806c1eab62dcb48fad1d3aa81f3b6d189c77a2e) Thanks [@louistrue](https://github.com/louistrue)! - Improve MCP diagnostics reporting, audit geometry coverage, and tool input contracts:
+  
+  - `model_diagnose_geometry`: surface aggregate `totalCsgFailures` and `failuresByReason` ahead of filtered `worstHosts` counts in both text and structured output, and distinguish a verified completed pass with an omitted report from unavailable or failed diagnostics.
+  - `model_audit`: explicitly report geometry coverage in text and structured output (noting when geometry was unchecked and pointing to `model_diagnose_geometry`, or surfacing cached geometry diagnostics from the current source revision).
+  - `geometry_get` and `raycast`: hide these unavailable tools from `tools/list` and the server manifest until the mesh/ray geometry pipeline is available (nothing working today is lost; direct calls still return `UNSUPPORTED_OPERATION`), and remove obsolete `planned for v0.2` guidance.
+  - `ids_read`, `check_rules`, and `model_load`: enforce and document source requirements (`ids_xml`/`ids_path`, `rules_json`/`rules_path`) with inline-over-path precedence while keeping root schema compatibility, include a valid version 1 `.rules.json` example in `check_rules`, distinguish `ids_read`/`ids_validate`/`check_rules`, document `model_load` working-directory resolution, allowed paths, and supported formats, and reject empty `file_path` via `minLength: 1`.
+
+- [#16215](https://github.com/LTplus-AG/ifc-lite/pull/16215) [`c2a17f4`](https://github.com/LTplus-AG/ifc-lite/commit/c2a17f4048db8e46c511d3e836a6dec72e4d8c9a) Thanks [@louistrue](https://github.com/louistrue)! - Validate `entity_create` entity classes and positional STEP attributes against the loaded model's active IFC schema before mutating the overlay, and serialize schema-declared STEP `BINARY` slots as ISO 10303-21 binary literals.
+  
+  **Behavior changes:**
+  - `entity_create` now refuses invalid inputs that it previously accepted (plain un-dotted enum strings such as `"DIFFERENCE"` or `"AREA"`, surplus positional arguments, omitted mandatory attributes, `"*"` on non-derived attributes, non-positive lengths/radii, malformed or unbalanced-quote `BINARY` literals, wrong 1D/2D list shapes such as non-3D rows in `IfcCartesianPointList3D`, unresolved or wrong-type `#N` references and `SELECT` members, ambiguous bare scalars, and unsupported aggregate-valued `SELECT` members such as `IfcComplexNumber`).
+  - Unknown IFC classes (e.g. `IfcWallx`), classes absent from the active model schema, and abstract supertypes in that schema now return `INVALID_INPUT` instead of `INTERNAL_ERROR`.
+  - Validated `[typeName, value]` tuples and explicit `IFCTYPE(...)` tokens in `SELECT` slots are normalized to `{ typed: { type, value } }` before staging (preserving exact integer digits beyond `Number.MAX_SAFE_INTEGER`) so accepted values survive `model_save` intact instead of exporting as `$`.
+  - `@ifc-lite/export` now serializes `BINARY` / `IfcBinary` attribute slots (such as `IfcPixelTexture.Pixel` and `IfcBlobTexture.RasterCode`) and typed `IfcBinary` markers as ISO 10303-21 double-quoted binary literals (`"0FF"`) rather than single-quoted STEP strings.
+  - `@ifc-lite/create`'s STEP record reader now preserves ISO 10303-21 `BINARY` literals (bare, in lists, and typed `IFCBINARY(...)`) when copying records.
+
+### Patch Changes
+
+- [#16232](https://github.com/LTplus-AG/ifc-lite/pull/16232) [`7e600c7`](https://github.com/LTplus-AG/ifc-lite/commit/7e600c7e4d67e57b628afa44131efac38f79e0e9) Thanks [@louistrue](https://github.com/louistrue)! - LOD1 no longer writes boxes at a guessed size when no project has a usable length unit. Correct the length unit in the IFC file and try again. If some projects have usable units, LOD1 and DemeshSession keep their geometry and report the omission.
+  
+  Browser exports no longer drop repeated parts. If you pass DemeshSession a processor with instancing enabled, it meshes on the main thread for that export. To keep browser workers available, omit the processor or initialize `new GeometryProcessor({ enableInstancing: false, gpuParametric: false })`. If the processor still sends packed geometry, the session stops before writing an incomplete file.
+
+- [#16263](https://github.com/LTplus-AG/ifc-lite/pull/16263) [`f180c18`](https://github.com/LTplus-AG/ifc-lite/commit/f180c1882d596b499635b803302d13078e8a66ab) Thanks [@louistrue](https://github.com/louistrue)! - Authored text starting with `#` that is not a STEP entity reference (for example a wall named `#Nord`) was dropped when read back from the session overlay, and `model_anonymize` refused storeys whose name started with `#`. The overlay now treats only `#` followed by digits as an entity reference, matching STEP export; in `model_anonymize`, `#` plus digits still selects an express id only, and any other `#`-prefixed storey selector matches an exact storey name (never a name fragment).
+
+- [#16177](https://github.com/LTplus-AG/ifc-lite/pull/16177) [`d640cb6`](https://github.com/LTplus-AG/ifc-lite/commit/d640cb6feeefbc02916a66b8d5b80e0f9f0888e8) Thanks [@louistrue](https://github.com/louistrue)! - With ifcx-param 0.6.1, composing takes less time and memory when many nodes inherit the same attributes. Results, errors and limits are the same as in 0.6.0.
+
+- [#16263](https://github.com/LTplus-AG/ifc-lite/pull/16263) [`f180c18`](https://github.com/LTplus-AG/ifc-lite/commit/f180c1882d596b499635b803302d13078e8a66ab) Thanks [@louistrue](https://github.com/louistrue)! - In sessions of the 2025 MCP protocol generations, HTTP POST requests answered as an event stream (`Accept: text/event-stream`) previously left the response open after writing the final JSON-RPC reply, so clients that read the stream to completion hung and the session could not be reclaimed when idle; disconnecting while a new session was still initializing could leave that session pinned, and an unhandled failure after event-stream headers had been sent appended plain text to the stream. The server now closes the POST stream once its response has been sent (or ends it with a `-32603` JSON-RPC error frame without internal details on an unhandled failure), ends a newly opened session if the client disconnected before headers were sent, keeps active sessions protected until their stream closes without ending draining streams twice on `DELETE` or shutdown, and leaves standalone `GET` event streams open as before.
+
+- [#16190](https://github.com/LTplus-AG/ifc-lite/pull/16190) [`c602d6e`](https://github.com/LTplus-AG/ifc-lite/commit/c602d6e73acb701b47d12f41aa942b416f0c0e0a) Thanks [@louistrue](https://github.com/louistrue)! - `createMCPServer` now passes the supplied `viewer` to tools. For direct `callTool` calls, a validated call that is already cancelled returns `CANCELLED` without starting the handler, and clash calls check cancellation after the geometry engine has started successfully and before meshing. While a handler is running, explicit tool errors are preserved, other throws return `CANCELLED` only when the caller signal is aborted and the handler throws the signal's own reason or an `AbortError`, and a successful return stays as returned. Protocol clients still receive no reply to a cancelled request.
+
+- [#16200](https://github.com/LTplus-AG/ifc-lite/pull/16200) [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8) Thanks [@louistrue](https://github.com/louistrue)! - Correct the README: examples and commands that didn't work as written, missing installation steps and links that led nowhere on npm.
+- Updated dependencies [[`341dfa0`](https://github.com/LTplus-AG/ifc-lite/commit/341dfa06774d8146c836c8f6e5467cf4d5f4c52f), [`94a5907`](https://github.com/LTplus-AG/ifc-lite/commit/94a5907ee3348eecffb732b94d21baf8c9190959), [`a730f5c`](https://github.com/LTplus-AG/ifc-lite/commit/a730f5c909f7d04fee74762120486e73d1afe9f1), [`355a83e`](https://github.com/LTplus-AG/ifc-lite/commit/355a83eb2a10e01f2dc309fc71aac06aab44556b), [`6445e50`](https://github.com/LTplus-AG/ifc-lite/commit/6445e50363a87033bdcc0735e7b2d2ab01fb01f0), [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`1634b9a`](https://github.com/LTplus-AG/ifc-lite/commit/1634b9accf2300f4a035e1a3e8c029a0b7f29106), [`a5e59ff`](https://github.com/LTplus-AG/ifc-lite/commit/a5e59ffb452adb4c67e217b551853d6dc0cd27f0), [`0aef830`](https://github.com/LTplus-AG/ifc-lite/commit/0aef830d0d845a10997649c6129c6f1cdb02597d), [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`b6fa3ea`](https://github.com/LTplus-AG/ifc-lite/commit/b6fa3eaf2e3902487a03db5d4676918f170a0538), [`7e600c7`](https://github.com/LTplus-AG/ifc-lite/commit/7e600c7e4d67e57b628afa44131efac38f79e0e9), [`f180c18`](https://github.com/LTplus-AG/ifc-lite/commit/f180c1882d596b499635b803302d13078e8a66ab), [`92f1b84`](https://github.com/LTplus-AG/ifc-lite/commit/92f1b84390f697812318ce4dad009cd55d429038), [`808cf96`](https://github.com/LTplus-AG/ifc-lite/commit/808cf96c3fe1ec21b89fd5cd8e5c9428b1a91160), [`d640cb6`](https://github.com/LTplus-AG/ifc-lite/commit/d640cb6feeefbc02916a66b8d5b80e0f9f0888e8), [`9750176`](https://github.com/LTplus-AG/ifc-lite/commit/975017682cb7959580816970a2b4cfcb60fb6e65), [`0012ff1`](https://github.com/LTplus-AG/ifc-lite/commit/0012ff130fe9513b84e14bb59d5b5cdeb5dc81c7), [`c2a17f4`](https://github.com/LTplus-AG/ifc-lite/commit/c2a17f4048db8e46c511d3e836a6dec72e4d8c9a), [`03a906c`](https://github.com/LTplus-AG/ifc-lite/commit/03a906cd9917ddb6e571dced8074c9df5ee00d0f), [`ff2bfaf`](https://github.com/LTplus-AG/ifc-lite/commit/ff2bfaf3e76584997826a5c6ee2837ce923bb5b3), [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8), [`d640cb6`](https://github.com/LTplus-AG/ifc-lite/commit/d640cb6feeefbc02916a66b8d5b80e0f9f0888e8), [`b042ee7`](https://github.com/LTplus-AG/ifc-lite/commit/b042ee7da034374f677c896a5034a99fc1a442bb), [`10de019`](https://github.com/LTplus-AG/ifc-lite/commit/10de019dbaa44b74035e31f4f02defeb8f821b8a), [`5be7952`](https://github.com/LTplus-AG/ifc-lite/commit/5be7952e7bf8df7db4c2d25e6b153b2b3c1616fb), [`fa7e86f`](https://github.com/LTplus-AG/ifc-lite/commit/fa7e86ff30524bebac14e32f75b2102733bc039c), [`7877dd7`](https://github.com/LTplus-AG/ifc-lite/commit/7877dd796afd7b896b06eea9c37a8e1b9bad1deb), [`4234a9e`](https://github.com/LTplus-AG/ifc-lite/commit/4234a9ee81b2f279dd2e4dfa68b28d374f50daa6), [`7916059`](https://github.com/LTplus-AG/ifc-lite/commit/7916059a4ea36503732ae9b5ba228d6ffc9d3db2), [`10e2113`](https://github.com/LTplus-AG/ifc-lite/commit/10e2113c512d6184c9a0e282568fa182b28ced54), [`3f26f1c`](https://github.com/LTplus-AG/ifc-lite/commit/3f26f1c8dce23ed20eada24c9e7afa4c9b1e1057), [`6fa9bc4`](https://github.com/LTplus-AG/ifc-lite/commit/6fa9bc4fad2718014ccec25a6fa171c7ed0af4e9), [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05), [`fb2ec73`](https://github.com/LTplus-AG/ifc-lite/commit/fb2ec736371ba368f05678897d53ae5308f03d99)]:
+  - @ifc-lite/parser@11.10.1
+  - @ifc-lite/bcf@6.3.0
+  - @ifc-lite/wasm@20.1.1
+  - @ifc-lite/geometry@12.2.0
+  - @ifc-lite/ifcx@8.0.2
+  - @ifc-lite/create@12.0.1
+  - @ifc-lite/mutations@8.0.1
+  - @ifc-lite/sdk@16.0.1
+  - @ifc-lite/export@13.0.1
+  - @ifc-lite/ids@5.2.0
+  - @ifc-lite/cache@3.9.6
+  - @ifc-lite/ids-authoring@0.4.11
+  - @ifc-lite/query@3.1.3
+  - @ifc-lite/viewer-core@0.3.10
+  - @ifc-lite/param-runtime@0.7.0
+  - @ifc-lite/rules@0.11.1
+  - @ifc-lite/diff@0.13.23
+
 ## 0.46.1
 
 ### Patch Changes

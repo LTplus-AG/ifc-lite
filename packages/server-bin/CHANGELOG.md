@@ -1,5 +1,17 @@
 # @ifc-lite/server-bin
 
+## 6.2.1
+
+### Patch Changes
+
+- [#16179](https://github.com/LTplus-AG/ifc-lite/pull/16179) [`355a83e`](https://github.com/LTplus-AG/ifc-lite/commit/355a83eb2a10e01f2dc309fc71aac06aab44556b) Thanks [@louistrue](https://github.com/louistrue)! - Planar cuts check their coordinates in one place before cutting. Invalid coordinates are refused instead of being processed. Shapes of valid input do not change.
+
+- [#16181](https://github.com/LTplus-AG/ifc-lite/pull/16181) [`89f94ae`](https://github.com/LTplus-AG/ifc-lite/commit/89f94ae690079d1ba15df641fe71efe1abbaa8cb) Thanks [@louistrue](https://github.com/louistrue)! - The viewer rebuilds cached meshes, large-model tiles and 2D symbols when you reopen a model so it picks up the geometry fixes after 20.1.0. Clients that request models by hash must upload the original file once to rebuild the server cache.
+  
+  The new server keys end in `-json-v22`, `-parquet-v32` (flat), `-parquet-v33` (shared shapes), `-parquet-metadata-v19`, `-parquet-progress-v13`, `-parquet-optimized-v15`, `-parquet-optimized-metadata-v17`, `-datamodel-v26`, `-datamodel-rooted-v26` and `-symbolic-v17`.
+
+- [#16200](https://github.com/LTplus-AG/ifc-lite/pull/16200) [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8) Thanks [@louistrue](https://github.com/louistrue)! - Correct the README: examples and commands that didn't work as written, missing installation steps and links that led nowhere on npm.
+
 ## 6.2.0
 
 ### Minor Changes

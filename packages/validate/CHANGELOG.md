@@ -1,5 +1,15 @@
 # @ifc-lite/validate
 
+## 0.5.0
+
+### Minor Changes
+
+- [#16175](https://github.com/LTplus-AG/ifc-lite/pull/16175) [`a8e16d3`](https://github.com/LTplus-AG/ifc-lite/commit/a8e16d3b5801ce8a1a90a967e50b2eb6173c0196) Thanks [@louistrue](https://github.com/louistrue)! - Support `ifc-rattle` v0.3.0 (`ifc-schema-check`) alongside `ifc-certify` from earlier releases, and handle v0.3.0 exit status `65` (`NOT SUPPORTED`) as `not-evaluated` while keeping the pre-check and checksum pinning intact.
+
+### Patch Changes
+
+- [#16217](https://github.com/LTplus-AG/ifc-lite/pull/16217) [`22475ea`](https://github.com/LTplus-AG/ifc-lite/commit/22475eacaf0675de8a8c780843e992e23972b81f) Thanks [@louistrue](https://github.com/louistrue)! - `DEFAULT_RATTLE_DOCKER_IMAGE` now pins the fixed `ghcr.io/ltplus-ag/ifc-lite-rattle:v0.3.0` release image instead of `:latest`, which did not exist on GHCR until 2 January 2027.
+
 ## 0.4.0
 
 ### Minor Changes

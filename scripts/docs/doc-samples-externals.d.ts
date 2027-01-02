@@ -51,6 +51,7 @@ declare module 'three' {
   export type DirectionalLight = any;
   export const Group: any;
   export type Group = any;
+  export const Material: any;
   export type Material = any;
   export const Object3D: any;
   export type Object3D = any;
@@ -60,6 +61,8 @@ declare module 'three' {
   export type Scene = any;
   export const WebGLRenderer: any;
   export type WebGLRenderer = any;
+  export const Plane: any;
+  export type Plane = any;
 }
 declare module 'three/addons/controls/OrbitControls.js' {
   export const OrbitControls: any;

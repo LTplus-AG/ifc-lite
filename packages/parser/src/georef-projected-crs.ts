@@ -45,7 +45,7 @@ function resolveMeasureWithUnit(
   // FEET, which would need its own factor) leaves the factor unstated.
   const componentRef = getReference(measure.attributes?.[1]);
   const component = componentRef === undefined ? undefined : resolveEntity(componentRef);
-  if (!isEntityType(component, 'IfcSIUnit')) return undefined;
+  if (!component || !isEntityType(component, 'IfcSIUnit')) return undefined;
   if (String(component.attributes?.[1] ?? '').replace(/\./g, '').toUpperCase() !== 'LENGTHUNIT') return undefined;
   let componentScale = 1;
   const prefix = component.attributes?.[2];
@@ -83,7 +83,7 @@ export function extractProjectedCRS(
     mapUnitScale = 1;
     mapUnitResolved = false;
     const unitEntity = resolveEntity?.(mapUnitRef);
-    if (isEntityType(unitEntity, 'IfcConversionBasedUnit') || isEntityType(unitEntity, 'IfcConversionBasedUnitWithOffset')) {
+    if (unitEntity && (isEntityType(unitEntity, 'IfcConversionBasedUnit') || isEntityType(unitEntity, 'IfcConversionBasedUnitWithOffset'))) {
       // MapUnit is an IfcNamedUnit, which is IfcSIUnit OR
       // IfcConversionBasedUnit (or its …WithOffset subtype). Attribute 2
       // means something different in each: `Prefix` on the SI unit, `Name`
@@ -119,7 +119,7 @@ export function extractProjectedCRS(
             && (expected === undefined || Math.abs(declared - expected) / expected <= 1e-7);
         }
       }
-    } else if (isEntityType(unitEntity, 'IfcSIUnit')) {
+    } else if (unitEntity && isEntityType(unitEntity, 'IfcSIUnit')) {
       // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
       const prefix = unitEntity.attributes?.[2];
       const siName = getString(unitEntity.attributes?.[3])?.replace(/\./g, '').toUpperCase();

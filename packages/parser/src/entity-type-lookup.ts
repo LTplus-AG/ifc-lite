@@ -9,9 +9,9 @@
  *
  * Callers pass `(entities, entitiesByType)` keyed either by canonical
  * PascalCase EXPRESS names (`IfcMaterial`) or by uppercase STEP names
- * (`IFCMATERIAL`, as `IfcParser.parse()` produces). These helpers read both
- * spellings in O(1) per lookup without copying the maps or scanning all
- * entities.
+ * (`IFCMATERIAL`, as `IfcParser.parse()` produces). These helpers use
+ * two keyed lookups and reuse the ID array when only one spelling has IDs;
+ * merging two non-empty arrays takes linear time.
  */
 
 import type { IfcEntity } from './entity-extractor.js';
@@ -56,12 +56,13 @@ export function getEntityIdsByType(
 
 /**
  * True when `entity` is defined and its `type` matches `typeName` under either
- * PascalCase or uppercase STEP spelling.
+ * PascalCase or uppercase STEP spelling. Not a type guard: a `false` only says
+ * the name differs, so callers keep their own check for a missing entity.
  */
 export function isEntityType(
   entity: IfcEntity | undefined,
   typeName: string,
-): entity is IfcEntity {
+): boolean {
   if (!entity || typeof entity.type !== 'string') return false;
   return entity.type === typeName || entity.type.toUpperCase() === typeName.toUpperCase();
 }

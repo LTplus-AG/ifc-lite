@@ -87,7 +87,7 @@ export function extractGeoreferenceCandidates(
     if (!conversion) continue;
     const target = entities.get(conversion.targetCRS);
     let targetCRS: ProjectedCRS | undefined;
-    if (isEntityType(target, 'IfcProjectedCRS') || isEntityType(target, 'IfcGeographicCRS')) {
+    if (target && (isEntityType(target, 'IfcProjectedCRS') || isEntityType(target, 'IfcGeographicCRS'))) {
       targetCRS = isEntityType(target, 'IfcGeographicCRS') ? extractGeographicCRS(target) : extractProjectedCRS(target, resolve);
       const wellKnownText = wellKnownTextFor(target.expressId, getEntityIdsByType(entitiesByType, 'IfcWellKnownText'), resolve);
       if (wellKnownText) targetCRS.wellKnownText = wellKnownText;

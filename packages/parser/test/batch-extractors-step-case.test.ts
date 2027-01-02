@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
+ * Regression for #16136: the legacy batch extractors silently returned empty
+ * results for the maps `IfcParser.parse()` produces.
+ *
  * Verifies that the legacy batch extractors (`extractMaterials`,
  * `extractClassifications`, `extractGeoreferencing`, and
  * `extractGeoreferenceCandidates`) accept the uppercase STEP entity maps
@@ -38,17 +41,20 @@ FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
 #1=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,(#2),#3);
-#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,$);
+#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#5,$);
 #3=IFCUNITASSIGNMENT((#4));
 #4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#5=IFCAXIS2PLACEMENT3D(#6,$,$);
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCRECTANGLEPROFILEDEF(.AREA.,'Web profile',$,0.02,0.3);
 #10=IFCMATERIAL('Concrete','C30/37','Structural');
 #11=IFCMATERIAL('Insulation','Mineral wool','Thermal');
 #12=IFCMATERIAL('Steel','S355','Structural');
 #13=IFCMATERIALLAYER(#10,0.25,.F.,'Core',$,$,1);
 #14=IFCMATERIALLAYER(#11,0.125,.F.,'Outer',$,$,2);
 #15=IFCMATERIALLAYERSET((#13,#14),'Exterior Wall Assembly','Two-layer wall');
-#16=IFCMATERIALPROFILE('Web','Steel web',#12,$,1,'Structural');
-#17=IFCMATERIALPROFILESET('Steel Frame','Primary frame',(#16));
+#16=IFCMATERIALPROFILE('Web','Steel web',#12,#7,1,'Structural');
+#17=IFCMATERIALPROFILESET('Steel Frame','Primary frame',(#16),$);
 #18=IFCMATERIALCONSTITUENT('Binder','Concrete binder',#10,0.6,'Structural');
 #19=IFCMATERIALCONSTITUENTSET('Composite Slab','Composite deck',(#18));
 #20=IFCWALL('0000000000000000000020',$,'Wall-01',$,$,$,$,$,.STANDARD.);
@@ -118,7 +124,7 @@ describe('batch extractors with IfcParser.parse() uppercase STEP maps', () => {
       { relationshipId: 27, relatingMaterialId: 10, materialType: 'Material', relatedObjects: [23] },
     ]);
 
-    // Downstream element-lookup helpers continue to resolve every material shape.
+    // Downstream element-lookup helpers continue to resolve the four supported material shapes.
     expect(getMaterialForElement(20, fromStep)).toBe(15);
     expect(getMaterialNameForElement(20, fromStep)).toBe('Exterior Wall Assembly');
     expect(getMaterialNameForElement(21, fromStep)).toBe('Steel Frame');

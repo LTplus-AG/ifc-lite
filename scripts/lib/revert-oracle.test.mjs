@@ -434,6 +434,29 @@ test('classifyPath: a test-support module that only registers assertions for a t
   // The allowlist is exact: its siblings are real tooling and stay production.
   assert.equal(classifyPath('scripts/lib/revert-oracle.mjs'), 'production');
 });
+test('classifyPath: doc-samples-externals.d.ts is test support for the docs typecheck lane', () => {
+  // Empty type placeholders for check-doc-samples.mjs. Read as production, a
+  // docs PR that only adds one stub trips UNOBSERVED with no test file.
+  assert.equal(classifyPath('scripts/docs/doc-samples-externals.d.ts'), 'test');
+  // Exact, not a scripts/docs/ or *.d.ts rule: the checker and the real-typed
+  // globals file stay production and must still be reported.
+  assert.equal(classifyPath('scripts/docs/check-doc-samples.mjs'), 'production');
+  assert.equal(classifyPath('scripts/docs/doc-samples-globals.d.ts'), 'production');
+});
+test('classifyDiff: a docs-externals stub plus the checker, with no test, still reports the checker', () => {
+  const onlyStub = classifyDiff(parseNameStatus('M\tscripts/docs/doc-samples-externals.d.ts'));
+  assert.deepEqual(onlyStub.production, []);
+  assert.deepEqual(onlyStub.test.map((e) => e.path), ['scripts/docs/doc-samples-externals.d.ts']);
+
+  const mixed = classifyDiff(parseNameStatus(
+    [
+      'M\tscripts/docs/doc-samples-externals.d.ts',
+      'M\tscripts/docs/check-doc-samples.mjs',
+    ].join('\n'),
+  ));
+  assert.deepEqual(mixed.production.map((e) => e.path), ['scripts/docs/check-doc-samples.mjs']);
+  assert.deepEqual(mixed.test.map((e) => e.path), ['scripts/docs/doc-samples-externals.d.ts']);
+});
 test('classifyPath: the skip-guard helpers that only script tests import are tests (#7030)', () => {
   // They return the `skip` value for `node:test`. Read as production, a revert
   // deletes them and every guarded test file dies at import: INCONCLUSIVE for a

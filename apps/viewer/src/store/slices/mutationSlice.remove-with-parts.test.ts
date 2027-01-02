@@ -19,6 +19,7 @@ import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { emptyPlacementState } from '@/lib/model-placement/state';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { roomSlotRef } from '@/lib/collab/model-slot-ref';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
 
 const MODEL = 'm';
@@ -339,5 +340,84 @@ describe('viewer bim.store.removeWithParts (#16138)', () => {
     assert.deepEqual([...state().hiddenEntities], []);
     assert.deepEqual((state().undoStacks.get(MODEL) ?? []).map((m) => m.id), undoBefore, 'undo stack unmoved');
     assert.deepEqual((state().redoStacks.get(MODEL) ?? []).map((m) => m.id), redoBefore, 'redo stack unmoved');
+  });
+
+  it('continues restoring unrelated batch edits and dedicated mesh prunes when recovery delete flushes throw twice', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    await seed(FIXTURE, true);
+    const state = useViewerStore.getState;
+    // Keep MULLION and SHARED_PANEL meshed; leave PANEL and SUB_PART without meshes so their recovery flushes call toGlobalId.
+    const model = state().models.get(MODEL)!;
+    const partialGeo = {
+      ...model.geometryResult!,
+      meshes: model.geometryResult!.meshes.filter((m) => m.expressId === MULLION || m.expressId === SHARED_PANEL),
+    } as GeometryResult;
+    const nextModels = new Map(state().models);
+    nextModels.set(MODEL, { ...model, geometryResult: partialGeo });
+    useViewerStore.setState({ models: nextModels, geometryResult: partialGeo });
+
+    const view = state().mutationViews.get(MODEL)!;
+    // Mixed batch: delete meshed MULLION + unmeshed PANEL -> edit CW2.Name -> delete unmeshed SUB_PART -> edit CW2.Description.
+    view.deleteEntity(MULLION);
+    view.deleteEntity(PANEL);
+    view.setAttribute(CW2, 'Name', 'Edited-1', 'CW-2');
+    view.deleteEntity(SUB_PART);
+    view.setAttribute(CW2, 'Description', 'Edited-2', '$');
+    const batch = view.getMutations();
+    state().recordMutationBatch(MODEL, batch);
+    // Simulate MULLION's mesh having been stashed & pruned when the batch originally ran.
+    useViewerStore.setState((s) => {
+      const m = s.models.get(MODEL)!;
+      const kept = m.geometryResult!.meshes.filter((meshItem) => meshItem.expressId !== MULLION);
+      const stashed = m.geometryResult!.meshes.filter((meshItem) => meshItem.expressId === MULLION);
+      const nextM = new Map(s.models);
+      const geo = { ...m.geometryResult!, meshes: kept } as GeometryResult;
+      nextM.set(MODEL, { ...m, geometryResult: geo });
+      const nextRemoved = new Map(s.removedMeshes);
+      nextRemoved.set(`${MODEL}:${MULLION}`, { meshes: stashed });
+      return { models: nextM, geometryResult: geo, removedMeshes: nextRemoved };
+    });
+
+    const undoBefore = (state().undoStacks.get(MODEL) ?? []).map((m) => m.id);
+    const origToGlobalId = state().toGlobalId;
+    const origMirrorRestore = state().mirrorEntityRestore;
+    const origRoomModels = state().collabRoomModels;
+    const origCanEdit = state().canCollabEdit;
+    t.after(() => useViewerStore.setState({
+      toGlobalId: origToGlobalId,
+      mirrorEntityRestore: origMirrorRestore,
+      collabRoomModels: origRoomModels,
+      canCollabEdit: origCanEdit,
+    }));
+
+    let flushThrows = 0;
+    useViewerStore.setState({
+      collabRoomModels: new Map([[MODEL, roomSlotRef(0)]]),
+      canCollabEdit: () => true,
+      // Undo fails when restoring MULLION (last mutation popped from top).
+      mirrorEntityRestore: (_modelId, entityId) => {
+        if (entityId === MULLION) throw new Error('room refused mullion restore');
+        return true;
+      },
+      // During recovery, both unmeshed deletes (PANEL before CW2.Name, SUB_PART before CW2.Description) throw on hide lookup while tombstoned.
+      toGlobalId: (modelId, expressId) => {
+        if ((expressId === PANEL || expressId === SUB_PART) && view.isDeleted(expressId)) {
+          flushThrows++;
+          throw new Error(`published id missing for #${expressId}`);
+        }
+        return origToGlobalId(modelId, expressId);
+      },
+    });
+
+    state().undo(MODEL);
+
+    assert.equal(flushThrows, 2, 'recovery delete flush must have thrown twice (before each unrelated edit)');
+    assert.equal(view.getAttributeMutationsForEntity(CW2).find((a) => a.name === 'Name')?.value, 'Edited-1', 'first unrelated edit restored despite flush throw');
+    assert.equal(view.getAttributeMutationsForEntity(CW2).find((a) => a.name === 'Description')?.value, 'Edited-2', 'second unrelated edit restored despite second flush throw');
+    for (const id of [MULLION, PANEL, SUB_PART]) assert.equal(view.isDeleted(id), true, `#${id} stays tombstoned`);
+    assert.deepEqual(drawn(), [SHARED_PANEL], 'dedicated mesh of MULLION stays pruned despite sibling lookup throw');
+    assert.equal(state().removedMeshes.has(`${MODEL}:${MULLION}`), true, 'MULLION mesh stays in stash');
+    assert.deepEqual((state().undoStacks.get(MODEL) ?? []).map((m) => m.id), undoBefore, 'undo stack unmoved');
+    assert.deepEqual(state().redoStacks.get(MODEL) ?? [], [], 'redo stack still empty');
   });
 });

@@ -227,22 +227,26 @@ function recordsOfTop(api: StoreApi<ViewerState>, stack: readonly Mutation[], ta
   return new Set([...topStep(api, stack, tags)].filter(({ type }) => types.includes(type)).map(({ entityId }) => entityId));
 }
 
+const isDeferredDeleteStep = (api: StoreApi<ViewerState>, mutation: Mutation, direction: Direction): boolean => {
+  const inv = inverseMutationTargets(api).get(mutation.id);
+  return ((direction === 'undo') === (inv !== undefined)) && (inv ?? mutation).type === 'DELETE_ENTITY';
+};
+
 /** A step that failed part-way: put back what the run had applied, so it is still there to try again. */
 function takeBack(failed: Replay, applied: readonly Mutation[], direction: Direction): boolean {
   let whole = true;
   const finishDeletes = (target: Replay) => {
-    try { flushRedoDeletes(target); }
-    catch (err) { whole = false; console.error('could not flush pending mesh removals during rollback', err); }
+    try { flushRedoDeletes(target); } catch (err) { whole = false; console.error('could not flush pending mesh removals during rollback', err); }
   };
-  finishDeletes(failed);
-  commitStash(failed);
+  finishDeletes(failed); commitStash(failed);
+  const reverse: Direction = direction === 'undo' ? 'redo' : 'undo';
   const replay = startReplay(failed.get, failed.set, failed.api, failed.modelId, applied[0], failed.created);
   for (const mutation of applied) {
-    try { replayStep(replay, mutation, direction === 'undo' ? 'redo' : 'undo'); }
+    if (!isDeferredDeleteStep(failed.api, mutation, reverse)) finishDeletes(replay);
+    try { replayStep(replay, mutation, reverse); }
     catch (err) { whole = false; console.error(`could not take back ${mutation.type} on #${mutation.entityId}`, err); }
   }
-  finishDeletes(replay);
-  commitStash(replay);
+  finishDeletes(replay); commitStash(replay);
   return whole;
 }
 
@@ -302,8 +306,7 @@ function replayHistoryBatch(
     batchId = tag;
 
     const inverseTarget = inverseMutationTargets(api).get(mutation.id);
-    const isDeferredDelete = ((direction === 'undo') === (inverseTarget !== undefined)) && (inverseTarget ?? mutation).type === 'DELETE_ENTITY';
-    if (!isDeferredDelete && !flushDeletes()) break;
+    if (!isDeferredDeleteStep(api, mutation, direction) && !flushDeletes()) break;
     if (inverseTarget && isGeorefMutation(inverseTarget)) {
       flush();
       set((s) => georefPatch(s, modelId, inverseTarget, direction === 'undo' ? 'redo' : 'undo'));

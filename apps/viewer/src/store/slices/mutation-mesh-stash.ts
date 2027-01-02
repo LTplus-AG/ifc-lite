@@ -120,7 +120,7 @@ function applyBatchMeshRemovals(
   const snap = model?.preAlignment;
   const stashedEntries: Array<[string, RemovedMeshStash]> = [];
   const prunedGlobalIds = new Set<number>();
-  const hiddenGlobalIds: number[] = [];
+  const toHide: Array<{ expressId: number; globalId: number }> = [];
   const cross: Partial<ViewerState> = state;
   const hideIdFor = (expressId: number, globalId: number) =>
     usePublishedHideId && cross.toGlobalId ? cross.toGlobalId(modelId, expressId) : globalId;
@@ -143,9 +143,9 @@ function applyBatchMeshRemovals(
         : undefined;
       stashedEntries.push([`${modelId}:${expressId}`, { meshes: pristine, preAlignment }]);
       prunedGlobalIds.add(globalId);
-      if (drawn && sharedGlobalIds.has(globalId)) hiddenGlobalIds.push(hideIdFor(expressId, globalId));
+      if (drawn && sharedGlobalIds.has(globalId)) toHide.push({ expressId, globalId });
     } else if (drawn) {
-      hiddenGlobalIds.push(hideIdFor(expressId, globalId));
+      toHide.push({ expressId, globalId });
     }
   }
 
@@ -158,7 +158,8 @@ function applyBatchMeshRemovals(
     get().pruneGeometryMeshes(prunedGlobalIds);
     get().setPendingMeshRemovals(prunedGlobalIds);
   }
-  if (hiddenGlobalIds.length > 0) {
+  if (toHide.length > 0) {
+    const hiddenGlobalIds = toHide.map(({ expressId, globalId }) => hideIdFor(expressId, globalId));
     if (cross.hideEntities) cross.hideEntities(hiddenGlobalIds);
     else if (cross.hideEntity) for (const gid of hiddenGlobalIds) cross.hideEntity(gid);
   }

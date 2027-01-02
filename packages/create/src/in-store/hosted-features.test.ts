@@ -133,13 +133,14 @@ describe('hostedFeatures', () => {
     expect(batchOpeningReads.every((n) => n === 0)).toBe(true);
     expect(batchIncludes).toBe(0);
 
-    // 2. Deleting the 200-opening wall #5 preserves exact tie order and reads each opening at most once.
+    // 2. Deleting the 200-opening wall #5 preserves exact tie order and reads each opening once per voiding tie (#100 has 2 ties).
     reads.clear();
     const single = hostedFeatures(reader, 5);
     expect(single.relationships).toEqual(ties.map((t) => t.id));
     expect(single.features).toEqual(Array.from({ length: openingCount }, (_, i) => 100 + openingCount - 1 - i));
     expect(reads.get(5) ?? 0).toBe(0);
-    for (let i = 0; i < openingCount; i++) expect(reads.get(100 + i)).toBe(1);
+    expect(reads.get(100)).toBe(2);
+    for (let i = 1; i < openingCount; i++) expect(reads.get(100 + i)).toBe(1);
 
     // 3. Batch graph matches legacy order and deduplicates duplicate host-feature pairs with Set.
     expect(graph.resolveHosted([5])).toEqual(single);

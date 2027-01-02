@@ -1,16 +1,18 @@
 # @ifc-lite/lca
 
 Life cycle assessment for building models: material quantities matched to
-KBOB factors, with what-if overrides. Headless and IFC-free at its core; the
+KBOB or ÖKOBAUDAT factors, with what-if overrides. Headless and IFC-free at its core; the
 caller supplies material shares (one row per element and material layer).
 The optional `fractionSource` on a share and its result row records how the
 volume was divided. The value `equal` flags an assumed split between two or
 more different materials with no usable proportions. Conflicting material assignments
 produce one uncalculated row with the reason `unresolved`.
 
-The package ships no KBOB data. Load an edition from
-[lcadata.ch](https://www.lcadata.ch) with `lcadataSource`, or from a
-`lcadata/dataset@1` file with `staticSource`.
+The package ships no database content. Load a KBOB edition from
+[lcadata.ch](https://www.lcadata.ch) with `lcadataSource`, a pinned
+ÖKOBAUDAT release (converted client-side from the unmodified official BMWSB/BBSR
+CSV) with `oekobaudatSource` / `oekobaudatFileSource`, or a `lcadata/dataset@1`
+file with `staticSource`.
 
 ```ts
 import { calculate, lcadataSource, matchMaterials, applyOverrides, type MaterialQuantity } from '@ifc-lite/lca';
@@ -27,19 +29,26 @@ const whatIf = calculate(shares, dataset, applyOverrides(assignments, [
 
 ## Pieces
 
-- **Dataset** (`parseDataset`, `LcaDataSource`): one immutable edition in the
-  `lcadata/dataset@1` JSON contract. `lcadataSource` reads it from
+- **Dataset** (`parseDataset`, `LcaDataSource`, `datasetCapabilities`): one
+  immutable edition in the `lcadata/dataset@1` JSON contract. Each source
+  declares its life-cycle system (`kbob` vs `en15804`), available indicators,
+  EN 15804 modules (`A1-A3`, `C3`, `C4`, `D`), and biogenic carbon unit
+  (`kg C` for KBOB; `kg CO2-eq` for ÖKOBAUDAT). Missing indicators are
+  unavailable, never `0`. `lcadataSource` reads KBOB from
   [lcadata.ch](https://www.lcadata.ch) (`/api/kbob/datasets/<edition>`, no key
-  needed); `staticSource` wraps a document you already have.
+  needed); `oekobaudatSource` fetches the unmodified official ÖKOBAUDAT CSV
+  (default host `lcadata.ch`, or direct `oekobaudat.de` in Node/CLI), checks
+  its pinned SHA-256, and converts it client-side; `oekobaudatFileSource`
+  reads a local CSV; `staticSource` wraps a document you already have.
   Record `result.datasetVersion` with every assessment.
+- **Comparison** (`compareAssessments`): pairs separate results from different
+  sources with each source's system and version named, never mixing or
+  converting totals between KBOB and EN 15804.
 - **Matching** (`Matcher`, `lexicalMatcher`, `matchMaterials`): authored
-  material name plus element type to ranked dataset codes. The built-in
-  matcher cleans authoring-tool noise, folds umlauts and expands EN/NL/FR
-  terms to KBOB German. A negated descriptor (`Polystyrol (ohne XPS)`) rules
-  out every entry it names. The lexical matcher leaves the assignment for
-  review when a negation is unclear or the name points to conflicting
-  materials, forms or slab thicknesses. A model-backed matcher plugs in
-  behind `Matcher`.
+  material name plus element type to ranked dataset codes. Vocabulary and
+  element-type hints belong to the loaded source (`kbob` vs `oekobaudat` /
+  EN 15804). Uncertain, negated, or multi-material names stay unassigned for
+  review. A model-backed matcher plugs in behind `Matcher`.
 - **Calculation** (`calculate`): quantity in the declared unit times one
   published factor. Mass conversions use the dataset's `massPer`; a published
   range needs `massRange`. Nothing is estimated: a share that cannot be
@@ -116,4 +125,6 @@ not in the 15-entry shortlist, so better retrieval, not a stronger model, is
 the next gain.
 
 KBOB data: Koordinationskonferenz der Bau- und Liegenschaftsorgane der
-öffentlichen Bauherren. Credit `dataset.attribution` in reports.
+öffentlichen Bauherren. ÖKOBAUDAT data: BMWSB / BBSR (intended for whole-building
+LCA only, not individual building products; dataset owners remain responsible for
+values). Credit `dataset.attribution` in reports.

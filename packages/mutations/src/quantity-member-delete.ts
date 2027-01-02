@@ -100,7 +100,10 @@ export function deleteQuantityOverlay(
 ): Mutation | null {
   ctx.refuseParameterValues(entityId, qsetName, 'delete from');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
-  const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
+  // A file set hidden by a whole-set deletion holds nothing to remove: a member tombstone would
+  // publish over the set's tombstone and bring its other members back.
+  const baseQsets = ctx.getBaseQuantitiesForEntity(entityId)
+    .filter(qset => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, qset));
   // Without a reader the file may hold this quantity too, unless the whole set is already masked (#14977).
   const mark = markDeleted || (!skipHistory && !ctx.hasQuantityBase() && !ctx.deletedQsets.has(`${entityId}:${qsetName}`));
   const deleted = deleteQuantityMember({

@@ -15,7 +15,7 @@ import { guardOutputs } from '../same-file.js';
 import { StepExporter } from '@ifc-lite/export';
 import type { StructuralDerivationOptions, StructuralDerivationReport } from '@ifc-lite/create';
 import { createHeadlessContext } from '../loader.js';
-import { getFlag, hasFlag, fatal, printJson, writeOutput } from '../output.js';
+import { getFlag, hasFlag, fatal, printJson, writeOutput, writeWarnings } from '../output.js';
 
 const USAGE = `Usage: ifc-lite derive-structural <file.ifc> --out <out.ifc> [options]
 
@@ -84,6 +84,7 @@ export async function deriveStructuralCommand(args: string[]): Promise<void> {
       + (refused ? 'Nothing is written unless --analysis-model-exists add.\n' : derivable ? 'The missing members go into a new one.\n' : '\n'));
   }
   const writes = !dryRun && derivable && !refused;
+  let warnings: string[] = [];
   if (writes) {
     try {
       // Report what was written: derive plans again from the same state.
@@ -92,7 +93,9 @@ export async function deriveStructuralCommand(args: string[]): Promise<void> {
       fatal(error instanceof Error ? error.message : String(error));
     }
     const schema = (store.schemaVersion ?? 'IFC4') as 'IFC2X3' | 'IFC4' | 'IFC4X3';
-    await writeOutput(new StepExporter(store, backend.getMutationView() ?? undefined).export({ schema, applyMutations: true }).content, out);
+    const exported = new StepExporter(store, backend.getMutationView() ?? undefined).export({ schema, applyMutations: true });
+    warnings = exported.stats.warnings;
+    await writeOutput(exported.content, out);
   }
 
   if (json) {
@@ -100,6 +103,8 @@ export async function deriveStructuralCommand(args: string[]): Promise<void> {
   } else {
     printReport(report, dryRun ? 'Dry run: nothing written' : derivable ? null : 'Nothing to derive: nothing written');
   }
+  // On stderr in both modes, so --json stdout keeps its shape.
+  writeWarnings(warnings);
   // After the report, so scripts get both the report and a non-zero exit.
   if (refused && !dryRun) fatal('Refused: nothing written (--analysis-model-exists add derives the missing members into a new model)');
 }

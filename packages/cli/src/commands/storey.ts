@@ -17,7 +17,7 @@ import { writeFile } from 'node:fs/promises';
 import { StepExporter } from '@ifc-lite/export';
 import type { StoreyDeleteMode, StoreyLevelEdit, StoreySummary } from '@ifc-lite/create';
 import { createHeadlessContext } from '../loader.js';
-import { fatal, hasFlag, printJson } from '../output.js';
+import { fatal, hasFlag, printJson, writeWarnings } from '../output.js';
 import { checkOutFlag } from '../out-flag-commands.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
@@ -141,9 +141,12 @@ export async function storeyCommand(args: string[]): Promise<void> {
     if (!out) refuse('--out <file.ifc> is required (or use --dry-run)');
     const schema = (store.schemaVersion ?? 'IFC4') as Schema;
     const exported = new StepExporter(store, backend.getMutationView() ?? undefined).export({ schema, applyMutations: true });
+    const { warnings } = exported.stats;
     await writeFile(out!, exported.content);
     if (json) printJson({ ...summary, output: out, storeys: rows() });
     else process.stderr.write(`Written to ${out}\n`);
+    // On stderr in both modes, so --json stdout keeps its shape.
+    writeWarnings(warnings);
   };
   // A refused write reports as edit and delete do: with --json, a JSON document naming the refusal.
   const run = <T>(write: () => T, summary: Record<string, unknown> = {}): T => {

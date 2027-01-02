@@ -635,12 +635,13 @@ END-ISO`));
     });
 
     it.each([
-      ['missing ifcxparam::baked attribute', (body: IfcxFile['data'][number]) => { delete body.attributes!['ifcxparam::baked']; }, /bake marker is missing/i, false],
-      ['empty ifcxparam::baked string', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = ''; }, /bake marker is invalid/i, true],
-      ['empty ifcxparam::baked.outputDigest', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = { outputDigest: '' }; }, /bake marker is invalid/i, false],
-      ['non-string ifcxparam::baked attribute', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = 42; }, /bake marker is invalid/i, true],
-      ['non-string ifcxparam::baked.outputDigest', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = { outputDigest: 42 }; }, /bake marker is invalid/i, false],
-    ] as const)('refuses a recorded shape with %s', async (_, mutate, expectedError, existing) => {
+      ['missing ifcxparam::baked attribute', (body: IfcxFile['data'][number]) => { delete body.attributes!['ifcxparam::baked']; }, /Stored shape bake marker is missing/, /bake marker is invalid/i, false],
+      ['null ifcxparam::baked attribute', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = null; }, /Stored shape bake marker is invalid/, /missing/i, false],
+      ['empty ifcxparam::baked string', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = ''; }, /Stored shape bake marker is invalid/, /missing/i, true],
+      ['empty ifcxparam::baked.outputDigest', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = { outputDigest: '' }; }, /Stored shape bake marker is invalid/, /missing/i, false],
+      ['non-string ifcxparam::baked attribute', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = 42; }, /Stored shape bake marker is invalid/, /missing/i, true],
+      ['non-string ifcxparam::baked.outputDigest', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = { outputDigest: 42 }; }, /Stored shape bake marker is invalid/, /missing/i, false],
+    ] as const)('refuses a recorded shape with %s', async (_, mutate, expectedError, unexpectedError, existing) => {
       captureStdout();
       captureStderr();
       const { dir, src } = await makeInput();
@@ -652,6 +653,7 @@ END-ISO`));
       vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`exit ${code}`); });
       await expect(convertCommand([src, '--schema', 'IFC4', '--ifcx-mode', 'products', '--json', '--out', out])).rejects.toThrow('exit 1');
       expect(stderrBuf).toMatch(expectedError);
+      expect(stderrBuf).not.toMatch(unexpectedError);
       expect(stderrBuf).not.toMatch(/content path mismatch|checksum mismatch/i);
       expect(stderrBuf).toContain(owner.path);
       expect(stderrBuf).toContain('Body');

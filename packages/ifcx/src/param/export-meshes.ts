@@ -5,7 +5,7 @@
 import { ATTR, type ComposedNode } from '../types.js';
 import type { BakedNodeCheck, outputFaultReader } from './baked-nodes.js';
 import type { ExportElement, ExportIssueCode, ExportMesh } from './export-scene-types.js';
-import { bakedPath, missingReferences } from './carrier.js';
+import { bakedPath, missingReferences, ownNullMasks } from './carrier.js';
 import { isKnownRelease, PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 import { determinant, IDENTITY, localMatrix, transformPoint, type Matrix } from './matrix.js';
 
@@ -115,7 +115,7 @@ export function addBakedMeshes(
         if (!child || missingReferences.has(child)) {
           shapeError = `Stored shape ${name} is missing`;
         } else if (typeof marker !== 'string' || !marker) {
-          shapeError = child.attributes.has(PARAM_BAKED)
+          shapeError = child.attributes.has(PARAM_BAKED) || ownNullMasks(child)?.has(PARAM_BAKED)
             ? `Stored shape bake marker is invalid for ${name}`
             : `Stored shape bake marker is missing for ${name}`;
         } else if (marker === expected && child.path !== bakedPath(expected)) {

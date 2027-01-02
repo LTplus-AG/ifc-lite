@@ -57,9 +57,9 @@ function anonymizeSeeds(m: LoadedModel, input: Record<string, unknown>): Set<num
   const key = authored.trim();
   if (typeof input.storey === 'string' && !key) throw invalid('storey must not be blank.');
   if (key) {
-    const id = key.replace(/^#/, '');
-    // An explicit '#id' is an id only, never a Name or name fragment.
-    const isId = key.startsWith('#');
+    // An explicit '#id' (# plus digits) is an id only, never a Name or name fragment.
+    const isId = /^#\d+$/.test(key);
+    const id = isId ? key.slice(1) : key;
     const storeys = m.bim.storeys();
     // A bare number is an id or an exact name, never a fragment ('1' must not pick 'Level 10').
     const fragment = isId || /^\d+$/.test(key) ? [] : storeys.filter((s) => s.name?.trim().toLowerCase().includes(key.toLowerCase()));

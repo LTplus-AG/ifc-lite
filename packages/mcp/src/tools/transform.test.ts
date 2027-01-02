@@ -799,6 +799,18 @@ describe('model_anonymize', () => {
     expect(res.structuredContent.seedCount).toBe(3);
   });
 
+  it('matches a storey whose Name starts with # when it is not # plus digits (#16138)', async () => {
+    const path = join(tmp, 'hash-storey.ifc');
+    await writeFile(path, model('N', '#Nord'), 'utf-8');
+    ctx.registry.remove('a');
+    ctx.registry.add(await loadIfcModel(path, { modelId: 'n' }));
+    const res = await call('model_anonymize', { storey: '#Nord', file_path: join(tmp, 'anon-nord.ifc') });
+    expect(res.structuredContent.seedCount).toBe(3);
+    // An explicit #digits id that does not exist still fails as ENTITY_NOT_FOUND, never matching a Name.
+    await expect(call('model_anonymize', { storey: '#999', file_path: join(tmp, 'anon-missing-id.ifc') }))
+      .rejects.toMatchObject({ code: 'ENTITY_NOT_FOUND' });
+  });
+
   it('fails loudly on a storey that does not exist', async () => {
     await expect(call('model_anonymize', { storey: 'Level 9', file_path: join(tmp, 'x.ifc') })).rejects.toMatchObject({ code: 'ENTITY_NOT_FOUND' });
   });

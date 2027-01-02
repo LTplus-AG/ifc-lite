@@ -38,8 +38,10 @@ export function ghostFootprints(meshes: readonly MeshData[], plane: Workplane): 
   for (const mesh of meshes) {
     const pts: Vec2[] = [];
     const p = mesh.positions;
+    const o = mesh.origin;
+    const ox = o ? o[0] : 0, oy = o ? o[1] : 0, oz = o ? o[2] : 0;
     for (let i = 0; i + 2 < p.length; i += 3) {
-      const l = plane.renderToLocal([p[i], p[i + 1], p[i + 2]]);
+      const l = plane.renderToLocal([p[i] + ox, p[i + 1] + oy, p[i + 2] + oz]);
       pts.push([l[0], l[1]]);
     }
     const hull = convexHull(pts);

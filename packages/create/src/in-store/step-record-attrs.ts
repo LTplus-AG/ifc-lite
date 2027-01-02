@@ -58,6 +58,7 @@ function parseStepToken(token: string): IfcAttributeValue {
   if (t === '*') return '*';
   if (/^#\d+$/.test(t)) return t;
   if (/^\.[A-Z0-9_]+\.$/i.test(t)) return t.toUpperCase();
+  if (/^"[0-3][0-9A-F]*"$/i.test(t)) return t.toUpperCase();
   if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) return stepText(decodeStepStringLiteral(t.slice(1, -1)));
   if (t.startsWith('(') && t.endsWith(')')) return parseStepAttributeList(t.slice(1, -1));
   if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) {

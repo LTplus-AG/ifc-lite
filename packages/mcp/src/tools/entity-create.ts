@@ -89,6 +89,7 @@ function createEffectiveLookup(m: ReturnType<typeof resolveModel>): EffectiveEnt
         const createdType = view.getNewEntityType(expressId);
         if (createdType !== null) return createdType;
       }
+      // @raw-entity-enumeration-ok point lookup of one entity's base class after checking live overlay retypes/creations; checkRef guards existence and tombstones
       const indexed = (m.store.entityIndex.byId.get(expressId) ?? m.store.deferredEntityIndex?.get(expressId))?.type;
       if (indexed !== undefined) return indexed;
       const tableType = m.store.entities.getTypeName(expressId);

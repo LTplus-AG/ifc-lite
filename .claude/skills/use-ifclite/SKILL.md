@@ -17,12 +17,14 @@ terminals: many commands accept `--json` (use `--format json` for tabular JSON f
 `export` or `schedule`), and **stdout is data, stderr is status**. Check each
 command's help for its output and exit codes. Prefer it over hand-parsing IFC text.
 
-## Start here (every session)
+## Start here
+
+Run `ifc-lite --help` to choose a command. For an existing file, start with `ifc-lite info model.ifc --json`. Before `eval` or `run`, inspect `ifc-lite schema`.
 
 ```bash
-ifc-lite --help            # all commands
-ifc-lite schema            # full SDK API as JSON (namespaces, methods, params) — read before writing eval/run code
+ifc-lite --help                  # all commands
 ifc-lite info model.ifc --json   # schema version, entity counts, storeys, top types
+ifc-lite schema                  # full SDK API as JSON — read before writing eval/run code
 ```
 
 If `ifc-lite` isn't installed, run via `npx @ifc-lite/cli <command>` or install
@@ -40,19 +42,27 @@ ifc-lite query model.ifc --type IfcDoor --count
 # Inspect one entity fully
 ifc-lite props model.ifc --id 42
 
-# Export
+# Export (use `schedule` for a readable list and `export --format csv` for raw rows)
+ifc-lite schedule model.ifc --preset door --format md
 ifc-lite export model.ifc --format csv --type IfcWall --columns Name,GlobalId,Pset_WallCommon.FireRating --out walls.csv
-ifc-lite export model.ifc --format ifc --schema IFC4 --out filtered.ifc
+ifc-lite export model.ifc --format ifc --schema IFC4 --out model-v4.ifc
 
-# Validate against IDS rules (exit 1 on failure)
+# Check a file:
+#   validate checks structure. Add --express for EXPRESS rules.
+#   ids checks a model against an IDS and exits 1 for failed specifications or an empty ruleset.
+#   check runs your own rules.
+#   ids lint checks the IDS file itself.
+ifc-lite validate model.ifc --json
 ifc-lite ids model.ifc requirements.ids --json
+ifc-lite check model.ifc --rules checks.rules.json
+ifc-lite ids lint requirements.ids --json
 
-# Create IFC from scratch (29 element types)
+# Create IFC from scratch (29 accepted names, including two hosted forms that cannot run alone)
 ifc-lite create wall --start 0,0,0 --end 5,0,0 --height 3 --thickness 0.2 --out wall.ifc
 
 # Combine / convert / compare
 ifc-lite merge arch.ifc struct.ifc mep.ifc --out federated.ifc
-ifc-lite convert model.ifc --schema IFC4 --out v4.ifc
+ifc-lite convert model.ifc --schema IFC4 --out v4.ifc     # or --schema IFC5 for IFCX
 ifc-lite diff v1.ifc v2.ifc --by-entity --json
 
 # Models in an OCI registry: any model argument may be oci://host/repo:tag
@@ -60,9 +70,6 @@ ifc-lite diff v1.ifc v2.ifc --by-entity --json
 ifc-lite info oci://ghcr.io/acme/tower-model:rev-b --json
 # Publish a local .ifc (refuses an existing tag unless --overwrite; .ifczip not yet)
 ifc-lite oci push oci://ghcr.io/acme/tower-model:rev-c tower.ifc --json
-
-# Structural sanity check
-ifc-lite validate model.ifc --json
 ```
 
 ## The power tools: `eval` and `run`
@@ -73,16 +80,18 @@ When no flag fits, drop into the full SDK. The `bim` object is the entire
 ```bash
 ifc-lite eval model.ifc "bim.query().byType('IfcWall').count()"
 ifc-lite eval model.ifc "bim.storeys().map(s => s.name)"
-ifc-lite run analysis.js model.ifc           # a .js file with `bim` available globally
+ifc-lite run analysis.js model.ifc           # a .js file with `bim` in scope in the script body
 ```
 
 `ifc-lite ask model.ifc "how many walls?"` maps plain-English questions to common
-recipes — handy for quick one-offs, but `eval` is more precise.
+recipes — handy for quick one-offs, but `eval` is more precise. In standalone
+Node/TypeScript scripts, open files with `openModel` from `@ifc-lite/sdk/headless`
+and use `bim.query()` (`bim.query.byType()` is only inside the viewer sandbox).
 
-For the **command overview and the flags of the main commands** (the 29
-`create` element types, `export`, `schedule`, `ids`, `bsdd`, `lod`, `flow`,
-`view`/`analyze`), read [`cli-reference.md`](./cli-reference.md). For any other
-command, run `ifc-lite <command> --help`.
+For the **command overview and selected flags** (`create` accepted names,
+`export`, `schedule`, `ids`, `bsdd`, `lod`, `flow`, `view`/`analyze`), read
+[`cli-reference.md`](./cli-reference.md). For any other command, run
+`ifc-lite <command> --help`.
 
 ## Rules that keep IFC output correct
 
@@ -94,17 +103,19 @@ These are non-negotiable when emitting IFC names or editing models:
 - **STEP type names are stored UPPERCASE.** Don't hand-case them — query
   results already carry the resolved IFC type in `EntityData.type` (e.g.
   `entity.type === 'IfcWall'`), so read that instead of reconstructing it.
-- **Single vs federated models are both first-class.** When multiple files are
-  merged/federated, IDs are namespaced; resolve through the federation registry
-  rather than assuming `globalId === expressId`. (Single-model fallback: they're
-  equal.)
+- **Single vs federated models are both first-class.** In our viewer, pass the
+  numeric `globalId` to `resolveEntityRef` to recover the model and `expressId`,
+  including edited entities. The single-model fallback uses
+  `globalId === expressId`. For your own read-only renderer use
+  `federationRegistry`. In scripts keep the entity ref and read the active model
+  ID with `bim.model.activeId()`.
 - **`--where` filters** use `PsetName.PropName=Value` (e.g.
   `Pset_WallCommon.IsExternal=true`).
 - **Coordinates are IFC Z-up** `[x, y, z]` when creating elements.
 
 ## Tips for agent use
 
-1. Pass `--json` on query/info/props/validate/diff (or `--format json` on `export`/`schedule`); pipe to `jq` for filtering.
+1. Use `--json` on `query`, `info`, `validate` and `diff`. `props` always prints JSON. For `export` or `schedule` use `--format json`. Pipe to `jq` for filtering.
 2. Run `ifc-lite schema` before writing `eval`/`run` code.
 3. Use `--count` for quick counts; `--all` to get full entity data in one call.
 4. Use `create --from-json` (reads stdin) for programmatic generation.
@@ -112,24 +123,24 @@ These are non-negotiable when emitting IFC names or editing models:
 
 ## Running as an MCP server (tool-calling agents)
 
-For agents that speak the Model Context Protocol, `@ifc-lite/mcp` exposes the
-same capabilities as more than 100 typed tools (model/query/IDS/BCF/clash/
-export/viewer/mutation/storeys/layers/flow) plus pre-baked prompts.
+For agents that speak the Model Context Protocol, `@ifc-lite/mcp` exposes more
+than 100 typed BIM tools, subject to session scope (model/query/IDS/BCF/clash/
+export/viewer/mutation/storeys/layers/flow), plus pre-baked prompts.
 
 ```bash
-ifc-lite mcp ./model.ifc                 # stdio transport (default)
-ifc-lite mcp ./model.ifc --read-only     # hide all mutation tools
-ifc-lite mcp ./arch.ifc ./struct.ifc     # several files, one session
-ifc-lite mcp --transport http --port 8765 --token <secret>
-# (equivalent standalone binary: ifc-lite-mcp …)
+# With the CLI installed:
+ifc-lite mcp ./model.ifc                       # stdio transport (default)
+ifc-lite mcp install --client claude-code      # also: claude-desktop, cursor, vscode
+
+# Without the CLI installed:
+npx -y @ifc-lite/mcp ./model.ifc
 ```
 
-In Claude Code, the `ifc-lite` plugin from this repository runs the viewer bridge for you:
+In Claude Code, install the `ifc-lite` plugin from this repository if you also want this skill and the viewer bridge:
 
 ```bash
 claude plugin marketplace add LTplus-AG/ifc-lite
 claude plugin install ifc-lite@ifc-lite
 ```
 
-Tool families, the discovery-first calling pattern and interactive result surfaces are documented in
-[`mcp-tools.md`](./mcp-tools.md).
+Optional launch modes (`--read-only`, multiple files, `--bridge`, HTTP transport, `--viewer`), tool families, the discovery-first calling pattern and interactive result surfaces are documented in [`mcp-tools.md`](./mcp-tools.md).

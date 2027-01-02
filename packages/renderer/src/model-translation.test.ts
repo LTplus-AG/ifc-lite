@@ -65,6 +65,106 @@ function recordingGpu() {
 }
 
 describe('whole-model renderer placement (#4226)', () => {
+  it('fits only replacement geometry after a full clear without drawings (#2425)', () => {
+    const renderer = new Renderer({ width: 256, height: 256,
+      getBoundingClientRect: () => ({ width: 256, height: 256 }) } as unknown as HTMLCanvasElement);
+    const { device, pipeline } = recordingGpu();
+    const internals = renderer as unknown as { device: { isInitialized(): boolean; getDevice(): GPUDevice }; pipeline: RenderPipeline };
+    internals.device = { isInitialized: () => true, getDevice: () => device };
+    internals.pipeline = pipeline;
+    assert.ok(renderer.loadGeometry([triangle(1, 0, -1000)]).ok);
+    renderer.getScene().clear();
+    assert.ok(renderer.addMeshes([triangle(2, 0, 100)]).ok);
+    renderer.fitToView();
+    assert.deepEqual(renderer.getCamera().getTarget(), { x: 100.5, y: 0.5, z: 0 });
+    renderer.getScene().clear();
+    assert.equal(renderer.getModelBounds(), null);
+  });
+
+  it('keeps surviving point clouds in the fit after a full clear (#2425)', () => {
+    const renderer = new Renderer({} as HTMLCanvasElement);
+    renderer.setModelBounds({ min: { x: -100, y: -100, z: -100 }, max: { x: 100, y: 100, z: 100 } });
+    const internals = renderer as unknown as { pointCloudRenderer: { getBounds(): unknown } };
+    internals.pointCloudRenderer = { getBounds: () => ({ min: [1, 2, 3], max: [3, 4, 5] }) };
+    renderer.getScene().clear();
+    renderer.fitToView();
+    assert.deepEqual(renderer.getCamera().getTarget(), { x: 2, y: 3, z: 4 });
+  });
+
+  it('keeps existing bounds when an extent-defining drawing survives a full clear (#2425)', () => {
+    const renderer = new Renderer({ width: 256, height: 256,
+      getBoundingClientRect: () => ({ width: 256, height: 256 }) } as unknown as HTMLCanvasElement);
+    const { device, pipeline } = recordingGpu();
+    const internals = renderer as unknown as {
+      device: { isInitialized(): boolean; getDevice(): GPUDevice };
+      pipeline: RenderPipeline;
+      overlays: { section2DOverlayRenderer: { setLineOverlay(): void } };
+    };
+    internals.device = { isInitialized: () => true, getDevice: () => device };
+    internals.pipeline = pipeline;
+    internals.overlays.section2DOverlayRenderer = { setLineOverlay() {} };
+
+    assert.ok(renderer.loadGeometry([triangle(1, 0, -1000)]).ok);
+    renderer.setLineOverlay('annotation', new Float32Array([100, 0, 0, 110, 0, 0]));
+    renderer.getScene().clear();
+    assert.deepEqual(renderer.getModelBounds(), {
+      min: { x: -1000, y: 0, z: -0.5 },
+      max: { x: 110, y: 1, z: 0.5 },
+    });
+    renderer.fitToView();
+    assert.deepEqual(renderer.getCamera().getTarget(), { x: -445, y: 0.5, z: 0 });
+  });
+
+  it('recomputes when a drawing is removed before first bounds use after clear, or uploaded only after clear (#2425)', () => {
+    const renderer = new Renderer({ width: 256, height: 256,
+      getBoundingClientRect: () => ({ width: 256, height: 256 }) } as unknown as HTMLCanvasElement);
+    const { device, pipeline } = recordingGpu();
+    const internals = renderer as unknown as {
+      device: { isInitialized(): boolean; getDevice(): GPUDevice };
+      pipeline: RenderPipeline;
+      overlays: { section2DOverlayRenderer: { setLineOverlay(): void } };
+    };
+    internals.device = { isInitialized: () => true, getDevice: () => device };
+    internals.pipeline = pipeline;
+    internals.overlays.section2DOverlayRenderer = { setLineOverlay() {} };
+
+    // Removing the drawing before the first bounds read lets the clear refresh drop old bounds.
+    assert.ok(renderer.loadGeometry([triangle(1, 0, -1000)]).ok);
+    renderer.setLineOverlay('annotation', new Float32Array([100, 0, 0, 110, 0, 0]));
+    renderer.getScene().clear();
+    renderer.setLineOverlay('annotation', null);
+    assert.equal(renderer.getModelBounds(), null);
+
+    // Uploading a new drawing after clear (when none survived) drops the cleared building first.
+    assert.ok(renderer.loadGeometry([triangle(2, 0, -1000)]).ok);
+    renderer.getScene().clear();
+    renderer.setLineOverlay('annotation', new Float32Array([100, 0, 0, 110, 0, 0]));
+    renderer.fitToView();
+    assert.deepEqual(renderer.getCamera().getTarget(), { x: 105, y: 0, z: 0 });
+  });
+
+  it('keeps grow-only overlay bounds when no clear happens (#2425)', () => {
+    const renderer = new Renderer({ width: 256, height: 256,
+      getBoundingClientRect: () => ({ width: 256, height: 256 }) } as unknown as HTMLCanvasElement);
+    const { device, pipeline } = recordingGpu();
+    const internals = renderer as unknown as {
+      device: { isInitialized(): boolean; getDevice(): GPUDevice };
+      pipeline: RenderPipeline;
+      overlays: { section2DOverlayRenderer: { setLineOverlay(): void } };
+    };
+    internals.device = { isInitialized: () => true, getDevice: () => device };
+    internals.pipeline = pipeline;
+    internals.overlays.section2DOverlayRenderer = { setLineOverlay() {} };
+
+    assert.ok(renderer.loadGeometry([triangle(1, 0, 0)]).ok);
+    renderer.setLineOverlay('annotation', new Float32Array([100, 0, 0, 110, 0, 0]));
+    renderer.setLineOverlay('annotation', new Float32Array([20, 0, 0, 30, 0, 0]));
+    renderer.setLineOverlay('annotation', null);
+    assert.deepEqual(renderer.getModelBounds(), {
+      min: { x: 0, y: 0, z: -0.5 },
+      max: { x: 110, y: 1, z: 0.5 },
+    });
+  });
   it('uploads extracted merged geometry in its source batch frame without losing the RTE anchor (#5010, #5049)', () => {
     const renderer = new Renderer({ width: 256, height: 256,
       getBoundingClientRect: () => ({ width: 256, height: 256 }) } as unknown as HTMLCanvasElement);

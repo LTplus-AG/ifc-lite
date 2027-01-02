@@ -378,6 +378,34 @@ describe('keep unread BCF topic and project files (#16140)', () => {
     expect(again.topics.get(TOPIC_1)?.viewpoints).toEqual([]);
   });
 
+  // Guards main: a view whose image was cleared doesn't get another image that carries its Guid.
+  it.each([`Snapshot_${VP_1}.png`, `${VP_1}_snapshot.jpg`])('does not give %s to a view whose image was cleared', async (name) => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const zip = new JSZip();
+    zip.file('bcf.version', versionXml('2.1'));
+    zip.file(`${TOPIC_1}/markup.bcf`, `<?xml version="1.0" encoding="UTF-8"?>
+<Markup>
+  <Topic Guid="${TOPIC_1}">
+    <Title>Cleared image</Title>
+    <CreationDate>2026-01-01T00:00:00Z</CreationDate>
+    <CreationAuthor>a@example.com</CreationAuthor>
+  </Topic>
+  <Viewpoints Guid="${VP_1}"><Viewpoint>a.bcfv</Viewpoint><Snapshot>shot.png</Snapshot></Viewpoints>
+</Markup>`, { createFolders: false });
+    zip.file(`${TOPIC_1}/a.bcfv`, cameraXml(VP_1, '2.1'), { createFolders: false });
+    zip.file(`${TOPIC_1}/shot.png`, PNG_A, { createFolders: false });
+    zip.file(`${TOPIC_1}/${name}`, PNG_B, { createFolders: false });
+
+    const project = await readBCF(await packZip(zip));
+    const view = project.topics.get(TOPIC_1)!.viewpoints[0];
+    expect(view.snapshotData).toEqual(PNG_A);
+    delete view.snapshot;
+    delete view.snapshotData;
+    const again = await readBCF(await writeBCF(await readBCF(await writeBCF(project))));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/image of a view/));
+    expect(again.topics.get(TOPIC_1)?.viewpoints.map((v) => [v.guid, v.snapshotData])).toEqual([[VP_1, undefined]]);
+  });
+
   // Fails on main: the file is dropped. Packed without compression, so a reused buffer would show up in the bytes.
   it('keeps the original bytes when the caller reuses the input buffer', async () => {
     const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);

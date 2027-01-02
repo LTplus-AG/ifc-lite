@@ -168,6 +168,7 @@ async function writeTopicFolder(
 
   // Derive archive file names ONCE, keeping main's names unless a kept file collides (#3612, #16140).
   const specs = topic.viewpoints.map((vp, i) => ({
+    guid: bcfGuid(vp.guid, version),
     needsBcfv: !isSnapshotOnlyViewpoint(vp, snapshotBytes[i], version),
     snapshotExt: snapshotBytes[i] !== undefined ? snapshotExt(vp) : undefined,
   }));

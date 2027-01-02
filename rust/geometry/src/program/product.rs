@@ -32,6 +32,8 @@ use super::retained::{RetainedSelection, LogicalRetainedValue};
 mod merged;
 mod run;
 #[cfg(test)]
+mod far_item_drop_tests;
+#[cfg(test)]
 mod mapping_budget_tests;
 use merged::{Merged, Prepared};
 

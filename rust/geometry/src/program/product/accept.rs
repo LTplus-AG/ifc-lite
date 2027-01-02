@@ -56,13 +56,14 @@ impl<'a> ProductControl<'a> {
             Action::Cache { item, raw } => {
                 let result = source_mesh(item, control.take_result()?, hygiene);
                 let (id, raw, boolean) = (item.id, *raw, is_boolean(item));
-                // While a later body tier remains, a failed item is a recorded
-                // drop, as in the styled walk: the tier keeps its other items,
-                // and an empty tier moves on. A program stop ends the product.
+                // In the styled walk, and while a later body tier remains, a
+                // failed item is a recorded drop, in whichever frame it was
+                // meshed: the tier keeps its other items, and an empty tier
+                // moves on. A program stop ends the product.
                 self.child = Child::None;
                 Some(match result {
                     Ok(mesh) => self.mesh_done(Ok(mesh), id, raw, boolean),
-                    Err(error) if self.fallback.is_some() => {
+                    Err(error) if self.styled.is_some() || self.fallback.is_some() => {
                         match MappingControl::drop_styled_root(item, error, router) {
                             Ok(()) => self.advance(),
                             Err(error) => Action::Complete(Err(error)),

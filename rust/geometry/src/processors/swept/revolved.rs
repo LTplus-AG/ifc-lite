@@ -36,7 +36,19 @@ impl RevolvedAreaSolidProcessor {
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
     ) -> Result<plan::RevolvedPlan> {
-        plan::lower(entity, decoder, quality, &self.profile_processor)
+        self.lower_in_frame(entity, decoder, quality, None)
+    }
+
+    /// [`Self::lower`] with `rtc_file_units` subtracted in f64, so a solid at
+    /// survey coordinates is swept near the origin.
+    fn lower_in_frame(
+        &self,
+        entity: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        quality: TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
+    ) -> Result<plan::RevolvedPlan> {
+        plan::lower(entity, decoder, quality, rtc_file_units, &self.profile_processor)
     }
 }
 
@@ -45,8 +57,7 @@ impl GeometryProcessor for RevolvedAreaSolidProcessor {
         quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        if rtc_file_units.is_some() { return None; }
-        Some(self.lower(entity, decoder, quality).map(|plan| crate::program::OwnedConstructor::new(Constructor::Revolved(plan))))
+        Some(self.lower_in_frame(entity, decoder, quality, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::Revolved(plan))))
     }
 
     fn process(

@@ -122,6 +122,36 @@ pub trait GeometryProcessor {
     }
 }
 
+/// Mesh `entity` with `rtc_file_units` subtracted from its coordinates: in f64
+/// where `processor` can, or from the finished mesh, which then shares the
+/// frame but not the precision. `None` is a plain [`GeometryProcessor::process`].
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn mesh_in_rtc_frame(
+    processor: &dyn GeometryProcessor,
+    entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    schema: &IfcSchema,
+    quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
+) -> Result<Mesh> {
+    let Some(rtc) = rtc_file_units else {
+        return processor.process(entity, decoder, schema, quality);
+    };
+    if let Some(plan) = processor.lower_owned(entity, decoder, quality, Some(rtc)) {
+        return plan?.evaluate();
+    }
+    if let Some(mesh) = processor.process_in_rtc_frame(entity, decoder, schema, quality, rtc) {
+        return mesh;
+    }
+    let mut mesh = processor.process(entity, decoder, schema, quality)?;
+    for vertex in mesh.positions.chunks_exact_mut(3) {
+        let near = std::array::from_fn(|k| f64::from(vertex[k]) - [rtc.0, rtc.1, rtc.2][k]);
+        vertex.copy_from_slice(&crate::scalar::narrow_coords(near));
+    }
+    mesh.rtc_applied = true;
+    Ok(mesh)
+}
+
 // The RTC-hook regression lives beside the trait on purpose: a test-only
 // override implementing `process_in_rtc_frame` cannot compile against a tree
 // where the hook does not exist, so a whole-file production revert (the CI
@@ -219,5 +249,44 @@ mod rtc_hook_tests {
             mesh.positions
         );
         assert_eq!(mesh.indices, vec![0, 1, 2]);
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::{mesh_in_rtc_frame, GeometryProcessor};
+    use crate::{Mesh, Result, TessellationQuality};
+    use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
+
+    /// Knows nothing of a frame, like the solids swept along a curve.
+    struct Plain;
+
+    impl GeometryProcessor for Plain {
+        fn process(&self, _: &DecodedEntity, _: &mut EntityDecoder, _: &IfcSchema, _: TessellationQuality) -> Result<Mesh> {
+            let mut mesh = Mesh::new();
+            mesh.positions = vec![20_000.0, 7_000.0, 1.0, 20_001.0, 7_000.0, 1.0, 20_000.0, 7_001.0, 1.0];
+            mesh.indices = vec![0, 1, 2];
+            Ok(mesh)
+        }
+
+        fn supported_types(&self) -> Vec<IfcType> {
+            Vec::new()
+        }
+    }
+
+    /// The other operand of a boolean may be rebased, so this one has to be too.
+    #[test]
+    fn a_processor_without_a_frame_is_moved_into_it() {
+        let mut decoder = EntityDecoder::new("#1=IFCCARTESIANPOINT((0.,0.,0.));");
+        let entity = decoder.decode_by_id(1).unwrap();
+        let mut mesh = |frame| {
+            mesh_in_rtc_frame(&Plain, &entity, &mut decoder, &IfcSchema::new(), TessellationQuality::default(), frame).unwrap()
+        };
+        let moved = mesh(Some((20_000.0, 7_000.0, 0.0)));
+        assert_eq!(moved.positions, [0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
+        assert!(moved.rtc_applied);
+        let plain = mesh(None);
+        assert_eq!(plain.positions[0], 20_000.0);
+        assert!(!plain.rtc_applied);
     }
 }

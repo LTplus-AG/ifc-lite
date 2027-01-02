@@ -42,6 +42,7 @@ impl BooleanClippingProcessor {
         outer: Mesh,
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
     ) -> (Mesh, bool) {
         let Some(voids) = void_refs(operand) else {
             return (outer, false);
@@ -60,7 +61,7 @@ impl BooleanClippingProcessor {
             };
             // One shell at a time: an earlier shell that fails to mesh stops
             // before any later shell is read.
-            match ShellPlan::lower(shell_id, kind, decoder, quality).and_then(ShellPlan::evaluate) {
+            match ShellPlan::lower(shell_id, kind, decoder, quality, rtc_file_units).and_then(ShellPlan::evaluate) {
                 Ok(mesh) if !mesh.is_empty() => void_meshes.push(mesh),
                 _ => return refuse(VoidFault::ShellDidNotMesh),
             }

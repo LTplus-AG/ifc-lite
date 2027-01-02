@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned production tapered extrusion over admitted sampled profile regions.
 //! Start/end correspondence and uniform-extrusion substitution retain current
-//! production admission. Lengths and Position remain in IFC file units.
+//! production admission. Lengths and Position remain in IFC file units, with an
+//! RTC frame folded into Position.
 
 use crate::{
     extrusion::{apply_transform, extrude_profile_lofted, extrude_regions},
     processors::{
         extrusion::extrusion_local_transform,
         extrusion_frame::{center_returned_profiles, compose_extrusion_transform},
+        swept_frame::rebase_position,
     },
     profile::Profile2D,
     profiles::{is_walk_refusal, ProfileProcessor},
@@ -25,6 +27,8 @@ pub(crate) enum TaperedExtrusionPlan {
         direction: Vector3<f64>,
         depth: f64,
         position: Option<Matrix4<f64>>,
+        /// `position` holds the RTC offset (`Mesh::rtc_applied`).
+        rtc_applied: bool,
         recentered: bool,
     },
 }
@@ -33,6 +37,7 @@ pub(super) fn lower(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
     profile_processor: &ProfileProcessor,
 ) -> Result<TaperedExtrusionPlan> {
     let start_attr = entity
@@ -52,7 +57,7 @@ pub(super) fn lower(
     let crate::processors::extrusion_params::ExtrusionParams {
         direction,
         depth,
-        mut position,
+        position,
     } = crate::processors::extrusion_params::ExtrusionParams::decode(
         entity,
         decoder,
@@ -82,6 +87,7 @@ pub(super) fn lower(
             _ => None,
         };
 
+    let mut position = rebase_position(position, None, rtc_file_units);
     let recentered = position.as_mut().is_some_and(|frame| {
         let ends = end_regions_opt.as_deref_mut().unwrap_or_default();
         center_returned_profiles(&mut start_regions, ends, frame)
@@ -92,6 +98,7 @@ pub(super) fn lower(
         direction,
         depth,
         position,
+        rtc_applied: rtc_file_units.is_some(),
         recentered,
     })
 }
@@ -104,6 +111,7 @@ impl TaperedExtrusionPlan {
             direction,
             depth,
             position,
+            rtc_applied,
             recentered,
         } = self
         else {
@@ -142,6 +150,7 @@ impl TaperedExtrusionPlan {
         if let Some(pos) = position.as_ref().filter(|_| apply_position) {
             apply_transform(&mut mesh, pos);
         }
+        mesh.rtc_applied = *rtc_applied;
 
         Ok(mesh)
     }

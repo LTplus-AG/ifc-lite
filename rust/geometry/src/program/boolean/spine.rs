@@ -106,7 +106,7 @@ impl BooleanMachine {
             // Any other IfcHalfSpaceSolid is a plane clip: an IfcBoxedHalfSpace's
             // Enclosure is only a computation hint (#7688 PROC-S19).
             if polygonal || second.ifc_type.is_subtype_of(IfcType::IfcHalfSpaceSolid) {
-                let Some(plane) = recorder.half_space_plane_or_record(&second, decoder) else {
+                let Some(plane) = recorder.half_space_plane_or_record(&second, self.rtc_file_units(), decoder) else {
                     return self.without_operand(steps, operator, host, recorder);
                 };
                 let cut = Cut { steps, host };
@@ -155,7 +155,7 @@ impl BooleanMachine {
             Ok(None) => {
                 return self.without_operand(cut.steps, BoolOp::Difference, cut.host, recorder);
             }
-            Ok(Some(prism)) => Some(prism),
+            Ok(Some(prism)) => Some(prism.in_rtc_frame(self.rtc_file_units())),
             Err(_) => None,
         };
         // The gate's unit scale is read with the cutter.

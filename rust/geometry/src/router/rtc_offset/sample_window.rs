@@ -7,11 +7,39 @@
 //! (`sample_rtc_anchor_for_ids`).
 
 use super::GeometryRouter;
+use crate::coord_is_large;
 use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::{is_geometry_job, EntityDecoder, RtcVerdict};
 
 /// Cap on usable translation samples per RTC detection window.
 const MAX_SAMPLES: usize = 50;
+
+/// The votes read so far.
+#[derive(Default)]
+struct Window {
+    translations: Vec<(f64, f64, f64)>,
+    near: usize,
+}
+
+impl Window {
+    /// Add a vote, and whether the verdict is now certain.
+    ///
+    /// A full window is, and so is one with more than half of a full one near:
+    /// on every axis those votes lie within the threshold, and the ones still
+    /// to come (24 of 50 at most) are too few to move the median past them on
+    /// either side. Reading on would only cost the scan and the probes.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn decided_by(&mut self, vote: Option<(f64, f64, f64)>) -> bool {
+        let Some(translation) = vote else { return false };
+        self.near += usize::from(!coord_is_large(translation));
+        self.translations.push(translation);
+        self.translations.len() == MAX_SAMPLES || self.near > MAX_SAMPLES / 2
+    }
+
+    fn verdict(&self) -> Option<(f64, f64, f64)> {
+        (!self.translations.is_empty()).then(|| GeometryRouter::rtc_offset_from_translations(&self.translations))
+    }
+}
 
 impl GeometryRouter {
     /// [`Self::detect_rtc_offset_for_file`]'s window with no placement-bounds
@@ -81,14 +109,14 @@ impl GeometryRouter {
         // budget. Otherwise a file that emits 50+ alignment segments before its
         // real large-coordinate solids would fill the window with abstentions,
         // sample zero positions, and miss the re-basing the solids need.
-        let translations: Vec<(f64, f64, f64)> = spans
-            .filter_map(|(start, end)| {
-                let entity = decoder.decode_at_uncached(start, end).ok()?;
-                self.sample_element_translation(&entity, decoder)
-            })
-            .take(MAX_SAMPLES)
-            .collect();
-        (!translations.is_empty()).then(|| Self::rtc_offset_from_translations(&translations))
+        let mut window = Window::default();
+        for (start, end) in spans {
+            let Ok(entity) = decoder.decode_at_uncached(start, end) else { continue };
+            if window.decided_by(self.sample_element_translation(&entity, decoder)) {
+                break;
+            }
+        }
+        window.verdict()
     }
 
     /// The RTC verdict for `content`: the median over the canonical sample
@@ -161,17 +189,15 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
         router_of: &mut dyn FnMut(u32, &mut EntityDecoder) -> Option<&'r GeometryRouter>,
     ) -> Option<RtcVerdict> {
-        let mut translations = Vec::new();
+        let mut window = Window::default();
         for (id, start, end) in spans {
             let Some(router) = router_of(id, decoder) else { continue };
             let Ok(entity) = decoder.decode_at_uncached(start, end) else { continue };
-            translations.extend(router.sample_element_translation(&entity, decoder));
-            if translations.len() == MAX_SAMPLES {
+            if window.decided_by(router.sample_element_translation(&entity, decoder)) {
                 break;
             }
         }
-        (!translations.is_empty())
-            .then(|| RtcVerdict::of_anchor(Self::rtc_offset_from_translations(&translations)))
+        window.verdict().map(RtcVerdict::of_anchor)
     }
 
     /// The `(id, start, end)` span of every entity the mesh pre-passes schedule,
@@ -188,3 +214,7 @@ impl GeometryRouter {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "sample_window_tests.rs"]
+mod tests;

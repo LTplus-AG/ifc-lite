@@ -7,7 +7,10 @@
 
 use crate::{
     extrusion::{apply_transform, extrude_regions},
-    processors::extrusion_frame::{center_returned_profiles, compose_extrusion_transform},
+    processors::{
+        extrusion_frame::{center_returned_profiles, compose_extrusion_transform},
+        swept_frame::rebase_position,
+    },
     profile::Profile2D,
     profiles::ProfileProcessor,
     Error, Mesh, Result, TessellationQuality, Vector3,
@@ -15,8 +18,9 @@ use crate::{
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
-/// File-unit regions and their matching placement, before unit scale,
-/// object/mapping placement or RTC publication. Source IDs retain attribution.
+/// File-unit regions and their matching placement, before unit scale and
+/// object/mapping placement. An RTC frame is already folded into `position`
+/// in f64. Source IDs retain attribution.
 /// Empty profiles short-circuit before direction/depth/Position admission.
 #[derive(Debug, Clone)]
 pub(crate) enum ExtrusionPlan {
@@ -37,6 +41,8 @@ pub(crate) enum ExtrusionPlan {
         direction: Vector3<f64>,
         depth: f64,
         position: Option<Matrix4<f64>>,
+        /// `position` holds the RTC offset (`Mesh::rtc_applied`).
+        rtc_applied: bool,
         recentered: bool,
     },
 }
@@ -45,6 +51,7 @@ pub(super) fn lower(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
     profile_processor: &ProfileProcessor,
 ) -> Result<ExtrusionPlan> {
     let profile_attr = entity
@@ -66,12 +73,15 @@ pub(super) fn lower(
     let super::super::extrusion_params::ExtrusionParams {
         direction,
         depth,
-        mut position,
+        position,
     } = super::super::extrusion_params::ExtrusionParams::decode(
         entity,
         decoder,
         "ExtrudedAreaSolid",
     )?;
+    // The offset goes first: a profile it brings back is then centred like one
+    // that Position brings back.
+    let mut position = rebase_position(position, None, rtc_file_units);
     let recentered = position
         .as_mut()
         .is_some_and(|frame| center_returned_profiles(&mut regions, &mut [], frame));
@@ -82,6 +92,7 @@ pub(super) fn lower(
         direction,
         depth,
         position,
+        rtc_applied: rtc_file_units.is_some(),
         recentered,
     })
 }
@@ -97,6 +108,7 @@ impl ExtrusionPlan {
                 direction,
                 depth,
                 position,
+                rtc_applied,
                 recentered,
                 ..
             } => {
@@ -107,6 +119,7 @@ impl ExtrusionPlan {
                 if let Some(pos) = position.as_ref().filter(|_| apply_position) {
                     apply_transform(&mut mesh, pos);
                 }
+                mesh.rtc_applied = *rtc_applied;
                 Ok(mesh)
             }
         }

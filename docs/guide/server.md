@@ -388,6 +388,7 @@ const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
   positions: m.positions,
+  origin: m.origin, // the place of a mesh far out: a vertex is origin + position
   normals: m.normals,
   indices: m.indices,
   color: m.color,
@@ -1280,6 +1281,7 @@ const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
   positions: m.positions,
+  origin: m.origin, // the place of a mesh far out: a vertex is origin + position
   normals: m.normals,
   indices: m.indices,
   color: m.color,

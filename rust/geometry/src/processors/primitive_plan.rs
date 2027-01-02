@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned production primitive parameters before router scale and placement.
 
+use crate::processors::swept_frame::rebase_position;
 use crate::{extrusion::apply_transform, scale_segments, Error, Mesh, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
@@ -10,6 +11,8 @@ use nalgebra::Matrix4;
 pub(crate) struct BlockPlan {
     pub dimensions: [f64; 3],
     pub position: Option<Matrix4<f64>>,
+    /// `position` holds the RTC offset (`Mesh::rtc_applied`).
+    pub rtc_applied: bool,
 }
 
 /// Raw IFC file-unit radius with the production quality's segment counts.
@@ -19,6 +22,8 @@ pub(crate) struct SpherePlan {
     pub slices: usize,
     pub stacks: usize,
     pub position: Option<Matrix4<f64>>,
+    /// `position` holds the RTC offset (`Mesh::rtc_applied`).
+    pub rtc_applied: bool,
 }
 
 pub(super) fn lower_block(
@@ -44,6 +49,7 @@ pub(super) fn lower_block(
     Ok(BlockPlan {
         dimensions: [x, y, z],
         position,
+        rtc_applied: false,
     })
 }
 
@@ -68,6 +74,7 @@ pub(in crate::processors) fn lower_sphere(
         slices,
         stacks,
         position,
+        rtc_applied: false,
     })
 }
 
@@ -84,22 +91,38 @@ fn primitive_position(
 }
 
 impl BlockPlan {
+    /// Fold `rtc_file_units` into Position in f64, before the box is moved.
+    pub(crate) fn in_rtc_frame(mut self, rtc_file_units: Option<(f64, f64, f64)>) -> Self {
+        self.position = rebase_position(self.position, None, rtc_file_units);
+        self.rtc_applied = rtc_file_units.is_some();
+        self
+    }
+
     pub(crate) fn evaluate(&self) -> Mesh {
         let [x, y, z] = self.dimensions;
         let mut mesh = super::build_axis_aligned_box(x, y, z);
         if let Some(position) = &self.position {
             apply_transform(&mut mesh, position);
         }
+        mesh.rtc_applied = self.rtc_applied;
         mesh
     }
 }
 
 impl SpherePlan {
+    /// See [`BlockPlan::in_rtc_frame`].
+    pub(crate) fn in_rtc_frame(mut self, rtc_file_units: Option<(f64, f64, f64)>) -> Self {
+        self.position = rebase_position(self.position, None, rtc_file_units);
+        self.rtc_applied = rtc_file_units.is_some();
+        self
+    }
+
     pub(crate) fn evaluate(&self) -> Mesh {
         let mut mesh = super::super::sphere::build_uv_sphere(self.radius, self.slices, self.stacks);
         if let Some(position) = &self.position {
             apply_transform(&mut mesh, position);
         }
+        mesh.rtc_applied = self.rtc_applied;
         mesh
     }
 }

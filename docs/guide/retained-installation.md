@@ -2,6 +2,22 @@
 
 This maintainer guide moved to [docs/contributing/retained-installation.md](../contributing/retained-installation.md).
 
+<a id="installing-and-hosting-retained-engines-draft"></a>
+
+Sections that moved:
+
+<a id="build-and-stage"></a>
+[Build and stage](../contributing/retained-installation.md#build-and-stage)
+
+<a id="source-availability-and-notices"></a>
+[Source availability and notices](../contributing/retained-installation.md#source-availability-and-notices)
+
+<a id="url-layout-and-headers"></a>
+[URL layout and headers](../contributing/retained-installation.md#url-layout-and-headers)
+
+<a id="verify-the-installed-copy"></a>
+[Verify the installed copy](../contributing/retained-installation.md#verify-the-installed-copy)
+
 ## Production on ifclite.com (opt-in setting)
 
 See [Production on ifclite.com (opt-in setting)](../contributing/retained-installation.md#production-on-ifclitecom-opt-in-setting).

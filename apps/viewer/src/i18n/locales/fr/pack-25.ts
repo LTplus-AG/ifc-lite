@@ -282,6 +282,17 @@ export const pack25Fr = {
     many: '« {name} » : {count} de définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
     other: '« {name} » : {count} définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
   },
+  'loadReportPanel.drawnShorter': {
+    one: '« {name} » : {count} élément est dessiné plus court que ne l’indique le fichier : ses sections dépassent la fin de sa ligne. Vérifiez la position des sections dans le logiciel d’où provient le modèle.',
+    many: '« {name} » : {count} d’éléments sont dessinés plus courts que ne l’indique le fichier : leurs sections dépassent la fin de leurs lignes. Vérifiez la position des sections dans le logiciel d’où provient le modèle.',
+    other: '« {name} » : {count} éléments sont dessinés plus courts que ne l’indique le fichier : leurs sections dépassent la fin de leurs lignes. Vérifiez la position des sections dans le logiciel d’où provient le modèle.',
+  },
+  'loadReportPanel.drawnShorterUnlisted': {
+    one: '{count} autre entrée n’est pas listée. Son élément peut aussi être absent ou incomplet.',
+    many: '{count} d’autres entrées ne sont pas listées. Leurs éléments peuvent aussi être absents ou incomplets.',
+    other: '{count} autres entrées ne sont pas listées. Leurs éléments peuvent aussi être absents ou incomplets.',
+  },
+  'loadReportPanel.drawnShorterEntity': '{drawn} sur {written} dessinés · #{sourceId} dans le fichier',
   "loadReportPanel.unreadableLength": "Impossible de lire l’unité de longueur de « {name} ». La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
   "loadReportPanel.invalidLengthFactor": "Le facteur de conversion des longueurs de « {name} » est invalide. La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
   "loadReportPanel.refusedLength": "L’unité de longueur de « {name} » est illisible ou son facteur de conversion est invalide. La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",

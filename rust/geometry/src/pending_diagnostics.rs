@@ -5,11 +5,12 @@ use super::{take_pending_mapped_bool_failures, BoolFailure, PENDING_MAPPED_BOOL_
 use ifc_lite_core::IfcType;
 use std::marker::PhantomData;
 
-/// Curve-cap and refused-face reports pending on this thread.
+/// Curve-cap, refused-face and line-cut reports pending on this thread.
 #[derive(Debug, Default)]
 struct SourceReports {
     curve_capped: bool,
     face_refused: Vec<IfcType>,
+    line_cuts: Vec<crate::processors::LineCut>,
 }
 
 #[derive(Debug, Default)]
@@ -23,12 +24,14 @@ impl Pending {
             source: SourceReports {
                 curve_capped: crate::processors::take_curve_capped(),
                 face_refused: crate::processors::take_face_refused(),
+                line_cuts: crate::processors::take_line_cuts(),
             },
             mapped: take_pending_mapped_bool_failures(),
         }
     }
     fn publish(self) {
         crate::processors::restore_reports(self.source.curve_capped, &self.source.face_refused);
+        crate::processors::note_line_cuts(&self.source.line_cuts);
         PENDING_MAPPED_BOOL_FAILURES.with(|pending| pending.borrow_mut().extend(self.mapped));
     }
 }

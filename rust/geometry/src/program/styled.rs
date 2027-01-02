@@ -59,6 +59,9 @@ pub(super) struct StyledControl<'a> {
 }
 
 impl<'a> StyledControl<'a> {
+    /// The element this walk draws.
+    pub(super) fn element(&self) -> &'a DecodedEntity { self.element }
+
     /// The layered slices, or one sub-mesh per item; `allow_instancing`
     /// gates the #1623 don't-bake decision, `textures` keeps UVs (#1781).
     pub(super) fn product(element: &'a DecodedEntity, allow_instancing: bool,

@@ -76,6 +76,9 @@ pub(super) struct LayerControl<'a> {
 }
 
 impl<'a> LayerControl<'a> {
+    /// The element this walk draws.
+    pub(super) fn element(&self) -> &'a DecodedEntity { self.element }
+
     /// The gateway attempt through the router's material-layer index.
     pub(super) fn index(element: &'a DecodedEntity, ids: &'a [u32]) -> Self {
         Self { element, ids, mode: Mode::Index, state: State::Eligibility }

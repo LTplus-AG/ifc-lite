@@ -7,6 +7,7 @@
 //!    refused consistently across `IfcLinearPlacement`,
 //!    `IfcSectionedSolidHorizontal`, and `AlignmentAxis::evaluate`, instead of
 //!    clamping in linear placement and extrapolating in sectioned solids.
+//!    A solid along an `IfcPolyline` keeps the part that lies on the line.
 //! 2. `IfcPointByDistanceExpression.DistanceAlong` typed as `IfcParameterValue`
 //!    must convert `IfcCircle` (plane angle * radius) and `IfcLine` (scaled by
 //!    `Dir.Magnitude`) and refuse unsupported basis curves in `IfcLinearPlacement`
@@ -64,6 +65,11 @@ fn gradient_100m_ifc(linear_dist: &str, sec_start: &str, sec_end: &str) -> Strin
 
 fn origin_of(m: &[f64; 16]) -> [f64; 3] {
     [m[12], m[13], m[14]]
+}
+
+fn x_range(mesh: &ifc_lite_geometry::Mesh) -> (f32, f32) {
+    let x = || mesh.positions.iter().step_by(3).copied();
+    (x().fold(f32::INFINITY, f32::min), x().fold(f32::NEG_INFINITY, f32::max))
 }
 
 #[test]
@@ -165,7 +171,7 @@ fn out_of_range_stations_refused_across_all_three_consumers_on_gradient_curve() 
 }
 
 #[test]
-fn out_of_range_stations_refused_on_polyline_basis() {
+fn out_of_range_stations_place_nothing_past_a_polyline() {
     let make = |d_linear: f64, d_sec_a: f64, d_sec_b: f64| {
         format!(
             "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4X3_ADD2'));\nENDSEC;\nDATA;\n\
@@ -196,7 +202,10 @@ fn out_of_range_stations_refused_on_polyline_basis() {
         assert!((m[12] - d).abs() < 1e-9);
     }
 
-    // Out-of-range stations refused for both linear placement and sectioned solid.
+    // This differs from the first fix of #15022, which refused the solid too. A
+    // placement is a point: on the line or not. A solid is a range: the part on
+    // the line is certain, so it is drawn and the missing length is reported.
+    // Still nothing is evaluated past the line.
     for bad in [-10.0, -0.01, 100.01, 110.0] {
         let (a, b) = if bad < 0.0 { (bad, 50.0) } else { (0.0, bad) };
         let src = make(bad, a, b);
@@ -208,17 +217,46 @@ fn out_of_range_stations_refused_on_polyline_basis() {
             "polyline linear placement must refuse {bad}",
         );
         assert!(decoder.refused_records() > 0);
+        let (from, to, missing) = if bad < 0.0 { (0.0, 50.0, -bad) } else { (0.0, 100.0, bad - 100.0) };
         let s = decoder.decode_by_id(15).unwrap();
-        assert!(
-            router.process_representation_item(&s, &mut decoder).is_err(),
-            "polyline sectioned solid must refuse {bad}",
-        );
+        let mesh = router.process_representation_item(&s, &mut decoder).expect("part on the line");
+        assert_eq!(x_range(&mesh), (from, to), "{bad}: drawn past the line");
+        let (total, named) = router.take_budget_refusal_report();
+        assert_eq!((total, named.len()), (1, 1), "{bad}: one line");
+        let drawn = ((to - from) * 1000.0).round();
+        assert_eq!((named[0].source_id, named[0].limit, named[0].reached),
+            (15, drawn as u32, (f64::from(drawn) + missing * 1000.0).round() as u64), "{bad}");
     }
 
+    // Both sections off the line: nothing of the solid is certain.
+    for (a, b) in [(-10.0, -5.0), (105.0, 110.0), (-10.0, 0.0), (100.0, 110.0)] {
+        let src = make(0.0, a, b);
+        let mut decoder = EntityDecoder::with_index(&src, build_entity_index(&src));
+        let s = decoder.decode_by_id(15).unwrap();
+        assert!(GeometryRouter::new().process_representation_item(&s, &mut decoder).is_err(), "{a} to {b}");
+    }
+
+    // Not a polyline: a composite can have segments the sampler left out, so the
+    // end it reads need not be the real end.
+    let src = make(0.0, 0.0, 110.0)
+        .replace("#3=IFCPOLYLINE((#1,#2));", "#30=IFCPOLYLINE((#1,#2));\n#31=IFCCOMPOSITECURVESEGMENT(.DISCONTINUOUS.,.T.,#30);\n#3=IFCCOMPOSITECURVE((#31),.F.);");
+    let mut decoder = EntityDecoder::with_index(&src, build_entity_index(&src));
+    let s = decoder.decode_by_id(15).unwrap();
+    assert!(GeometryRouter::new().process_representation_item(&s, &mut decoder).is_err(), "composite");
+
+    // A section that changes across the end: its shape there is not in the file.
+    let src = make(0.0, 0.0, 110.0)
+        .replace("#15=", "#16=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,3.,1.);\n#15=")
+        .replace("(#10,#10)", "(#10,#16)");
+    let mut decoder = EntityDecoder::with_index(&src, build_entity_index(&src));
+    let s = decoder.decode_by_id(15).unwrap();
+    let error = GeometryRouter::new().process_representation_item(&s, &mut decoder).unwrap_err().to_string();
+    assert!(error.contains("the section changes across the end of the line"), "{error}");
+
     // Sloping polyline (horizontal 100 m, vertical 50 m -> 3D length sqrt(12500) ≈ 111.8034 m)
-    // with IFC4x1 IfcDistanceExpression AlongHorizontal = .F. refuses stations past 3D length.
+    // with IFC4x1 IfcDistanceExpression AlongHorizontal = .F. ends the solid at the 3D length.
     let len_3d = 100.0_f64.hypot(50.0);
-    for (d, expect_ok) in [(len_3d, true), (len_3d + 0.05, false), (-0.05, false)] {
+    for (d, notes) in [(len_3d, 0), (len_3d + 0.05, 1), (-0.05, 1)] {
         let (a, b) = if d < 0.0 { (d, 10.0) } else { (0.0, d) };
         let src = format!(
             "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4X1'));\nENDSEC;\nDATA;\n\
@@ -233,11 +271,12 @@ fn out_of_range_stations_refused_on_polyline_basis() {
         );
         let mut decoder = EntityDecoder::with_index(&src, build_entity_index(&src));
         let s = decoder.decode_by_id(13).unwrap();
-        assert_eq!(
-            GeometryRouter::new().process_representation_item(&s, &mut decoder).is_ok(),
-            expect_ok,
-            "AlongHorizontal=.F. station {d} (3D len {len_3d})",
-        );
+        let router = GeometryRouter::new();
+        let mesh = router.process_representation_item(&s, &mut decoder).expect("part on the line");
+        let end = if d < 0.0 { 10.0 * 100.0 / len_3d } else { 100.0 };
+        let (x0, x1) = x_range(&mesh);
+        assert!(x0.abs() < 1e-5 && (x1 - end as f32).abs() < 1e-5, "station {d} (3D len {len_3d}): {x0} to {x1}");
+        assert_eq!(router.take_budget_refusal_report().0, notes, "station {d}");
     }
 }
 

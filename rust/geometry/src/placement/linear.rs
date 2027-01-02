@@ -6,7 +6,7 @@
 
 mod basis;
 
-pub(crate) use basis::{sample_basis, BasisSample};
+pub(crate) use basis::{polyline_end, sample_basis, BasisSample};
 use super::{admit_mesh_range, missing, unsupported, Axis2Placement, PlacementError, PlacementResult};
 use crate::alignment::station::resolve_distance_along;
 use crate::axis_projection::linear_placement_axes;

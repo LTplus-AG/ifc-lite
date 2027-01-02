@@ -10,7 +10,7 @@
 //! Swept solids along such curves are also meshed through the public element
 //! path (`GeometryRouter::process_element`).
 
-use ifc_lite_core::{EntityDecoder, IfcSchema};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema};
 use ifc_lite_geometry::{GeometryRouter, Mesh, Point3, ProfileProcessor, Result, TessellationQuality};
 
 const CHORD_TOL_M: f64 = 5.0e-4;
@@ -91,6 +91,28 @@ fn parameter_trimmed_gradient_directrix_starts_and_ends_at_the_parameters() {
     assert!((first.x - 150.0).abs() < 1e-9 && (first.z - crest_elevation(150.0)).abs() < 1e-9);
     assert!((last.x - 300.0).abs() < 1e-9 && (last.z - 98.0).abs() < 1e-9);
     assert!(points.windows(2).all(|pair| pair[1].x > pair[0].x));
+}
+
+/// The crest without the grade after its parabola: that parabola has no end
+/// grade, so the profile cannot be read. The directrix is refused, with and
+/// without bounds, and a disk along it is reported as dropped. Before, the
+/// unbounded directrix was the flat BaseCurve, and the disk lay at height 0.
+#[test]
+fn a_profile_that_cannot_be_read_is_refused_instead_of_lying_at_height_0() {
+    let unreadable = CREST.replace("((#12,#16),", "((#12),");
+    assert_ne!(unreadable, CREST);
+    for (start, end) in [(None, None), (Some(0.0), Some(200.0))] {
+        let refused = points(&unreadable, 17, start, end);
+        assert!(refused.is_err(), "{refused:?}");
+    }
+    let drawn = |curve: &str| {
+        with_element(&format!("{curve}\n#30=IFCSWEPTDISKSOLID(#17,0.05,$,$,$);"), |router, element, decoder| {
+            let parts = router.process_element_with_submeshes(element, decoder).unwrap();
+            (parts.sub_meshes.len(), router.take_unsupported_items().into_iter().collect::<Vec<_>>())
+        })
+    };
+    assert_eq!(drawn(&unreadable), (0, vec![("IfcSweptDiskSolid".to_string(), 1)]));
+    assert_eq!(drawn(CREST), (1, vec![]));
 }
 
 /// A length bound is measured along the 3D curve. On the vertical end the
@@ -202,9 +224,12 @@ fn steep_circular_profile_stays_within_chord_tolerance() {
     assert!(worst <= CHORD_TOL_M, "{worst}");
 }
 
-/// Mesh `items` (curve, profile and solid entities, the solid as #30) as the
-/// body of a building element proxy, through the public element path.
-fn element_mesh(items: &str) -> Mesh {
+/// Run `f` on a building element proxy whose body is `items` (curve, profile
+/// and solid entities, the solid as #30).
+fn with_element<T>(
+    items: &str,
+    f: impl FnOnce(&GeometryRouter, &DecodedEntity, &mut EntityDecoder) -> T,
+) -> T {
     let source = format!(
         "{items}\n\
         #40=IFCCARTESIANPOINT((0.,0.,0.));\n\
@@ -219,7 +244,12 @@ fn element_mesh(items: &str) -> Mesh {
     let mut decoder = EntityDecoder::with_index(&source, index);
     let router = GeometryRouter::with_units(&source, &mut decoder);
     let element = decoder.decode_by_id(46).unwrap();
-    let mesh = router.process_element(&element, &mut decoder).unwrap();
+    f(&router, &element, &mut decoder)
+}
+
+/// Mesh the element of [`with_element`] through the public element path.
+fn element_mesh(items: &str) -> Mesh {
+    let mesh = with_element(items, |router, element, decoder| router.process_element(element, decoder)).unwrap();
     assert!(!mesh.indices.is_empty(), "no mesh");
     assert!(mesh.positions.iter().chain(&mesh.normals).all(|c| c.is_finite()), "non-finite vertex or normal");
     mesh

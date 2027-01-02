@@ -10,13 +10,15 @@ use super::GeometryProgram;
 use crate::router::processing::SourceHygiene;
 use crate::{Error, GeometryRouter, Mesh, Point3, Result, Vector3};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use std::cell::OnceCell;
 
 pub(crate) type OpeningBounds = Vec<(Point3<f64>, Point3<f64>, Option<Vector3<f64>>)>;
 
 /// Owns only reached items and numerical state; the probed element is lent
-/// by the owning controller to each source request.
+/// by the owning controller to each source request, and kept for reports.
 pub(crate) struct OpeningProgram {
     meshes: bool,
+    element: OnceCell<DecodedEntity>,
     phase: Phase,
     items: std::vec::IntoIter<DecodedEntity>,
     item: Option<DecodedEntity>,
@@ -31,12 +33,14 @@ pub(crate) struct OpeningChild<'a> {
     parts: bool,
     /// The occurrence's merged body: a product walk, which runs in place.
     walk: bool,
+    /// Names a solid the probe shortened; otherwise the host's walk would.
+    owner: Option<&'a DecodedEntity>,
 }
 
 impl<'a> OpeningChild<'a> {
     /// An opening occurrence's merged body under boolean-operand hygiene.
     pub(crate) fn body(entity: &'a DecodedEntity) -> Self {
-        Self { program: GeometryProgram::product(entity, SourceHygiene::BooleanOperand), parts: true, walk: true }
+        Self { program: GeometryProgram::product(entity, SourceHygiene::BooleanOperand), parts: true, walk: true, owner: None }
     }
 
     /// Drive the child's own requests. A stop reached by one request ends the
@@ -49,17 +53,24 @@ impl<'a> OpeningChild<'a> {
             crate::resource::check_current()?;
             return self.program.drain_parts(router, decoder);
         }
-        let fault = |error| protocol(&format!("opening child {error:?}"));
-        loop {
-            crate::resource::check_current()?;
-            let Some(request) = self.program.request().map_err(fault)? else { break };
-            let reply = self.program.execute(request, router, decoder).map_err(fault)?;
-            self.program.accept(reply, router).map_err(|rejected| fault(rejected.error))?;
-        }
+        let (owner, line_cuts) = (self.owner, router.pending_line_cuts());
+        let drawn = self.drive(router, decoder);
+        router.name_line_cuts(line_cuts, owner);
+        drawn?;
         if self.parts {
             self.program.finish_parts()
         } else {
             self.program.finish().map(|mesh| vec![mesh])
+        }
+    }
+
+    fn drive(&mut self, router: &GeometryRouter, decoder: &mut EntityDecoder) -> Result<()> {
+        let fault = |error| protocol(&format!("opening child {error:?}"));
+        loop {
+            crate::resource::check_current()?;
+            let Some(request) = self.program.request().map_err(fault)? else { return Ok(()) };
+            let reply = self.program.execute(request, router, decoder).map_err(fault)?;
+            self.program.accept(reply, router).map_err(|rejected| fault(rejected.error))?;
         }
     }
 }
@@ -77,6 +88,7 @@ impl OpeningProgram {
     pub(crate) fn new(meshes: bool) -> Self {
         Self {
             meshes,
+            element: OnceCell::new(),
             phase: Phase::Admit,
             items: Vec::new().into_iter(),
             item: None,
@@ -124,11 +136,14 @@ impl OpeningProgram {
         decoder: &mut EntityDecoder,
     ) -> OpeningReply {
         match (source, self.item.as_ref()) {
-            (OpeningSource::Probe, _) => OpeningReply::Probe(
-                router.opening_probe_source(element, decoder),
-                SourceHygiene::BooleanOperand.for_router(router),
-                router.world_frame(),
-            ),
+            (OpeningSource::Probe, _) => {
+                let _ = self.element.set(element.clone());
+                OpeningReply::Probe(
+                    router.opening_probe_source(element, decoder),
+                    SourceHygiene::BooleanOperand.for_router(router),
+                    router.world_frame(),
+                )
+            }
             // A raw national-grid cutter rebases in this opening's own frame,
             // like the host it cuts (#5698).
             (OpeningSource::RawChoice, Some(item)) => OpeningReply::RawChoice(
@@ -145,11 +160,12 @@ impl OpeningProgram {
     /// source mixing frames yields one cutter per frame (#6446).
     pub(crate) fn child(&self, router: &GeometryRouter) -> Result<OpeningChild<'_>> {
         let item = self.item.as_ref().ok_or_else(|| protocol("opening probe child"))?;
+        let owner = self.element.get();
         if item.ifc_type == IfcType::IfcMappedItem {
-            return Ok(OpeningChild { program: GeometryProgram::mapped_item(item), parts: true, walk: false });
+            return Ok(OpeningChild { program: GeometryProgram::mapped_item(item), parts: true, walk: false, owner });
         }
         let offset = self.offset.unwrap_or_else(|| router.rtc_offset());
-        Ok(OpeningChild { program: GeometryProgram::representation_item(item, offset), parts: false, walk: false })
+        Ok(OpeningChild { program: GeometryProgram::representation_item(item, offset), parts: false, walk: false, owner })
     }
 
     pub(crate) fn resume(&mut self, reply: OpeningReply) {

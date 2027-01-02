@@ -105,4 +105,9 @@ impl<'a> MappingControl<'a> {
         Self { rep_map: Some(TypeMapRoot::Product { map: rep_map, product }),
             ..Self::type_map(rep_map, textures) }
     }
+
+    /// The type product whose map this walk draws, when the caller named it.
+    pub(in crate::program) fn type_product(&self) -> Option<&'a DecodedEntity> {
+        self.rep_map.as_ref().and_then(TypeMapRoot::product)
+    }
 }

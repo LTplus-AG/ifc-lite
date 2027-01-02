@@ -6,8 +6,10 @@ use super::sectioned_mesh::{
     clean_region, emit_caps, emit_side_walls, interpolate_section, place_section, same_topology,
     Section,
 };
+use super::sectioned_line_end::{keep_part_on_line, note_line_cuts};
 use super::sectioned_positions::PositionAlongDirectrix;
-use super::{compute_frame, is_proper, lerp_position, subdivisions, Directrix};
+use super::sectioned_pieces::{pieces, placed_points, sweeps_new_rings, Loft};
+use super::{compute_frame, is_proper, lerp_position, Directrix, LineCut};
 use crate::{
     alignment::{station::StationCurve, AlignmentFrame},
     alignment_arc_length::ArcLengthMap,
@@ -20,7 +22,7 @@ use nalgebra::Point3;
 #[derive(Debug, Clone)]
 pub(crate) struct SectionedPlan {
     sections: Vec<Section>,
-    rings_3d: Vec<Vec<Vec<Vec<Point3<f64>>>>>,
+    pub(super) rings_3d: Vec<Vec<Vec<Vec<Point3<f64>>>>>,
     frames: Vec<AlignmentFrame>,
 }
 
@@ -73,7 +75,7 @@ pub(super) fn lower(
         .unwrap_or(true);
 
     let directrix_entity = decoder.decode_by_id(directrix_id)?;
-    let alignment = StationCurve::parse(&directrix_entity, decoder)?;
+    let alignment = StationCurve::parse_on_plan(&directrix_entity, decoder)?;
 
     // Every station draws on one composite budget, armed once per solid.
     profile_processor.arm_solid_budget();
@@ -148,37 +150,30 @@ fn sample(
     // Preserve the canonical NaN-last station order.
     crate::stable_sort_by(&mut authored, |a, b| crate::cmp_f64_nan_last(a.1.distance_along, b.1.distance_along));
 
-    // Refuse out-of-range authored stations before probing or allocating (#15022).
+    // No point exists past the line, so only the part on it is drawn.
+    let line_cut = match directrix.polyline_end()? {
+        Some(end) if authored.iter().all(|(_, pos)| pos.along_horizontal == directrix.projected) => {
+            keep_part_on_line(&mut authored, end, source_id)?
+        }
+        _ => None,
+    };
+    // Refuse other out-of-range stations before probing or allocating (#15022).
     for (_, pos) in &authored {
         let station = pos.checked_horizontal_station(arc_map.as_ref())?;
         directrix.evaluate_checked(station)?;
     }
 
     // Walk authored pairs, subdividing intermediate stations
-    // wherever the alignment curves significantly between them. The
+    // wherever the alignment curves between them. The
     // subdivision counts come first: a loft of rings base did not sweep
     // (areas, holes) is refused on its placed-vertex count before any
     // sample is materialised or capped.
-    let steps: Vec<usize> = (1..authored.len())
-        .map(|i| {
-            let (prev_pos, this_pos) = (&authored[i - 1].1, &authored[i].1);
-            subdivisions(prev_pos, this_pos, &mut directrix, arc_map.as_ref(), quality)
-        })
-        .collect::<Result<_>>()?;
-    let points = |section: &Section| {
-        section
-            .iter()
-            .map(crate::profiles::region_points)
-            .sum::<usize>()
-    };
-    let placed = points(&authored[0].0)
-        + (1..authored.len())
-            .map(|i| steps[i - 1] * points(&authored[i - 1].0).max(points(&authored[i].0)))
-            .sum::<usize>();
-    let new_rings = authored
-        .iter()
-        .any(|(section, _)| crate::profiles::sweeps_new_rings(section));
-    crate::profiles::check_sweep_vertices(placed, new_rings, source_id)?;
+    let tolerance = quality.chord_tolerance(directrix.decoder.length_unit_scale());
+    let loft = Loft { authored: &authored, arc_map: arc_map.as_ref(), fixed_axis_vertical };
+    let (steps, short) = pieces(&loft, &mut directrix, quality, tolerance)?;
+    let coarse = short.map(|s| LineCut::TooFewPieces { source_id, drawn: s.drawn, needed: s.needed });
+    let placed = placed_points(&authored, &steps);
+    crate::profiles::check_sweep_vertices(placed, sweeps_new_rings(&authored), source_id)?;
 
     let mut samples: Vec<(Section, PositionAlongDirectrix)> = Vec::new();
     samples.push(authored[0].clone());
@@ -205,6 +200,8 @@ fn sample(
         frames.push(frame);
     }
 
+    note_line_cuts(line_cut.as_slice());
+    note_line_cuts(coarse.as_slice());
     Ok(SectionedPlan {
         sections: samples.into_iter().map(|(section, _)| section).collect(),
         rings_3d,

@@ -20,7 +20,7 @@ use crate::{alignment_arc_length::ArcLengthMap, curve_source::admit_f32_range, E
 /// because the offsets matter even when they're zero — they're the
 /// reason girders / railings authored with only two endpoint stations
 /// don't collapse onto the directrix.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PositionAlongDirectrix {
     /// Cumulative distance along the horizontal alignment. The unit is
     /// the file's length unit (the router applies the metre conversion

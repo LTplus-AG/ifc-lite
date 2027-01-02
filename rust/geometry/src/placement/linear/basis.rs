@@ -130,8 +130,7 @@ impl CachedLinearBasis {
     }
 }
 
-/// Sample the `BasisCurve` of an `IfcPointByDistanceExpression`, caching the
-/// parsed/tessellated curve on `decoder` across placements. Only legacy
+/// Sample the `BasisCurve` of an `IfcPointByDistanceExpression`. Only legacy
 /// `IfcDistanceExpression.AlongHorizontal` requests an extra XY projection.
 pub(crate) fn sample_basis(
     basis_curve: &DecodedEntity,
@@ -139,24 +138,39 @@ pub(crate) fn sample_basis(
     projected: bool,
     decoder: &mut EntityDecoder,
 ) -> PlacementResult<BasisSample> {
+    Ok(cached_basis(basis_curve, decoder)?.sample(distance_along, projected))
+}
+
+/// Largest distance [`sample_basis`] admits on an `IfcPolyline`, or `None` for
+/// another curve. A polyline lists every point of its line, so its end is known;
+/// a composite can have segments the sampler left out.
+pub(crate) fn polyline_end(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> PlacementResult<Option<f64>> {
+    Ok(match &*cached_basis(curve, decoder)? {
+        CachedLinearBasis::Polyline { samples, domain } if curve.ifc_type == IfcType::IfcPolyline => {
+            Some(polyline_domain(polyline_arc_length(samples), domain.as_ref()))
+        }
+        _ => None,
+    })
+}
+
+/// The parsed/tessellated curve, cached on `decoder` across placements.
+fn cached_basis(basis_curve: &DecodedEntity, decoder: &mut EntityDecoder) -> PlacementResult<std::sync::Arc<CachedLinearBasis>> {
     if let Some(cached) = decoder
         .get_linear_basis_cached(basis_curve.id)
         .and_then(|any| any.downcast::<CachedLinearBasis>().ok())
     {
         crate::resource::check_current().map_err(PlacementError::ProgramStopped)?;
-        return Ok(cached.sample(distance_along, projected));
+        return Ok(cached);
     }
     // Cache a failed basis too. Otherwise each placement repeats the
     // entire valid prefix of a refused curve (#15107). Stops and decode
     // errors still escape via sampled(...)?, before we can cache anything.
     let fresh = crate::curve_segment::budget::has_full_allowance();
-    let built = build_basis(basis_curve, decoder)?.unwrap_or(CachedLinearBasis::Unavailable);
-    if !fresh && matches!(built, CachedLinearBasis::Unavailable) {
-        return Ok(BasisSample::Unresolvable);
+    let built = std::sync::Arc::new(build_basis(basis_curve, decoder)?.unwrap_or(CachedLinearBasis::Unavailable));
+    if fresh || !matches!(*built, CachedLinearBasis::Unavailable) {
+        decoder.cache_linear_basis(basis_curve.id, built.clone());
     }
-    let result = built.sample(distance_along, projected);
-    decoder.cache_linear_basis(basis_curve.id, std::sync::Arc::new(built));
-    Ok(result)
+    Ok(built)
 }
 
 /// Parse or tessellate the curve, independent of any station. `None` when it
@@ -169,7 +183,7 @@ fn build_basis(
     let _budget = crate::curve_segment::budget::scope();
     let built = match basis_curve.ifc_type {
         IfcType::IfcGradientCurve => {
-            let Some(alignment) = sampled(StationCurve::parse(basis_curve, decoder))?.flatten()
+            let Some(alignment) = sampled(StationCurve::parse_on_plan(basis_curve, decoder))?.flatten()
             else {
                 return Ok(None);
             };
@@ -329,6 +343,12 @@ fn polyline_arc_length(samples: &[Point3<f64>]) -> f64 {
     total
 }
 
+/// Upper end of a sampled chain's stations, `chords` long: an authored distance on an arc is
+/// longer than its chords.
+fn polyline_domain(chords: f64, domain: Option<&AuthoredDomain>) -> f64 {
+    chords.max(domain.map_or(0.0, |domain| domain.length))
+}
+
 /// Walk a bounded polyline-sampled curve and interpolate to `distance` within
 /// `[0, total_length]`. Out-of-range distances (< 0 or past the end beyond
 /// endpoint rounding) and degenerate polylines return `None`.
@@ -352,14 +372,8 @@ fn sample_polyline_at_distance_bounded(
     if !(poly_len.is_finite() && poly_len > 0.0) {
         return None;
     }
-    // An authored distance on an arc is longer than its chords.
-    let d = match domain {
-        Some(domain) => {
-            let admitted = admit_station(distance, domain.length.max(poly_len)).ok()?;
-            domain.chord_at(admitted, poly_len)
-        }
-        None => admit_station(distance, poly_len).ok()?,
-    };
+    let admitted = admit_station(distance, polyline_domain(poly_len, domain)).ok()?;
+    let d = domain.map_or(admitted, |domain| domain.chord_at(admitted, poly_len));
 
     let mut acc = 0.0;
     let mut last_tangent = Vector3::new(1.0, 0.0, 0.0);

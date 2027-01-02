@@ -20,8 +20,10 @@
 //!   mapping (`IfcPolyline` §8.9.3.51, `IfcCurveSegment` §8.9.3.28 Informal
 //!   Proposition 1) are refused rather than silently misread as lengths.
 
-use super::segments::{h_cum_start, h_length, v_length, v_start};
+use super::plan_line::PlanLine;
+use super::segments::{h_cum_start, h_length, v_length, v_start, HSeg, VSeg};
 use super::{AlignmentCurve, AlignmentFrame};
+use crate::curve_segment::budget;
 use crate::math::tol;
 use crate::{Error, Result};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
@@ -35,7 +37,7 @@ pub(crate) use super::station_map::AuthoredDomain;
 /// bounded curve so IEEE-754 summation drift, `ArcLengthMap` quadrature
 /// inversion, and 10-digit STEP decimal serialization of an authored endpoint
 /// station are admitted without admitting genuinely out-of-range stations.
-pub(super) const ENDPOINT_REL_TOL: f64 = 1e-9;
+pub(crate) const ENDPOINT_REL_TOL: f64 = 1e-9;
 
 /// Exact analytic lengths retained alongside a chord-tessellated
 /// [`AlignmentCurve`] so curved endpoints stay admitted without opening a wide
@@ -73,11 +75,13 @@ pub(crate) fn admit_station(station: f64, domain_length: f64) -> Result<f64> {
 pub(crate) struct StationCurve {
     pub(crate) curve: AlignmentCurve,
     pub(super) authored: AuthoredLengths,
+    /// The plan read from its own segments (see [`Self::parse_on_plan`]).
+    pub(super) plan: Option<PlanLine>,
 }
 
 impl From<AlignmentCurve> for StationCurve {
     fn from(curve: AlignmentCurve) -> Self {
-        Self { curve, authored: AuthoredLengths::default() }
+        Self { curve, authored: AuthoredLengths::default(), plan: None }
     }
 }
 
@@ -118,6 +122,36 @@ impl StationCurve {
         AlignmentCurve::parse_with_policy(directrix, decoder, false)
     }
 
+    /// [`Self::parse`], with position and heading taken from the plan's own line,
+    /// arc and clothoid segments where `directrix` is an `IfcGradientCurve` over
+    /// such a plan. Linear placements and sectioned solids read it, so an object
+    /// keeps its distance to the deck it stands on. Swept disks and the drawn
+    /// axis walk the chords.
+    pub(crate) fn parse_on_plan(directrix: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Option<Self>> {
+        let Some(mut curve) = Self::parse(directrix, decoder)? else {
+            return Ok(None);
+        };
+        if directrix.ifc_type == IfcType::IfcGradientCurve {
+            if let Some(base) = directrix.ref_at(slot::IfcGradientCurve::BASE_CURVE) {
+                let base = decoder.decode_by_id(base)?;
+                curve.plan = budget::repeat(|| PlanLine::from_base(&base, decoder))?;
+            }
+        }
+        Ok(Some(curve))
+    }
+
+    /// Stations between which heading and grade change smoothly. `None` for a
+    /// chain of straight edges: polylines and sampled curves.
+    pub(crate) fn smooth_breaks(&self) -> Option<Vec<f64>> {
+        if let Some(plan) = &self.plan {
+            return Some(self.curve.breaks_until(plan.length(), Some(plan.ends())));
+        }
+        let curved = self.curve.gradient.is_some()
+            || self.curve.horizontal.iter().any(|seg| !matches!(seg, HSeg::Line { .. }))
+            || self.curve.vertical.iter().any(|seg| !matches!(seg, VSeg::Line { .. }));
+        curved.then(|| self.station_breaks())
+    }
+
     pub(crate) fn station_breaks(&self) -> Vec<f64> {
         let vertices = self.authored.horizontal.as_ref().and_then(AuthoredDomain::vertex_stations);
         self.curve.breaks_until(self.domain_length(), vertices)
@@ -144,6 +178,9 @@ impl StationCurve {
     pub(crate) fn evaluate_checked(&self, station: f64) -> Result<AlignmentFrame> {
         let end = self.domain_length();
         let admitted = admit_station(station, end)?;
+        if let Some(plan) = &self.plan {
+            return Ok(self.curve.frame_on(plan.at(admitted), admitted));
+        }
         // XY is read along the chords, at the point that carries the authored
         // station. A gradient's elevation uses the base station itself.
         let chords = self.curve.horizontal_length();

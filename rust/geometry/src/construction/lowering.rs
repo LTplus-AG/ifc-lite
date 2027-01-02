@@ -43,6 +43,7 @@ impl ConstructionBatch {
 
     fn compile_admitted(router: &GeometryRouter, schema: &IfcSchema,
         decoder: &mut EntityDecoder, roots: &[u32]) -> Self {
+        let _ = crate::processors::take_line_cuts(); // left by an earlier direct processor call
         let mut compiler = Compiler { router, schema, decoder,
             program: Vec::new(), program_sources: Vec::new(), states: HashMap::new(), work: 0 };
         let mut nodes = Vec::new();
@@ -90,7 +91,18 @@ impl Compiler<'_, '_> {
                     if self.states.len() >= MAX_GRAPH_NODES { return Err(Requirement::GraphBudgetExhausted); }
                     self.states.insert(key, State::Visiting);
                     let substituted = substitutions();
-                    match source::admit(self.router, self.schema, self.decoder, key)? {
+                    let admitted = source::admit(self.router, self.schema, self.decoder, key);
+                    // A batch cannot say that a solid is not drawn as written, so it refuses it.
+                    if let Some(cut) = crate::processors::take_line_cuts().first() {
+                        use crate::processors::LineCut;
+                        return Err(Requirement::SourceAdmission(match cut {
+                            LineCut::PastEnd { source_id, .. } => format!(
+                                "#{source_id}: its sections run past the end of its line"),
+                            LineCut::TooFewPieces { source_id, needed, .. } => format!(
+                                "#{source_id}: a span needs {needed} pieces, more than its limit"),
+                        }));
+                    }
+                    match admitted? {
                         Admission::Leaf(plan) => {
                             let certain = substitutions() == substituted;
                             self.emit(key, Instruction::Leaf { plan, certain });

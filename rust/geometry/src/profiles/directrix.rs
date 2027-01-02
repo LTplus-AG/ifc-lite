@@ -52,7 +52,7 @@ impl ProfileProcessor {
         Ok(self.get_directrix_samples(directrix, decoder, start, end, quality)?.points)
     }
 
-    /// [`Self::get_directrix_points`] for any directrix but a readable
+    /// [`Self::get_directrix_points`] for any directrix but an
     /// `IfcGradientCurve`, without evaluated tangents.
     fn get_plain_directrix_points(
         &self,

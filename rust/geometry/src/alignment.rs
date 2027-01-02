@@ -18,6 +18,7 @@ use crate::{Error, Result, TessellationQuality};
 
 mod authored_length;
 mod parse;
+mod plan_line;
 mod segments;
 pub(crate) mod station;
 mod station_map;
@@ -210,7 +211,7 @@ impl AlignmentCurve {
         // A varying-Z base's spatial length is not a horizontal station.
         let horizontal = station::authored_sampled_lengths(&base, &samples, decoder)?.horizontal;
         let authored = station::AuthoredLengths { horizontal, arc_3d: None };
-        Ok(Some(StationCurve { curve: alignment, authored }))
+        Ok(Some(StationCurve { curve: alignment, authored, plan: None }))
     }
 
     /// Any other curve the shared sampler understands (e.g. IFC4x3 `IfcCompositeCurve`).
@@ -230,6 +231,7 @@ impl AlignmentCurve {
         Ok(Some(StationCurve {
             curve: Self::from_points(&pts)?,
             authored: station::authored_sampled_lengths(curve, &samples, decoder)?,
+            plan: None,
         }))
     }
 
@@ -281,7 +283,11 @@ impl AlignmentCurve {
     }
 
     fn frame_at(&self, horizontal: f64, vertical: f64) -> AlignmentFrame {
-        let (x, y, heading) = self.evaluate_horizontal(horizontal);
+        self.frame_on(self.evaluate_horizontal(horizontal), vertical)
+    }
+
+    /// The frame at a plan point `(x, y, heading)`, with the height at `vertical`.
+    fn frame_on(&self, (x, y, heading): (f64, f64, f64), vertical: f64) -> AlignmentFrame {
         let (z, slope) = self.evaluate_vertical_frame(vertical);
         let cos_h = heading.cos();
         let sin_h = heading.sin();

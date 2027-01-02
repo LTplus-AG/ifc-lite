@@ -8,11 +8,16 @@
 
 use ifc_lite_geometry::GeometryDiagnostics;
 
-/// One line per kept refusal detail, then `and N more` when the complete
+/// The engine's name for a solid whose sections run past the end of its line.
+const LENGTH_ON_LINE: &str = "length in mm of a sectioned solid on its line";
+
+/// One line per kept refusal detail, then `And N more` when the complete
 /// count exceeds the details: the same lines the wasm console prints.
 pub(super) fn budget_refusal_lines(d: &GeometryDiagnostics) -> Vec<String> {
     let mut lines: Vec<String> = d.budget_refusals.iter().map(|r| format!(
-        "Work budget refusal: {} limit={} reached={} product=#{} {} GlobalId={} source=#{}",
+        "{}: {} limit={} reached={} product=#{} {} GlobalId={} source=#{}",
+        // Not a work budget: the solid is drawn, up to the end of its line (#16102).
+        if r.budget == LENGTH_ON_LINE { "Drawn to the end of its line" } else { "Work budget refusal" },
         r.budget, r.limit, r.reached,
         r.product_id.map_or_else(|| "unknown".into(), |id| id.to_string()),
         r.product_type.as_deref().unwrap_or("unknown"),
@@ -20,7 +25,7 @@ pub(super) fn budget_refusal_lines(d: &GeometryDiagnostics) -> Vec<String> {
     )).collect();
     let more = d.total_budget_refusals.saturating_sub(d.budget_refusals.len() as u64);
     if more > 0 {
-        lines.push(format!("Work budget refusals: and {more} more"));
+        lines.push(format!("And {more} more not listed (work budget refusals or solids drawn to the end of their line)"));
     }
     lines
 }
@@ -34,7 +39,7 @@ pub(super) fn warn_if_refused(d: &GeometryDiagnostics) {
         return;
     }
     for line in budget_refusal_lines(d) {
-        tracing::warn!(total_budget_refusals = d.total_budget_refusals, "{line} — missing or incomplete in the output");
+        tracing::warn!(total_budget_refusals = d.total_budget_refusals, "{line} — missing, incomplete or shorter than in the file");
     }
 }
 
@@ -54,7 +59,20 @@ mod tests {
         })).unwrap()];
         assert_eq!(budget_refusal_lines(&d), [
             "Work budget refusal: logical mapped attempts limit=3 reached=4 product=#25 IfcWall GlobalId=unavailable source=#8",
-            "Work budget refusals: and 2 more",
+            "And 2 more not listed (work budget refusals or solids drawn to the end of their line)",
         ]);
+    }
+
+    #[test]
+    fn a_solid_drawn_to_the_end_of_its_line_is_no_work_budget_refusal() {
+        let refusal = serde_json::from_value(serde_json::json!({
+            "budget": super::LENGTH_ON_LINE, "limit": 505, "reached": 705, "sourceId": 169529,
+            "productId": 169518, "productType": "IfcBeam", "GlobalId": "beam",
+        })).unwrap();
+        let d = GeometryDiagnostics {
+            total_budget_refusals: 1, budget_refusals: vec![refusal], ..Default::default()
+        };
+        assert_eq!(budget_refusal_lines(&d), ["Drawn to the end of its line: length in mm of a sectioned solid \
+            on its line limit=505 reached=705 product=#169518 IfcBeam GlobalId=beam source=#169529"]);
     }
 }

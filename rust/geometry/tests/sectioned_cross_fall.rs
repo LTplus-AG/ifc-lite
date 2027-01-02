@@ -182,16 +182,17 @@ fn viadotto_courses_and_slabs_enclose_their_ruled_volume() {
     let source = ifc_lite_testkit::fixture_text_or_skip!("buildingsmart/Viadotto_Acerno.ifc");
     let mut decoder = EntityDecoder::with_index(&source, build_entity_index(&source));
     let router = GeometryRouter::new();
-    // The ruled volume of a quad is the mean of its two splits. The last four
-    // are deck slabs of 100 m2 and more, 200 m from the origin, where the f32
-    // vertices are good to about 1e-3 m3.
+    // The ruled volume along the plan curve itself, integrated from the file
+    // by a separate program (16-point Gauss). The last four are deck slabs of
+    // 100 m2 and more, 200 m from the origin, where the f32 vertices are good
+    // to about 1e-3 m3.
     for (id, before, ruled, tolerance) in [
-        (193378, 7.7924, 10.6429, 1e-3),
-        (193508, 7.6364, 10.5771, 1e-3),
-        (160548, 98.1109, 95.1433, 5e-3),
-        (160744, 95.0317, 96.4924, 5e-3),
-        (160884, 94.9334, 96.4643, 5e-3),
-        (161024, 99.3804, 96.4343, 5e-3),
+        (193378, 7.7924, 10.6449, 1e-3),
+        (193508, 7.6364, 10.5786, 1e-3),
+        (160548, 98.1109, 95.1437, 5e-3),
+        (160744, 95.0317, 96.5107, 5e-3),
+        (160884, 94.9334, 96.4724, 5e-3),
+        (161024, 99.3804, 96.4682, 5e-3),
     ] {
         let element = decoder.decode_by_id(id).expect("decode element");
         let mesh = router.process_element(&element, &mut decoder).expect("mesh element");

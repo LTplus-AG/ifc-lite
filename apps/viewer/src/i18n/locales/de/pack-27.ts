@@ -271,6 +271,15 @@ export const pack27De = {
     one: '„{name}“: {count} Typdefinition konnte nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
     other: '„{name}“: {count} Typdefinitionen konnten nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
   },
+  'loadReportPanel.drawnShorter': {
+    one: '„{name}“: {count} Bauteil ist kürzer gezeichnet, als die Datei angibt: Die Querschnitte reichen über das Ende der Linie hinaus. Bitte die Lage der Querschnitte im Programm prüfen, aus dem das Modell stammt.',
+    other: '„{name}“: {count} Bauteile sind kürzer gezeichnet, als die Datei angibt: Die Querschnitte reichen über das Ende der Linien hinaus. Bitte die Lage der Querschnitte im Programm prüfen, aus dem das Modell stammt.',
+  },
+  'loadReportPanel.drawnShorterUnlisted': {
+    one: '{count} weiterer Eintrag ist nicht aufgeführt. Das zugehörige Bauteil kann auch fehlen oder unvollständig sein.',
+    other: '{count} weitere Einträge sind nicht aufgeführt. Die zugehörigen Bauteile können auch fehlen oder unvollständig sein.',
+  },
+  'loadReportPanel.drawnShorterEntity': '{drawn} von {written} gezeichnet · #{sourceId} in der Datei',
   "loadReportPanel.unreadableLength": "Die Längeneinheit in „{name}“ kann nicht gelesen werden. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",
   "loadReportPanel.invalidLengthFactor": "Der Umrechnungsfaktor für Längen in „{name}“ ist ungültig. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",
   "loadReportPanel.refusedLength": "Die Längeneinheit in „{name}“ ist unlesbar oder ihr Umrechnungsfaktor ist ungültig. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",

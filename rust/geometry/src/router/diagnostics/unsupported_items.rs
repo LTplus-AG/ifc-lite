@@ -22,6 +22,8 @@ pub(crate) struct UnsupportedItemState {
     /// element or batch by `take_unsupported_items`.
     counts: FxHashMap<String, u64>,
     pub(super) budget_refusals: Option<Box<super::budget::BudgetRefusalLog>>,
+    /// Shortened solids whose walk has not ended yet.
+    pub(super) line_cuts: Vec<super::budget::PendingLineCut>,
     /// `IfcRepresentationMap` source ids already counted, so a source is
     /// counted ONCE however many `IfcMappedItem` occurrences walk it.
     sources_recorded: FxHashSet<u32>,
@@ -33,6 +35,11 @@ pub(crate) struct UnsupportedItemState {
 }
 
 impl UnsupportedItemState {
+    /// Whether the innermost open scope records; `true` outside any scope.
+    pub(super) fn records(&self) -> bool {
+        self.scope.last() != Some(&false)
+    }
+
     /// Forget which sources and openings have been counted, so a re-walk
     /// counts them again.
     pub(crate) fn forget_sources(&mut self) {
@@ -132,7 +139,7 @@ impl GeometryRouter {
     /// [`enter_unsupported_policy`]: Self::enter_unsupported_policy
     pub(crate) fn record_unsupported_item(&self, ifc_type: ifc_lite_core::IfcType) {
         let mut state = self.unsupported.borrow_mut();
-        if state.scope.last() == Some(&false) {
+        if !state.records() {
             return;
         }
         // `name()` is `&'static str` and `entry` takes the key BY VALUE, so

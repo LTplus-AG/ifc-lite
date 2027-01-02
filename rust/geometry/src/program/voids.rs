@@ -67,7 +67,7 @@ impl VoidReply {
 }
 
 pub(super) struct VoidControl<'a> {
-    host: &'a DecodedEntity,
+    pub(super) host: &'a DecodedEntity,
     styled: bool,
     phase: Phase<'a>,
     frame: CutFrame,

@@ -190,6 +190,9 @@ pub(super) struct ProductControl<'a> {
 }
 
 impl<'a> ProductControl<'a> {
+    /// The element this walk draws.
+    pub(in crate::program) fn element(&self) -> &'a DecodedEntity { self.element }
+
     fn new(element: &'a DecodedEntity, hygiene: SourceHygiene, styled: Option<Styled<'a>>) -> Self {
         let sink = match styled {
             None => Sink::Merged(Box::default()),

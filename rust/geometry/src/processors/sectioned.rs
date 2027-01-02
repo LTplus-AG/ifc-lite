@@ -16,8 +16,9 @@
 //!    structured position (station + lateral / vertical / longitudinal
 //!    offsets + `AlongHorizontal`).
 //! 3. **Adaptive subdivision** — between each pair of authored stations
-//!    we walk the alignment and add intermediate sample stations
-//!    whenever the cumulative heading change exceeds `MAX_ANGLE_STEP`.
+//!    we walk the alignment and add intermediate sample stations until
+//!    neither the turn nor the chord error of a piece is too large
+//!    (`sectioned_pieces.rs`).
 //!    This is what lets a sweep authored with only the two endpoints
 //!    (e.g. a 134 m guardrail) follow the actual curve instead of being
 //!    rendered as a straight chord.
@@ -54,7 +55,7 @@
 //! - IfcAlignmentCurve: IFC4x1 §8.7.3.10
 
 use crate::math::tol;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 use nalgebra::Vector3;
 
 #[path = "sectioned_mesh.rs"]
@@ -63,26 +64,21 @@ mod sectioned_mesh;
 mod sectioned_positions;
 use crate::alignment_arc_length::ArcLengthMap;
 use sectioned_positions::PositionAlongDirectrix;
+#[path = "sectioned_line_end.rs"]
+mod sectioned_line_end;
+pub(crate) use sectioned_line_end::{note_line_cuts, take_line_cuts, LineCut};
+#[path = "sectioned_pieces.rs"]
+mod sectioned_pieces;
 
 #[path = "sectioned_plan.rs"]
 pub(crate) mod plan;
 
 use crate::{
-    alignment::{station::StationCurve, AlignmentFrame},
+    alignment::{station::{ellipse_arc_length, StationCurve}, AlignmentFrame},
     profiles::ProfileProcessor,
     router::GeometryProcessor,
-    scale_segments, Error, Mesh, Result, TessellationQuality,
+    Error, Mesh, Result, TessellationQuality,
 };
-
-/// Sweep is subdivided so that no single quad spans more than this much
-/// heading change along the directrix. Two degrees keeps the chord-to-
-/// arc deviation under ~0.05 % of the local radius, which is invisible
-/// at typical viewport scales.
-const MAX_ANGLE_STEP_RAD: f64 = 0.0349; // 2°
-
-/// Hard cap on samples added between any two authored stations. Guards
-/// against runaway subdivision on pathological alignments.
-const MAX_SUBDIVISIONS: usize = 256;
 
 /// Loft-sweep processor for `IfcSectionedSolidHorizontal`.
 pub struct SectionedSolidHorizontalProcessor {
@@ -168,6 +164,37 @@ impl Directrix<'_, '_> {
             .try_normalize(tol::AXIS_MIN_LEN)
             .ok_or_else(|| Error::geometry("Vertical Directrix has no horizontal heading"))?;
         Ok(AlignmentFrame { origin, right, up, tangent })
+    }
+
+    /// Stations between which the curve bends smoothly, ascending. `None` for a
+    /// chain of straight edges, where more pieces come closer to nothing but
+    /// its corners.
+    fn smooth_breaks(&self) -> Option<Vec<f64>> {
+        match (self.alignment, &self.entity.ifc_type) {
+            (Some(curve), _) => curve.smooth_breaks(),
+            (None, IfcType::IfcCircle) => Some(Vec::new()),
+            // An ellipse bends most at the ends of its long axis.
+            (None, IfcType::IfcEllipse) => {
+                let a = self.entity.real_at(slot::IfcEllipse::SEMI_AXIS1)?;
+                let b = self.entity.real_at(slot::IfcEllipse::SEMI_AXIS2)?;
+                let quarter = ellipse_arc_length(a, b, 0.0, std::f64::consts::FRAC_PI_2);
+                Some(vec![quarter, 2.0 * quarter, 3.0 * quarter])
+            }
+            _ => None,
+        }
+    }
+
+    /// End of an `IfcPolyline` line in the measure its stations use: the spatial
+    /// length, or the horizontal one for `AlongHorizontal`. `None` for another
+    /// curve, and for an alignment whose stations mix both measures.
+    fn polyline_end(&mut self) -> Result<Option<f64>> {
+        if self.entity.ifc_type != IfcType::IfcPolyline {
+            return Ok(None);
+        }
+        match self.alignment {
+            Some(curve) => Ok(self.projected.then(|| curve.domain_length())),
+            None => Ok(crate::placement::linear::polyline_end(self.entity, self.decoder)?),
+        }
     }
 }
 
@@ -268,44 +295,6 @@ fn is_proper(frame: &AlignmentFrame) -> bool {
 }
 
 // --- Subdivision and interpolation ---
-
-/// Number of sub-steps to insert between two authored stations. Walks
-/// the alignment in 16 probes and accumulates the angle between
-/// successive 3D tangents; `n = max(1, ceil(total_angle /
-/// MAX_ANGLE_STEP_RAD))`, capped at `MAX_SUBDIVISIONS`. Straight
-/// segments → `n = 1` (no extra samples).
-fn subdivisions(
-    a: &PositionAlongDirectrix,
-    b: &PositionAlongDirectrix,
-    directrix: &mut Directrix<'_, '_>,
-    arc_map: Option<&ArcLengthMap>,
-    quality: TessellationQuality,
-) -> Result<usize> {
-    let span = (b.distance_along - a.distance_along).abs();
-    if span < 1e-9 {
-        return Ok(1);
-    }
-    let s_a = a.checked_horizontal_station(arc_map)?;
-    let s_b = b.checked_horizontal_station(arc_map)?;
-    const PROBES: usize = 16;
-    let mut total_angle = 0.0;
-    let mut prev_tan: Option<Vector3<f64>> = None;
-    for i in 0..=PROBES {
-        let t = i as f64 / PROBES as f64;
-        let s = s_a + (s_b - s_a) * t;
-        let tan = directrix.evaluate_checked(s)?.tangent;
-        if let Some(prev) = prev_tan {
-            let cos_a = prev.dot(&tan).clamp(-1.0, 1.0);
-            total_angle += cos_a.acos();
-        }
-        prev_tan = Some(tan);
-    }
-    // Base subdivision count from the 2°-per-quad budget; scaled by quality
-    // (higher quality → finer steps → more subdivisions). Medium reproduces
-    // the historical `n.max(1).min(MAX_SUBDIVISIONS)` exactly.
-    let n_base = (total_angle / MAX_ANGLE_STEP_RAD).ceil() as usize;
-    Ok(scale_segments(n_base, 1, MAX_SUBDIVISIONS, quality))
-}
 
 fn lerp_position(
     a: &PositionAlongDirectrix,

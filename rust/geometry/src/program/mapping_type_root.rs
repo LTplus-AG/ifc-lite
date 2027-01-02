@@ -16,14 +16,14 @@ const _: () = assert!(std::mem::size_of::<Option<TypeMapRoot<'_>>>()
 const _: () = assert!(std::mem::align_of::<TypeMapRoot<'_>>()
     == std::mem::align_of::<super::Reached<'_>>());
 
-impl TypeMapRoot<'_> {
+impl<'a> TypeMapRoot<'a> {
     pub(super) fn item(&self) -> &DecodedEntity {
         match self {
             Self::Borrowed(map) | Self::Product { map, .. } => map,
             Self::Owned(map) => map,
         }
     }
-    pub(super) fn product(&self) -> Option<&DecodedEntity> {
-        match self { Self::Product { product, .. } => Some(product), _ => None }
+    pub(super) fn product(&self) -> Option<&'a DecodedEntity> {
+        match self { Self::Product { product, .. } => Some(*product), _ => None }
     }
 }

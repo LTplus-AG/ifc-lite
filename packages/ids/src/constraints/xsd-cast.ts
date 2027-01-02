@@ -25,6 +25,7 @@
  */
 
 import { isWhollyNumeric } from '@ifc-lite/encoding';
+import { isExactIntegerLiteral } from './canonical-integer.js';
 
 import {
   isValidXsdDateTimeLiteral,
@@ -62,7 +63,6 @@ export function xsdBooleanValue(literal: string): boolean | undefined {
   return XSD_BOOLEAN_LITERALS.get(literal);
 }
 
-const INTEGER_RE = /^[+-]?\d+$/;
 const DURATION_RE =
   /^-?P(?:\d+Y)?(?:\d+M)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?$/;
 
@@ -89,7 +89,7 @@ export function literalCastsUnder(value: string, xsdType: string): boolean {
   if (isXsdDateTimeBase(xsdType)) return isValidXsdDateTimeLiteral(value, xsdType);
   switch (xsdType) {
     case 'xs:integer':
-      return INTEGER_RE.test(value);
+      return isExactIntegerLiteral(value);
     case 'xs:double':
       // The finite part goes through the shared linear scan, not a regex: the
       // natural pattern `/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/` is the

@@ -3,9 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { IFCX_LENGTH_UNIT_SCALE, type IfcxParseResult } from '@ifc-lite/ifcx';
-import type { ClassificationInfo } from './classification-resolver.js';
 import type { IfcDataStore } from './columnar-parser.js';
-import { markIfcxClassificationsStore } from './ifcx-classification-marker.js';
+import {
+  markIfcxClassificationsStore,
+  readIfcxClassifications,
+} from './ifcx-classification-marker.js';
 import { buildTabularDataStore } from './tabular-data-store.js';
 
 /**
@@ -21,7 +23,6 @@ type IfcxStoreInput = Pick<
 > & {
   spatialHierarchy?: IfcxParse['spatialHierarchy'];
   derivedEntities?: IfcxParse['derivedEntities'];
-  classifications?: IfcxParse['classifications'];
   /** Federated parse: strongest layer first, as `LayerStack.getEnabledLayers()` / `getLayers()` return them. */
   layerStack?: {
     getEnabledLayers?(): readonly IfcxLayerBuffer[];
@@ -42,14 +43,8 @@ const COMPOSED_LAYERS_SYMBOL = Symbol.for('ifc-lite.ifcx.composedLayers');
  */
 export function buildIfcxDataStore(ifcxResult: IfcxStoreInput, buffer: ArrayBuffer): IfcDataStore {
   const georef = ifcxResult.georeferencing;
-  const resolvedClassifications = ifcxResult.classifications
-    ? new Map<number, ClassificationInfo[]>(
-        Array.from(ifcxResult.classifications, ([id, list]) => [id, list.map((c) => ({ ...c }))])
-      )
-    : undefined;
-  const store = buildTabularDataStore(
-    resolvedClassifications ? { ...ifcxResult, resolvedClassifications } : ifcxResult,
-    {
+  const resolvedClassifications = readIfcxClassifications(ifcxResult);
+  const store = buildTabularDataStore(ifcxResult, {
     schemaVersion: 'IFC5',
     source: buffer,
     fileSize: ifcxResult.fileSize,
@@ -72,6 +67,7 @@ export function buildIfcxDataStore(ifcxResult: IfcxStoreInput, buffer: ArrayBuff
     } : undefined,
   });
   if (resolvedClassifications) {
+    store.resolvedClassifications = resolvedClassifications;
     markIfcxClassificationsStore(store);
   }
   // Prefer the exact enabled-layer snapshot captured when `ifcxResult` was

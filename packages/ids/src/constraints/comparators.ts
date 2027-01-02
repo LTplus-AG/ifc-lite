@@ -14,6 +14,7 @@
 import { isWhollyNumeric } from '@ifc-lite/encoding';
 import type { IDS11ToleranceRule } from '../preview/types.js';
 import { equalsWithIds11Tolerance } from '../preview/tolerance.js';
+import { compareExactInteger, isExactIntegerLiteral } from './canonical-integer.js';
 import { xsdBooleanValue } from './xsd-cast.js';
 
 /**
@@ -68,82 +69,7 @@ function numericEpsilon(castValue: number, actual?: number): number {
 /** Datatype-derived numeric comparison mode for `compareNumeric`. */
 export type NumericCompareMode = 'integer' | 'float';
 
-const INTEGER_LITERAL_RE = /^[+-]?\d+$/;
-
-interface CanonicalInteger {
-  neg: boolean;
-  core: string;
-  pow10: bigint;
-}
-
-/**
- * Parse a strict numeric literal (already validated by `isWhollyNumeric`) into
- * its exact canonical integer representation, or `undefined` when it carries a
- * non-zero fractional part (such as `"1.5"` or `"1e-1"`). Uses `BigInt` for
- * the exponent and avoids expanding large exponents into strings so untrusted
- * scientific literals stay O(n).
- */
-function parseCanonicalInteger(literal: string): CanonicalInteger | undefined {
-  let start = 0;
-  let neg = false;
-  if (literal[0] === '-') {
-    neg = true;
-    start = 1;
-  } else if (literal[0] === '+') {
-    start = 1;
-  }
-
-  let expIndex = literal.indexOf('e', start);
-  if (expIndex === -1) expIndex = literal.indexOf('E', start);
-  const mantissa = expIndex === -1 ? literal.slice(start) : literal.slice(start, expIndex);
-  const exp = expIndex === -1 ? 0n : BigInt(literal.slice(expIndex + 1));
-
-  const dotIndex = mantissa.indexOf('.');
-  const digits =
-    dotIndex === -1
-      ? mantissa
-      : mantissa.slice(0, dotIndex) + mantissa.slice(dotIndex + 1);
-  const fracLen = dotIndex === -1 ? 0n : BigInt(mantissa.length - dotIndex - 1);
-
-  let firstNonZero = 0;
-  while (firstNonZero < digits.length && digits[firstNonZero] === '0') firstNonZero++;
-  if (firstNonZero === digits.length) {
-    return { neg: false, core: '0', pow10: 0n };
-  }
-
-  let lastNonZero = digits.length - 1;
-  while (lastNonZero > firstNonZero && digits[lastNonZero] === '0') lastNonZero--;
-
-  const trailingZeros = BigInt(digits.length - 1 - lastNonZero);
-  const pow10 = exp - fracLen + trailingZeros;
-  if (pow10 < 0n) return undefined;
-
-  return {
-    neg,
-    core: digits.slice(firstNonZero, lastNonZero + 1),
-    pow10,
-  };
-}
-
-/**
- * True when `literal` (already verified by `isWhollyNumeric`) denotes an exact
- * mathematical integer — plain digits, integral decimals (`"1000000.0"`), or
- * integral scientific notation (`"1e6"`), rejecting non-integral values like `"1.5"`.
- */
-export function isExactIntegerLiteral(literal: string): boolean {
-  if (INTEGER_LITERAL_RE.test(literal)) return true;
-  return parseCanonicalInteger(literal) !== undefined;
-}
-
-function compareExactInteger(expected: string, actual: string): boolean {
-  if (INTEGER_LITERAL_RE.test(expected) && INTEGER_LITERAL_RE.test(actual)) {
-    return BigInt(expected) === BigInt(actual);
-  }
-  const a = parseCanonicalInteger(expected);
-  const b = parseCanonicalInteger(actual);
-  if (a === undefined || b === undefined) return false;
-  return a.neg === b.neg && a.core === b.core && a.pow10 === b.pow10;
-}
+export { isExactIntegerLiteral };
 
 /**
  * Compare an IDS literal `expected` (always a string from the XML) to
@@ -187,7 +113,7 @@ export function compareNumeric(
 
   const expectedNum = parseFloat(expected);
   const actualNum = typeof actual === 'number' ? actual : parseFloat(actualStr);
-  if (Number.isNaN(expectedNum) || Number.isNaN(actualNum)) return undefined;
+  if (!Number.isFinite(expectedNum) || !Number.isFinite(actualNum)) return false;
 
   if (toleranceRule === 'ids11-418') return equalsWithIds11Tolerance(expectedNum, actualNum);
   return Math.abs(expectedNum - actualNum) <= numericEpsilon(expectedNum, actualNum);

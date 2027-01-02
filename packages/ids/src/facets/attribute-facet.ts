@@ -9,6 +9,7 @@
 import type { IDSAttributeFacet, IDSConstraint, IFCDataAccessor } from '../types.js';
 import type { FacetCheckResult } from './index.js';
 import { matchConstraint, formatConstraint, constraintName, type MatchOptions } from '../constraints/index.js';
+import { matchConstraintWithMode, type InternalMatchOptions } from '../constraints/internal-match.js';
 import {
   isBooleanXsdBase,
   isNumericXsdBase,
@@ -175,7 +176,7 @@ function checkSingleAttribute(
   // an address in the file and cannot satisfy an IDS value restriction.
   const matchOptions = attributeMatchOptions(facet.value, attrValue, xsdTypes);
   const isReference = accessor.isEntityReferenceAttribute?.(expressId, attrName);
-  if (isReference || !matchConstraint(facet.value, attrValue, matchOptions)) {
+  if (isReference || !matchConstraintWithMode(facet.value, attrValue, matchOptions)) {
     const actual = isReference && typeof attrValue === 'number' ? `#${attrValue}` : String(attrValue);
     return {
       passed: false,
@@ -204,7 +205,7 @@ function attributeMatchOptions(
   valueConstraint: IDSConstraint,
   attrValue: string | number | boolean,
   xsdTypes: readonly string[] | undefined
-): MatchOptions {
+): InternalMatchOptions {
   const numericMode =
     ('base' in valueConstraint ? numericModeFromXsdBase(valueConstraint.base) : undefined) ??
     numericModeFromXsdTypes(xsdTypes);

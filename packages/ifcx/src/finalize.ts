@@ -21,7 +21,7 @@ import { extractEntities } from './entity-extractor.js';
 import { guessQuantityType } from './quantity-type-guess.js';
 import { bindOrigins } from './property-origins.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
-import { addClassificationEdges, extractClassifications, type ExtractedClassification } from './classification-extractor.js';
+import { addClassificationEdges, attachIfcxClassifications, copyIfcxClassifications, extractClassifications, type ExtractedClassification } from './classification-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
 import { IFCX_LENGTH_UNIT_SCALE } from './units.js';
@@ -115,13 +115,12 @@ export async function finalizeIfcx(
 
   const parseTime = performance.now() - startTime;
   // @raw-entity-enumeration-ok parser construction reports the count of freshly composed IFCX source rows before any live mutation view exists
-  return {
+  const result: IfcxParseResult = {
     entities,
     derivedEntities: derived,
     properties,
     quantities,
     relationships,
-    ...(classifications ? { classifications } : {}),
     spatialHierarchy,
     strings,
     meshes,
@@ -140,6 +139,8 @@ export async function finalizeIfcx(
     georeferencing,
     ...(georeferencing ? { georeferencePaths } : {}),
   };
+  attachIfcxClassifications(result, classifications);
+  return result;
 }
 
 /**
@@ -195,6 +196,7 @@ export async function finalizeFederatedResult(
     pathToLayers,
     ...(attributeOpinions ? { attributeOpinions } : {}),
   };
+  copyIfcxClassifications(core, result);
   Object.defineProperty(result, Symbol.for('ifc-lite.ifcx.composedLayers'), {
     value: composedLayers,
     enumerable: false,

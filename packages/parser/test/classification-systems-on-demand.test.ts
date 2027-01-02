@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { extractClassificationSystemsOnDemand } from '../src/columnar-parser.js';
 import type { IfcDataStore } from '../src/columnar-parser.js';
-import { buildIfcxDataStore, EMPTY_SOURCE_BYTES, parseIfcx } from '../src/index.js';
+import { buildIfcxDataStore, EMPTY_SOURCE_BYTES, parseFederatedIfcx, parseIfcx } from '../src/index.js';
 import type { EntityRef } from '../src/types.js';
 
 /** Helper: build a minimal IfcDataStore from STEP lines (mirrors the
@@ -178,7 +178,13 @@ describe('extractClassificationSystemsOnDemand', () => {
     };
     const bytes = new TextEncoder().encode(JSON.stringify(doc));
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    const store = buildIfcxDataStore(await parseIfcx(buffer), buffer);
+    const parsed = await parseIfcx(buffer);
+    expect(Object.prototype.hasOwnProperty.call(parsed, 'classifications')).toBe(false);
+    expect(
+      Object.getOwnPropertyDescriptor(parsed, Symbol.for('ifc-lite.ifcx.classifications'))
+        ?.enumerable,
+    ).toBe(false);
+    const store = buildIfcxDataStore(parsed, buffer);
 
     expect(extractClassificationSystemsOnDemand(store)).toEqual({
       names: ['Uniclass 2015', 'eBKP-H'],
@@ -188,6 +194,15 @@ describe('extractClassificationSystemsOnDemand', () => {
       Object.getOwnPropertyDescriptor(store, Symbol.for('ifc-lite.store.ifcxClassifications'))
         ?.enumerable,
     ).toBe(false);
+
+    // Federated IFCX composition preserves the non-enumerable carrier too.
+    const federated = await parseFederatedIfcx([{ buffer, name: 'base.ifcx' }]);
+    expect(Object.prototype.hasOwnProperty.call(federated, 'classifications')).toBe(false);
+    const federatedStore = buildIfcxDataStore(federated, buffer);
+    expect(extractClassificationSystemsOnDemand(federatedStore)).toEqual({
+      names: ['Uniclass 2015', 'eBKP-H'],
+      unresolved: false,
+    });
   });
 
   it('does NOT leak uncorroborated resolvedClassifications from a server-backed tabular store (#16208)', () => {

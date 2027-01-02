@@ -5,11 +5,15 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import {
+  checkAttributeFacet,
+  getConstraintMismatchReason,
   matchConstraint,
   parseIDS,
   validateIDS,
+  type IDSBoundsConstraint,
   type IDSEnumerationConstraint,
   type IDSSimpleValue,
+  type IFCDataAccessor,
 } from '../index.js';
 import { createDataAccessor } from '../bridge/data-accessor.js';
 
@@ -38,8 +42,10 @@ DATA;
 #22=IFCPROPERTYSINGLEVALUE('BigReal',$,IFCREAL(1000001.),$);
 #23=IFCPROPERTYSINGLEVALUE('NearMillionInt',$,IFCINTEGER(1000001),$);
 #24=IFCPROPERTYSINGLEVALUE('ExactMillionInt',$,IFCINTEGER(1000000),$);
-#25=IFCPROPERTYSET('0000000000000000000025',$,'Pset_Test',$,(#21,#22,#23,#24));
-#26=IFCRELDEFINESBYPROPERTIES('0000000000000000000026',$,$,$,(#20),#25);
+#25=IFCPROPERTYSINGLEVALUE('FracLabel',$,IFCLABEL('1.5'),$);
+#26=IFCPROPERTYSET('0000000000000000000026',$,'Pset_Test',$,(#21,#22,#23,#24,#25));
+#27=IFCRELDEFINESBYPROPERTIES('0000000000000000000027',$,$,$,(#20),#26);
+#30=IFCSTAIRFLIGHT('0000000000000000000030',$,'Stair-1',$,$,$,$,$,1000000,$,$,$,.STRAIGHT.);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -236,5 +242,199 @@ describe('datatype-aware exact integer vs float-tolerance equality (#16208)', ()
     });
     expect(prohibitedExact.status).toBe('fail');
     expect(prohibitedExact.entityResults[0].requirementResults[0].failure?.type).toBe('PROHIBITED_PROPERTY_EXISTS');
+
+    // Integer <simpleValue> accepts canonical integral decimal & scientific literals
+    // across both property requirements and applicability, while rejecting non-integral
+    // values, off-by-one values, and huge out-of-budget exponents.
+    expect((await run('ExactMillionInt', '<simpleValue>1000000.0</simpleValue>', { dataType: 'IFCINTEGER' })).status).toBe('pass');
+    expect((await run('ExactMillionInt', '<simpleValue>1e6</simpleValue>', { dataType: 'IFCINTEGER' })).status).toBe('pass');
+    expect((await run('NearMillionInt', '<simpleValue>1000000.0</simpleValue>', { dataType: 'IFCINTEGER' })).status).toBe('fail');
+    expect((await run('NearMillionInt', '<simpleValue>1e6</simpleValue>', { dataType: 'IFCINTEGER' })).status).toBe('fail');
+    expect((await run('ExactMillionInt', '<simpleValue>1.5</simpleValue>', { dataType: 'IFCINTEGER' })).status).toBe('fail');
+    expect((await run('ExactMillionInt', '<simpleValue>1e-1</simpleValue>', { dataType: 'IFCINTEGER' })).status).toBe('fail');
+    expect((await run('ExactMillionInt', `<simpleValue>1e${'9'.repeat(25)}</simpleValue>`, { dataType: 'IFCINTEGER' })).status).toBe('fail');
+    expect((await run('BigId', '<simpleValue>9.007199254740992e15</simpleValue>', { dataType: 'IFCINTEGER' })).status).toBe('pass');
+    expect((await run('BigId', '<simpleValue>9.007199254740993e15</simpleValue>', { dataType: 'IFCINTEGER' })).status).toBe('fail');
+
+    // Applicability path (`propertyFacetPasses`) agrees with requirement checking for <simpleValue>.
+    const applicabilityXml = (valueText: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>int-simpleValue-applicability</title></info>
+  <specifications>
+    <specification name="App check" ifcVersion="IFC4">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCWALL</simpleValue></name></entity>
+        <property dataType="IFCINTEGER">
+          <propertySet><simpleValue>Pset_Test</simpleValue></propertySet>
+          <baseName><simpleValue>ExactMillionInt</simpleValue></baseName>
+          <value><simpleValue>${valueText}</simpleValue></value>
+        </property>
+      </applicability>
+      <requirements>
+        <attribute><name><simpleValue>Name</simpleValue></name></attribute>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>`;
+    for (const lit of ['1000000.0', '1e6']) {
+      const appReport = await validateIDS(parseIDS(applicabilityXml(lit)), createDataAccessor(store), modelInfo);
+      expect(appReport.specificationResults[0].applicableCount).toBe(1);
+      expect(appReport.specificationResults[0].status).toBe('pass');
+    }
+    for (const lit of ['1000000.5', '1e-1', '1000001.0']) {
+      const appReport = await validateIDS(parseIDS(applicabilityXml(lit)), createDataAccessor(store), modelInfo);
+      expect(appReport.specificationResults[0].applicableCount).toBe(0);
+    }
+
+    // Integer-typed IFC attribute (`IfcStairFlight.NumberOfRisers = 1000000`) via <simpleValue>.
+    const attrIds = (valueText: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>int-attr-simpleValue</title></info>
+  <specifications>
+    <specification name="Risers" ifcVersion="IFC4">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCSTAIRFLIGHT</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <attribute>
+          <name><simpleValue>NumberOfRisers</simpleValue></name>
+          <value><simpleValue>${valueText}</simpleValue></value>
+        </attribute>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>`;
+    for (const lit of ['1000000', '1000000.0', '1e6']) {
+      const r = await validateIDS(parseIDS(attrIds(lit)), createDataAccessor(store), modelInfo);
+      expect(r.specificationResults[0].applicableCount).toBe(1);
+      expect(r.specificationResults[0].status).toBe('pass');
+    }
+    for (const lit of ['1000000.5', '1e-1', '1000001', '1000001.0', `1e${'9'.repeat(25)}`]) {
+      const r = await validateIDS(parseIDS(attrIds(lit)), createDataAccessor(store), modelInfo);
+      expect(r.specificationResults[0].applicableCount).toBe(1);
+      expect(r.specificationResults[0].status).toBe('fail');
+    }
+
+    // Direct attribute facet check with >2^53 scientific <simpleValue>.
+    const bigAttrAccessor = {
+      getEntityName: () => undefined,
+      getDescription: () => undefined,
+      getGlobalId: () => undefined,
+      getAttribute: (_id: number, name: string) => (name === 'NumberOfRisers' ? '9007199254740992' : undefined),
+      getAttributeXsdTypes: (_id: number, name: string) => (name === 'NumberOfRisers' ? ['xs:integer'] : undefined),
+    } as unknown as IFCDataAccessor;
+    expect(
+      checkAttributeFacet(
+        { type: 'attribute', name: sv('NumberOfRisers'), value: sv('9.007199254740992e15') },
+        1,
+        bigAttrAccessor,
+      ).passed,
+    ).toBe(true);
+    expect(
+      checkAttributeFacet(
+        { type: 'attribute', name: sv('NumberOfRisers'), value: sv('9.007199254740993e15') },
+        1,
+        bigAttrAccessor,
+      ).passed,
+    ).toBe(false);
+
+    // Integer bounds reject non-integral values and order >2^53 values exactly in validateIDS,
+    // while float bounds preserve decimal acceptance.
+    const fracVsIntBounds = await run(
+      'FracLabel',
+      '<xs:restriction base="xs:integer"><xs:minInclusive value="1"/><xs:maxInclusive value="2"/></xs:restriction>',
+    );
+    expect(fracVsIntBounds.status).toBe('fail');
+
+    const fracVsDoubleBounds = await run(
+      'FracLabel',
+      '<xs:restriction base="xs:double"><xs:minInclusive value="1"/><xs:maxInclusive value="2"/></xs:restriction>',
+    );
+    expect(fracVsDoubleBounds.status).toBe('pass');
+
+    const bigAboveSafeMax = await run(
+      'BigId',
+      '<xs:restriction base="xs:integer"><xs:maxInclusive value="9007199254740991"/></xs:restriction>',
+      { dataType: 'IFCINTEGER' },
+    );
+    expect(bigAboveSafeMax.status).toBe('fail');
+
+    const bigAboveSafeMinExcl = await run(
+      'BigId',
+      '<xs:restriction base="xs:integer"><xs:minExclusive value="9007199254740991"/></xs:restriction>',
+      { dataType: 'IFCINTEGER' },
+    );
+    expect(bigAboveSafeMinExcl.status).toBe('pass');
+  });
+
+  it('rejects non-integral values and applies exact integer ordering in xs:integer bounds while keeping float bounds intact', () => {
+    const intRange: IDSBoundsConstraint = {
+      type: 'bounds',
+      base: 'xs:integer',
+      minInclusive: 1,
+      maxInclusive: 2,
+    };
+    expect(matchConstraint(intRange, 1)).toBe(true);
+    expect(matchConstraint(intRange, 2)).toBe(true);
+    expect(matchConstraint(intRange, '1.0')).toBe(true);
+    expect(matchConstraint(intRange, '2e0')).toBe(true);
+    expect(matchConstraint(intRange, '1.5')).toBe(false);
+    expect(matchConstraint(intRange, 1.5)).toBe(false);
+    expect(matchConstraint(intRange, '1e-1')).toBe(false);
+    expect(getConstraintMismatchReason(intRange, '1.5')).toContain('not a valid xs:integer');
+
+    const floatRange: IDSBoundsConstraint = {
+      type: 'bounds',
+      base: 'xs:double',
+      minInclusive: 1,
+      maxInclusive: 2,
+    };
+    expect(matchConstraint(floatRange, '1.5')).toBe(true);
+    expect(matchConstraint(floatRange, 1.5)).toBe(true);
+
+    // Exact canonical integer ordering near and beyond 2^53 against safe bounds.
+    const maxSafe: IDSBoundsConstraint = {
+      type: 'bounds',
+      base: 'xs:integer',
+      maxInclusive: 9007199254740991,
+    };
+    expect(matchConstraint(maxSafe, '9007199254740991')).toBe(true);
+    expect(matchConstraint(maxSafe, '9007199254740991.1')).toBe(false);
+    expect(matchConstraint(maxSafe, '9007199254740992')).toBe(false);
+    expect(matchConstraint(maxSafe, '9007199254740993')).toBe(false);
+    expect(matchConstraint(maxSafe, '9.007199254740993e15')).toBe(false);
+
+    const minSafeExcl: IDSBoundsConstraint = {
+      type: 'bounds',
+      base: 'xs:integer',
+      minExclusive: 9007199254740991,
+    };
+    expect(matchConstraint(minSafeExcl, '9007199254740991')).toBe(false);
+    expect(matchConstraint(minSafeExcl, '9007199254740992')).toBe(true);
+    expect(matchConstraint(minSafeExcl, '9007199254740993')).toBe(true);
+    expect(matchConstraint(minSafeExcl, '9.007199254740993e15')).toBe(true);
+
+    const maxNegSafeExcl: IDSBoundsConstraint = {
+      type: 'bounds',
+      base: 'xs:integer',
+      maxExclusive: -9007199254740991,
+    };
+    expect(matchConstraint(maxNegSafeExcl, '-9007199254740991')).toBe(false);
+    expect(matchConstraint(maxNegSafeExcl, '-9007199254740992')).toBe(true);
+    expect(matchConstraint(maxNegSafeExcl, '-9007199254740993')).toBe(true);
+  });
+
+  it('rejects non-finite overflow literals in float, untyped, and bounds comparisons instead of producing false matches', () => {
+    expect(matchConstraint(sv('1e9999999'), 1)).toBe(false);
+    expect(matchConstraint(sv('1'), '1e9999999')).toBe(false);
+    expect(matchConstraint(sv('-1e9999999'), -1)).toBe(false);
+    expect(matchConstraint(sv('1e9999999'), '2e9999999')).toBe(false);
+    expect(matchConstraint(enumC(['1e9999999'], 'xs:double'), 1)).toBe(false);
+    expect(matchConstraint(enumC(['1e9999999'], 'xs:decimal'), 1)).toBe(false);
+    expect(matchConstraint(enumC(['1e9999999'], 'xs:integer'), 1)).toBe(false);
+    expect(matchConstraint({ type: 'bounds', base: 'xs:double', minInclusive: 1 }, '1e9999999')).toBe(false);
+    expect(matchConstraint({ type: 'bounds', base: 'xs:double', minInclusive: 1 }, Infinity)).toBe(false);
+    expect(matchConstraint({ type: 'bounds', base: 'xs:decimal', minInclusive: 1 }, '+INF')).toBe(false);
+    expect(matchConstraint({ type: 'bounds', base: 'xs:integer', maxInclusive: 100 }, '1e9999999')).toBe(false);
   });
 });

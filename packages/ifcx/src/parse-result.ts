@@ -26,14 +26,6 @@ export interface IfcxParseResult {
   quantities: QuantityTable;
   /** Relationship graph */
   relationships: RelationshipGraph;
-  /** Resolved per-entity classifications extracted from `ifclite::classifications` attributes */
-  classifications?: Map<number, Array<{
-    system?: string;
-    identification?: string;
-    name?: string;
-    location?: string;
-    description?: string;
-  }>>;
   /** Spatial hierarchy */
   spatialHierarchy: SpatialHierarchy;
   /** String table for interned strings */

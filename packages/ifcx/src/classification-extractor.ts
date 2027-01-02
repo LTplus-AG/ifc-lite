@@ -19,6 +19,31 @@ export interface ExtractedClassification {
   description?: string;
 }
 
+const IFCX_CLASSIFICATIONS_SYMBOL = Symbol.for('ifc-lite.ifcx.classifications');
+
+/** Attach extracted IFCX classifications to a parse result via a non-enumerable symbol. */
+export function attachIfcxClassifications(
+  target: object,
+  classifications: ReadonlyMap<number, readonly ExtractedClassification[]> | undefined,
+): void {
+  if (!classifications || classifications.size === 0) return;
+  Object.defineProperty(target, IFCX_CLASSIFICATIONS_SYMBOL, {
+    value: classifications,
+    enumerable: false,
+  });
+}
+
+/** Preserve the non-enumerable classifications carrier across object-spread assembly. */
+export function copyIfcxClassifications(source: object, target: object): void {
+  const existing: unknown = Reflect.get(source, IFCX_CLASSIFICATIONS_SYMBOL);
+  if (existing instanceof Map && existing.size > 0) {
+    Object.defineProperty(target, IFCX_CLASSIFICATIONS_SYMBOL, {
+      value: existing,
+      enumerable: false,
+    });
+  }
+}
+
 /**
  * Extract structured classifications from `ifclite::classifications` attributes
  * on composed IFCX nodes, keyed by each entity's expressId.

@@ -7,9 +7,8 @@
  */
 
 import type { IDSConstraint } from '../types.js';
-import type { NumericCompareMode } from './comparators.js';
 
-import { conjunctiveFacetsOf, matchOneFamily } from './match-family.js';
+import { matchConstraintWithMode } from './internal-match.js';
 
 /** Options for constraint matching */
 export interface MatchOptions {
@@ -28,12 +27,6 @@ export interface MatchOptions {
    * applies to text properties, classification names and codes.
    */
   stringOnly?: boolean;
-  /**
-   * Datatype-derived numeric comparison mode: `'integer'` enforces exact
-   * arbitrary-precision integer equality without float tolerance, while
-   * `'float'` (and omitted) preserves standard floating-point tolerance.
-   */
-  numericMode?: NumericCompareMode;
 }
 
 /**
@@ -44,27 +37,7 @@ export function matchConstraint(
   actualValue: string | number | boolean | null | undefined,
   options?: MatchOptions
 ): boolean {
-  if (actualValue === null || actualValue === undefined) {
-    return false;
-  }
-
-  const ci = options?.caseInsensitive ?? false;
-  const stringOnly = options?.stringOnly;
-  const numericMode = options?.numericMode;
-
-  if (!matchOneFamily(constraint, actualValue, ci, stringOnly, numericMode)) return false;
-
-  // XSD facets declared in the same `<xs:restriction>` are conjunctive.
-  // `parseRestriction` keeps the first family as the constraint itself
-  // and hangs the others here; a value has to satisfy all of them. The
-  // overwhelmingly common restriction declares one family and leaves
-  // `and` undefined, so this costs one property read.
-  const siblings = conjunctiveFacetsOf(constraint);
-  if (siblings === undefined) return true;
-  for (const sibling of siblings) {
-    if (!matchOneFamily(sibling, actualValue, ci, stringOnly, numericMode)) return false;
-  }
-  return true;
+  return matchConstraintWithMode(constraint, actualValue, options);
 }
 
 

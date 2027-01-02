@@ -13,6 +13,7 @@ import type {
 } from '../types.js';
 import type { FacetCheckResult } from './index.js';
 import { matchConstraint, formatConstraint, constraintName, formatPropertyPath } from '../constraints/index.js';
+import { matchConstraintWithMode } from '../constraints/internal-match.js';
 import { dataTypeFailure, dataTypePasses } from './property-datatype.js';
 import {
   availablePsetNames,
@@ -256,7 +257,7 @@ function checkSingleProperty(
     // constraint, per upstream ifctester semantics.
     const matchOptions = propertyValueMatchOptions(facet, prop, schemaVersion);
     const candidateValues = prop.values && prop.values.length > 0 ? prop.values : [propValue];
-    const anyMatch = candidateValues.some((v) => matchConstraint(facet.value!, v, matchOptions));
+    const anyMatch = candidateValues.some((v) => matchConstraintWithMode(facet.value!, v, matchOptions));
 
     if (!anyMatch) {
       const failureType =

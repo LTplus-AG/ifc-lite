@@ -12,7 +12,8 @@ import type {
   IFCDataAccessor,
   PropertySetInfo,
 } from '../types.js';
-import { matchConstraint, type MatchOptions } from '../constraints/index.js';
+import { matchConstraint } from '../constraints/index.js';
+import { matchConstraintWithMode, type InternalMatchOptions } from '../constraints/internal-match.js';
 import type { NumericCompareMode } from '../constraints/comparators.js';
 import {
   ifcMeasureToXsdTypes,
@@ -145,7 +146,7 @@ export function propertyValueMatchOptions(
   facet: IDSPropertyFacet,
   prop: PropertySetInfo['properties'][number],
   schemaVersion: string | undefined
-): MatchOptions {
+): InternalMatchOptions {
   return {
     stringOnly: isStringOnlyValue(facet, prop, schemaVersion),
     numericMode: propertyNumericMode(facet, prop, schemaVersion),
@@ -172,7 +173,7 @@ function singlePropertyPasses(
     }
     const candidateValues = prop.values && prop.values.length > 0 ? prop.values : [prop.value];
     const matchOptions = propertyValueMatchOptions(facet, prop, schemaVersion);
-    return candidateValues.some((v) => matchConstraint(facet.value!, v, matchOptions));
+    return candidateValues.some((v) => matchConstraintWithMode(facet.value!, v, matchOptions));
   }
 
   return true;

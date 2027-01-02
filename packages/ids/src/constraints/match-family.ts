@@ -36,7 +36,7 @@ import {
 } from './comparators.js';
 import { isNumericXsdBase, isBooleanXsdBase, numericModeFromXsdBase } from './xsd-cast.js';
 import { translateXsdRegex } from './xsd-regex.js';
-import { matchBounds } from './match-bounds.js';
+import { matchBoundsWithMode } from './bounds-integer.js';
 import { assertGuardedRegexPattern, UnsafeRegexPatternError } from '@ifc-lite/regex-guard';
 
 /**
@@ -66,7 +66,7 @@ export function matchOneFamily(
     case 'enumeration':
       return matchEnumeration(constraint, actualValue, ci, stringOnly, numericMode);
     case 'bounds':
-      return matchBounds(constraint, actualValue);
+      return matchBoundsWithMode(constraint, actualValue, numericMode);
     default:
       return false;
   }

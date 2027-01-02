@@ -8,7 +8,8 @@
 
 import type { IDSMaterialFacet, IFCDataAccessor } from '../types.js';
 import type { FacetCheckResult } from './index.js';
-import { matchConstraint, formatConstraint, type MatchOptions } from '../constraints/index.js';
+import { formatConstraint } from '../constraints/index.js';
+import { matchConstraintWithMode, type InternalMatchOptions } from '../constraints/internal-match.js';
 import { numericModeFromXsdBase } from '../constraints/xsd-cast.js';
 
 /**
@@ -55,15 +56,15 @@ export function checkMaterialFacet(
   // unless an explicit numeric restriction base is specified.
   const baseNumericMode =
     'base' in facet.value ? numericModeFromXsdBase(facet.value.base) : undefined;
-  const matchOpts: MatchOptions = {
+  const matchOpts: InternalMatchOptions = {
     stringOnly: baseNumericMode === undefined,
     numericMode: baseNumericMode,
   };
   // Check if any readable material matches the value constraint
   const matchingMaterials = resolvedMaterials.filter(
     (m) =>
-      matchConstraint(facet.value!, m.name, matchOpts) ||
-      (m.category && matchConstraint(facet.value!, m.category, matchOpts))
+      matchConstraintWithMode(facet.value!, m.name, matchOpts) ||
+      (m.category && matchConstraintWithMode(facet.value!, m.category, matchOpts))
   );
 
   if (matchingMaterials.length === 0) {

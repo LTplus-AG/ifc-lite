@@ -457,6 +457,13 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     await expect(generateLod1(wrongKindFactorInvalidSi, { __forceMeshingErrorForTest: true }))
       .rejects.toThrow(/length unit/i);
 
+    const wrongKindFactorValidSi = new TextEncoder().encode(
+      new TextDecoder().decode(wrongKindFactorInvalidSi)
+        .replace('#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.FOOT.);', '#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);'),
+    );
+    await expect(generateLod1(wrongKindFactorValidSi, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
     const intermediateNonLengthComponent = new TextEncoder().encode(
       new TextDecoder().decode(namedConversionInvalidSi)
         .replace(
@@ -465,6 +472,13 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
         ),
     );
     await expect(generateLod1(intermediateNonLengthComponent, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
+    const intermediateNonLengthValidSi = new TextEncoder().encode(
+      new TextDecoder().decode(intermediateNonLengthComponent)
+        .replace('#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.FOOT.);', '#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);'),
+    );
+    await expect(generateLod1(intermediateNonLengthValidSi, { __forceMeshingErrorForTest: true }))
       .rejects.toThrow(/length unit/i);
 
     const cyclicNamedConversion = new TextEncoder().encode(

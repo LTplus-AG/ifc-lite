@@ -66,10 +66,11 @@ function guardedBackend(backend: HeadlessBackend, modelId: string, assertOpen: (
         let member: unknown = Reflect.get(target, key, receiver);
         if (typeof key === 'symbol') {
           if (typeof member === 'function') {
+            const fn = member;
             return (...args: unknown[]) => {
               assertOpen();
               checkArgs(args);
-              return Reflect.apply(member, target, args);
+              return Reflect.apply(fn, target, args);
             };
           }
           return member;
@@ -79,20 +80,23 @@ function guardedBackend(backend: HeadlessBackend, modelId: string, assertOpen: (
           if (prefix === 'export' && Object.hasOwn(optionalExports, key))
             member = Reflect.get(optionalExports, key);
         }
-        if (typeof member === 'function') return (...args: unknown[]) => {
-          assertOpen();
-          const operation = (prefix ? `${prefix}.${String(key)}` : String(key)) as HeadlessOperation;
-          const capability = backend.capability(operation);
-          if (!capability.supported) throw new UnsupportedOperationError(operation, capability.reason ?? 'Unsupported operation');
-          if (operation === 'query.entities') {
-            const descriptor = args[0];
-            if (descriptor && typeof descriptor === 'object' && 'modelId' in descriptor &&
-                descriptor.modelId !== undefined && descriptor.modelId !== modelId)
-              throw new TypeError(`Query scope belongs to model '${String(descriptor.modelId)}', expected '${modelId}'`);
-          }
-          checkArgs(args);
-          return Reflect.apply(member, target, args);
-        };
+        if (typeof member === 'function') {
+          const fn = member;
+          return (...args: unknown[]) => {
+            assertOpen();
+            const operation = (prefix ? `${prefix}.${String(key)}` : String(key)) as HeadlessOperation;
+            const capability = backend.capability(operation);
+            if (!capability.supported) throw new UnsupportedOperationError(operation, capability.reason ?? 'Unsupported operation');
+            if (operation === 'query.entities') {
+              const descriptor = args[0];
+              if (descriptor && typeof descriptor === 'object' && 'modelId' in descriptor &&
+                  descriptor.modelId !== undefined && descriptor.modelId !== modelId)
+                throw new TypeError(`Query scope belongs to model '${String(descriptor.modelId)}', expected '${modelId}'`);
+            }
+            checkArgs(args);
+            return Reflect.apply(fn, target, args);
+          };
+        }
         if (member && typeof member === 'object') return guard(member, String(key));
         return member;
       },

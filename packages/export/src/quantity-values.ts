@@ -6,8 +6,12 @@ import { copySetIdentity, setRecordId } from './step-overlay-property-base.js';
 
 const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
 
+function isMissingMeasurement(source: object): boolean {
+  return Reflect.get(source, MISSING_MEASUREMENT_SYMBOL) === true;
+}
+
 function copyMissingMeasurement<T extends object>(source: object, target: T): T {
-  if (Reflect.get(source, MISSING_MEASUREMENT_SYMBOL) === true) {
+  if (isMissingMeasurement(source)) {
     Object.defineProperty(target, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
   }
   return target;
@@ -139,7 +143,10 @@ export function writableQuantitySets(
     let same = original !== undefined;
     for (const q of set.quantities) {
       const old = byId?.matched.get(q) ?? before.get(q.name)?.shift();
-      const repeated = old !== undefined && old.type === q.type && old.value === q.value;
+      const repeated = old !== undefined
+        && old.type === q.type
+        && old.value === q.value
+        && isMissingMeasurement(old) === isMissingMeasurement(q);
       // The STEP writer can also get a member whose record the session renamed: a negative of the file, not an edit.
       const untouched = format === 'STEP' && view?.getQuantityMutation !== undefined && editOf(q.name) === undefined;
       if (repeated || untouched || !forbidden(q)) {

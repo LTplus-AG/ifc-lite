@@ -448,4 +448,95 @@ describe('SDK containment lookup prefers first-project reachable non-cyclic pare
       session.close();
     }
   });
+
+  it('resolves overlay-created spatial chains and multi-parent graphs linearly and invalidates cleanly on mutation', async () => {
+    const baseModel = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('overlay-chain-base.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const session = await openModel(new TextEncoder().encode(baseModel), {
+      modelId: 'm',
+      disableWorkerScan: true,
+    });
+    try {
+      const depth = 200;
+      const connected: number[] = [];
+      const disconnected: number[] = [];
+      const walls: number[] = [];
+      let prevConnected = 1;
+      let prevDisconnected: number | null = null;
+      let connRootRelId = 0;
+      let guidSeq = 1000;
+
+      for (let i = 0; i < depth; i++) {
+        const c = session.bim.store.addEntity('m', {
+          type: 'IfcBuildingStorey',
+          attributes: [`'${guid(guidSeq++)}'`, null, `'OverlayConn ${i}'`, null, null, null, null, null, '.ELEMENT.', i],
+        });
+        const d = session.bim.store.addEntity('m', {
+          type: 'IfcBuildingStorey',
+          attributes: [`'${guid(guidSeq++)}'`, null, `'OverlayDisc ${i}'`, null, null, null, null, null, '.ELEMENT.', i],
+        });
+        const cRel = session.bim.store.addEntity('m', {
+          type: 'IfcRelAggregates',
+          attributes: [`'${guid(guidSeq++)}'`, null, null, null, `#${prevConnected}`, [`#${c.expressId}`]],
+        });
+        if (i === 0) connRootRelId = cRel.expressId;
+        if (prevDisconnected !== null) {
+          session.bim.store.addEntity('m', {
+            type: 'IfcRelAggregates',
+            attributes: [`'${guid(guidSeq++)}'`, null, null, null, `#${prevDisconnected}`, [`#${d.expressId}`]],
+          });
+        }
+        prevConnected = c.expressId;
+        prevDisconnected = d.expressId;
+        connected.push(c.expressId);
+        disconnected.push(d.expressId);
+
+        const wall = session.bim.store.addEntity('m', {
+          type: 'IfcWall',
+          attributes: [`'${guid(guidSeq++)}'`, null, `'OverlayWall ${i}'`, null, null, null, null, `'OW${i}'`, null],
+        });
+        walls.push(wall.expressId);
+        // Declare disconnected parent first, connected parent second.
+        session.bim.store.addEntity('m', {
+          type: 'IfcRelContainedInSpatialStructure',
+          attributes: [`'${guid(guidSeq++)}'`, null, null, null, [`#${wall.expressId}`], `#${d.expressId}`],
+        });
+        session.bim.store.addEntity('m', {
+          type: 'IfcRelContainedInSpatialStructure',
+          attributes: [`'${guid(guidSeq++)}'`, null, null, null, [`#${wall.expressId}`], `#${c.expressId}`],
+        });
+      }
+
+      for (let i = 0; i < depth; i++) {
+        const wallRef = { modelId: 'm', expressId: walls[i]! };
+        expect(session.bim.containedIn(wallRef)?.ref.expressId).toBe(connected[i]);
+        expect(session.bim.storey(wallRef)?.name).toBe(`OverlayConn ${i}`);
+      }
+
+      // Mutate overlay topology: detach connected chain root and attach disconnected chain root to #1.
+      session.bim.store.removeEntity({ modelId: 'm', expressId: connRootRelId });
+      session.bim.store.addEntity('m', {
+        type: 'IfcRelAggregates',
+        attributes: [`'${guid(guidSeq++)}'`, null, null, null, '#1', [`#${disconnected[0]}`]],
+      });
+
+      // Cache must invalidate immediately and flip every wall to the newly connected chain.
+      for (let i = 0; i < depth; i++) {
+        const wallRef = { modelId: 'm', expressId: walls[i]! };
+        expect(session.bim.containedIn(wallRef)?.ref.expressId).toBe(disconnected[i]);
+        expect(session.bim.storey(wallRef)?.name).toBe(`OverlayDisc ${i}`);
+      }
+    } finally {
+      session.close();
+    }
+  });
 });

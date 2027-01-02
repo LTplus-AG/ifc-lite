@@ -90,9 +90,18 @@ export function relatedDecompositionRefs(
       if (alive) take(edge.target);
     }
   }
-  for (const edge of pending?.relationshipEdges(ref.expressId) ?? []) {
-    if (edge.direction === direction && (edge.relationshipType === 'IfcRelAggregates' || edge.relationshipType === 'IfcRelNests')) {
-      take(edge.targetId);
+  if (pending) {
+    const agg = pending.relationshipEdges(ref.expressId, 'IfcRelAggregates');
+    const nests = pending.relationshipEdges(ref.expressId, 'IfcRelNests');
+    const hasAgg = agg.some((edge) => edge.direction === direction);
+    const hasNests = nests.some((edge) => edge.direction === direction);
+    const edges = hasAgg && hasNests
+      ? pending.relationshipEdges(ref.expressId)
+      : hasAgg ? agg : hasNests ? nests : [];
+    for (const edge of edges) {
+      if (edge.direction === direction && (edge.relationshipType === 'IfcRelAggregates' || edge.relationshipType === 'IfcRelNests')) {
+        take(edge.targetId);
+      }
     }
   }
   return out.map((expressId) => ({ modelId: ref.modelId, expressId }));

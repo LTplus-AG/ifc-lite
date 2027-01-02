@@ -28,6 +28,71 @@ END-ISO-10303-21;
 `;
 }
 
+function buildModelWithSibling(measureLiteral: string): string {
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('missing-qty-sibling-export.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Project',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Wall 1',$,$,$,$,'W1',$);
+#20=IFCQUANTITYLENGTH('Length',$,$,${measureLiteral},$);
+#21=IFCQUANTITYLENGTH('Width',$,$,0.2,$);
+#22=IFCELEMENTQUANTITY('0Qset000000000000000022',$,'Qto_WallBaseQuantities',$,$,(#20,#21));
+#23=IFCRELDEFINESBYPROPERTIES('0Rel0000000000000000023',$,$,$,(#10),#22);
+ENDSEC;
+END-ISO-10303-21;
+`;
+}
+
+function parseStepRecords(stepText: string): Map<number, string> {
+  const records = new Map<number, string>();
+  for (const rawLine of stepText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const match = /^#(\d+)\s*=\s*.+;$/.exec(line);
+    if (match) records.set(Number(match[1]), line);
+  }
+  return records;
+}
+
+function quantityMemberLinesFromSets(records: ReadonlyMap<number, string>, setIds: readonly number[]): string[] {
+  const members: string[] = [];
+  for (const setId of setIds) {
+    const setLine = records.get(setId);
+    if (!setLine || !/^#\d+\s*=\s*IFCELEMENTQUANTITY\(/i.test(setLine)) continue;
+    const refsMatch = /\(((?:\s*#\d+\s*,?)+)\)\s*\)\s*;\s*$/.exec(setLine);
+    if (!refsMatch) continue;
+    for (const ref of refsMatch[1].matchAll(/#(\d+)/g)) {
+      const memberLine = records.get(Number(ref[1]));
+      if (memberLine) members.push(memberLine);
+    }
+  }
+  return members;
+}
+
+function typeOwnedQuantityLines(stepText: string, typeId: number): string[] {
+  const records = parseStepRecords(stepText);
+  const typeLine = records.get(typeId);
+  if (!typeLine) return [];
+  const setsMatch = /^#\d+\s*=\s*IFCWALLTYPE\((?:[^,]*,){5}\s*\(([^)]*)\)/i.exec(typeLine);
+  if (!setsMatch) return [];
+  const setIds = [...setsMatch[1].matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+  return quantityMemberLinesFromSets(records, setIds);
+}
+
+function occurrenceQuantityLines(stepText: string, entityId: number): string[] {
+  const records = parseStepRecords(stepText);
+  const setIds: number[] = [];
+  const relPattern = new RegExp(`^#\\d+\\s*=\\s*IFCRELDEFINESBYPROPERTIES\\([^;]*\\([^)]*#${entityId}\\b[^)]*\\)\\s*,\\s*#(\\d+)\\s*\\)\\s*;$`, 'i');
+  for (const line of records.values()) {
+    const match = relPattern.exec(line);
+    if (match) setIds.push(Number(match[1]));
+  }
+  return quantityMemberLinesFromSets(records, setIds);
+}
+
 function buildTypeOwnedModel(measureLiteral: string, lengthUnitRef = '$'): string {
   return `ISO-10303-21;
 HEADER;
@@ -107,8 +172,10 @@ describe('StepExporter preserves missing ($) quantity measurement on regeneratio
         const out = new TextDecoder().decode(
           new StepExporter(zeroEditStore, zeroEditView).export({ schema: 'IFC4', applyMutations: true, preserveSource }).content,
         );
-        expect(out).toMatch(new RegExp(`IFCQUANTITYLENGTH\\('Length',\\$,${escapedUnit},0\\.,\\$\\);`));
-        expect(out).not.toMatch(new RegExp(`IFCQUANTITYLENGTH\\('Length',\\$,${escapedUnit},\\$,\\$\\);`));
+        const qtyLines = typeOwnedQuantityLines(out, 10);
+        expect(qtyLines.some((line) => new RegExp(`IFCQUANTITYLENGTH\\('Length',\\$,${escapedUnit},0\\.,\\$\\);`).test(line))).toBe(true);
+        expect(qtyLines.some((line) => new RegExp(`IFCQUANTITYLENGTH\\('Length',\\$,${escapedUnit},\\$,\\$\\);`).test(line))).toBe(false);
+        expect(qtyLines.some((line) => /IFCQUANTITYLENGTH\('Width',\$,\$,0\.2,\$\);/.test(line))).toBe(true);
       }
     }
 
@@ -187,6 +254,53 @@ describe('StepExporter preserves missing ($) quantity measurement on regeneratio
     const typeAfterRedo = new TextDecoder().decode(
       new StepExporter(typeStore, typeView).export({ schema: 'IFC4', applyMutations: true, preserveSource: false }).content,
     );
-    expect(typeAfterRedo).toMatch(/IFCQUANTITYLENGTH\('Length',\$,#4,0\.,\$\);/);
+    const redoQtyLines = typeOwnedQuantityLines(typeAfterRedo, 10);
+    expect(redoQtyLines.some((line) => /IFCQUANTITYLENGTH\('Length',\$,#4,0\.,\$\);/.test(line))).toBe(true);
+    expect(redoQtyLines.some((line) => /IFCQUANTITYLENGTH\('Length',\$,#4,\$,\$\);/.test(line))).toBe(false);
+  });
+
+  it('keeps a valid "$" -> "0." edit when a sibling negative edit is refused (occurrence and type-owned)', async () => {
+    // Occurrence: Length $ -> 0. alongside refused Width = -1.
+    const occStore = await new IfcParser().parseColumnar(new TextEncoder().encode(buildModelWithSibling('$')).buffer as ArrayBuffer);
+    const occView = new MutablePropertyView(null, 'occ-refused');
+    occView.setOnDemandExtractor((id) => extractPropertiesOnDemand(occStore, id));
+    occView.setQuantityExtractor((id, current) => extractQuantitiesOnDemand(occStore, id, current));
+    occView.setQuantity(10, 'Qto_WallBaseQuantities', 'Length', 0, QuantityType.Length);
+    occView.setQuantity(10, 'Qto_WallBaseQuantities', 'Width', -1, QuantityType.Length);
+
+    for (const preserveSource of [true, false]) {
+      const exported = new StepExporter(occStore, occView).export({ schema: 'IFC4', applyMutations: true, preserveSource });
+      const out = new TextDecoder().decode(exported.content);
+      expect(exported.stats.warnings.some((w) => w.includes("'Width'") && w.includes('negative'))).toBe(true);
+      const qtyLines = occurrenceQuantityLines(out, 10);
+      expect(qtyLines.some((line) => /IFCQUANTITYLENGTH\('Length',\$,\$,0\.,\$\);/.test(line))).toBe(true);
+      expect(qtyLines.some((line) => /IFCQUANTITYLENGTH\('Length',\$,\$,\$,\$\);/.test(line))).toBe(false);
+      expect(qtyLines.some((line) => /IFCQUANTITYLENGTH\('Width',\$,\$,0\.2,\$\);/.test(line))).toBe(true);
+      expect(qtyLines.some((line) => /IFCQUANTITYLENGTH\('Width',\$,\$,-1/.test(line))).toBe(false);
+    }
+
+    // Type-owned: Length $ -> 0. alongside refused Width = -1 (with and without explicit unit).
+    for (const unitRef of ['$', '#4']) {
+      const escapedUnit = unitRef === '$' ? '\\$' : '#4';
+      const typeStore = await new IfcParser().parseColumnar(new TextEncoder().encode(buildTypeOwnedModel('$', unitRef)).buffer as ArrayBuffer);
+      const typeView = new MutablePropertyView(null, 'type-refused');
+      typeView.setOnDemandExtractor((id) => extractPropertiesOnDemand(typeStore, id));
+      typeView.setQuantityExtractor((id, current) => (
+        id === 10 ? extractTypeEntityOwnQuantities(typeStore, id, current) : extractQuantitiesOnDemand(typeStore, id, current)
+      ));
+      typeView.setQuantity(10, 'Qto_WallBaseQuantities', 'Length', 0, QuantityType.Length);
+      typeView.setQuantity(10, 'Qto_WallBaseQuantities', 'Width', -1, QuantityType.Length);
+
+      for (const preserveSource of [true, false]) {
+        const exported = new StepExporter(typeStore, typeView).export({ schema: 'IFC4', applyMutations: true, preserveSource });
+        const out = new TextDecoder().decode(exported.content);
+        expect(exported.stats.warnings.some((w) => w.includes("'Width'") && w.includes('negative'))).toBe(true);
+        const qtyLines = typeOwnedQuantityLines(out, 10);
+        expect(qtyLines.some((line) => new RegExp(`IFCQUANTITYLENGTH\\('Length',\\$,${escapedUnit},0\\.,\\$\\);`).test(line))).toBe(true);
+        expect(qtyLines.some((line) => new RegExp(`IFCQUANTITYLENGTH\\('Length',\\$,${escapedUnit},\\$,\\$\\);`).test(line))).toBe(false);
+        expect(qtyLines.some((line) => /IFCQUANTITYLENGTH\('Width',\$,\$,0\.2,\$\);/.test(line))).toBe(true);
+        expect(qtyLines.some((line) => /IFCQUANTITYLENGTH\('Width',\$,\$,-1/.test(line))).toBe(false);
+      }
+    }
   });
 });

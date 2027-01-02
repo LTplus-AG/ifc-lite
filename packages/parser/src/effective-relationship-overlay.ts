@@ -112,31 +112,115 @@ export function resolveEffectiveRelationshipOverlay(
   return { relationships, supersededSourceIds };
 }
 
+interface IndexedRelationEntry {
+  readonly relationshipId: number;
+  readonly relationshipType: string;
+  readonly upperType: string;
+  readonly direction: 'forward' | 'inverse';
+  readonly targets: readonly number[];
+}
+
+interface OverlayEdgeIndex {
+  readonly length: number;
+  readonly byNode: Map<number, IndexedRelationEntry[]>;
+  readonly byNodeAndType: Map<number, Map<string, IndexedRelationEntry[]>>;
+}
+
+const overlayEdgeIndexes = new WeakMap<readonly EffectiveRelationship[], OverlayEdgeIndex>();
+
+function appendIndexedEntry(
+  byNode: Map<number, IndexedRelationEntry[]>,
+  byNodeAndType: Map<number, Map<string, IndexedRelationEntry[]>>,
+  nodeId: number,
+  entry: IndexedRelationEntry,
+): void {
+  let list = byNode.get(nodeId);
+  if (!list) {
+    list = [];
+    byNode.set(nodeId, list);
+  }
+  list.push(entry);
+  let byType = byNodeAndType.get(nodeId);
+  if (!byType) {
+    byType = new Map();
+    byNodeAndType.set(nodeId, byType);
+  }
+  let typedList = byType.get(entry.upperType);
+  if (!typedList) {
+    typedList = [];
+    byType.set(entry.upperType, typedList);
+  }
+  typedList.push(entry);
+}
+
+function indexUniqueEndpoints(
+  endpoints: readonly number[],
+  byNode: Map<number, IndexedRelationEntry[]>,
+  byNodeAndType: Map<number, Map<string, IndexedRelationEntry[]>>,
+  entry: IndexedRelationEntry,
+): void {
+  if (endpoints.length === 1) {
+    appendIndexedEntry(byNode, byNodeAndType, endpoints[0]!, entry);
+    return;
+  }
+  const seen = new Set<number>();
+  for (const nodeId of endpoints) {
+    if (seen.has(nodeId)) continue;
+    seen.add(nodeId);
+    appendIndexedEntry(byNode, byNodeAndType, nodeId, entry);
+  }
+}
+
+function getOverlayEdgeIndex(relationships: readonly EffectiveRelationship[]): OverlayEdgeIndex {
+  const existing = overlayEdgeIndexes.get(relationships);
+  if (existing && existing.length === relationships.length) return existing;
+  const byNode = new Map<number, IndexedRelationEntry[]>();
+  const byNodeAndType = new Map<number, Map<string, IndexedRelationEntry[]>>();
+  for (const relation of relationships) {
+    const upperType = relation.relationshipType.toUpperCase();
+    indexUniqueEndpoints(relation.relating, byNode, byNodeAndType, {
+      relationshipId: relation.relationshipId,
+      relationshipType: relation.relationshipType,
+      upperType,
+      direction: 'forward',
+      targets: relation.related,
+    });
+    indexUniqueEndpoints(relation.related, byNode, byNodeAndType, {
+      relationshipId: relation.relationshipId,
+      relationshipType: relation.relationshipType,
+      upperType,
+      direction: 'inverse',
+      targets: relation.relating,
+    });
+  }
+  const built: OverlayEdgeIndex = { length: relationships.length, byNode, byNodeAndType };
+  overlayEdgeIndexes.set(relationships, built);
+  return built;
+}
+
 export function effectiveRelationshipEdges(
   overlay: EffectiveRelationshipOverlay,
   isDeleted: (expressId: number) => boolean,
   expressId: number,
   relationshipType?: string,
 ): Array<{ relationshipId: number; relationshipType: string; direction: 'forward' | 'inverse'; targetId: number }> {
-  const upper = relationshipType?.toUpperCase();
+  if (overlay.relationships.length === 0) return [];
+  const index = getOverlayEdgeIndex(overlay.relationships);
+  const entries = relationshipType
+    ? index.byNodeAndType.get(expressId)?.get(relationshipType.toUpperCase())
+    : index.byNode.get(expressId);
+  if (!entries || entries.length === 0) return [];
   const out: Array<{ relationshipId: number; relationshipType: string; direction: 'forward' | 'inverse'; targetId: number }> = [];
-  for (const relation of overlay.relationships) {
-    if (upper && relation.relationshipType.toUpperCase() !== upper) continue;
-    if (relation.relating.includes(expressId)) {
-      for (const targetId of relation.related) if (!isDeleted(targetId)) out.push({
-        relationshipId: relation.relationshipId,
-        relationshipType: relation.relationshipType,
-        direction: 'forward',
-        targetId,
-      });
-    }
-    if (relation.related.includes(expressId)) {
-      for (const targetId of relation.relating) if (!isDeleted(targetId)) out.push({
-        relationshipId: relation.relationshipId,
-        relationshipType: relation.relationshipType,
-        direction: 'inverse',
-        targetId,
-      });
+  for (const entry of entries) {
+    for (const targetId of entry.targets) {
+      if (!isDeleted(targetId)) {
+        out.push({
+          relationshipId: entry.relationshipId,
+          relationshipType: entry.relationshipType,
+          direction: entry.direction,
+          targetId,
+        });
+      }
     }
   }
   return out;

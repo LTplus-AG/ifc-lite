@@ -263,12 +263,30 @@ export function createPoolOutput(host: OutputHost, eventQueue: StreamingGeometry
     // One aggregate per-load summary (only this scope holds the cross-worker
     // total). Counts include batch-summed upper bounds; see the event-type doc.
     const loadDiagnostics = diagnostics;
-    if (loadDiagnostics && loadDiagnostics.totalCsgFailures > 0) {
-      console.warn(
-        `[ifc-lite] ${loadDiagnostics.totalCsgFailures} CSG failure(s) across ` +
-          `${loadDiagnostics.productsWithFailures} product(s) this load - see ` +
-          `diagnostics.failuresByReason; not every reason leaves an opening/void uncut`,
-      );
+    if (loadDiagnostics) {
+      if (loadDiagnostics.totalCsgFailures > 0) {
+        console.warn(
+          `[ifc-lite] ${loadDiagnostics.totalCsgFailures} CSG failure(s) across ` +
+            `${loadDiagnostics.productsWithFailures} product(s) this load - see ` +
+            `diagnostics.failuresByReason; not every reason leaves an opening/void uncut`,
+        );
+      }
+      if ((loadDiagnostics.totalUnsupportedItems ?? 0) > 0) {
+        const summary = (loadDiagnostics.unsupportedItemsByType ?? [])
+          .map(({ reason, count }) => `${reason}=${count}`)
+          .join(', ');
+        console.warn(
+          `[ifc-lite] ${loadDiagnostics.totalUnsupportedItems} representation item(s) dropped ` +
+            `(unsupported type or failed geometry) this load` +
+            `${summary ? `: ${summary}` : ''} - see diagnostics.unsupportedItemsByType`,
+        );
+      }
+      if ((loadDiagnostics.totalBudgetRefusals ?? 0) > 0) {
+        console.warn(
+          `[ifc-lite] ${loadDiagnostics.totalBudgetRefusals} geometry item(s) refused by safety budget ` +
+            `this load - see diagnostics.budgetRefusals`,
+        );
+      }
     }
     const skippedReport = skippedHungElements.report();
     yield {

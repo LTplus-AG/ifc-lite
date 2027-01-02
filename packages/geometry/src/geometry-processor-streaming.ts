@@ -9,6 +9,7 @@
 
 import { yieldForPaint } from '@ifc-lite/data';
 import { CoordinateHandler } from './coordinate-handler.js';
+import type { GeometryDiagnostics } from './diagnostics.js';
 import { withBuildingRotation } from './geometry-coordinate.js';
 import { streamNativeGeometry } from './geometry-native.js';
 import { processParallel, type ProcessParallelOptions } from './geometry-parallel.js';
@@ -332,6 +333,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
       let allMeshes: MeshData[];
       let buildingRotation: number | undefined;
       let omittedTypeRecords: number | undefined;
+      let diagnostics: GeometryDiagnostics | undefined;
 
       if (this.isNative && this.platformBridge) {
         // NATIVE PATH - single batch processing
@@ -343,7 +345,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
         // WASM PATH — Family-A pre-pass + job batches (SAB-safe, bytes in).
         this.warnRoute(effectiveBytes, 'main');
         const result = await this.collectMeshesViaPrePassAsync(syncBuffer, coordinates, options.sharedRtcOffset);
-        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = result);
+        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords, diagnostics } = result);
         if (yield* adaptiveRefusalEvents(result, coordinates)) return;
       }
 
@@ -362,7 +364,13 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
         coordinateInfo: coordinateInfo || undefined,
       };
 
-      yield { type: 'complete', totalMeshes: allMeshes.length, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords) };
+      yield {
+        type: 'complete',
+        totalMeshes: allMeshes.length,
+        coordinateInfo,
+        ...omittedTypeRecordsField(omittedTypeRecords),
+        ...(diagnostics ? { diagnostics } : {}),
+      };
     } else {
       yield* this.processParallel(
         buffer,

@@ -29,6 +29,7 @@ import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { configureGpuParametric, extractCollectionGpuParametric } from './worker-gpu-parametric.js';
+import { mergeGeometryDiagnostics, type GeometryDiagnostics } from './diagnostics.js';
 import type { DynamicBatchConfig, StreamingGeometryEvent } from './geometry-processor-events.js';
 import {
   ensureOptionalBlobRasterDecoder,
@@ -62,6 +63,7 @@ interface CollectedMeshes {
   meshes: MeshData[];
   buildingRotation?: number;
   omittedTypeRecords?: number;
+  diagnostics?: GeometryDiagnostics;
   refusal?: { frame: RtcFrame; event: UnitRefusedEvent };
 }
 
@@ -73,7 +75,13 @@ export function* adaptiveRefusalEvents(result: CollectedMeshes, coordinates: Coo
   yield event;
   if (result.meshes.length) return false;
   const coordinateInfo = withBuildingRotation(coordinates.getFinalCoordinateInfo(), result.buildingRotation);
-  yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(result.omittedTypeRecords) };
+  yield {
+    type: 'complete',
+    totalMeshes: 0,
+    coordinateInfo,
+    ...omittedTypeRecordsField(result.omittedTypeRecords),
+    ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
+  };
   return true;
 }
 
@@ -89,6 +97,7 @@ function collectMeshesFromPrePass(
   const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
   const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
   const meshes: MeshData[] = [];
+  let diagnostics: GeometryDiagnostics | null = null;
   const totalJobs = prePass.totalJobs ?? 0;
   if (!totalJobs) checkEmptyGeometryInput(buffer);
 
@@ -117,6 +126,15 @@ function collectMeshesFromPrePass(
         prePass.materialColorCounts,
         prePass.materialColors,
       );
+      try {
+        diagnostics = mergeGeometryDiagnostics(
+          diagnostics,
+          collection.diagnostics as GeometryDiagnostics | undefined,
+        );
+      } catch (error) {
+        freeWasmInstanceQuietly(collection);
+        throw error;
+      }
       // Loop, not `push(...batch)`: spreading passes one ARGUMENT per mesh,
       // and past V8's ~65k argument ceiling that throws RangeError "Maximum
       // call stack size exceeded" — Holter Tower (~110k meshes) hits it.
@@ -125,7 +143,13 @@ function collectMeshesFromPrePass(
     }
   }
 
-  return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords, ...(refused ? { refusal: { frame: rtc, event: refused } } : {}) };
+  return {
+    meshes,
+    buildingRotation: prePass.buildingRotation ?? undefined,
+    omittedTypeRecords,
+    ...(diagnostics ? { diagnostics } : {}),
+    ...(refused ? { refusal: { frame: rtc, event: refused } } : {}),
+  };
 }
 
 /**
@@ -255,6 +279,7 @@ export async function* processStreamingBytes(
     const effectiveBatchSize = Math.max(batchSize, Math.ceil(prePass.totalJobs / maxBatches));
     const projectUnitLookup = buildProjectUnitLookup(prePass.projectUnits);
     let totalMeshes = 0;
+    let diagnostics: GeometryDiagnostics | null = null;
 
     for (let startJob = 0; startJob < prePass.totalJobs; startJob += effectiveBatchSize) {
       const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
@@ -284,6 +309,10 @@ export async function* processStreamingBytes(
         try {
           if (gpuParametric) configureGpuParametric(api, false);
           gp = extractCollectionGpuParametric(collection);
+          diagnostics = mergeGeometryDiagnostics(
+            diagnostics,
+            collection.diagnostics as GeometryDiagnostics | undefined,
+          );
         } catch (error) {
           freeWasmInstanceQuietly(collection); // the conversion below frees it otherwise
           throw error;
@@ -304,7 +333,7 @@ export async function* processStreamingBytes(
       coordinateHandler.getFinalCoordinateInfo(),
       buildingRotation,
     );
-    yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted };
+    yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted, ...(diagnostics ? { diagnostics } : {}) };
   } catch (error) {
     trapped = bridge.retireTrappedApi(api, error);
     throw error;

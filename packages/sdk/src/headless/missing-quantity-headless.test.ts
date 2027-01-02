@@ -137,7 +137,7 @@ describe('SDK headless missing ($) quantity handling (#16209)', () => {
       // Missing NetSideArea must not overwrite GrossSideArea=12, and missing GrossVolume must not block NetVolume=3.
       const stats = computeModelStats(missing.bim, missing.store);
       expect(stats.quantities.totalWallArea).toBe(12);
-      expect(stats.quantities.totalWallVolume).toBe(3);
+      expect(stats.quantities.totalVolume).toBe(3);
     } finally {
       missing.close();
       zero.close();

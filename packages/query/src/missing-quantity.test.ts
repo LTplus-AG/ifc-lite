@@ -14,6 +14,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import {
   EntityNode,
   IfcQuery,
+  type QueryResultEntity,
   findQuantityInSets,
   findAllQuantitiesInSets,
   matchesPropertyFilter,
@@ -70,7 +71,7 @@ describe('query package skips missing ($) quantities and keeps explicit 0. (#162
     expect(matchesPropertyFilter([], { psetName: 'Qto_WallBaseQuantities', propName: 'Length', operator: '=', value: 0 }, wallMissing.quantities())).toBe(false);
     expect(matchesPropertyFilter([], { psetName: 'Qto_WallBaseQuantities', propName: 'Length', operator: '=', value: 0 }, wallZero.quantities())).toBe(true);
 
-    const eqZero = new IfcQuery(store).entities().whereProperty('Qto_WallBaseQuantities', 'Length', '=', 0).toArray();
-    expect(eqZero.map((e) => e.expressId)).toEqual([21]);
+    const eqZero = new IfcQuery(store).all().whereProperty('Qto_WallBaseQuantities', 'Length', '=', 0).execute();
+    expect(eqZero.map((e: QueryResultEntity) => e.expressId)).toEqual([21]);
   });
 });

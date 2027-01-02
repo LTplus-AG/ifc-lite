@@ -5537,7 +5537,7 @@ ${psetDefs}`, '#3,#4', 'IFC4X3');
         const cases = [
             { label: 'empty Name', member: "#73=IFCQUANTITYLENGTH('',$,$,1.0,$);" },
             { label: 'unknown class', member: "#73=IFCQUANTITYCUSTOM('Other',$,$,1.0,$);" },
-            { label: 'missing value', member: "#73=IFCQUANTITYLENGTH('Length',$,$,$,$);" },
+            { label: 'non-numeric value', member: "#73=IFCQUANTITYLENGTH('Length',$,$,'bad',$);" },
             { label: 'non-finite value', member: "#73=IFCQUANTITYLENGTH('Length',$,$,1.0E400,$);" },
             { label: 'negative volume', member: "#73=IFCQUANTITYVOLUME('GrossVolume',$,$,-1.0,$);" },
         ] as const;
@@ -5567,6 +5567,35 @@ ${member}
                 expect(extractTypeEntityOwnQuantities(store, 70)).toEqual(expectedQsets);
             }
         }
+
+        // Omitted STEP ($) is a valueless placeholder (#16209), not an invalid member:
+        // it must not refuse a valid measured sibling NetVolume, nor measure itself as 0.
+        const missingSiblingStore = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72,#73));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#73=IFCQUANTITYLENGTH('Length',$,$,$,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`);
+        const missingSiblingEmptyView = extractMaterialVolumes(missingSiblingStore, 10, new MutablePropertyView(null, 'm'));
+        expect(missingSiblingEmptyView, 'missing sibling value').toMatchObject({
+            elementVolume: 2,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+        expect(extractMaterialVolumes(missingSiblingStore, 10), 'missing sibling value').toEqual(missingSiblingEmptyView);
+
+        const missingVolumeStore = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,$,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`);
+        const missingVolumeEmptyView = extractMaterialVolumes(missingVolumeStore, 10, new MutablePropertyView(null, 'm'));
+        expect(missingVolumeEmptyView, 'missing volume value').toMatchObject({
+            elementVolume: null,
+            volumeSource: null,
+            complete: true,
+        });
+        expect(extractMaterialVolumes(missingVolumeStore, 10), 'missing volume value').toEqual(missingVolumeEmptyView);
     });
 
     it('refuses strict source type reads on dangling or undecodable top-level quantity members to match empty view (#13363)', async () => {

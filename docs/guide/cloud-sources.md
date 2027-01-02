@@ -29,12 +29,58 @@ Two more sources are built in:
 - **BIMcollab Documents** opens models from the BIMcollab space you connected for BCF, with no second sign-in. The saved BCF connection must point at a BIMcollab server and its access token must carry the space ID; any other BCF server or an opaque token leaves the source disconnected. Spaces in BIMcollab's EU region are supported. Support for the UK region is built in but not yet confirmed on a real space. IFClite cannot tell the region in advance: it asks the EU region first, and then the UK region if the EU does not have the space or refuses access, so your access token and space ID can reach both. Documents API requests go through the same-origin `/api/bimcollab` relay. The viewer fetches allowed Azure Blob links without your session credentials. If the link points to a blocked host, the viewer discards it and asks the connected space for the current version through the relay. This requires a unique match and download permission. An unavailable earlier revision is never replaced with the current model. Set `VITE_SOURCE_BIMCOLLAB=false` to hide it on a deployment without that relay. See the [BIMcollab package](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-bimcollab/README.md).
 - **buildagil** appears only when the build sets `VITE_BUILDAGIL_CLIENT_ID`. Sign-in also needs the `/api/buildagil` relay to hold the matching `BUILDAGIL_CLIENT_ID`. See the [buildagil package](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-buildagil/README.md) for the relay variables.
 
+## Autodesk cloud sources
+
+Open **Cloud storage** from the Coordinate group and select **Autodesk Forma / Data Exchange**. The viewer administrator configures either a public APS application ID for static sign-in or a same-origin hosted session service. Hosted mode keeps Autodesk tokens on the server. Static mode keeps tokens in memory and requires sign-in after a reload. A cancelled sign-in cannot complete the pending transaction.
+
+Browse account projects and choose **Forma Data Management files** or **Data Exchanges**. For Forma Site Design, paste a Forma site link in the project entry. IFC, IFCX/IFC5 and GLB files download through the normal loader, pinned to the listed revision. Unsupported resources show an explanation. **Cancel download** stops the active batch; completed models remain loaded.
+
+The hosted service includes a Rust Forma proposal importer and a Windows Autodesk SDK Data Exchange exporter. Enable them with absolute executable paths in the service configuration. The details panel offers file/proposal version selection; whole-exchange IFC export supports the current version only. Generated resources remain disabled when their native importer is not configured. Configuration, deployment limits, current capabilities and the live-account verification checklist are in [Autodesk source setup](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-autodesk/README.md) and [the session service guide](https://github.com/LTplus-AG/ifc-lite/blob/main/apps/autodesk-service/README.md).
+
 ## OCI Registry
 
 Turn on **OCI Registry** in **Settings → Feature Flags** to add OCI file stores
 in Cloud storage and open registry links. The choice is saved in this browser.
-See the [registry guide](local-registry.md) for hosted file-store setup and a
-local pull, edit and publish walkthrough.
+For a local pull, edit and publish walkthrough, see the [registry guide](local-registry.md).
+
+### Open and save a version from a file store
+
+#### Subsoil setup
+
+1. Sign in to [Subsoil](https://cde.subsoil.dev/) and open **My workspace → Workspace apps**. Enter `www.ifclite.com`, select **Find apps**, and enable **IFC Lite**. Copy the client ID and repository from **App configuration**.
+2. Open [IFC Lite](https://www.ifclite.com/) and turn on **OCI Registry** in **Settings → Feature Flags**. For a self-hosted viewer, discover and enable the app using its public HTTPS domain, then configure IFC Lite at that same origin.
+3. In IFC Lite, open **File → Cloud storage → Add file store**. Enter the registry address `https://registry.subsoil.dev`, authorization issuer `https://auth.subsoil.dev/realms/subsoil`, and client ID from Subsoil. Choose **Save file store**. You can add and edit connections in this browser at runtime.
+4. Load an IFC, enter the repository from Subsoil in **Folder**, and **Push to…** a new tag such as `model-v1`. Sign in when prompted.
+5. In Subsoil, open that version with **Open with… → Edit with IFC Lite**. Edit the model, then **Push to…** the same repository with a fresh tag such as `model-v2`.
+6. **Open saved version** reopens the exact published digest. In the same folder, **Browse versions** lists tagged IFC packages so you can open either version. Subsoil also lists both versions in **My workspace**.
+
+Subsoil reads the viewer's discovery document at `/.well-known/appspecific/dev.subsoil.handoff.json`. IFC Lite advertises **View** and **Edit** for whole `application/vnd.ifc-lite.ifc.v1` packages and **View** for individual IFC files labeled `application/x-step` or `model/step`. [Subsoil domain discovery](https://github.com/zahmadsaleem/subsoil/blob/main/docs/DEVELOPMENT.md#connect-your-own-app)
+
+If the registry does not acknowledge a manifest publish, select **Retry confirmation** in **Cloud storage**. IFC Lite checks whether the version tag points to the exact manifest from the previous upload. The check sends no model data. A matching digest reveals **Open saved version**. Later edits need a new save under a fresh tag.
+
+#### OCI connections
+
+Start with a repository from the handoff, workspace configuration, or **Folder**. **Browse versions** uses `@ifc-lite/oci` to follow tag pages and check manifest digests. It shows tags with supported IFC packages. Untagged manifests can still be opened when you have their digest. The existing registry browser can discover repository names on servers that expose the optional Distribution catalog and grant you access. [OCI tag listing](https://github.com/opencontainers/distribution-spec/blob/main/spec.md#listing-tags) · [Distribution catalog](https://distribution.github.io/distribution/spec/api/#listing-repositories)
+
+Publishing uploads the IFC and puts its OCI manifest under the tag you choose. Use a fresh tag per version and configure server-side tag immutability if the repository requires it. The saved locator uses the manifest digest. [OCI manifest push](https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pushing-manifests)
+
+A handoff is an unpadded base64url encoding of UTF-8 JSON in `/open-artifact#handoff=<encoded>`.
+
+```json
+{
+  "protocol": "oci-handoff/1",
+  "source": {
+    "registry": "https://registry.example.org",
+    "repository": "project/model",
+    "digest": "sha256:32982f1d25a7c6d12f627c1fbc5d3d09df56514c3a24de7647bcc6808d6be214"
+  },
+  "intent": "edit"
+}
+```
+
+Save the source registry in **Cloud storage** before opening a handoff. Before opening a handoff in the current tab, export or publish any unpublished edits. You can also open the handoff in a separate tab to keep your current session. A handoff opens with or without a `destination`. It can suggest a `registry` and `repository` for publishing, even if the destination registry has yet to be saved. To publish, add the suggested store or select another configured store in **Cloud storage**. For a whole package, the viewer verifies the manifest and its single `application/x-step` layer. A file-level **View** handoff adds a zero-based `?layer=N` before the fragment. The viewer uses that index in the digest-pinned manifest, verifies the selected blob, and checks its STEP header for a supported IFC schema. It signs in with Authorization Code and PKCE S256, using repository pull access to open or browse and a separate pull and push grant to publish. For providers using RFC 8693, enter the endpoint, authorization resource, and scopes under **Token exchange (optional)**. [OAuth token exchange](https://www.rfc-editor.org/rfc/rfc8693.html)
+
+For a custom hosted setup, register both callback paths at the viewer's exact origin and allow that origin at the issuer and registry endpoints. Expose `Link` for tag pagination and `Location` and `Docker-Content-Digest` for OCI transfers. The callback requires a matching `iss` when the provider advertises RFC 9207 support or the browser has saved file stores from multiple issuers.
 
 ## Saving back to a source
 

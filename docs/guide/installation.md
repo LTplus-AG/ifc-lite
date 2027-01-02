@@ -220,13 +220,27 @@ Always use `--profile server-release`, never `--release`: the workspace `[profil
 
 ## Rust Installation
 
-For native IFC parsing and geometry meshing, add `ifc-lite-processing` (which exposes the single native entry point, `ifc_lite_processing::process`):
+For native IFC geometry meshing, add `ifc-lite-processing` (the single native entry point, `ifc_lite_processing::process`):
 
 ```bash
 cargo add ifc-lite-processing
 ```
 
-Lower-level and specialized crates: `ifc-lite-core` (STEP tokenization/scanning), `ifc-lite-geometry` (direct geometry processing), `ifc-lite-export` (glTF/IFC5 export), and `ifc-lite-clash` (clash detection).
+```rust
+use ifc_lite_processing::{
+    process, run_on_geometry_pool, ProcessingRequest, TessellationQuality,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read("model.ifc")?;
+    let request = ProcessingRequest::full_pass().quality(TessellationQuality::High);
+    let result = run_on_geometry_pool(|| process(&bytes, &request, &mut ()))?;
+    println!("Meshes: {}", result.meshes.len());
+    Ok(())
+}
+```
+
+Use `ifc-lite-core` on its own only when scanning or decoding raw STEP records without meshing. Other crates: `ifc-lite-geometry` (low-level geometry operations), `ifc-lite-export` (glTF/OBJ/USD/STEP/IFC5 export), and `ifc-lite-clash` (clash detection).
 
 The `ifc-build-cache` CLI, which builds the `.ifclite` cache natively, installs from the repository instead of crates.io: see [Native Cache Builder](native-cache.md#installation).
 

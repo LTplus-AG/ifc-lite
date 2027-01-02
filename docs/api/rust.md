@@ -26,6 +26,22 @@ The 11 crates above are the ones `pnpm release:crates` publishes (`scripts/lib/c
 
 The Python bindings (`rust/python`, PyPI package `ifclite-geom`) are excluded from the workspace and documented on the [Python API page](python.md).
 
+## Recommended entry point for shapes
+
+For full-model native geometry, start with `ifc_lite_processing::process` inside `run_on_geometry_pool` rather than driving `GeometryRouter` directly. `process` resolves length units (including multi-project files), rebases large/georeferenced coordinates (RTC), cuts openings with `IfcRelAggregates` void propagation and canonical cut order, extracts styles, and runs across Rayon workers on large stacks:
+
+```rust
+use ifc_lite_processing::{
+    process, run_on_geometry_pool, ProcessingRequest, TessellationQuality,
+};
+
+let bytes = std::fs::read("model.ifc")?;
+let request = ProcessingRequest::full_pass().quality(TessellationQuality::High);
+let result = run_on_geometry_pool(|| process(&bytes, &request, &mut ()))?;
+```
+
+See [ifc-lite-processing](#ifc-lite-processing) for streaming sinks, `process_path`, `ProductGeometryAudit`, and `data_model::extract_data_model`. Use `ifc-lite-core` alone when you only need raw STEP record scanning and decoding.
+
 ## Record discovery
 
 `ifc_lite_core::is_geometry_job` admits a scanned record using its raw STEP
@@ -634,6 +650,29 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 ```
 
+### Units and Georeferencing
+
+`ProjectUnits` resolves a project's `IfcUnitAssignment` into display symbols and SI scales alongside length and plane-angle factors, while `resolve_unit_by_ref` resolves per-property or per-quantity unit overrides. `GeoRefExtractor` reads `IfcMapConversion` / `IfcRigidOperation` → `ePSet_MapConversion` → `IfcSite` latitude/longitude from a pre-scanned `(id, IfcType)` list (for whole-file parallel extraction, prefer `ifc_lite_processing::extract_georeferencing`):
+
+```rust
+use ifc_lite_core::{
+    build_entity_index, EntityDecoder, EntityScanner, GeoRefExtractor, IfcType, ProjectUnits,
+};
+
+let index = build_entity_index(&bytes);
+let mut decoder = EntityDecoder::with_index(&bytes, index);
+let units = ProjectUnits::resolve_file(&mut decoder);
+let length_scale = units.length_unit_scale();
+let length_display = units.unit_for_measure("IFCLENGTHMEASURE");
+
+let mut scanner = EntityScanner::new(&bytes);
+let mut entity_types = Vec::new();
+while let Some((id, kw, _, _)) = scanner.next_entity() {
+    entity_types.push((id, IfcType::from_str(kw)));
+}
+let georef = GeoRefExtractor::extract(&mut decoder, &entity_types)?;
+```
+
 ---
 
 ## ifc-lite-geometry
@@ -909,6 +948,8 @@ pub use extrusion::{extrude_profile, extrude_profile_lofted, extrude_profile_wit
 
 #### GeometryRouter and processors
 
+> **Prefer `ifc_lite_processing::process` for model geometry.** Driving `GeometryRouter` directly means your program must handle everything `process` does automatically: length-unit resolution and refusal handling (including multi-project files), RTC rebasing for coordinates far from the origin plus applying `mesh.origin`, opening cuts on aggregate/multi-part hosts (`void_index_from_content`), parallel scheduling and shared caches, and large worker thread stacks (`ifc_lite_processing::run_on_geometry_pool`).
+
 ```rust
 /// Trait for geometry processors
 pub trait GeometryProcessor {
@@ -968,6 +1009,34 @@ parses the source map's origin once. `resolve_scaled_mapped_item_transform_with_
 accepts a loader for that matrix and still parses each item's `MappingTarget`
 before invoking it; both methods use the same target-times-origin composition
 as `resolve_scaled_mapped_item_transform`.
+
+#### Opening cuts (`void_index_from_content`)
+
+Direct `GeometryRouter` callers that cut openings must build the void map with `void_index_from_content(&bytes, &mut decoder)` (or `resolve_void_index` from pre-scanned spans) and call `process_element_with_voids` / `process_element_with_submeshes_and_voids`. Do not use `VoidIndex::from_content` or a plain `IfcRelVoidsElement` map alone: both omit `IfcRelAggregates` void propagation onto decomposed parts and canonical opening cut order.
+
+```rust
+use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_geometry::{void_index_from_content, GeometryRouter};
+
+let mut decoder = EntityDecoder::with_index(&bytes, build_entity_index(&bytes));
+let voids = void_index_from_content(&bytes, &mut decoder);
+let router = GeometryRouter::with_units(&bytes, &mut decoder);
+let entity = decoder.decode_by_id(wall_id)?;
+let mesh = router.process_element_with_voids(&entity, &mut decoder, &voids)?;
+```
+
+#### Exact overlap solid (`intersection_solid`)
+
+`intersection_solid(&a, &b) -> IntersectionSolid` computes the exact CSG overlap volume of two meshes already placed in a common world frame (no transform is applied). Inspect `solid.volume_m3()` (`Some(f64)` for a valid solid, `None` for `IntersectionSolid::Degenerate(DegenerateReason)`):
+
+```rust
+use ifc_lite_geometry::{intersection_solid, IntersectionSolid};
+
+match intersection_solid(&mesh_a, &mesh_b) {
+    IntersectionSolid::Solid { volume_m3, .. } => println!("Overlap: {volume_m3:.4} m³"),
+    IntersectionSolid::Degenerate(reason) => println!("No solid overlap: {reason:?}"),
+}
+```
 
 Other notable re-exports: `orient_mesh_outward`, `calculate_normals`, `ClippingProcessor`, `Plane`, `Triangle` (CSG), `hash_mesh_world` / `GeometryHasher` (geometry-diff hashing), instancing encode/decode helpers, and the nalgebra types `Point2`, `Point3`, `Vector2`, `Vector3`.
 
@@ -1070,6 +1139,40 @@ let result = run_on_geometry_pool(|| process(&bytes, &request, &mut ()))?;
 ```
 
 For large or deeply nested models, run `process` (and `process_path`) inside `ifc_lite_processing::run_on_geometry_pool` so Rayon jobs execute on the large-stack geometry worker pool instead of overflowing default thread stacks. Always compile native consumers with a release profile (`--release`, or `--profile server-release` inside this workspace when unwinding panics must be caught) rather than debug builds. Both `ifc-lite-server` and the C library (`rust/ffi`) also configure `mimalloc` as their default global allocator to avoid system-allocator contention across Rayon worker threads.
+
+### Per-product completeness receipts (`ProductGeometryAudit`)
+
+Strict consumers that cannot accept partial geometry can opt in by returning a `ProductGeometryAudit` handle from `ProcessingSink::product_geometry_audit`, then checking each product after `process` returns:
+
+```rust
+use ifc_lite_processing::{
+    process, run_on_geometry_pool, ProcessingRequest, ProcessingSink, ProductGeometryAudit,
+};
+
+struct AuditSink(ProductGeometryAudit);
+impl ProcessingSink for AuditSink {
+    fn product_geometry_audit(&self) -> Option<ProductGeometryAudit> { Some(self.0.clone()) }
+}
+
+let audit = ProductGeometryAudit::default();
+let mut sink = AuditSink(audit.clone());
+let _result = run_on_geometry_pool(|| process(&bytes, &ProcessingRequest::full_pass(), &mut sink))?;
+audit.require_complete(wall_id)?; // Err if any item dropped, refused, CSG fallback, or empty
+```
+
+### Full data model extraction (`data_model::extract_data_model`)
+
+`ifc_lite_processing::data_model::extract_data_model` (and `extract_data_model_with`) run a parallel full-file extraction of entities, property sets, quantity sets, relationships, classifications, materials, documents, and spatial hierarchy. Use `DataModelEntities::Rooted` to keep only rooted entities in the entities table for lower peak memory, and check `model.refused` for budget refusals:
+
+```rust
+use ifc_lite_processing::data_model::{
+    extract_data_model_with, DataModelEntities, DataModelOptions,
+};
+
+let extracted = extract_data_model_with(&bytes, DataModelOptions::for_entities(DataModelEntities::Rooted));
+assert!(extracted.model.refused.is_none());
+println!("{} rooted entities ({} total instances)", extracted.model.entities.len(), extracted.total_entities);
+```
 
 ### Low-memory loading from a path
 
@@ -1556,6 +1659,23 @@ pub use ifc_lite_processing::prepass::UnitScales;
 pub use model::{stream_export_model_with_options, build_export_model_with_options,
                 ModelOptions, Placement};
 pub use ifc_lite_core::{AttributeValue, DecodedEntity, IfcType};
+```
+
+### Semantic STEP editing (`plan::execute`)
+
+`ifc_lite_export::plan::execute(source, &plan, out)` applies an IFC-level `ExportPlan` (add, patch, or delete objects by `ObjectRef::Guid` or `ObjectRef::Id`, with copy-on-write property overrides and reverse-reference cleanup) directly to a `std::io::Write` sink, returning `Result<WriteReport, PlanError>`. Use `plan::skeleton` to create a fresh IFC file from scratch:
+
+```rust
+use ifc_lite_export::plan::{execute, Disposition, ExportPlan, ObjectRef, Patch};
+
+let mut patch = Patch::default();
+patch.name = Some("Renamed Wall".into());
+let mut plan = ExportPlan::default();
+plan.dispositions.push((ObjectRef::Guid("2O2Fr$t4X7Zf8NOew3FLOH".into()), Disposition::Patch(patch)));
+
+let mut out = Vec::new();
+let report = execute(&bytes, &plan, &mut out)?;
+println!("Refusals: {}", report.refusals.len());
 ```
 
 `analyze_authored_quantities(ifc_bytes, ids)` is an opt-in, untessellated view

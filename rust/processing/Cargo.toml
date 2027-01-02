@@ -12,7 +12,7 @@ repository.workspace = true
 description = "Shared IFC processing pipeline and types used by server and FFI"
 keywords = ["ifc", "bim", "geometry", "pipeline", "aec"]
 categories = ["parsing", "algorithms"]
-readme = "../../README.md"
+readme = "README.md"
 build = "build.rs"
 
 [features]

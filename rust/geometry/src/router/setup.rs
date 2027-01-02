@@ -16,7 +16,13 @@ use std::cell::RefCell;
 use std::sync::OnceLock;
 
 impl GeometryRouter {
-    /// Create new router with default processors
+    /// Create new router with default processors.
+    ///
+    /// Prefer `ifc_lite_processing::process` (inside `ifc_lite_processing::run_on_geometry_pool`)
+    /// for full-model meshing. Driving `GeometryRouter::new` directly skips length-unit
+    /// resolution, RTC rebasing for coordinates far from the origin (and `mesh.origin`),
+    /// opening cuts with `IfcRelAggregates` void propagation, parallel execution, and
+    /// large worker stacks.
     pub fn new() -> Self {
         // Routing metadata is immutable through this API. Keep one default
         // per process/wasm instance; processor diagnostics remain router-local.
@@ -60,10 +66,16 @@ impl GeometryRouter {
         }
     }
 
-    /// Create router and extract unit scale from IFC file
+    /// Create router and extract unit scale from IFC file.
     /// Automatically finds IFCPROJECT (the decoder's cached locator) and
     /// extracts length unit conversion. `_content` is the decoder's own source,
     /// kept for API compatibility.
+    ///
+    /// Prefer `ifc_lite_processing::process` (inside `ifc_lite_processing::run_on_geometry_pool`)
+    /// for full-model meshing. `with_units` resolves a single length scale only; callers
+    /// driving the router directly still handle RTC rebasing (and `mesh.origin`),
+    /// opening cuts with `IfcRelAggregates` void propagation (`void_index_from_content`),
+    /// multi-project units, parallel execution, and large worker stacks themselves.
     pub fn with_units<T>(_content: &T, decoder: &mut EntityDecoder) -> Self
     where
         T: AsRef<[u8]> + ?Sized,

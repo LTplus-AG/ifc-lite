@@ -40,7 +40,7 @@ commands. Some tests skip when their input is absent.
 | `pnpm test` | Package suites via Turbo, using each package's configured runner |
 | `pnpm test:e2e` | Playwright viewer end-to-end tests (project `viewer-e2e`) |
 | `pnpm test:e2e:ci` | Playwright e2e, CI variant (project `viewer-e2e-ci`) |
-| `pnpm test:packed` | Fresh external npm install from local tarballs; installed declarations, headless roundtrip, lifecycle, real WASM geometry and a Vite worker/WASM bundle |
+| `pnpm test:packed` | Fresh external npm install from local tarballs; installed declarations, headless roundtrip, lifecycle, real WASM geometry and published examples in Chromium |
 | `pnpm test:integration` | Cross-package integration pipeline (`tests/integration.test.ts`) |
 | `pnpm test:api` | Server API tests (`tests/api/`) |
 | `pnpm test:wasm-contract` | [Real WASM checks](#real-wasm-checks) against built packages and runtime artifacts |
@@ -112,10 +112,10 @@ A new test that renders through the harness passes `{ skip: CONTRAST_BROWSER_SKI
 
 ### Packed consumer workflows
 
-Build the public packages, then exercise the artifacts a fresh consumer installs:
+Install Google Chrome for the WebGPU checks. The packed command uses the same full Chrome channel as viewer CI. Build the public packages, then exercise the artifacts a fresh consumer installs.
 
 ```bash
-pnpm exec turbo build --filter=@ifc-lite/sdk --filter=@ifc-lite/geometry --filter=@ifc-lite/ids --concurrency=2
+pnpm exec turbo build --filter=@ifc-lite/sdk --filter=@ifc-lite/geometry --filter=@ifc-lite/renderer --filter=@ifc-lite/drawing-2d --filter=@ifc-lite/ids --concurrency=2
 pnpm test:packed
 ```
 
@@ -123,7 +123,9 @@ Geometry needs a built WASM runtime, or fetch one with `pnpm build:wasm:fetch`. 
 
 The runtime consumer queries a model, edits a declared property, exports/reopens it, verifies `GlobalId` and the property, checks unsupported-operation and closed-session errors, and exports real WASM geometry as GLB. The committed wall sample always runs. Fetch `ara3d/AC20-FZK-Haus.ifc` with `pnpm fixtures` for the independently authored five-door case; an absent optional fixture prints an explicit skip. CI provisions and verifies the fixtures before this check.
 
-The same external install also builds a browser entry with Vite and verifies that geometry workers and the WASM binary are emitted. This catches missing worker URLs that a Node-only geometry pass cannot detect.
+Vite bundles five TypeScript examples from the docs home page, Quick Start, geometry guide and renderer and geometry READMEs against the same install. Headless Chrome runs them with real workers and WASM. A missing browser fails the command.
+
+Three generated IFC files exercise repeated doors, a two-part door and a type library. The check compares product IDs, part counts, triangle counts and world-space corners at the renderer. Examples that draw geometry must submit a frame with draw calls after upload. The geometry README only demonstrates uploading. A copy of the old project README exercises packed batches and must reproduce the missing doors and extra types.
 
 The check removes its temporary installation on success or failure. Capture its JSON receipt with `pnpm --silent test:packed > packed-receipt.json`. The receipt records package versions and fixture hashes, with no model bytes.
 

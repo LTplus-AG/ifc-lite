@@ -5,6 +5,7 @@
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { collectExportMeshes, ExportGeometryError } from './export-geometry.js';
+import { hasUnusableProjectLengthUnit } from './element-length-scales.js';
 import { ifcToViewerAxes, renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 import { extractGlbMapping } from './glb.js';
 import { generateLod0 } from './lod0-generator.js';
@@ -123,13 +124,13 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
 
   const notes: string[] = [];
   let unitRefused = false;
+  const buffer = toIfcArrayBuffer(input);
 
   try {
     if (options.__forceMeshingErrorForTest) {
       throw new Error('Forced meshing failure for test');
     }
 
-    const buffer = toIfcArrayBuffer(input);
     const gp = new GeometryProcessor({ enableInstancing: false });
     let glb: Uint8Array;
     let mapping: ReturnType<typeof extractGlbMapping>;
@@ -181,7 +182,10 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
 
     return { glb, meta };
   } catch (e: unknown) {
-    if (e instanceof ExportGeometryError || unitRefused) throw e;
+    if (e instanceof ExportGeometryError) throw e;
+    if (unitRefused || await hasUnusableProjectLengthUnit(buffer)) {
+      throw new ExportGeometryError('Meshing failed on a file with an unusable IFC length unit.', { cause: e });
+    }
     // Full failure => mandatory fallback GLB from LOD0 bboxes
     const errMsg = e instanceof Error ? e.message : String(e);
     notes.push(`Meshing failed; using fallback boxes from LOD0. (${errMsg})`);

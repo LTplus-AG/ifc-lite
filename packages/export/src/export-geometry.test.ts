@@ -198,6 +198,58 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     await expect(generateLod1(fixture(walls, true))).rejects.toThrow(/length unit/i);
   });
 
+  it('rejects an unusable file length unit even when meshing fails before unitRefused', async () => {
+    await expect(generateLod1(fixture(walls, true), { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
+    const brokenAssignment = new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false)).replace('#2=IFCUNITASSIGNMENT((#13));', '#2=IFCUNITASSIGNMENT((#999));'),
+    );
+    await expect(generateLod1(brokenAssignment, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
+    const streamConflict = new Error('GeometryProcessor processStreaming cannot start while another stream is running');
+    vi.spyOn(GeometryProcessor.prototype, 'processAdaptive').mockImplementation(() => {
+      throw streamConflict;
+    });
+    await expect(generateLod1(fixture(walls, true))).rejects.toMatchObject({
+      message: expect.stringMatching(/length unit/i),
+      cause: streamConflict,
+    });
+  });
+
+  it('rejects mixed-project files when meshing fails before unitRefused instead of writing fallback boxes', async () => {
+    await expect(generateLod1(twoProjects(), { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+    await expect(generateLod1(twoProjects(true, true), { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
+    const { meta, glb } = await generateLod1(twoProjects(true, true));
+    expect(meta.status).toBe('degraded');
+    expect(meta.notes.join(' ')).toMatch(/length unit/i);
+    expect(meta.failedElements).toEqual(ids);
+    expect(meta.fallback).toBeUndefined();
+    expect(parseGLBToMeshData(glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual([203, 204]);
+
+    const streamConflict = new Error('GeometryProcessor processStreaming cannot start while another stream is running');
+    vi.spyOn(GeometryProcessor.prototype, 'processAdaptive').mockImplementation(async function* (): AsyncGenerator<StreamingGeometryEvent> {
+      yield { type: 'start', totalEstimate: 1 };
+      throw streamConflict;
+    });
+    await expect(generateLod1(twoProjects())).rejects.toMatchObject({
+      message: expect.stringMatching(/length unit/i),
+      cause: streamConflict,
+    });
+  });
+
+  it('still falls back to LOD0 boxes on forced meshing failure when length units are usable', async () => {
+    const { glb, meta } = await generateLod1(fixture(), { __forceMeshingErrorForTest: true });
+    expect(meta.status).toBe('degraded');
+    expect(meta.fallback).toBe('boxes_from_lod0');
+    expect(meta.failedElements).toEqual(ids);
+    expect(parseGLBToMeshData(glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+  });
+
   it('explains why a refused file cannot be simplified', async () => {
     const session = new DemeshSession(fixture(walls, true));
     try {

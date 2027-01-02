@@ -45,7 +45,7 @@ const glb = gp.exportGlbFromMeshes(
 );
 // … or straight from IFC bytes (meshes internally):
 //   gp.exportGlb(bytes, true, new Uint32Array(), undefined, notBuilt.join(','))
-// Omit `isolated` to disable isolation. An empty Uint32Array excludes all
+// Omit `isolated` to disable isolation. An empty `isolated` array excludes all
 // meshes and causes exportGlb to throw NO_RENDER_GEOMETRY.
 
 // Download

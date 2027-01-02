@@ -204,8 +204,9 @@ impl GeometryRouter {
     /// non-flush cap (a recess inner cap, a clean transversal cap) is left in place,
     /// so a pocket is never converted to a through-hole.
     ///
-    /// No cap of a cutter that is `kept` as drawn is pushed either
-    /// (`exit_cap::CutterFrame::kept`).
+    /// Neither cap of a cutter that is `kept` as drawn is moved (#16102). It needs no
+    /// pull-in off the floor of another opening either: each one that touches it
+    /// passes both faces of the host, so none leaves a floor there.
     pub(super) fn extend_or_keep_opening_mesh(
         opening_mesh: &Mesh,
         host_mesh: &Mesh,
@@ -237,6 +238,10 @@ impl GeometryRouter {
         let moved =
             host_vertices::reconcile_positions_with_host_vertices(&mut deseamed, host_mesh, d);
 
+        if kept {
+            return deseamed;
+        }
+
         // Cutter extents in the penetration frame, and which caps the opening
         // actually EXITS through. Growing a cap the opening does not exit
         // through removes host material no authored opening occupied (#3219),
@@ -244,7 +249,6 @@ impl GeometryRouter {
         let Some(frame) = exit_cap::CutterFrame::new(&deseamed, d) else {
             return deseamed;
         };
-        let frame = frame.kept(kept);
         // Use the frame's own normalized axis for classification and vertex
         // movement alike so a 1-ULP re-normalization gap cannot move a vertex
         // that `shape_preserving_caps` treated as outside the ring (#15465).

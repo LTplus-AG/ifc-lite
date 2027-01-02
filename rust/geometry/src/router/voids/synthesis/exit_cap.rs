@@ -74,8 +74,6 @@ pub(super) struct CutterFrame {
     frame: OpeningFrame,
     lo: Point3<f64>,
     hi: Point3<f64>,
-    /// No cap may be pushed through the host.
-    kept: bool,
 }
 
 impl CutterFrame {
@@ -90,13 +88,7 @@ impl CutterFrame {
             &[frame.cross_a, frame.cross_b, frame.depth],
             Vector3::zeros(),
         )?;
-        Some(Self { frame, lo, hi, kept: false })
-    }
-
-    /// An opening that is kept as drawn ends inside its host. The probes of
-    /// [`detect`] can miss what lies behind a strip of its cap (#16102).
-    pub fn kept(self, kept: bool) -> Self {
-        Self { kept, ..self }
+        Some(Self { frame, lo, hi })
     }
 
     /// Unit penetration axis.
@@ -361,7 +353,6 @@ pub(super) fn detect(host: &Mesh, cutter: &Mesh, f: &CutterFrame, pad: f64) -> E
         let side = footprint::Side { frame: f, cutter, max_cap, flush, pad };
         let beyond = extent.map(|e| side.beyond(host, e, contact));
         match beyond.unwrap_or(footprint::Beyond::Nothing) {
-            footprint::Beyond::Nothing if f.kept => Cap::Free,
             footprint::Beyond::Nothing => Cap::Exit(host_at),
             footprint::Beyond::Host(need) if contact >= need => Cap::Jamb,
             footprint::Beyond::Host(_) | footprint::Beyond::HostInPart => Cap::Free,

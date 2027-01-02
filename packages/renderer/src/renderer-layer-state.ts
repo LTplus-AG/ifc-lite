@@ -73,7 +73,7 @@ export abstract class RendererState {
     /* @internal */ protected abstract createRecoveryHost(): RendererLifecycleHost;
     /* @internal */ protected abstract createPointCloudStreamHost(): PointCloudStreamHost;
     abstract isDeviceLost(): boolean;
-    /* @internal */ protected abstract reportUploadLoss(error: unknown): void;
+    /* @internal */ protected abstract reportUploadLoss(error: unknown, options?: { silent?: boolean }): void;
     /* @internal */ protected abstract computeMeshBounds(): ModelBoundsBox | null;
     abstract getModelBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null;
     abstract createMeshFromData(meshData: MeshData): GpuUploadOutcome<void>;

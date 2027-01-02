@@ -25,7 +25,7 @@ import {
     pointCloudSupport,
     pointCloudsUnavailableError,
 } from './point-cloud-support.js';
-import { runGuardedGpuUpload, type GpuUploadOutcome } from './gpu-upload-guard.js';
+import { describeGpuUploadError, runGuardedGpuUpload, type GpuUploadOutcome } from './gpu-upload-guard.js';
 
 export interface RendererEdlOptions {
     enabled: boolean;
@@ -87,7 +87,7 @@ export interface RendererGeometryUploadHost<TPipeline = RenderPipeline, TDevice 
     };
     readonly getModelBounds: () => ModelBoundsBox | null;
     readonly camera: { setSceneBounds(bounds: ModelBoundsBox | null, options?: { preservePerspectivePick?: boolean }): void };
-    readonly reportUploadLoss: (error: unknown) => void;
+    readonly reportUploadLoss: (error: unknown, options?: { silent?: boolean }) => void;
 }
 
 export interface RendererHighlightUploadHost {
@@ -297,28 +297,50 @@ export function applyRendererEdlOptions(
     requestRender();
 }
 
+function warnRefusedUpload(
+    method: 'loadGeometry' | 'addMeshes',
+    meshCount: number,
+    outcome: GpuUploadOutcome<void>,
+): GpuUploadOutcome<void> {
+    if (outcome.ok || meshCount === 0) return outcome;
+    const detail = outcome.reason === 'error' ? describeGpuUploadError(outcome.error) : '';
+    const callSize = meshCount === 1 ? '1 shape' : `${meshCount} shapes`;
+    const why = outcome.reason === 'device-lost'
+        ? 'GPU upload skipped because the GPU device is lost'
+        : outcome.deviceLostAtTime
+            ? `GPU upload failed because the GPU device was lost during upload${detail ? ` (${detail})` : ''} — halting rendering until re-init`
+            : `GPU upload failed${detail ? ` (${detail})` : ''}`;
+    console.warn(`[Renderer] ${method} (${callSize}): ${why}; check the returned GpuUploadOutcome for details.`);
+    return outcome;
+}
+
 export function loadRendererGeometry<TPipeline, TDevice>(
     host: RendererGeometryUploadHost<TPipeline, TDevice>,
     geometry: GeometryResult | MeshData[],
 ): GpuUploadOutcome<void> {
-    if (host.isDeviceLost()) return { ok: false, reason: 'device-lost' }; // #4885: zombie device stays "initialized"
+    if (host.isDeviceLost()) { // #4885: zombie device stays "initialized"
+        const refused = Array.isArray(geometry) ? geometry : geometry.meshes;
+        return warnRefusedUpload('loadGeometry', refused.length, { ok: false, reason: 'device-lost' });
+    }
     if (!host.device.isInitialized() || !host.getPipeline()) throw new Error('Renderer not initialized. Call init() first.');
-
     const meshes = Array.isArray(geometry) ? geometry : geometry.meshes;
+
     if (meshes.length === 0) {
         console.warn('[Renderer] loadGeometry called with empty mesh array');
         return { ok: true, value: undefined };
     }
 
+    const meshCount = meshes.length; // an onDeviceLost listener may empty the array during the upload
     const pipeline = host.getPipeline();
-    return runGuardedGpuUpload(host.isDeviceLost, () => {
+    const outcome = runGuardedGpuUpload(host.isDeviceLost, () => {
         if (!pipeline) throw new Error('Renderer not initialized. Call init() first.');
         const device = host.device.getDevice();
         host.scene.appendToBatches(meshes, device, pipeline, false);
         host.modelBoundsTracker.updateFromMeshes(meshes, (index) => host.scene.getModelTranslation(index));
         console.log(`[Renderer] Loaded ${meshes.length} meshes`);
         host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });
-    }, host.reportUploadLoss);
+    }, (error) => host.reportUploadLoss(error, { silent: true }));
+    return warnRefusedUpload('loadGeometry', meshCount, outcome);
 }
 
 export function addRendererMeshes<TPipeline, TDevice>(
@@ -326,18 +348,20 @@ export function addRendererMeshes<TPipeline, TDevice>(
     meshes: MeshData[],
     isStreaming: boolean = false,
 ): GpuUploadOutcome<void> {
-    if (host.isDeviceLost()) return { ok: false, reason: 'device-lost' };
+    if (host.isDeviceLost()) return warnRefusedUpload('addMeshes', meshes.length, { ok: false, reason: 'device-lost' });
     if (!host.device.isInitialized() || !host.getPipeline()) throw new Error('Renderer not initialized. Call init() first.');
     if (meshes.length === 0) return { ok: true, value: undefined };
 
+    const meshCount = meshes.length; // an onDeviceLost listener may empty the array during the upload
     const pipeline = host.getPipeline();
-    return runGuardedGpuUpload(host.isDeviceLost, () => {
+    const outcome = runGuardedGpuUpload(host.isDeviceLost, () => {
         if (!pipeline) throw new Error('Renderer not initialized. Call init() first.');
         const device = host.device.getDevice();
         host.scene.appendToBatches(meshes, device, pipeline, isStreaming);
         host.modelBoundsTracker.updateFromMeshes(meshes, (index) => host.scene.getModelTranslation(index));
         host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });
-    }, host.reportUploadLoss);
+    }, (error) => host.reportUploadLoss(error, { silent: true }));
+    return warnRefusedUpload('addMeshes', meshCount, outcome);
 }
 
 export function fitRendererCameraToView(

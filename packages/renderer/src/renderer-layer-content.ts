@@ -63,7 +63,7 @@ export abstract class RendererContent extends RendererLifecycle {
         return {
             isDeviceLost: () => this.isDeviceLost(), device: this.device, getPipeline: () => this.pipeline,
             scene: this.scene, modelBoundsTracker: this.modelBoundsTracker, getModelBounds: () => this.modelBounds,
-            camera: this.camera, reportUploadLoss: (error) => this.reportUploadLoss(error),
+            camera: this.camera, reportUploadLoss: (error, options) => this.reportUploadLoss(error, options),
         };
     }
 

@@ -255,7 +255,7 @@ describe('bim.create bridge schema', () => {
     }
   });
 
-  it('forwards bim.query.decomposes transitive option and ignores non-object second arguments (Step 1b)', async () => {
+  it('forwards bim.query.decomposes transitive option and ignores non-object second arguments (#16138)', async () => {
     const queryNs = NAMESPACE_SCHEMAS.find((ns) => ns.name === 'query');
     const decomposesMethod = queryNs?.methods.find((m) => m.name === 'decomposes');
     expect(decomposesMethod?.args).toEqual(['dump', 'dump']);

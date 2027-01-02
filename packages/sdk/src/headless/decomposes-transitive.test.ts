@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Tests for `bim.decomposes(ref, { transitive: true })` (Step 1b):
+ * Tests for `bim.decomposes(ref, { transitive: true })` (#16138):
  * multi-level breadth-first traversal across `IfcRelAggregates` and `IfcRelNests`,
  * deduplication, cycle termination, live unsaved edits, non-options guard,
  * single `entityData` read per element, and `createHeadlessReadBim` parity.
@@ -81,7 +81,7 @@ function makeGraphBim(
   return { bim, entityData, related };
 }
 
-describe('bim.decomposes transitive option (Step 1b)', () => {
+describe('bim.decomposes transitive option (#16138)', () => {
   it('walks three levels mixing aggregates and nests, nearest level first, deduplicating shared parts without the root', async () => {
     const session = await openModel(bytes(threeLevelIfc()), { modelId: 'model' });
     try {

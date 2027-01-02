@@ -1115,14 +1115,14 @@ importers:
   examples/gaussian-splat-spike:
     dependencies:
       '@luma.gl/core':
-        specifier: 10.0.6
-        version: 10.0.6(apache-arrow@21.2.0)
+        specifier: 10.0.7
+        version: 10.0.7(apache-arrow@21.2.0)
       '@luma.gl/engine':
         specifier: 10.0.6
-        version: 10.0.6(patch_hash=44879376f8e275ee0679ef7ef069553cb89886ac2867c13aa98fa43abfe48f2c)(@luma.gl/core@10.0.6(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.6(apache-arrow@21.2.0))(apache-arrow@21.2.0)
+        version: 10.0.6(patch_hash=44879376f8e275ee0679ef7ef069553cb89886ac2867c13aa98fa43abfe48f2c)(@luma.gl/core@10.0.7(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.7(apache-arrow@21.2.0))(apache-arrow@21.2.0)
       '@luma.gl/shaders':
-        specifier: 10.0.6
-        version: 10.0.6(apache-arrow@21.2.0)
+        specifier: 10.0.7
+        version: 10.0.7(apache-arrow@21.2.0)
       '@playcanvas/splat-transform':
         specifier: 3.13.1
         version: 3.13.1(playcanvas@2.25.0)
@@ -2835,14 +2835,14 @@ importers:
         specifier: workspace:^
         version: link:../spatial
       '@luma.gl/core':
-        specifier: 10.0.6
-        version: 10.0.6(apache-arrow@21.2.0)
+        specifier: 10.0.7
+        version: 10.0.7(apache-arrow@21.2.0)
       '@luma.gl/engine':
         specifier: 10.0.6
-        version: 10.0.6(patch_hash=44879376f8e275ee0679ef7ef069553cb89886ac2867c13aa98fa43abfe48f2c)(@luma.gl/core@10.0.6(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.6(apache-arrow@21.2.0))(apache-arrow@21.2.0)
+        version: 10.0.6(patch_hash=44879376f8e275ee0679ef7ef069553cb89886ac2867c13aa98fa43abfe48f2c)(@luma.gl/core@10.0.7(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.7(apache-arrow@21.2.0))(apache-arrow@21.2.0)
       '@luma.gl/shaders':
-        specifier: 10.0.6
-        version: 10.0.6(apache-arrow@21.2.0)
+        specifier: 10.0.7
+        version: 10.0.7(apache-arrow@21.2.0)
       '@webgpu/types':
         specifier: ^0.1.44
         version: 0.1.74
@@ -4412,8 +4412,8 @@ packages:
   '@lit/reactive-element@2.1.2':
     resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
 
-  '@luma.gl/core@10.0.6':
-    resolution: {integrity: sha512-m3HG0Mx5eoveZyuTDTbwaDEbBBVF8YFYmk9wgqCasRhsp9a5R1Er3euhJeo3rowxwm0jL2L7BCNCJ/6c5FVz0Q==}
+  '@luma.gl/core@10.0.7':
+    resolution: {integrity: sha512-0OBZ5awUfuueRPQb9PfS1WlVr6udcCx7IUWAWgc/Ih9idjd1Ormm73JN9pdCS1F26G9GbRnV4heKw4+aaU3K6g==}
 
   '@luma.gl/engine@10.0.6':
     resolution: {integrity: sha512-2Yr2RR9Bw97cGl3Jx71GbtAkAsfqC2C4YEYVJYKE01uUK+/sp5mcpXRe/ocDNbASAyEETBvlJfdDwxQn9pa7/A==}
@@ -4438,8 +4438,8 @@ packages:
       ml-matrix:
         optional: true
 
-  '@luma.gl/shaders@10.0.6':
-    resolution: {integrity: sha512-n29kJQsI+WNQF/A4e+6hxGcLozJje6d0DiFWpsdYkmvnuAKbcJ64tfIvMrg/02yDtG/Ft72QYNRE1lV+TtVpHQ==}
+  '@luma.gl/shaders@10.0.7':
+    resolution: {integrity: sha512-21TP8MMR9eG5iBmOSQx7MuyqGudK0OzyGRXmZR5HSg/x/+eLxXhZsC5bu2RkQgs5mjTgLPIBq9d7E/Y7O1zcoA==}
 
   '@manypkg/find-root@3.1.0':
     resolution: {integrity: sha512-BcSqCyKhBVZ5YkSzOiheMCV41kqAFptW6xGqYSTjkVTl9XQpr+pqHhwgGCOHQtjDCv7Is6EFyA14Sm5GVbVABA==}
@@ -10804,9 +10804,9 @@ snapshots:
     dependencies:
       '@lit-labs/ssr-dom-shim': 1.6.0
 
-  '@luma.gl/core@10.0.6(apache-arrow@21.2.0)':
+  '@luma.gl/core@10.0.7(apache-arrow@21.2.0)':
     dependencies:
-      '@luma.gl/shaders': 10.0.6(apache-arrow@21.2.0)
+      '@luma.gl/shaders': 10.0.7(apache-arrow@21.2.0)
       '@math.gl/core': 5.0.7(apache-arrow@21.2.0)
       '@types/offscreencanvas': 2019.7.3
       '@webgpu/types': 0.1.74
@@ -10814,11 +10814,11 @@ snapshots:
     transitivePeerDependencies:
       - apache-arrow
 
-  '@luma.gl/engine@10.0.6(patch_hash=44879376f8e275ee0679ef7ef069553cb89886ac2867c13aa98fa43abfe48f2c)(@luma.gl/core@10.0.6(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.6(apache-arrow@21.2.0))(apache-arrow@21.2.0)':
+  '@luma.gl/engine@10.0.6(patch_hash=44879376f8e275ee0679ef7ef069553cb89886ac2867c13aa98fa43abfe48f2c)(@luma.gl/core@10.0.7(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.7(apache-arrow@21.2.0))(apache-arrow@21.2.0)':
     dependencies:
-      '@luma.gl/core': 10.0.6(apache-arrow@21.2.0)
-      '@luma.gl/graph': 10.0.6(@luma.gl/core@10.0.6(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.6(apache-arrow@21.2.0))(apache-arrow@21.2.0)
-      '@luma.gl/shaders': 10.0.6(apache-arrow@21.2.0)
+      '@luma.gl/core': 10.0.7(apache-arrow@21.2.0)
+      '@luma.gl/graph': 10.0.6(@luma.gl/core@10.0.7(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.7(apache-arrow@21.2.0))(apache-arrow@21.2.0)
+      '@luma.gl/shaders': 10.0.7(apache-arrow@21.2.0)
       '@mapbox/tiny-sdf': 2.3.0
       '@math.gl/core': 5.0.7(apache-arrow@21.2.0)
       '@math.gl/geometry': 5.0.7(apache-arrow@21.2.0)
@@ -10828,10 +10828,10 @@ snapshots:
     transitivePeerDependencies:
       - ml-matrix
 
-  '@luma.gl/graph@10.0.6(@luma.gl/core@10.0.6(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.6(apache-arrow@21.2.0))(apache-arrow@21.2.0)':
+  '@luma.gl/graph@10.0.6(@luma.gl/core@10.0.7(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.7(apache-arrow@21.2.0))(apache-arrow@21.2.0)':
     dependencies:
-      '@luma.gl/core': 10.0.6(apache-arrow@21.2.0)
-      '@luma.gl/shaders': 10.0.6(apache-arrow@21.2.0)
+      '@luma.gl/core': 10.0.7(apache-arrow@21.2.0)
+      '@luma.gl/shaders': 10.0.7(apache-arrow@21.2.0)
       '@math.gl/core': 5.0.7(apache-arrow@21.2.0)
       '@math.gl/geometry': 5.0.7(apache-arrow@21.2.0)
       '@math.gl/geospatial': 5.0.7(apache-arrow@21.2.0)
@@ -10840,7 +10840,7 @@ snapshots:
     optionalDependencies:
       apache-arrow: 21.2.0
 
-  '@luma.gl/shaders@10.0.6(apache-arrow@21.2.0)':
+  '@luma.gl/shaders@10.0.7(apache-arrow@21.2.0)':
     dependencies:
       '@math.gl/core': 5.0.7(apache-arrow@21.2.0)
     transitivePeerDependencies:

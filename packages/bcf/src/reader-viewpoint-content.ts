@@ -33,7 +33,7 @@ const VISINFO_SELF_CLOSING = /<(?:[A-Za-z_][\w.-]*:)?VisualizationInfo\b(?:[^<>"
  */
 export function parseViewpointContent(content: string, versionId: '2.1' | '3.0'): BCFViewpoint | null {
   // Use the same decoded key as markup.bcf for snapshot and comment links.
-  const attrs = content.match(/<(?:[A-Za-z_][\w.-]*:)?VisualizationInfo\b((?:[^<>"'/]|"[^"]*"|'[^']*')*)\/?>/);
+  const attrs = content.match(/<VisualizationInfo\b((?:[^>"']|"[^"]*"|'[^']*')*)>/);
   const guid = extractAttr(attrs?.[1] ?? '', 'Guid') || crypto.randomUUID?.() || `vp-${Date.now()}`;
 
   // Parse perspective camera

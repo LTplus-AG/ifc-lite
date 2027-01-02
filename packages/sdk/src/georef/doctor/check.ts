@@ -68,7 +68,7 @@ export async function checkGeorefFacts(
   }
   const crsCatalog = composeCatalog(catalog?.catalog ?? null, needsCatalog ? await geoNameIndex(engine, crsNames(facts)) : new Map());
   const requirements = crsRequirements(facts, { crsCatalog });
-  const { reprojector, transformers, resolutions } = await resolveRequirements(engine, requirements, network);
+  const { reprojector, transformers, resolutions, placementExactCodes, unsupportedAxisCodes } = await resolveRequirements(engine, requirements, network);
   const report = diagnoseGeoreference(facts, { reprojector, crsCatalog });
   return {
     ...report,
@@ -76,7 +76,7 @@ export async function checkGeorefFacts(
     schemaVersion: facts.schemaVersion,
     facts,
     capabilities: { network, crsCatalog: catalog?.datasetVersion ?? null, crs: resolutions },
-    siteDerivation: deriveSitePosition(facts, report, requirements[0], transformers, crsCatalog),
+    siteDerivation: deriveSitePosition(facts, report, requirements[0], transformers, crsCatalog, placementExactCodes, unsupportedAxisCodes),
     includesSessionEdits,
   };
 }

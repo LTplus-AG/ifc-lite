@@ -24,6 +24,7 @@
 
 import type { CrsFact, FixApplication, GeorefFacts, GeorefFinding, OperationFact, SuggestedFix } from '@ifc-lite/georef-check';
 import type { GeoreferencingSetInput, GeoreferencingUpdateInput } from '../types.js';
+import { datumNote, formatDatumWarning } from './datum-note.js';
 import { derivationUsable } from './site-derivation.js';
 import type { GeorefCheckReport, GeorefFixPlan, GeorefFixPlanOptions, GeorefPlannedFix, GeorefPlannedWrite } from './types.js';
 
@@ -186,7 +187,17 @@ function classify(id: string, finding: GeorefFinding, fix: SuggestedFix, report:
       reason: `${blockers.map((b) => b.detail).join(' ')}${blockers.some((b) => b.reason === 'approximateDatum') ? ' Accept this approximate position explicitly, or supply the values.' : ''}`,
     };
   }
-  return { ...withWrite, status: 'ready', reason: built.derived ? `Derived from the map conversion through EPSG:${report.siteDerivation.epsg}.` : 'Goes through the georeferencing write API with every value known.' };
+  let reason = built.derived
+    ? `Derived from the map conversion through EPSG:${report.siteDerivation.epsg}.`
+    : 'Goes through the georeferencing write API with every value known.';
+  if (built.derived || built.reprojected) {
+    const { epsg, datumShift } = report.siteDerivation;
+    const note = epsg !== undefined && datumShift && datumShift !== 'as-defined'
+      ? datumNote(epsg, datumShift)
+      : undefined;
+    if (note) reason = `${reason} ${formatDatumWarning(note)}`;
+  }
+  return { ...withWrite, status: 'ready', reason };
 }
 
 export function planGeorefFixes(report: GeorefCheckReport, options: GeorefFixPlanOptions = {}): GeorefFixPlan {

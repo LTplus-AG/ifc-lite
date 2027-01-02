@@ -51,6 +51,89 @@ describe('WKT spatial metadata (#5048)', () => {
     const geographic = 'GEOGCS["WGS 84",DATUM["WGS_1984"],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]]';
     assert.deepEqual(extractWktSpatialMetadata(geographic), { horizontalId: 'EPSG:4326' });
   });
+
+  it('parses WKT axis directions after commas and escaped quotes in quoted labels and omits non-cardinal axes', () => {
+    const westComma = 'PROJCRS["NAD83",CS[Cartesian,2],AXIS["Westing, local (W)",west],AXIS["N",north],LENGTHUNIT["metre",1],ID["EPSG",26918]]';
+    assert.deepEqual(extractWktSpatialMetadata(westComma), {
+      horizontalId: 'EPSG:26918',
+      axes: ['west', 'north', 'up'],
+      horizontalUnitToMetres: 1,
+    });
+    const eastEscaped = 'PROJCRS["NAD83",CS[Cartesian,2],AXIS["Easting, ""local"" (E)",east],AXIS["Northing, local (N)",north],LENGTHUNIT["metre",1],ID["EPSG",26918]]';
+    assert.deepEqual(extractWktSpatialMetadata(eastEscaped), {
+      horizontalId: 'EPSG:26918',
+      axes: ['east', 'north', 'up'],
+      horizontalUnitToMetres: 1,
+    });
+    const intercardinal = 'PROJCRS["NAD83",CS[Cartesian,2],AXIS["NE",northEast],AXIS["NW",northWest],LENGTHUNIT["metre",1],ID["EPSG",26918]]';
+    assert.deepEqual(extractWktSpatialMetadata(intercardinal), {
+      horizontalId: 'EPSG:26918',
+      horizontalUnitToMetres: 1,
+    });
+  });
+
+  it('parses parenthesis-delimited WKT1, long-form WKT2 synonyms, and BOUNDCRS-wrapped vertical CRS metadata', () => {
+    const parenWest = 'PROJCS("NAD83 / UTM zone 18N (W)",GEOGCS("NAD83",DATUM("North_American_Datum_1983",'
+      + 'SPHEROID("GRS 1980",6378137,298.257222101)),PRIMEM("Greenwich",0),UNIT("degree",0.0174532925199433)),'
+      + 'PROJECTION("Transverse_Mercator"),PARAMETER("latitude_of_origin",0),PARAMETER("central_meridian",-75),'
+      + 'PARAMETER("scale_factor",0.9996),PARAMETER("false_easting",500000),PARAMETER("false_northing",0),'
+      + 'UNIT("metre",1),AXIS("W",WEST),AXIS("N",NORTH),AUTHORITY("EPSG","26918"))';
+    assert.deepEqual(extractWktSpatialMetadata(parenWest), {
+      horizontalId: 'EPSG:26918',
+      axes: ['west', 'north', 'up'],
+      horizontalUnitToMetres: 1,
+    });
+    assert.equal(extractWktHorizontalCrs(parenWest), parenWest);
+
+    const parenEast = parenWest.replace('AXIS("W",WEST)', 'AXIS("E",EAST)');
+    assert.deepEqual(extractWktSpatialMetadata(parenEast), {
+      horizontalId: 'EPSG:26918',
+      axes: ['east', 'north', 'up'],
+      horizontalUnitToMetres: 1,
+    });
+
+    // WKT2 long-form CRS synonyms (VERTICALCRS, PROJECTEDCRS, GEOGRAPHICCRS, GEODETICCRS)
+    // and independently BOUNDCRS-wrapped vertical components.
+    const compoundLongVertDown = 'COMPOUNDCRS["c",PROJECTEDCRS["p",AXIS["E",east],AXIS["N",north],ID["EPSG",26918]],VERTICALCRS["v",AXIS["Depth",down],ID["EPSG",5703]]]';
+    assert.deepEqual(extractWktSpatialMetadata(compoundLongVertDown), {
+      horizontalId: 'EPSG:26918',
+      verticalId: 'EPSG:5703',
+      axes: ['east', 'north', 'down'],
+    });
+
+    const compoundBoundVertDown = 'COMPOUNDCRS["c",PROJCRS["p",AXIS["E",east],AXIS["N",north],ID["EPSG",26918]],'
+      + 'BOUNDCRS[SOURCECRS[VERTCRS["v",AXIS["Depth",down],ID["EPSG",5703]]],TARGETCRS[VERTCRS["t"]],'
+      + 'ABRIDGEDTRANSFORMATION["s",METHOD["Vertical Offset"]]]]';
+    assert.deepEqual(extractWktSpatialMetadata(compoundBoundVertDown), {
+      horizontalId: 'EPSG:26918',
+      verticalId: 'EPSG:5703',
+      axes: ['east', 'north', 'down'],
+    });
+
+    const compoundBoundVerticalLongDown = compoundBoundVertDown.replace('SOURCECRS[VERTCRS[', 'SOURCECRS[VERTICALCRS[');
+    assert.deepEqual(extractWktSpatialMetadata(compoundBoundVerticalLongDown), {
+      horizontalId: 'EPSG:26918',
+      verticalId: 'EPSG:5703',
+      axes: ['east', 'north', 'down'],
+    });
+
+    const geogLong = 'GEOGRAPHICCRS["WGS 84",DATUM["World Geodetic System 1984"],UNIT["degree",0.0174532925199433],ID["EPSG",4326]]';
+    assert.deepEqual(extractWktSpatialMetadata(geogLong), { horizontalId: 'EPSG:4326' });
+    assert.equal(extractWktHorizontalCrs(geogLong), geogLong);
+    const geodLong = 'GEODETICCRS["WGS 84",DATUM["World Geodetic System 1984"],UNIT["degree",0.0174532925199433],ID["EPSG",4326]]';
+    assert.deepEqual(extractWktSpatialMetadata(geodLong), { horizontalId: 'EPSG:4326' });
+    assert.equal(extractWktHorizontalCrs(geodLong), geodLong);
+
+    // Parenthesized COMPD_CS with vertical down axis.
+    const parenCompoundVertDown = `COMPD_CS("c",${parenEast},VERT_CS("Depth",VERT_DATUM("NAVD88",2005),UNIT("metre",1),AXIS("Depth",DOWN),AUTHORITY("EPSG","5703")))`;
+    assert.deepEqual(extractWktSpatialMetadata(parenCompoundVertDown), {
+      horizontalId: 'EPSG:26918',
+      verticalId: 'EPSG:5703',
+      axes: ['east', 'north', 'down'],
+      horizontalUnitToMetres: 1,
+      verticalUnitToMetres: 1,
+    });
+  });
 });
 
 describe('WKT horizontal CRS and extent', () => {

@@ -93,6 +93,12 @@ describe('WKT2 parameters without a unit (ISO 19162:2019 9.3.4)', () => {
       tmWkt2('PARAMETER["Longitude of natural origin [x]",-3.5e0,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8802]]'),
     );
   });
+
+  it('adds implied degree units inside parenthesis-delimited WKT2 parameters', () => {
+    const wkt = TM_WKT1_NAMES.replace(/\[/g, '(').replace(/\]/g, ')');
+    const parsed = parseWkt(withImpliedParameterUnits(wkt)) as Record<string, number>;
+    assert.ok(Math.abs(parsed.long0 - 7.5 * DEG) < 1e-15, `long0 ${parsed.long0}`);
+  });
 });
 
 describe('a parse without the parameters its projection needs', () => {

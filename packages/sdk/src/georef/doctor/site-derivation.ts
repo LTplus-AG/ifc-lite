@@ -15,7 +15,7 @@
  * RefElevation is derived only when the CRS states a VerticalDatum.
  */
 
-import { datumNote } from './datum-note.js';
+import { AUTO_WRITE_MAX_DATUM_ERROR_METRES, datumNote, knownDatumErrorMetres } from './datum-note.js';
 import { mapAxisPair } from '@ifc-lite/parser';
 import type { CrsCatalog, CrsRequirement, GeorefFacts, GeorefReport, OperationFact, CrsFact } from '@ifc-lite/georef-check';
 import type { CrsTransformer } from '@ifc-lite/geo';
@@ -27,6 +27,19 @@ const FALSE_ORIGIN_METRES = 1_000;
 const NULL_ISLAND_DEGREES = 0.001;
 /** About 1 cm: finer than any site reference point needs. */
 const DEGREE_DIGITS = 7;
+/** Margin around an EPSG area of use (georef-check's AREA_OF_USE_MARGIN_DEGREES). */
+const AREA_OF_USE_MARGIN_DEGREES = 0.5;
+
+function insideAreaOfUse(
+  area: { south: number; north: number; west: number; east: number },
+  latitude: number,
+  longitude: number,
+): boolean {
+  const m = AREA_OF_USE_MARGIN_DEGREES;
+  if (!(latitude >= area.south - m && latitude <= area.north + m)) return false;
+  if (area.west > area.east) return longitude >= area.west - m || longitude <= area.east + m;
+  return longitude >= area.west - m && longitude <= area.east + m;
+}
 
 function effectiveSource(facts: GeorefFacts, report: GeorefReport): { op?: OperationFact; crs?: CrsFact } {
   if (report.effectiveSource === 'ePSet_MapConversion') return { op: facts.ePSet?.operation, crs: facts.ePSet?.crs };
@@ -44,6 +57,8 @@ export function deriveSitePosition(
   requirement: CrsRequirement | undefined,
   transformers: ReadonlyMap<number, CrsTransformer>,
   catalog: CrsCatalog,
+  placementExactCodes: ReadonlySet<number> = new Set(),
+  unsupportedAxisCodes: ReadonlySet<number> = new Set(),
 ): GeorefSiteDerivation {
   if (report.notJudged) return { blockedBy: [{ reason: 'unavailable', detail: report.notJudged }] };
   const blockedBy: GeorefSiteDerivation['blockedBy'] = [];
@@ -71,8 +86,9 @@ export function deriveSitePosition(
   const [a, b] = [a0 / length, b0 / length];
   const scale = op.scale ?? 1;
   const [sx, sy, sz] = [scale * (op.factorX ?? 1), scale * (op.factorY ?? 1), scale * (op.factorZ ?? 1)];
+  const effectiveEpsg = transformer.epsg ?? requirement.epsg;
   const site = facts.coordinates?.siteOrigin ?? (facts.coordinates?.sitePlacementId === undefined ? { x: 0, y: 0, z: 0 } : undefined);
-  if (!site) return { epsg: requirement.epsg, blockedBy: [...blockedBy, { reason: 'unavailable', detail: 'The IfcSite placement cannot be read, so its position is unknown.' }] };
+  if (!site) return { epsg: effectiveEpsg, blockedBy: [...blockedBy, { reason: 'unavailable', detail: 'The IfcSite placement cannot be read, so its position is unknown.' }] };
   // IfcMapConversion: local (project units) → map units, then metres.
   const east = (op.eastings + (sx * a * site.x - sy * b * site.y)) * mapUnit;
   const north = (op.northings + (sx * b * site.x + sy * a * site.y)) * mapUnit;
@@ -83,19 +99,42 @@ export function deriveSitePosition(
   }
   const lonLat = transformer.toWgs84([east, north]);
   if (!lonLat) {
-    return { epsg: requirement.epsg, blockedBy: [...blockedBy, { reason: 'unavailable', detail: `EPSG:${requirement.epsg} cannot place E ${round(east, 0)} / N ${round(north, 0)} m.` }] };
+    return { epsg: effectiveEpsg, blockedBy: [...blockedBy, { reason: 'unavailable', detail: `EPSG:${effectiveEpsg} cannot place E ${round(east, 0)} / N ${round(north, 0)} m.` }] };
   }
   const [longitude, latitude] = [round(lonLat[0], DEGREE_DIGITS), round(lonLat[1], DEGREE_DIGITS)];
   if (Math.abs(latitude) < NULL_ISLAND_DEGREES && Math.abs(longitude) < NULL_ISLAND_DEGREES) {
     blockedBy.push({ reason: 'implausible', detail: 'The map conversion places the site at 0°/0°.' });
   }
-  if (transformer.datumShift !== 'as-defined') {
+  if (unsupportedAxisCodes.has(requirement.epsg)) {
     blockedBy.push({
-      reason: 'approximateDatum',
-      detail: `EPSG:${requirement.epsg}: ${datumNote(transformer.epsg ?? requirement.epsg, transformer.datumShift)}`,
+      reason: 'unavailable',
+      detail: 'The WKT declares unsupported axis directions, so the site position cannot be derived.',
     });
   }
-  const derivation: GeorefSiteDerivation = { latitude, longitude, epsg: requirement.epsg, datumShift: transformer.datumShift, blockedBy };
+  if (transformer.datumShift !== 'as-defined') {
+    const box = catalog.lookup(effectiveEpsg)?.areaOfUse;
+    const inArea = box !== undefined && insideAreaOfUse(box, latitude, longitude);
+    if (!inArea) {
+      blockedBy.push({
+        reason: 'implausible',
+        detail: box
+          ? `The map position (${latitude}°, ${longitude}°) is outside the area of use of EPSG:${effectiveEpsg}.`
+          : `It could not be checked that the map position is inside the area of use of EPSG:${effectiveEpsg}.`,
+      });
+    }
+    const knownError = knownDatumErrorMetres(effectiveEpsg);
+    const autoWrite = transformer.datumShift === 'helmert-approximation'
+      && placementExactCodes.has(requirement.epsg)
+      && knownError !== undefined
+      && knownError <= AUTO_WRITE_MAX_DATUM_ERROR_METRES;
+    if (!autoWrite) {
+      blockedBy.push({
+        reason: 'approximateDatum',
+        detail: `EPSG:${effectiveEpsg}: ${datumNote(effectiveEpsg, transformer.datumShift)}`,
+      });
+    }
+  }
+  const derivation: GeorefSiteDerivation = { latitude, longitude, epsg: effectiveEpsg, datumShift: transformer.datumShift, blockedBy };
   if (crs?.verticalDatum?.trim()) {
     derivation.elevation = round(((op.orthogonalHeight + sz * site.z) * mapUnit) / lengthScale, 6);
   }

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+// Ambient module declaration for wkt-parser (no runtime file; needed by typecheck programs).
+// eslint-disable-next-line typescript/triple-slash-reference
 /// <reference path="./wkt-parser.d.ts" />
 
 /**
@@ -24,6 +26,7 @@ import {
   extractWktBoundingBox,
   extractWktHorizontalCrs,
   extractWktSpatialMetadata,
+  extractWktTowgs84,
   type WktBoundingBox,
 } from './spatial-wkt.js';
 import { missingProjectionParameters, withImpliedParameterUnits } from './wkt-parameters.js';
@@ -115,15 +118,16 @@ function resolveUncached(wkt: string): WktProjection | null {
     reportCrsDiagnostic('[reproject] IfcWellKnownText has no horizontal CRS (PROJCRS/GEOGCRS); it cannot place the model.');
     return null;
   }
-  const epsg = extractWktSpatialMetadata(horizontal).horizontalId?.match(/^EPSG:(\d+)$/)?.[1];
+  // A BOUNDCRS carries its own ABRIDGEDTRANSFORMATION; keep it on the parseWkt
+  // path instead of replacing it with the registry's default EPSG shift.
+  const epsg = /^\s*BOUNDCRS\s*[[(]/i.test(horizontal)
+    ? undefined
+    : extractWktSpatialMetadata(horizontal).horizontalId?.match(/^EPSG:(\d+)$/)?.[1];
   if (epsg) {
     // The projection comes from the registry; a TOWGS84 the WKT states is the
     // author's datum shift and replaces the registry default.
-    const towgs84 = /\bTOWGS84\s*\[([^\]]*)\]/i.exec(horizontal)?.[1]
-      ?.split(',').map((value) => Number(value.trim()));
-    return towgs84 && (towgs84.length === 3 || towgs84.length === 7) && towgs84.every(Number.isFinite)
-      ? { kind: 'epsg', code: epsg, towgs84: towgs84.join(',') }
-      : { kind: 'epsg', code: epsg };
+    const towgs84 = extractWktTowgs84(horizontal);
+    return towgs84 ? { kind: 'epsg', code: epsg, towgs84 } : { kind: 'epsg', code: epsg };
   }
 
   let parsed: ParsedWktDefinition;

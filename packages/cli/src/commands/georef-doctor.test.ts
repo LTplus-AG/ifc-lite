@@ -153,25 +153,405 @@ describe('ifc-lite georef fix', () => {
     expect(out.after?.report.facts.siteLocation?.longitude).toBeCloseTo(34.930693978872384, 6);
   });
 
-  it('shows the regional error before accepting a site position (#16114)', async () => {
-    expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p('islands.ifc'), '--epsg', '2978',
-      '--map-unit', 'METRE', '--eastings', '623616.103', '--northings', '8988912.711', '--height', '0'])).toBe(0);
-    const args = ['fix', p('islands.ifc'), '--out', p('islands-fixed.ifc')];
-    await run(args);
-    expect(stdout).toContain('160.06 m');
-    expect(existsSync(p('islands-fixed.ifc'))).toBe(false);
-    await run([...args, '--accept-approximate-datum', '--json']);
+  it('writes <= 5 m known error by default with a clear warning in text and --json (EPSG:26918 -> 4 m, EPSG:2398 -> 5 m)', async () => {
+    for (const [slug, epsg, eastings, northings, metres] of [
+      ['nad83', '26918', '583960', '4507380', 4],
+      ['gk4', '2398', '4500124', '5747357', 5],
+    ] as const) {
+      const expectedNote = `This position can be about ${metres} m off. Check it before saving.`;
+      const expectedWarning = `Warning: ${expectedNote}`;
+      expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p(`${slug}.ifc`), '--epsg', epsg,
+        '--map-unit', 'METRE', '--eastings', eastings, '--northings', northings, '--height', '0'])).toBe(0);
+      expect(await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-text-fixed.ifc`)])).toBe(0);
+      expect(stdout).toContain(expectedWarning);
+      expect(stdout).toContain('Applied SITE_LOCATION_DEFAULT.1');
+      expect(existsSync(p(`${slug}-text-fixed.ifc`))).toBe(true);
+
+      expect(await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-json-fixed.ifc`), '--json'])).toBe(0);
+      const out = json<FixJson & { notes: string[] }>();
+      expect(existsSync(p(`${slug}-json-fixed.ifc`))).toBe(true);
+      expect(out.applied).toContain('SITE_LOCATION_DEFAULT.1');
+      expect(out.notes).toEqual([expectedWarning]);
+      expect(out.plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.reason).toContain(expectedWarning);
+      expect(out.report.capabilities.crs[0]?.note).toBe(expectedNote);
+      expect(out.after?.report.capabilities.crs[0]?.note).toBe(expectedNote);
+    }
+  });
+
+  it('keeps effective WKT EPSG warning consistent in CLI --json when WKT overrides Name (EPSG:32618 -> WKT EPSG:26918)', async () => {
+    const wkt26918 = 'PROJCRS["NAD83 / UTM zone 18N",BASEGEOGCRS["NAD83",DATUM["North American Datum 1983",'
+      + 'ELLIPSOID["GRS 1980",6378137,298.257222101]]],CONVERSION["UTM zone 18N",METHOD["Transverse Mercator"],'
+      + 'PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",-75],'
+      + 'PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],'
+      + 'CS[Cartesian,2],AXIS["E",east],AXIS["N",north],LENGTHUNIT["metre",1],ID["EPSG",26918]]';
+    const step = [
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('wkt-override.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4X3_ADD2'));", 'ENDSEC;', 'DATA;',
+      '#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#2=IFCUNITASSIGNMENT((#1));',
+      '#3=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#4=IFCAXIS2PLACEMENT3D(#3,$,$);',
+      "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);",
+      "#6=IFCPROJECT('0proj0000000000000002',$,'P',$,$,$,$,(#5),#2);",
+      '#7=IFCLOCALPLACEMENT($,#4);',
+      "#8=IFCSITE('0site0000000000000002',$,'S',$,$,#7,$,$,.ELEMENT.,(42,21,30,240000),(-71,-3,-35,-280000),0.,$,$);",
+      "#9=IFCRELAGGREGATES('0reag0000000000000002',$,$,$,#6,(#8));",
+      "#10=IFCPROJECTEDCRS('EPSG:32618',$,$,$,$,$,#1);",
+      `#11=IFCWELLKNOWNTEXT('${wkt26918}',#10);`,
+      '#12=IFCMAPCONVERSION(#5,#10,583960.,4507380.,0.,1.,0.,1.);',
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n');
+    writeFileSync(p('wkt-override.ifc'), step);
+    const expectedNote = 'This position can be about 4 m off. Check it before saving.';
+    const expectedWarning = `Warning: ${expectedNote}`;
+    expect(await run(['fix', p('wkt-override.ifc'), '--out', p('wkt-override-fixed.ifc'), '--json'])).toBe(0);
+    const out = json<FixJson & { notes: string[] }>();
+    expect(out.applied).toContain('SITE_LOCATION_DEFAULT.1');
+    expect(out.notes).toEqual([expectedWarning]);
+    expect(out.plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.reason).toContain(expectedWarning);
+    expect(out.plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.reason).not.toContain("We don't know how exact");
+    expect(out.report.capabilities.crs[0]?.note).toBe(expectedNote);
+    expect(out.after?.report.capabilities.crs[0]?.note).toBe(expectedNote);
+  });
+
+  it('withholds unsupported WKT axes (west, quoted-comma west, northEast/northWest), writes quoted-comma east/north with 4 m warning, blocks out-of-area WKT override, and withholds unmapped compound CRS (EPSG:5707) by default', async () => {
+    const nad83Wkt = (axesClause: string) =>
+      'PROJCRS["NAD83 / UTM zone 18N",BASEGEOGCRS["NAD83",DATUM["North American Datum 1983",'
+      + 'ELLIPSOID["GRS 1980",6378137,298.257222101]]],CONVERSION["UTM zone 18N",METHOD["Transverse Mercator"],'
+      + 'PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",-75],'
+      + 'PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],'
+      + `CS[Cartesian,2],${axesClause},LENGTHUNIT["metre",1],ID["EPSG",26918]]`;
+    const wkt29849 = 'PROJCRS["Timbalai 1948 / UTM zone 49N",BASEGEOGCRS["Timbalai 1948",DATUM["Timbalai 1948",'
+      + 'ELLIPSOID["Everest 1830",6377298.556,300.8017]]],CONVERSION["UTM zone 49N",METHOD["Transverse Mercator"],'
+      + 'PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",111],'
+      + 'PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],'
+      + 'CS[Cartesian,2],AXIS["E",east],AXIS["N",north],LENGTHUNIT["metre",1],ID["EPSG",29849]]';
+    const ifcWithWkt = (name: string, crsName: string, wkt: string) => [
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+      `FILE_NAME('${name}','',(''),(''),'','','');`, "FILE_SCHEMA(('IFC4X3_ADD2'));", 'ENDSEC;', 'DATA;',
+      '#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#2=IFCUNITASSIGNMENT((#1));',
+      '#3=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#4=IFCAXIS2PLACEMENT3D(#3,$,$);',
+      "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);",
+      "#6=IFCPROJECT('0proj0000000000000006',$,'P',$,$,$,$,(#5),#2);",
+      '#7=IFCLOCALPLACEMENT($,#4);',
+      "#8=IFCSITE('0site0000000000000006',$,'S',$,$,#7,$,$,.ELEMENT.,(42,21,30,240000),(-71,-3,-35,-280000),0.,$,$);",
+      "#9=IFCRELAGGREGATES('0reag0000000000000006',$,$,$,#6,(#8));",
+      `#10=IFCPROJECTEDCRS('${crsName}',$,$,$,$,$,#1);`,
+      `#11=IFCWELLKNOWNTEXT('${wkt}',#10);`,
+      '#12=IFCMAPCONVERSION(#5,#10,583960.,4507380.,0.,1.,0.,1.);',
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n');
+
+    for (const [slug, axesClause] of [
+      ['wkt-west', 'AXIS["W",west],AXIS["N",north]'],
+      ['wkt-west-comma', 'AXIS["Westing, local (W)",west],AXIS["N",north]'],
+      ['wkt-intercardinal', 'AXIS["NE",northEast],AXIS["NW",northWest]'],
+    ] as const) {
+      writeFileSync(p(`${slug}.ifc`), ifcWithWkt(`${slug}.ifc`, 'EPSG:26918', nad83Wkt(axesClause)));
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-fixed.ifc`), '--json']);
+      expect(json<FixJson>().applied).toEqual([]);
+      expect(json<FixJson>().plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.status).toBe('review');
+      expect(existsSync(p(`${slug}-fixed.ifc`))).toBe(false);
+    }
+
+    writeFileSync(
+      p('wkt-east-comma.ifc'),
+      ifcWithWkt('wkt-east-comma.ifc', 'EPSG:26918', nad83Wkt('AXIS["Easting, local (E)",east],AXIS["Northing, local (N)",north]')),
+    );
+    expect(await run(['fix', p('wkt-east-comma.ifc'), '--out', p('wkt-east-comma-fixed.ifc'), '--json'])).toBe(0);
+    const eastCommaOut = json<FixJson & { notes: string[] }>();
+    expect(eastCommaOut.applied).toContain('SITE_LOCATION_DEFAULT.1');
+    expect(eastCommaOut.notes).toEqual(['Warning: This position can be about 4 m off. Check it before saving.']);
+    expect(existsSync(p('wkt-east-comma-fixed.ifc'))).toBe(true);
+
+    writeFileSync(p('wkt-29849.ifc'), ifcWithWkt('wkt-29849.ifc', 'EPSG:32618', wkt29849));
+    await run(['fix', p('wkt-29849.ifc'), '--out', p('wkt-29849-fixed.ifc'), '--json']);
+    expect(json<FixJson>().applied).toEqual([]);
+    expect(existsSync(p('wkt-29849-fixed.ifc'))).toBe(false);
+    await run(['fix', p('wkt-29849.ifc'), '--out', p('wkt-29849-accepted.ifc'), '--accept-approximate-datum', '--json']);
+    expect(json<FixJson>().applied).toEqual([]);
+    expect(existsSync(p('wkt-29849-accepted.ifc'))).toBe(false);
+
+    expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p('compound-5707.ifc'), '--epsg', '5707',
+      '--map-unit', 'METRE', '--eastings', '600990', '--northings', '1127726', '--height', '0'])).toBe(0);
+    await run(['fix', p('compound-5707.ifc'), '--out', p('compound-5707-default.ifc'), '--json']);
+    expect(json<FixJson>().applied).toEqual([]);
+    expect(existsSync(p('compound-5707-default.ifc'))).toBe(false);
+    expect(await run(['fix', p('compound-5707.ifc'), '--out', p('compound-5707-accepted.ifc'), '--accept-approximate-datum', '--json'])).toBe(0);
+    expect(json<FixJson>().applied).toContain('SITE_LOCATION_DEFAULT.1');
+    expect(existsSync(p('compound-5707-accepted.ifc'))).toBe(true);
+  });
+
+  it('refuses partial compound unsupported axes & parenthesis WKT1 west, accepts parenthesis WKT1 east/north, enforces approximate-datum area of use, and preserves exact-datum behaviour', async () => {
+    const nad83Wkt2 = (axesClause: string) =>
+      'PROJCRS["NAD83 / UTM zone 18N",BASEGEOGCRS["NAD83",DATUM["North American Datum 1983",'
+      + 'ELLIPSOID["GRS 1980",6378137,298.257222101]]],CONVERSION["UTM zone 18N",METHOD["Transverse Mercator"],'
+      + 'PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",-75],'
+      + 'PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],'
+      + `CS[Cartesian,2],${axesClause ? `${axesClause},` : ''}LENGTHUNIT["metre",1],ID["EPSG",26918]]`;
+    const nad83Wkt1 = (axesClause: string, parens = false) => {
+      const raw = 'PROJCS["NAD83 / UTM zone 18N",GEOGCS["NAD83",DATUM["North_American_Datum_1983",'
+        + 'SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],'
+        + 'PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",-75],'
+        + 'PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],'
+        + `UNIT["metre",1],${axesClause ? `${axesClause},` : ''}AUTHORITY["EPSG","26918"]]`;
+      return parens ? raw.replace(/\[/g, '(').replace(/\]/g, ')') : raw;
+    };
+    const wkt25832 = 'PROJCRS["ETRS89 / UTM zone 32N",BASEGEOGCRS["ETRS89",DATUM["European Terrestrial Reference System 1989",'
+      + 'ELLIPSOID["GRS 1980",6378137,298.257222101]]],CONVERSION["UTM zone 32N",METHOD["Transverse Mercator"],'
+      + 'PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",9],'
+      + 'PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],'
+      + 'CS[Cartesian,2],AXIS["E",east],AXIS["N",north],LENGTHUNIT["metre",1],ID["EPSG",25832]]';
+    const makeIfc = (name: string, crsName: string, e: string, n: string, wkt?: string) => [
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+      `FILE_NAME('${name}','',(''),(''),'','','');`, "FILE_SCHEMA(('IFC4X3_ADD2'));", 'ENDSEC;', 'DATA;',
+      '#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#2=IFCUNITASSIGNMENT((#1));',
+      '#3=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#4=IFCAXIS2PLACEMENT3D(#3,$,$);',
+      "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);",
+      "#6=IFCPROJECT('0proj0000000000000009',$,'P',$,$,$,$,(#5),#2);",
+      '#7=IFCLOCALPLACEMENT($,#4);',
+      "#8=IFCSITE('0site0000000000000009',$,'S',$,$,#7,$,$,.ELEMENT.,(42,21,30,240000),(-71,-3,-35,-280000),0.,$,$);",
+      "#9=IFCRELAGGREGATES('0reag0000000000000009',$,$,$,#6,(#8));",
+      `#10=IFCPROJECTEDCRS('${crsName}',$,$,$,$,$,#1);`,
+      ...(wkt ? [`#11=IFCWELLKNOWNTEXT('${wkt}',#10);`] : []),
+      `#12=IFCMAPCONVERSION(#5,#10,${e},${n},0.,1.,0.,1.);`,
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n');
+
+    // B6: refused partial compounds (WKT1/WKT2) and parenthesis-delimited WKT1 west/north
+    for (const [slug, wkt] of [
+      ['b6-wkt2-west', `COMPOUNDCRS["c",${nad83Wkt2('AXIS["W",west],AXIS["N",north]')},VERTCRS["NAVD88",VDATUM["NAVD88"],CS[vertical,1],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`],
+      ['b6-wkt1-west', `COMPD_CS["c",${nad83Wkt1('AXIS["W",WEST],AXIS["N",NORTH]')},VERT_CS["NAVD88",VERT_DATUM["NAVD88",2005],UNIT["metre",1],AUTHORITY["EPSG","5703"]]]`],
+      ['b6-wkt2-down', `COMPOUNDCRS["c",${nad83Wkt2('')},VERTCRS["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["D",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`],
+      ['b6-wkt1-down', `COMPD_CS["c",${nad83Wkt1('')},VERT_CS["Depth",VERT_DATUM["NAVD88",2005],UNIT["metre",1],AXIS["D",DOWN],AUTHORITY["EPSG","5703"]]]`],
+      ['b6-paren-west', nad83Wkt1('AXIS["W",WEST],AXIS["N",NORTH]', true)],
+    ] as const) {
+      writeFileSync(p(`${slug}.ifc`), makeIfc(`${slug}.ifc`, 'EPSG:26918', '583960.', '4507380.', wkt));
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-fixed.ifc`), '--json']);
+      expect(json<FixJson>().applied).toEqual([]);
+      expect(json<FixJson>().plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.status).toBe('review');
+      expect(existsSync(p(`${slug}-fixed.ifc`))).toBe(false);
+    }
+
+    // B6 positive: parenthesis-delimited WKT1 east/north writes with 4 m warning
+    writeFileSync(p('b6-paren-east.ifc'), makeIfc('b6-paren-east.ifc', 'EPSG:26918', '583960.', '4507380.', nad83Wkt1('AXIS["E",EAST],AXIS["N",NORTH]', true)));
+    expect(await run(['fix', p('b6-paren-east.ifc'), '--out', p('b6-paren-east-fixed.ifc'), '--json'])).toBe(0);
+    const parenEast = json<FixJson & { notes: string[] }>();
+    expect(parenEast.applied).toContain('SITE_LOCATION_DEFAULT.1');
+    expect(parenEast.notes).toEqual(['Warning: This position can be about 4 m off. Check it before saving.']);
+    expect(existsSync(p('b6-paren-east-fixed.ifc'))).toBe(true);
+
+    // B8: WKT2 VERTICALCRS long-form synonym, BOUNDCRS-wrapped vertical CRS, and parenthesized COMPD_CS vertical down
+    const boundVert = (vertKeyword: 'VERTCRS' | 'VERTICALCRS') =>
+      `BOUNDCRS[SOURCECRS[${vertKeyword}["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["Depth",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]],`
+      + 'TARGETCRS[VERTCRS["Ellipsoidal",VDATUM["WGS 84"],CS[vertical,1],AXIS["h",up],LENGTHUNIT["metre",1]]],'
+      + 'ABRIDGEDTRANSFORMATION["Offset",METHOD["Vertical Offset"],PARAMETER["Vertical Offset",0,LENGTHUNIT["metre",1]]]]';
+    for (const [slug, wkt] of [
+      ['b8-verticalcrs-down-with-horiz', `COMPOUNDCRS["c",${nad83Wkt2('AXIS["E",east],AXIS["N",north]')},VERTICALCRS["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["Depth",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`],
+      ['b8-verticalcrs-down-no-horiz', `COMPOUNDCRS["c",${nad83Wkt2('')},VERTICALCRS["Depth",VDATUM["NAVD88"],CS[vertical,1],AXIS["Depth",down],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`],
+      ['b8-bound-vertcrs-down', `COMPOUNDCRS["c",${nad83Wkt2('AXIS["E",east],AXIS["N",north]')},${boundVert('VERTCRS')}]`],
+      ['b8-bound-verticalcrs-down', `COMPOUNDCRS["c",${nad83Wkt2('AXIS["E",east],AXIS["N",north]')},${boundVert('VERTICALCRS')}]`],
+      ['b8-paren-compd-vert-down', `COMPD_CS("c",${nad83Wkt1('AXIS["E",EAST],AXIS["N",NORTH]', true)},VERT_CS("Depth",VERT_DATUM("NAVD88",2005),UNIT("metre",1),AXIS("Depth",DOWN),AUTHORITY("EPSG","5703")))`],
+    ] as const) {
+      writeFileSync(p(`${slug}.ifc`), makeIfc(`${slug}.ifc`, 'EPSG:26918', '583960.', '4507380.', wkt));
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-fixed.ifc`), '--json']);
+      expect(json<FixJson>().applied).toEqual([]);
+      expect(json<FixJson>().plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.status).toBe('review');
+      expect(existsSync(p(`${slug}-fixed.ifc`))).toBe(false);
+    }
+
+    // B8 positive: VERTICALCRS with upward gravity-related height axis writes with 4 m warning
+    writeFileSync(
+      p('b8-verticalcrs-up.ifc'),
+      makeIfc(
+        'b8-verticalcrs-up.ifc',
+        'EPSG:26918',
+        '583960.',
+        '4507380.',
+        `COMPOUNDCRS["c",${nad83Wkt2('AXIS["E",east],AXIS["N",north]')},VERTICALCRS["NAVD88",VDATUM["NAVD88"],CS[vertical,1],AXIS["Gravity-related height",up],LENGTHUNIT["metre",1],ID["EPSG",5703]]]`,
+      ),
+    );
+    expect(await run(['fix', p('b8-verticalcrs-up.ifc'), '--out', p('b8-verticalcrs-up-fixed.ifc'), '--json'])).toBe(0);
+    const vertUpOut = json<FixJson & { notes: string[] }>();
+    expect(vertUpOut.applied).toContain('SITE_LOCATION_DEFAULT.1');
+    expect(vertUpOut.notes).toEqual(['Warning: This position can be about 4 m off. Check it before saving.']);
+    expect(existsSync(p('b8-verticalcrs-up-fixed.ifc'))).toBe(true);
+
+    // B9: parenthesized WKT1 preserves explicit TOWGS84(...) identically to bracketed TOWGS84[...]
+    const bracketTowgs = nad83Wkt1('AXIS["E",EAST],AXIS["N",NORTH]', false)
+      .replace('SPHEROID["GRS 1980",6378137,298.257222101]]', 'SPHEROID["GRS 1980",6378137,298.257222101],TOWGS84[100,100,100,0,0,0,0]]');
+    const parenTowgs = bracketTowgs.replace(/\[/g, '(').replace(/\]/g, ')');
+    const towgsSiteLocs: Array<{ latitude?: number; longitude?: number }> = [];
+    for (const [slug, wkt] of [
+      ['b9-bracket-towgs84', bracketTowgs],
+      ['b9-paren-towgs84', parenTowgs],
+    ] as const) {
+      writeFileSync(p(`${slug}.ifc`), makeIfc(`${slug}.ifc`, 'EPSG:26918', '583960.', '4507380.', wkt));
+      expect(await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-fixed.ifc`), '--json'])).toBe(0);
+      const out = json<FixJson & { notes: string[] }>();
+      expect(out.report.siteDerivation.datumShift).toBe('as-defined');
+      expect(out.applied).toContain('SITE_LOCATION_DEFAULT.1');
+      expect(out.notes).toEqual([]);
+      expect(existsSync(p(`${slug}-fixed.ifc`))).toBe(true);
+      towgsSiteLocs.push({
+        latitude: out.after?.report.facts.siteLocation?.latitude,
+        longitude: out.after?.report.facts.siteLocation?.longitude,
+      });
+    }
+    expect(towgsSiteLocs[0]?.latitude).toBeCloseTo(40.7141465, 6);
+    expect(towgsSiteLocs[0]?.longitude).toBeCloseTo(-74.0045249, 6);
+    expect(towgsSiteLocs[1]).toEqual(towgsSiteLocs[0]);
+
+    // B10: unsupported WKT axes are withheld even when datumShift is as-defined (horizontal BOUNDCRS,
+    // explicit TOWGS84, COMPD_CS vertical DOWN, and WGS84 EPSG:32618) and cannot be overridden with --accept-approximate-datum.
+    const boundHoriz = (axesClause: string) =>
+      `BOUNDCRS[SOURCECRS[${nad83Wkt2(axesClause)}],`
+      + 'TARGETCRS[GEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]],'
+      + 'CS[ellipsoidal,2],AXIS["lat",north],AXIS["lon",east],ANGLEUNIT["degree",0.0174532925199433]]],'
+      + 'ABRIDGEDTRANSFORMATION["Shift",METHOD["Geocentric translations (geog2D domain)",ID["EPSG",9603]],'
+      + 'PARAMETER["X-axis translation",100,LENGTHUNIT["metre",1]],'
+      + 'PARAMETER["Y-axis translation",100,LENGTHUNIT["metre",1]],'
+      + 'PARAMETER["Z-axis translation",100,LENGTHUNIT["metre",1]]]]';
+    const wkt32618West = 'PROJCRS["WGS 84 / UTM zone 18N",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",'
+      + 'ELLIPSOID["WGS 84",6378137,298.257223563]]],CONVERSION["UTM zone 18N",METHOD["Transverse Mercator"],'
+      + 'PARAMETER["Latitude of natural origin",0],PARAMETER["Longitude of natural origin",-75],'
+      + 'PARAMETER["Scale factor at natural origin",0.9996],PARAMETER["False easting",500000],PARAMETER["False northing",0]],'
+      + 'CS[Cartesian,2],AXIS["W",west],AXIS["N",north],LENGTHUNIT["metre",1],ID["EPSG",32618]]';
+    const bracketTowgsWest = bracketTowgs.replace('AXIS["E",EAST]', 'AXIS["W",WEST]');
+    const parenTowgsWest = parenTowgs.replace('AXIS("E",EAST)', 'AXIS("W",WEST)');
+    const bracketCompdTowgsDown = `COMPD_CS["c",${bracketTowgs},VERT_CS["Depth",VERT_DATUM["NAVD88",2005],UNIT["metre",1],AXIS["Depth",DOWN],AUTHORITY["EPSG","5703"]]]`;
+    const parenCompdTowgsDown = `COMPD_CS("c",${parenTowgs},VERT_CS("Depth",VERT_DATUM("NAVD88",2005),UNIT("metre",1),AXIS("Depth",DOWN),AUTHORITY("EPSG","5703")))`;
+
+    for (const [slug, crsName, wkt] of [
+      ['b10-boundcrs-west', 'EPSG:26918', boundHoriz('AXIS["W",west],AXIS["N",north]')],
+      ['b10-paren-towgs84-west', 'EPSG:26918', parenTowgsWest],
+      ['b10-bracket-towgs84-west', 'EPSG:26918', bracketTowgsWest],
+      ['b10-paren-compd-towgs84-down', 'EPSG:26918', parenCompdTowgsDown],
+      ['b10-bracket-compd-towgs84-down', 'EPSG:26918', bracketCompdTowgsDown],
+      ['b10-32618-west', 'EPSG:32618', wkt32618West],
+    ] as const) {
+      writeFileSync(p(`${slug}.ifc`), makeIfc(`${slug}.ifc`, crsName, '583960.', '4507380.', wkt));
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-fixed.ifc`), '--json']);
+      const defaultOut = json<FixJson>();
+      expect(defaultOut.report.siteDerivation.datumShift).toBe('as-defined');
+      expect(defaultOut.applied).toEqual([]);
+      expect(defaultOut.plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.status).toBe('review');
+      expect(existsSync(p(`${slug}-fixed.ifc`))).toBe(false);
+
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-accepted.ifc`), '--accept-approximate-datum', '--json']);
+      const acceptedOut = json<FixJson>();
+      expect(acceptedOut.applied).toEqual([]);
+      expect(acceptedOut.plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.status).toBe('review');
+      expect(existsSync(p(`${slug}-accepted.ifc`))).toBe(false);
+    }
+
+    // B12: compound WKT with vertical DOWN whose horizontal WKT fails parseWkt (lowercase projection[,
+    // no horizontal AUTHORITY) so resolveCrs falls back to Name EPSG (26918 or 32618) must write NO file
+    // under both default and --accept-approximate-datum.
+    const b12Compd26918Down = bracketCompdTowgsDown
+      .replace(',AUTHORITY["EPSG","26918"]', '')
+      .replace('PROJECTION[', 'projection[');
+    const b12Compd32618Down = 'COMPD_CS["c",PROJCS["WGS 84 / UTM zone 18N",GEOGCS["WGS 84",'
+      + 'DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],'
+      + 'UNIT["degree",0.0174532925199433]],projection["Transverse_Mercator"],'
+      + 'PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",-75],'
+      + 'PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],'
+      + 'UNIT["metre",1],AXIS["E",EAST],AXIS["N",NORTH]],'
+      + 'VERT_CS["Depth",VERT_DATUM["NAVD88",2005],UNIT["metre",1],AXIS["Depth",DOWN],AUTHORITY["EPSG","5703"]]]';
+    for (const [slug, crsName, wkt, expectedDatumShift] of [
+      ['b12-26918-compd-down-fallback', 'EPSG:26918', b12Compd26918Down, 'helmert-approximation'],
+      ['b12-32618-compd-down-fallback', 'EPSG:32618', b12Compd32618Down, 'as-defined'],
+    ] as const) {
+      writeFileSync(p(`${slug}.ifc`), makeIfc(`${slug}.ifc`, crsName, '583960.', '4507380.', wkt));
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-fixed.ifc`), '--json']);
+      const defaultOut = json<FixJson>();
+      expect(defaultOut.report.siteDerivation.datumShift).toBe(expectedDatumShift);
+      expect(defaultOut.report.siteDerivation.blockedBy).toContainEqual(expect.objectContaining({
+        reason: 'unavailable',
+        detail: 'The WKT declares unsupported axis directions, so the site position cannot be derived.',
+      }));
+      expect(defaultOut.applied).toEqual([]);
+      expect(defaultOut.plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.status).toBe('review');
+      expect(existsSync(p(`${slug}-fixed.ifc`))).toBe(false);
+
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-accepted.ifc`), '--accept-approximate-datum', '--json']);
+      const acceptedOut = json<FixJson>();
+      expect(acceptedOut.applied).toEqual([]);
+      expect(acceptedOut.plan.fixes.find(f => f.id === 'SITE_LOCATION_DEFAULT.1')?.status).toBe('review');
+      expect(existsSync(p(`${slug}-accepted.ifc`))).toBe(false);
+    }
+
+    // B10 positive: horizontal BOUNDCRS with east/north axes + explicit translation writes exact as-defined coordinates
+    writeFileSync(p('b10-boundcrs-east.ifc'), makeIfc('b10-boundcrs-east.ifc', 'EPSG:26918', '583960.', '4507380.', boundHoriz('AXIS["E",east],AXIS["N",north]')));
+    expect(await run(['fix', p('b10-boundcrs-east.ifc'), '--out', p('b10-boundcrs-east-fixed.ifc'), '--json'])).toBe(0);
+    const boundEastOut = json<FixJson & { notes: string[] }>();
+    expect(boundEastOut.report.siteDerivation.datumShift).toBe('as-defined');
+    expect(boundEastOut.applied).toContain('SITE_LOCATION_DEFAULT.1');
+    expect(boundEastOut.notes).toEqual([]);
+    expect(boundEastOut.after?.report.facts.siteLocation?.latitude).toBeCloseTo(40.7141465, 6);
+    expect(boundEastOut.after?.report.facts.siteLocation?.longitude).toBeCloseTo(-74.0045249, 6);
+    expect(existsSync(p('b10-boundcrs-east-fixed.ifc'))).toBe(true);
+
+    // B7: out-of-area approximate datum (lat 7.60° vs EPSG:26918 south 28.28°) blocked non-overridably for direct, matching WKT, and WKT override
+    for (const [slug, crsName, wkt] of [
+      ['b7-direct-26918', 'EPSG:26918', undefined],
+      ['b7-matching-26918', 'EPSG:26918', nad83Wkt2('AXIS["E",east],AXIS["N",north]')],
+      ['b7-override-26918', 'EPSG:32618', nad83Wkt2('AXIS["E",east],AXIS["N",north]')],
+    ] as const) {
+      writeFileSync(p(`${slug}.ifc`), makeIfc(`${slug}.ifc`, crsName, '609919.6051', '840253.5966', wkt));
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-accepted.ifc`), '--accept-approximate-datum', '--json']);
+      const out = json<FixJson>();
+      expect(out.applied).toEqual([]);
+      expect(out.report.siteDerivation.blockedBy).toContainEqual(expect.objectContaining({ reason: 'implausible' }));
+      expect(existsSync(p(`${slug}-accepted.ifc`))).toBe(false);
+    }
+
+    // B3: exact-datum Name EPSG:32632 + WKT EPSG:25832 at E 609919.6051, N 840253.5966 preserves as-defined ready/write behaviour
+    writeFileSync(p('b3-exact-32632-25832.ifc'), makeIfc('b3-exact-32632-25832.ifc', 'EPSG:32632', '609919.6051', '840253.5966', wkt25832));
+    expect(await run(['fix', p('b3-exact-32632-25832.ifc'), '--out', p('b3-exact-32632-25832-fixed.ifc'), '--json'])).toBe(0);
+    const exactOut = json<FixJson>();
+    expect(exactOut.report.siteDerivation.datumShift).toBe('as-defined');
+    expect(exactOut.applied).toContain('SITE_LOCATION_DEFAULT.1');
+    expect(existsSync(p('b3-exact-32632-25832-fixed.ifc'))).toBe(true);
+  });
+
+  it('stops on > 5 m (EPSG:26902 max 8 m, EPSG:5337 5.79 m, EPSG:2978 160.06 m), unknown error (EPSG:2044), and missing grids (EPSG:28992, EPSG:27700, EPSG:3068)', async () => {
+    for (const [slug, epsg, eastings, northings, expected] of [
+      ['alaska', '26902', '500272', '6746637', 'about 8 m off'],
+      ['competing', '5337', '499838', '8888662', 'about 5.79 m off'],
+      ['islands', '2978', '623616.103', '8988912.711', 'about 160.06 m off'],
+      ['hanoi', '2044', '18507452', '1754768', "We don't know how exact this position is"],
+      ['rdnew', '28992', '155000', '463000', 'about 1 m off'],
+      ['osgb', '27700', '530000', '180000', 'about 2 m off'],
+      ['berlin', '3068', '26386', '18114', 'about 2 m off'],
+    ] as const) {
+      expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p(`${slug}.ifc`), '--epsg', epsg,
+        '--map-unit', 'METRE', '--eastings', eastings, '--northings', northings, '--height', '0'])).toBe(0);
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-fixed.ifc`)]);
+      expect(stdout).toContain(expected);
+      expect(existsSync(p(`${slug}-fixed.ifc`))).toBe(false);
+    }
+    await run(['fix', p('islands.ifc'), '--out', p('islands-fixed.ifc'), '--accept-approximate-datum', '--json']);
     expect(json<FixJson>().applied).toContain('SITE_LOCATION_DEFAULT.1');
   });
 
-  it('explains why a site cannot be derived even with approximate shifts allowed (#16114)', async () => {
-    expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p('offsets.ifc'), '--epsg', '2000',
-      '--map-unit', 'METRE', '--eastings', '286871.689', '--northings', '2014479.544', '--height', '0'])).toBe(0);
-    await run(['fix', p('offsets.ifc'), '--out', p('offsets-fixed.ifc'), '--accept-approximate-datum', '--json']);
-    const out = json<FixJson>();
-    expect(out.report.capabilities.crs.find(crs => crs.epsg === 2000)?.note).toBe("No map position: this coordinate system isn't supported.");
-    expect(out.applied).not.toContain('SITE_LOCATION_DEFAULT.1');
-    expect(existsSync(p('offsets-fixed.ifc'))).toBe(false);
+  it('refuses unsupported operations (EPSG:2000, EPSG:9311) even with approximate shifts allowed (#16114)', async () => {
+    for (const [slug, epsg, eastings, northings] of [
+      ['offsets', '2000', '286871.689', '2014479.544'],
+      ['sphere', '9311', '-2215235', '420644'],
+    ] as const) {
+      expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p(`${slug}.ifc`), '--epsg', epsg,
+        '--map-unit', 'METRE', '--eastings', eastings, '--northings', northings, '--height', '0'])).toBe(0);
+      await run(['fix', p(`${slug}.ifc`), '--out', p(`${slug}-fixed.ifc`), '--accept-approximate-datum', '--json']);
+      const out = json<FixJson>();
+      expect(out.report.capabilities.crs.find(crs => crs.epsg === Number(epsg))?.note).toBe("No map position: this coordinate system isn't supported.");
+      expect(out.applied).not.toContain('SITE_LOCATION_DEFAULT.1');
+      expect(existsSync(p(`${slug}-fixed.ifc`))).toBe(false);
+    }
   });
 
   it('a tool-default site with a plausible map conversion: the site position is derived and written', async () => {

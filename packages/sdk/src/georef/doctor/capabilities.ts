@@ -20,7 +20,7 @@
 
 import { datumNote } from './datum-note.js';
 import { createEpsgCrsCatalog, loadEpsgExtentsDatasetVersion } from '@ifc-lite/data';
-import { createCrsEngine, epsgIoDefinitionLoader, projCdnGridLoader, type CrsEngine, type CrsTransformer } from '@ifc-lite/geo';
+import { createCrsEngine, epsgIoDefinitionLoader, projCdnGridLoader, resolveTransformOperation, type CrsEngine, type CrsTransformer } from '@ifc-lite/geo';
 import type { CrsCatalog, CrsRequirement, GeorefFacts, Reprojector } from '@ifc-lite/georef-check';
 import type { GeorefCrsResolution } from './types.js';
 
@@ -77,12 +77,16 @@ export interface ResolvedReprojection {
   reprojector: Reprojector;
   transformers: Map<number, CrsTransformer>;
   resolutions: GeorefCrsResolution[];
+  placementExactCodes: Set<number>;
+  unsupportedAxisCodes: Set<number>;
 }
 
 /** Resolve each required CRS once, then answer the checker synchronously. */
 export async function resolveRequirements(engine: CrsEngine, requirements: readonly CrsRequirement[], allowNetwork: boolean): Promise<ResolvedReprojection> {
   const transformers = new Map<number, CrsTransformer>();
   const resolutions: GeorefCrsResolution[] = [];
+  const placementExactCodes = new Set<number>();
+  const unsupportedAxisCodes = new Set<number>();
   for (const requirement of requirements) {
     // A readable WKT defines the CRS (geo's precedence); else the EPSG code.
     const transformer = await engine.resolveCrs({ epsg: requirement.epsg, ...(requirement.wkt ? { wkt: requirement.wkt } : {}) });
@@ -97,7 +101,38 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
       continue;
     }
     transformers.set(requirement.epsg, transformer);
-    const note = datumNote(transformer.epsg ?? requirement.epsg, transformer.datumShift);
+    const effectiveEpsg = transformer.epsg ?? requirement.epsg;
+    const offline = crsEngine(false);
+    // Validate declared WKT axes offline regardless of datum-shift status
+    // (including explicit `as-defined` TOWGS84 and BOUNDCRS definitions).
+    const wktOp = requirement.wkt
+      ? await resolveTransformOperation({
+        source: { crs: { epsg: requirement.epsg, wkt: requirement.wkt } },
+        target: { crs: { epsg: 4326 } },
+        requestedToleranceMetres: 1,
+        accuracyPolicy: 'allow-unestablished',
+        verticalPolicy: 'context-preview-unconverted',
+      }, offline)
+      : undefined;
+    if (wktOp?.kind === 'refused' && wktOp.reason === 'unsupported-axis') {
+      unsupportedAxisCodes.add(requirement.epsg);
+    }
+    if (transformer.datumShift === 'helmert-approximation') {
+      // Require BOTH the offline EPSG-only check (catches missing downloadable/required
+      // grids, stripped +nadgrids, unmapped compounds, and network retry races) AND,
+      // when WKT is present, the offline actual-WKT check (catches unsupported WKT axes/units).
+      const epsgOp = await resolveTransformOperation({
+        source: { crs: { epsg: effectiveEpsg } },
+        target: { crs: { epsg: 4326 } },
+        requestedToleranceMetres: 1,
+        accuracyPolicy: 'allow-unestablished',
+        verticalPolicy: 'context-preview-unconverted',
+      }, offline);
+      if (epsgOp.kind === 'supported' && (!wktOp || wktOp.kind === 'supported')) {
+        placementExactCodes.add(requirement.epsg);
+      }
+    }
+    const note = datumNote(effectiveEpsg, transformer.datumShift);
     resolutions.push({
       epsg: requirement.epsg,
       resolved: true,
@@ -111,5 +146,5 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
       return out ? [out[0], out[1]] : undefined;
     },
   };
-  return { reprojector, transformers, resolutions };
+  return { reprojector, transformers, resolutions, placementExactCodes, unsupportedAxisCodes };
 }

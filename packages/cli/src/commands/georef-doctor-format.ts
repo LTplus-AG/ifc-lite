@@ -6,6 +6,19 @@
 
 import type { GeorefCheckReport, GeorefFixPlan, GeorefPlannedFix } from '@ifc-lite/sdk';
 
+const WARNING_PREFIX = 'Warning: ';
+
+/** Extract a trailing warning from a planned fix reason, if any. */
+export function extractCliWarning(text: string): string | undefined {
+  const index = text.indexOf(WARNING_PREFIX);
+  return index >= 0 ? text.slice(index) : undefined;
+}
+
+/** Format an applied write note without prefixing warnings with `note:`. */
+export function formatAppliedNote(note: string): string {
+  return note.startsWith(WARNING_PREFIX) ? `  ${note}` : `  note: ${note}`;
+}
+
 const STATUS_LABEL: Record<GeorefPlannedFix['status'], string> = {
   ready: 'will apply',
   'needs-value': 'needs a value',
@@ -63,6 +76,10 @@ function describeFix(fix: GeorefPlannedFix, report: GeorefCheckReport, file: str
       const tag = fix.derived && path.replace('IfcSite.', '') in fix.derived ? '  (derived)' : '';
       lines.push(`${indent}${path}: ${before === undefined ? '(not set)' : before} -> ${value}${tag}`);
     }
+  }
+  if (fix.status === 'ready') {
+    const warning = extractCliWarning(fix.reason);
+    if (warning) lines.push(`${indent}${warning}`);
   }
   if (fix.status !== 'ready') lines.push(`${indent}${fix.reason}`);
   if (fix.status === 'needs-value') {

@@ -346,6 +346,51 @@ it('preserves per-piece flat bounds across replayReleasedGeometry commit and kee
   assert.equal(pick(18, -.2)?.expressId, 7);
 });
 
+it('keeps multi-model and mixed released flat pieces separate when no model is hidden (#16115)', () => {
+  // Multi-model released flat pieces (no hidden models, 0 cold buckets): ID 7 at dx=2 (model 4) and dx=8 (model 3).
+  const multiModel = new Scene();
+  multiModel.addMeshData({ ...flatPiece(record(7, 0, 0, 2)), modelIndex: 4 });
+  multiModel.addMeshData({ ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3 });
+  multiModel.releaseGeometryData();
+  assert.equal(multiModel.coldBuckets.size, 0);
+  assert.equal(multiModel.snapshots.directHiddenModelIndices(), null);
+
+  const pickMulti = (x: number, z: number) => multiModel.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pickMulti(5, -.2), null);
+  assert.equal(pickMulti(3, -.2)?.expressId, 7);
+  assert.equal(pickMulti(9, -.2)?.expressId, 7);
+  assert.equal(multiModel.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...multiModel.selectRect(112, 101, 118, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...multiModel.selectRect(142, 101, 148, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...multiModel.selectRect(109, 99, 151, 106, 200, 200, wideView)], [7]);
+
+  // Post-release model translation keeps each model's piece independent with no gap hit.
+  assert.equal(multiModel.setModelTranslation(3, [10, 0, 0]), true);
+  assert.equal(pickMulti(11, -.2), null);
+  assert.equal(pickMulti(3, -.2)?.expressId, 7);
+  assert.equal(pickMulti(19, -.2)?.expressId, 7);
+  assert.equal(multiModel.selectRect(154, 101, 156, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...multiModel.selectRect(192, 101, 198, 104, 200, 200, wideView)], [7]);
+
+  // Mixed entity with a single released flat piece (model 3, dx=8) and an instanced occurrence (model 1, dx=0), all visible.
+  const mixed = new Scene();
+  upload(mixed, [record(7, Math.PI / 4)], 1);
+  mixed.addMeshData({ ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3 });
+  mixed.releaseGeometryData();
+  assert.equal(mixed.coldBuckets.size, 0);
+  assert.equal(mixed.snapshots.directHiddenModelIndices(), null);
+
+  const pickMixed = (x: number, z: number) => mixed.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pickMixed(5, -.2), null);
+  assert.equal(pickMixed(.7, -1.8), null);
+  assert.equal(pickMixed(.7, -.8)?.expressId, 7);
+  assert.equal(pickMixed(9, -.2)?.expressId, 7);
+  assert.equal(mixed.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...mixed.selectRect(98, 101, 105, 106, 200, 200, wideView)], [7]);
+  assert.deepEqual([...mixed.selectRect(142, 101, 148, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...mixed.selectRect(95, 99, 151, 108, 200, 200, wideView)], [7]);
+});
+
 it('resolves a cold released union through scene iteration and extends it on a late append (#16115)', () => {
   const scene = new Scene();
   const a = record(2, Math.PI / 4), b = record(2, .31, -.42, 3), c = record(2, -.67, .39, 9);

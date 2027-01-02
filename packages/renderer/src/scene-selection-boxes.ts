@@ -222,7 +222,7 @@ export function resolveVisibleSelectionBoxEntries(
   cpuTemplates: readonly (InstancedTemplateCpu | undefined)[],
 ): Iterable<readonly [number, BoundingBox]> {
   const hasCold = scene.coldBuckets.size > 0;
-  if (!hidden && !hasCold && !scene.modelTranslations.hasReleasedPieceBoxes()) return boxes;
+  if (!hidden && !hasCold && !scene.modelTranslations.hasReleasedPieceBoxes(instancedEntityMap, meshDataMap)) return boxes;
   const hiddenSet = hidden ?? EMPTY_HIDDEN_MODELS;
   const hiddenArg = hidden ?? undefined;
   const coldIds = hasCold ? allColdFlatEntityIds(scene.buckets, scene.coldBuckets) : undefined;

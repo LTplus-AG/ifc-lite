@@ -249,8 +249,20 @@ export class ModelTranslations {
     return this.releasedEntities.has(id);
   }
 
-  hasReleasedPieceBoxes(): boolean {
-    return (this.releasedPieceBoxes.get(this.releasedEntities)?.size ?? 0) > 0;
+  /** True when any released entity spans multiple pieces/models or shares an id with instanced/warm geometry. */
+  hasReleasedPieceBoxes(
+    instancedEntityMap?: ReadonlyMap<number, unknown>,
+    meshDataMap?: ReadonlyMap<number, unknown>,
+  ): boolean {
+    if (this.releasedEntities.size === 0) return false;
+    if ((this.releasedPieceBoxes.get(this.releasedEntities)?.size ?? 0) > 0) return true;
+    const instanced = instancedEntityMap && instancedEntityMap.size > 0 ? instancedEntityMap : undefined;
+    const warm = meshDataMap && meshDataMap.size > 0 ? meshDataMap : undefined;
+    for (const [id, groups] of this.releasedEntities) {
+      if (groups.size > 1) return true;
+      if (instanced?.has(id) || warm?.has(id)) return true;
+    }
+    return false;
   }
 
   releasedEntityBounds(id: number, hiddenModels?: ReadonlySet<number>): BoundingBox | undefined {

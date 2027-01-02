@@ -24,8 +24,13 @@ function stepBytesCarryGeoref(bytes: Uint8Array): boolean {
   const store = createSyntheticDataStore({ schemaVersion, fileSize: bytes.byteLength, source: bytes });
   const indexBuilder = new EntityIndexBuilder();
   const rels: Array<{ expressId: number; type: string; offset: number; length: number }> = [];
+  const scanned = [...new StepTokenizer(bytes).scanEntitiesFast()];
+  const lastIndex = new Map<number, number>();
+  for (let i = 0; i < scanned.length; i++) lastIndex.set(scanned[i].expressId, i);
   let projectCount = 0;
-  for (const s of new StepTokenizer(bytes).scanEntitiesFast()) {
+  for (let i = 0; i < scanned.length; i++) {
+    const s = scanned[i];
+    if (lastIndex.get(s.expressId) !== i) continue;
     indexBuilder.addEntity({ expressId: s.expressId, type: s.type, byteOffset: s.offset, byteLength: s.length, lineNumber: s.line });
     if (s.type === 'IFCPROJECT') projectCount++;
     else if (s.type !== 'IFCRELDEFINESBYPROPERTIES' && Object.hasOwn(REL_TYPE_MAP, s.type)) rels.push(s);

@@ -28,6 +28,7 @@ import { findByGlobalId, okResult, resolveModel } from './util.js';
 import { stepText } from '@ifc-lite/sdk/headless';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { EDIT } from './annotations.js';
+import { resolveCreateEntityType, validateCreateAttributes } from './entity-create-validate.js';
 
 function invalid(message: string, details: Record<string, unknown>): ToolExecutionError {
   return new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message, details });
@@ -72,6 +73,10 @@ export const entityCreate: Tool = {
   name: 'entity_create', title: 'Create entity', annotations: EDIT,
   description:
     'Create a new IFC entity with raw positional attributes. Returns the new expressId. ' +
+    'Positional attributes are validated against the IFC schema before writing. ' +
+    'STEP enum values MUST use dot-wrapped syntax (e.g. ".DIFFERENCE.", ".AREA.", ".NOTDEFINED.") — ' +
+    'plain strings like "DIFFERENCE" or "AREA" are refused because STEP writes them as quoted text. ' +
+    'Entity references use "#N" pointing to an existing or staged entity in the model; null or "$" omits an optional attribute. ' +
     'Optional `global_id` sets the GlobalId of an IfcRoot subtype (attribute 0); it must be a valid ' +
     '22-character IFC GUID not already used in the model.',
   scope: 'mutate',
@@ -79,10 +84,13 @@ export const entityCreate: Tool = {
     type: 'object',
     properties: {
       model_id: { type: 'string' },
-      type: { type: 'string', description: 'IFC entity name, e.g. IfcWall.' },
+      type: { type: 'string', description: 'Concrete IFC entity name, e.g. IfcWall or IfcBooleanResult.' },
       attributes: {
         type: 'array',
-        description: 'Positional STEP attributes (strings, numbers, booleans, or refs of form "#42").',
+        description:
+          'Positional STEP attributes in schema order: strings, numbers, booleans, null/"$" (omitted), ' +
+          'dot-wrapped STEP enums (e.g. ".AREA.", ".DIFFERENCE.", NOT "AREA" or "DIFFERENCE"), ' +
+          'existing/staged entity refs ("#42"), or lists matching the attribute schema.',
         items: {},
       },
       global_id: {
@@ -100,9 +108,17 @@ export const entityCreate: Tool = {
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const type = input.type as string;
+    const resolved = resolveCreateEntityType(type, m.store.schemaVersion);
     let attrs = (input.attributes as unknown[] | undefined) ?? [];
     const globalId = input.global_id as string | undefined;
-    if (globalId !== undefined) attrs = withGlobalId(m, type, attrs, globalId);
+    if (globalId !== undefined) attrs = withGlobalId(m, resolved.canonical, attrs, globalId);
+    validateCreateAttributes(
+      resolved.canonical,
+      resolved.registry,
+      resolved.attributes,
+      attrs,
+      (expressId) => m.backend.checkEntityRef({ modelId: m.id, expressId }),
+    );
     const ref = m.backend.store.addEntity(m.id, { type, attributes: attrs });
     return okResult(`Created ${type} as #${ref.expressId}.`, {
       expressId: ref.expressId,

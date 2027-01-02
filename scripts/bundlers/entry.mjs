@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Copied next to the packed consumer's real README recipe and upload observer.
+// Copied next to the packed consumer's real docs index recipe and upload observer.
 import { finish } from './observe.mjs';
 
 let reloads = 0;
@@ -10,7 +10,7 @@ addEventListener('ifclite:wasm-asset-unavailable', () => reloads++);
 try {
   const mode = location.search.slice(1);
   if (!mode) {
-    await import('./recipe-readme.ts');
+    await import('./recipe-index.ts');
     window.receipt = await finish();
   } else {
     // The explicit URL and the caller-owned bytes must reach the worker pool

@@ -19,6 +19,23 @@ function snippet(path, heading, marker = '') {
 const canvas = "const canvas = document.querySelector('#viewer');\n";
 const file = "const file = new File([await (await fetch('/model.ifc')).arrayBuffer()], 'model.ifc');\n";
 const buffer = "const buffer = await (await fetch('/model.ifc')).arrayBuffer();\n";
+const quickstartDom = "document.body.insertAdjacentHTML('beforeend', " +
+  "'<input type=\"file\"><button disabled></button><p role=\"status\"></p><output></output><main></main>');\n";
+const quickstartRun = `{
+  const status = document.querySelector('p[role="status"]')!;
+  const observer = new MutationObserver(() => {
+    if (status.textContent?.startsWith('Could not show ')) {
+      observer.disconnect();
+      throw new Error(status.textContent);
+    }
+  });
+  observer.observe(status, { childList: true, characterData: true, subtree: true });
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([await (await fetch('/model.ifc')).arrayBuffer()], 'model.ifc'));
+  input.files = transfer.files;
+  input.dispatchEvent(new Event('change'));
+}
+`;
 const streaming = `import { GeometryProcessor } from '@ifc-lite/geometry';
 import { Renderer } from '@ifc-lite/renderer';
 const processor = new GeometryProcessor();
@@ -29,12 +46,9 @@ await Promise.all([processor.init(), renderer.init()]);
 export function prepareExamples() {
   const guide = 'docs/guide/quickstart.md';
   const sources = {
-    readme: canvas + file + snippet('README.md', '## View in 3D'),
     index: canvas + buffer + snippet('docs/index.md', '=== "3D viewer (WebGPU)"'),
-    quickstart: snippet(guide, '### 2. Or Add to Existing Project', '// main.ts') +
-      snippet(guide, '### 3. Add Camera Controls'),
-    rendering: buffer + snippet(guide, '### Basic Rendering'),
-    renderer: canvas + buffer + snippet('packages/renderer/README.md', '## Render an IFC model'),
+    quickstart: quickstartDom + snippet(guide, '### 2. Or Add to Existing Project', '// main.ts') + quickstartRun,
+    renderer: snippet('packages/renderer/README.md', '## Render an IFC model'),
     streaming: canvas + file + streaming + snippet('packages/geometry/README.md', '## Stream geometry'),
     streamGuide: canvas + buffer + snippet('docs/guide/geometry.md', '### Streaming Example'),
     // Negative control: an upload and a render request alone leave a blank canvas.

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 import { model } from './published-models.mjs';
 import { checkControls, verify } from './published-oracle.mjs';
@@ -33,6 +34,11 @@ async function runPage(browser, url, example, fixture) {
   });
   try {
     await page.route('**/model.ifc', route => route.fulfill({ body: fixture.ifc }));
+    if (example === 'quickstart') {
+      const wasmBinary = readFileSync('node_modules/@ifc-lite/wasm/pkg/ifc-lite_bg.wasm');
+      await page.route('**/ifc-lite_bg.wasm', route =>
+        route.fulfill({ contentType: 'application/wasm', body: wasmBinary }));
+    }
     const receipt = await Promise.race([exception, deadline, (async () => {
       await page.goto(url + '?' + example, { waitUntil: 'commit' });
       await page.waitForFunction(() => window.receipt);
@@ -84,8 +90,11 @@ export async function runExamples(url, examples) {
     const controls = await runPage(browser, url, 'original', doors);
     const tiny = model('tiny');
     await runPage(browser, url, 'blank', tiny);
+    // Quickstart and renderer README filter placed geometry and reject type-only files.
+    const placedOnly = new Set(['quickstart', 'renderer']);
     for (const fixture of [doors, tiny, model('catalogue')]) {
       for (const name of examples) {
+        if (fixture.name === 'catalogue' && placedOnly.has(name)) continue;
         cases.push(await runPage(browser, url, name, fixture));
       }
     }

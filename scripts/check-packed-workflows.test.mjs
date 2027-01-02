@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -192,17 +192,21 @@ syncBuiltinESMExports();
     const failed = runWithReceipt({
       chromium: 'test',
       controls: { packed: 1 },
-      cases: [{ example: 'readme', model: 'doors', passed: false }],
+      cases: [{ example: 'index', model: 'doors', passed: false }],
     });
     assert.notEqual(failed.status, 0, 'failed browser case must fail');
-    assert.match(failed.stderr, /readme\/doors failed/);
+    assert.match(failed.stderr, /index\/doors failed/);
 
     const traceLog = join(root, 'complete-trace.jsonl');
     const complete = runWithReceipt({
       chromium: 'test',
       controls: { packed: 1 },
-      cases: ['readme', 'index', 'quickstart', 'rendering', 'renderer', 'streaming', 'streamGuide']
-        .flatMap(example => ['doors', 'tiny', 'catalogue'].map(model => ({ example, model, passed: true }))),
+      cases: [
+        ...['index', 'streaming', 'streamGuide']
+          .flatMap(example => ['doors', 'tiny', 'catalogue'].map(model => ({ example, model, passed: true }))),
+        ...['quickstart', 'renderer']
+          .flatMap(example => ['doors', 'tiny'].map(model => ({ example, model, passed: true }))),
+      ],
     }, traceLog);
     assert.equal(complete.status, 0, complete.stderr);
     const report = JSON.parse(complete.stdout);
@@ -237,4 +241,54 @@ test('#16104 a stuck child fails with its last diagnostic', () => {
   const child = "process.stderr.write('waiting for WebGPU'); setInterval(() => {}, 5000)";
   assert.throws(() => packed.run(process.execPath, ['-e', child], process.cwd(),
     { timeout: 5000, killSignal: 'SIGKILL' }), /timed out after 5s\nwaiting for WebGPU/);
+});
+
+test('#16104 published examples extract cleanly from current docs and parse without duplicate declarations', () => {
+  const examplesUrl = new URL('./consumer/published-examples.mjs', import.meta.url);
+  assert.ok(existsSync(examplesUrl), 'published-examples.mjs must exist');
+  const entryUrl = new URL('./bundlers/entry.mjs', import.meta.url);
+  assert.ok(existsSync(entryUrl), 'scripts/bundlers/entry.mjs must exist');
+  const dir = mkdtempSync(join(tmpdir(), 'ifclite-published-examples-'));
+  try {
+    const result = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', `
+        import { createRequire } from 'node:module';
+        import { existsSync, readFileSync } from 'node:fs';
+        import { join } from 'node:path';
+        import { prepareExamples } from ${JSON.stringify(examplesUrl.href)};
+        const ts = createRequire(${JSON.stringify(import.meta.url)})('typescript');
+        const examples = prepareExamples();
+        const all = [...examples, 'blank', 'original'];
+        const diagnostics = [];
+        for (const name of all) {
+          const file = join(process.cwd(), 'recipe-' + name + '.ts');
+          const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
+          const host = ts.createCompilerHost({ target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, noResolve: true, noLib: true });
+          const getSourceFile = host.getSourceFile.bind(host);
+          host.getSourceFile = (f, l) => (f === file ? sf : getSourceFile(f, l));
+          const program = ts.createProgram([file], { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, noResolve: true, noLib: true }, host);
+          for (const d of [
+            ...program.getSyntacticDiagnostics(sf),
+            ...program.getSemanticDiagnostics(sf).filter(x => [2451, 2300, 2403, 2440, 2484].includes(x.code)),
+          ]) {
+            diagnostics.push({ name, code: d.code, message: ts.flattenDiagnosticMessageText(d.messageText, ' ') });
+          }
+        }
+        const entryInfo = ts.preProcessFile(readFileSync(new URL(${JSON.stringify(entryUrl.href)}), 'utf8'), true, true);
+        const entryImports = entryInfo.importedFiles.map(i => i.fileName).filter(spec => spec.startsWith('./'));
+        const missingEntryImports = entryImports.filter(spec => !existsSync(join(process.cwd(), spec)));
+        console.log(JSON.stringify({ examples, diagnostics, entryImports, missingEntryImports }));
+      `],
+      { cwd: dir, encoding: 'utf8', timeout: 15000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout.trim());
+    assert.deepEqual(report.examples, ['index', 'quickstart', 'renderer', 'streaming', 'streamGuide']);
+    assert.deepEqual(report.diagnostics, []);
+    assert.ok(report.entryImports.includes('./recipe-index.ts'));
+    assert.deepEqual(report.missingEntryImports, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

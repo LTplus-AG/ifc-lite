@@ -243,14 +243,10 @@ fn build_tilted_prism_mesh(
     // shoelace sign with the orientation of the first non-degenerate
     // output triangle, and flip cap emission so caps and side walls
     // always agree.
-    let n = contour_2d.len();
-    let shoelace2: f64 = (0..n)
-        .map(|i| {
-            let p = &contour_2d[i];
-            let q = &contour_2d[(i + 1) % n];
-            p.x * q.y - q.x * p.y
-        })
-        .sum();
+    let shoelace2 = crate::math::v2::shoelace2_exact_by(
+        contour_2d.len(),
+        |i| [contour_2d[i].x, contour_2d[i].y],
+    );
     let mut flip_caps = false;
     for indices in triangulation.indices.chunks_exact(3) {
         let p0 = &triangulation.points[indices[0]];

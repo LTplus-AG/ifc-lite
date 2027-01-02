@@ -5,6 +5,7 @@
 /** Effective native material records and assignments, shared by all material readers (#7119). */
 import { RelationshipType, type IfcAttributeValue, type EffectiveEntityOverlay, type IfcEntity } from '@ifc-lite/data';
 import { EntityExtractor } from './entity-extractor.js';
+import { positionalMetadataValue } from './metadata-edit-value.js';
 import { parsedWriteValue } from './property-value-parser.js';
 import { resolveOwnMaterialDefIds } from './material-associations.js';
 import type { IfcDataStore } from './columnar-parser.js';
@@ -28,8 +29,7 @@ const records = new WeakMap<IfcDataStore, WeakMap<MaterialReadView, { revision: 
 
 /** STEP write markers are different from already-parsed literal source strings. */
 function writtenMarker(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  return value.trim() === '$' ? null : value.trim() === '*' ? '*' : value;
+  return typeof value === 'string' ? positionalMetadataValue(value) : value;
 }
 
 /** Source-empty accessors may retain closures over bytes the transport did not supply. */

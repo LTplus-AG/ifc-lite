@@ -502,11 +502,11 @@ test('stored legacy outbox entries without a cause code still decode and show th
   const checkButton = actionContainer.querySelector('button');
   assert.ok(checkButton);
   await click(checkButton);
-  await waitFor(() => actionContainer.querySelector('[role="alert"]')?.textContent?.includes('The server topic of this entry is unknown.') ?? false,
+  await waitFor(() => actionContainer.querySelector('[role="alert"]')?.textContent?.includes('The server issue of this entry is unknown.') ?? false,
     'entry action refusal shown in English');
   await act(async () => setLocale('de'));
-  assert.ok(actionContainer.querySelector('[role="alert"]')?.textContent?.includes('Das zugehörige Thema auf dem Server ist unbekannt.'));
-  assert.equal(actionContainer.querySelector('[role="alert"]')?.textContent?.includes('The server topic of this entry is unknown.'), false);
+  assert.ok(actionContainer.querySelector('[role="alert"]')?.textContent?.includes('Das zugehörige Issue auf dem Server ist unbekannt.'));
+  assert.equal(actionContainer.querySelector('[role="alert"]')?.textContent?.includes('The server issue of this entry is unknown.'), false);
 });
 
 test('bearer "receipt" with a missing GUID still settles the entry to uncertain and keeps the receipt refusal', async () => {
@@ -1040,7 +1040,7 @@ test('offline TypeError and HTTP 503 with bearer "server-unreachable" or "server
     const refused = flowRefusalFrom(caught);
     assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
     const detailParam = refused.message?.params?.detail;
-    assert.ok(detailParam && typeof detailParam === 'object' && detailParam.message,
+    assert.ok(detailParam && typeof detailParam === 'object' && 'reason' in detailParam && detailParam.message,
       `bearer "${token}" must carry a localized detail refusal, never scrubbed English`);
     assert.equal(persistedStringValues(detailParam).some(v => v.toLowerCase().includes(token)), false,
       `bearer "${token}" must not appear in detail refusal values`);
@@ -1093,7 +1093,7 @@ test('offline TypeError and HTTP 503 with bearer "server-unreachable" or "server
     const refused = flowRefusalFrom(caught);
     assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
     const detailParam = refused.message?.params?.detail;
-    assert.ok(detailParam && typeof detailParam === 'object' && detailParam.message,
+    assert.ok(detailParam && typeof detailParam === 'object' && 'reason' in detailParam && detailParam.message,
       'HTTP 503 bearer "server" must carry a localized remote-failure detail refusal');
     assert.equal(detailParam.message.labelKey, 'featureRefusal.bcf.remoteFailure');
     assert.equal(persistedStringValues(detailParam).some(v => v.toLowerCase().includes(token)), false,

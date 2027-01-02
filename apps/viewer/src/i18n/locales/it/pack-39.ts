@@ -18,6 +18,8 @@ export const pack39It = {
   "schedule.toolbar.playbackPosition": "Posizione di riproduzione",
   "schedule.toolbar.allTasks": "Tutte le attività",
   "schedule.toolbar.simulationSpeed": "Velocità di simulazione",
+  "schedule.toolbar.workSchedule": "Programma lavori",
+  "schedule.toolbar.timeScale": "Scala temporale",
   "schedule.toolbar.speedDaysPerSecond": "{value} g/s",
   "schedule.toolbar.speedWeeksPerSecond": "{value} sett/s",
   "schedule.toolbar.speedMonthsPerSecond": "{value} mesi/s",

@@ -6,7 +6,7 @@ import type { TranslationValue } from '../types';
 
 /** Reviewed AI clash grouping: taxonomy edits, apply/undo receipts, continuity and full-run classification (P10). */
 export const clashGroupApplyEn = {
-  'clashApply.reviewedNote': 'Edits stay in this review until you apply them. Review decisions, severities and BCF topics never change by grouping.',
+  'clashApply.reviewedNote': 'Edits stay in this review until you apply them. Review decisions, severities and issues never change by grouping.',
   'clashApply.rename': 'Rename {name}',
   'clashApply.groupName': 'Group name',
   'clashApply.saveName': 'Save name',

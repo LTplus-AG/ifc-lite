@@ -119,6 +119,33 @@ function parseCsvLine(line: string, delimiter: string): string[] {
 }
 
 describe('ifc-lite lca command (#13585)', () => {
+  it('discloses equal shares without making totals partial (#16154)', () => {
+    const dir = makeTempDir();
+    const path = join(dir, 'materials.ifc');
+    writeFileSync(path, buildIfc([
+      "#10=IFCWALL('0Wall00000000000000001',$,'Wall',$,$,$,$,$,$);",
+      "#11=IFCMATERIAL('Beton Testmischung',$,$);",
+      "#12=IFCMATERIAL('Backstein Testbrand',$,$);",
+      '#13=IFCMATERIALLIST((#11,#12));',
+      "#17=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#13);",
+      "#20=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
+      "#21=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#20));",
+      "#22=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#21);",
+    ]));
+    const json = runLca([path, '--json'], dir);
+    expect(json.status, json.stderr).toBe(0);
+    const report = JSON.parse(json.stdout);
+    expect(report.summary).toMatchObject({ assumedEqualShares: 2, partial: false, uncalculatedShares: 0 });
+    expect(report.totals.gwp.total).toBe(282); // 0.5 × (2200 × 0.12 + 1000 × 0.3)
+    expect(runLca([path], dir).stdout).toContain('2 calculated material shares use an equal split');
+    const csv = runLca([path, '--csv'], dir);
+    expect(csv.status, csv.stderr).toBe(0);
+    const [header, ...records] = csv.stdout.trim().split('\n').map(line => parseCsvLine(line, ','));
+    const fields = Object.fromEntries(header.map((label, i) => [label, i]));
+    const totals = records.find(record => record[fields.RowType] === 'total');
+    expect(totals?.[fields.AssumedEqualShares]).toBe('2');
+  }, 60_000);
+
   it('computes per-material and total KBOB impacts for single-material and layered elements', () => {
     const dir = makeTempDir();
     const modelPath = join(dir, 'layered.ifc');
@@ -153,6 +180,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 2,
       uncalculatedShares: 0,
       partial: false,
+      assumedEqualShares: 0,
       autoMatchedMaterials: 2,
     });
     expect(report.uncalculatedByReason).toEqual([]);
@@ -204,6 +232,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 1,
       uncalculatedShares: 0,
       partial: false,
+      assumedEqualShares: 0,
       autoMatchedMaterials: 1,
     });
     expect(zeroReport.materials[0].quantity).toEqual({ value: 0, unit: 'kg' });
@@ -322,6 +351,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 1,
       uncalculatedShares: 4,
       partial: true,
+      assumedEqualShares: 0,
       autoMatchedMaterials: 1,
     });
     expect(report.uncalculatedByReason).toEqual([
@@ -361,6 +391,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 2,
       uncalculatedShares: 3,
       partial: true,
+      assumedEqualShares: 0,
       autoMatchedMaterials: 2,
     });
     expect(meanReport.uncalculatedByReason.some((g: { reason: string }) => g.reason === 'mass-range')).toBe(false);
@@ -399,7 +430,7 @@ describe('ifc-lite lca command (#13585)', () => {
 
     const lines = viaCsvFlag.stdout.trimEnd().split('\n');
     expect(lines[0]).toBe(
-      'RowType,Material,Code,KBOBName,MatchSource,MatchScore,Elements,Quantity,Unit,GWP_kgCO2eq,UBP,PE_kWhOilEq,UncalculatedShares,UncalculatedReasons',
+      'RowType,Material,Code,KBOBName,MatchSource,MatchScore,Elements,Quantity,Unit,GWP_kgCO2eq,UBP,PE_kWhOilEq,UncalculatedShares,UncalculatedReasons,AssumedEqualShares',
     );
     // 1 header + 3 materials + 1 total + 1 uncalculated reason row + 1 dataset row
     expect(lines).toHaveLength(7);
@@ -429,7 +460,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(uncalcRow?.[col.UncalculatedShares]).toBe('2');
     const datasetRow = parsedRows.find((cols) => cols[0] === 'dataset');
     expect(datasetRow?.[1]).toBe('KBOB synthetic-test-1');
-    expect(datasetRow?.[col.KBOBName]).toContain('Synthetic LCA fixture');
+    expect(datasetRow?.[col.KBOBName]).toBe('Synthetic LCA fixture. Codes and factors are invented.');
 
     // Custom semicolon separator and --out file write
     const outCsv = join(dir, 'out.csv');
@@ -733,6 +764,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 0,
       uncalculatedShares: 0,
       partial: false,
+      assumedEqualShares: 0,
       autoMatchedMaterials: 0,
     });
 

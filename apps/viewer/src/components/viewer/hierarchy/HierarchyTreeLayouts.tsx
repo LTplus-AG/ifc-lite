@@ -30,8 +30,8 @@ export function HierarchyEmptyView() {
   const { t } = useTranslation();
   return (
     <div {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
-      <div className="flex h-8 items-center px-3 border-b border-border">
-        <h2 className="text-xs font-semibold text-foreground">{t('hierarchy.panel.title')}</h2>
+      <div className="flex h-9 items-center px-3 border-b border-border">
+        <h2 className="text-sm font-medium text-foreground">{t('hierarchy.panel.title')}</h2>
       </div>
       <EmptyState
         className="flex-1 bg-background"
@@ -52,8 +52,8 @@ export function HierarchyMetadataLoadingView({ model }: { model: FederatedModel 
     : 'Building the hierarchy. You can explore the geometry while model details load.';
   return (
     <div {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
-      <div className="flex h-8 items-center px-3 border-b border-border">
-        <h2 className="text-xs font-semibold text-foreground">{t('hierarchy.panel.title')}</h2>
+      <div className="flex h-9 items-center px-3 border-b border-border">
+        <h2 className="text-sm font-medium text-foreground">{t('hierarchy.panel.title')}</h2>
       </div>
       <div className="flex-1 flex items-center justify-center p-6 text-center">
         <div className="max-w-56 text-xs text-muted-foreground">

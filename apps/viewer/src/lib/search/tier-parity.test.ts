@@ -85,9 +85,16 @@ describe('Tier-0 and tier-1 return the same results', () => {
     assert.ok(nonEmpty > 300, `most generated queries match something (${nonEmpty}/400)`);
   });
 
-  it('a mid-word substring matches only through the shared rule: no candidate, no sweep for 3+ letters', async () => {
+  it('find every row the tree filter finds: any part of its name', async () => {
     const both = await tiers();
-    assert.deepEqual(both('oom')[0], [], 'tier-1 returns nothing for "oom", so Tier-0 does not either');
-    assert.ok(both('oo')[0].length > 0, 'a 2-letter needle with no token prefix ("oo") is swept by substring');
+    for (const [model, modelRows] of [['a', MODEL_A], ['b', MODEL_B]] as const) for (const { id, name } of modelRows) {
+      for (let from = 0; name && from < name.length; from++) for (let to = from + 1; to <= name.length; to++) {
+        const query = name.slice(from, to);
+        if (!query.trim()) continue;
+        for (const [tier, found] of both(query).entries()) {
+          assert.ok(found.some((row) => row.startsWith(`${model}:${id}:`)), `tier ${tier}: ${JSON.stringify(query)} finds ${JSON.stringify(name)}`);
+        }
+      }
+    }
   });
 });

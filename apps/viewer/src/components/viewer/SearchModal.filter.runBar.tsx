@@ -28,6 +28,8 @@ export interface FilterRunBarProps {
   progress: { scanned: number; total: number } | null;
   limitHit: number | null;
   result: { runMs: number; rows: unknown[][] } | null;
+  /** The rules changed after this result was run. */
+  outdated: boolean;
   onCreateList: () => void;
   onIsolateResult: () => void;
   onExport: (format: 'csv' | 'json') => void;
@@ -45,6 +47,7 @@ export function FilterRunBar({
   progress,
   limitHit,
   result,
+  outdated,
   onCreateList,
   onIsolateResult,
   onExport,
@@ -52,7 +55,8 @@ export function FilterRunBar({
   onCancel,
 }: FilterRunBarProps) {
   const { t } = useTranslation();
-  const hasRows = Boolean(result && result.rows.length > 0);
+  // Without rows for these rules, each of these actions runs the filter first.
+  const canUse = !running && (result && !outdated ? result.rows.length > 0 : canRun);
 
   return (
     <div className="flex items-center gap-2 border-b px-3 py-2 text-2xs">
@@ -95,7 +99,7 @@ export function FilterRunBar({
 
       {result && !running && (
         <span className="text-muted-foreground">
-          {t('searchModal.filterRun.timingSummary', {
+          {outdated ? t('searchModal.filterRun.outdated') : t('searchModal.filterRun.timingSummary', {
             runMs: result.runMs,
             rows: result.rows.length.toLocaleString(),
           })}
@@ -106,7 +110,7 @@ export function FilterRunBar({
         <Button
           variant="ghost"
           size="sm"
-          disabled={!hasRows}
+          disabled={!canUse}
           onClick={onCreateList}
           className="h-7 gap-1 text-xs"
           title={t('searchModal.filterRun.createListTitle')}
@@ -116,7 +120,7 @@ export function FilterRunBar({
         <Button
           variant="ghost"
           size="sm"
-          disabled={!hasRows}
+          disabled={!canUse}
           onClick={onIsolateResult}
           className="h-7 gap-1 text-xs"
           title={t('searchModal.filterRun.isolateTitle')}
@@ -128,7 +132,7 @@ export function FilterRunBar({
             <Button
               variant="ghost"
               size="sm"
-              disabled={!hasRows}
+              disabled={!canUse}
               className="h-7 gap-1 text-xs"
               title={t('searchModal.filterRun.exportTitle')}
             >

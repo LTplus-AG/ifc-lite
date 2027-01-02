@@ -97,8 +97,6 @@ describe('ribbon button icon standard', () => {
     for (const selector of [
       'button[data-command-id="file:model-tags"]',
       'button[data-command-id="file:open-federation-setup"]',
-      'button[data-command-id="learn:hub"]',
-      'button[data-ribbon-content-id="help:shortcuts"]',
     ]) {
       const btn = file.querySelector<HTMLButtonElement>(selector);
       assert.ok(btn, `expected FileTab button ${selector}`);
@@ -144,10 +142,10 @@ describe('ribbon button icon standard', () => {
     assert.ok(editBtn, 'expected RibbonToolbar edit-mode button');
     assert.equal(editBtn.querySelectorAll('svg[data-testid="icon-stub"]').length, 1, 'tool:edit-mode should use a house icon');
 
-    const kbd = toolbar.querySelector('kbd');
-    const paletteBtn = kbd?.closest('button');
-    assert.ok(paletteBtn, 'expected RibbonToolbar command palette button');
-    assert.equal(paletteBtn.querySelectorAll('svg[data-testid="icon-stub"]').length, 1, 'command palette button should use a house icon');
-    assert.equal(paletteBtn.querySelectorAll('svg.lucide').length, 0, 'command palette button must not use Lucide');
+    for (const id of ['author:undo', 'author:redo', 'pref:settings']) {
+      const btn = toolbar.querySelector<HTMLButtonElement>(`button[data-command-id="${id}"]`);
+      assert.ok(btn, `expected RibbonToolbar button ${id}`);
+      assert.equal(btn.querySelectorAll('svg[data-testid="icon-stub"]').length, 1, `${id} should use a house icon`);
+    }
   });
 });

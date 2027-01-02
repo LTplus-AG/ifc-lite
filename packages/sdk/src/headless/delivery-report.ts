@@ -88,6 +88,7 @@ function statusBadge(status: CheckStatus): string {
 
 function describeCheck(check: DeliveryCheckResult): string {
   if (check.type === 'structural') {
+    if (check.error) return check.error;
     return `${check.errorCount} error(s), ${check.warningCount} warning(s), ${check.infoCount} info`;
   }
   const parts: string[] = [];

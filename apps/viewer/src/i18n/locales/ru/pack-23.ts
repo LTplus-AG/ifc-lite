@@ -208,7 +208,7 @@ export const pack23Ru = {
   "ionUpload.phase.create": "Создание ресурса…",
   "ionUpload.phase.upload": "Загрузка IFC…",
   "ionUpload.phase.complete": "Запуск создания тайлов…",
-  "keyboardShortcuts.header.title": "Информация",
+  "keyboardShortcuts.header.title": "Справка",
   "keyboardShortcuts.header.mcpAriaLabel": "Открыть IFClite MCP — управлять IFClite из любой LLM",
   "keyboardShortcuts.header.mcpCta": "Управлять из любой LLM",
   "keyboardShortcuts.tabs.about": "О программе",

@@ -28,7 +28,7 @@ test('#5873 groups the rail and ribbon panels around an authored IFC model', asy
   if (await overflow.count()) await page.keyboard.press('Escape');
 
   await page.getByRole('tab', { name: 'Analyze' }).click();
-  const browserButton = page.getByRole('button', { name: 'Browse panels' });
+  const browserButton = page.getByRole('tabpanel', { name: 'Analyze' }).getByRole('button', { name: 'All panels' });
   const icon = browserButton.locator('svg').first();
   await expect(icon).toHaveAttribute('viewBox', '0 0 24 24');
   const paints = await icon.locator('[fill]').evaluateAll((parts) => parts.map((part) => part.getAttribute('fill')));

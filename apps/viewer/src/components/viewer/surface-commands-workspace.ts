@@ -37,19 +37,19 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   {
     id: 'learn:about', labelKey: 'keyboardShortcuts.tabs.about',
     keywords: 'about version build privacy licenses dependencies information mcp playground', detailKey: 'commandPalette.paths.about', keywordsKey: 'commandPalette.paths.about', category: 'Learn', icon: Info,
-    surfaces: paletteOnly, enabled: alwaysEnabled,
+    surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'about' } })); },
   },
   {
     id: 'learn:whatsnew', labelKey: 'keyboardShortcuts.tabs.whatsNew',
     keywords: 'what new changelog changes release notes', category: 'Learn', icon: Info,
-    surfaces: paletteOnly, enabled: alwaysEnabled,
+    surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'whatsnew' } })); },
   },
   {
     id: 'learn:shortcuts', labelKey: 'keyboardShortcuts.tabs.shortcuts',
     keywords: 'keyboard shortcuts hotkeys keybindings commands help', category: 'Learn', icon: Info,
-    surfaces: paletteOnly, enabled: alwaysEnabled,
+    surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'shortcuts' } })); },
   },
   {

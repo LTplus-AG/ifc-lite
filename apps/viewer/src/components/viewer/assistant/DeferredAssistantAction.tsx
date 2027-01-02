@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { MessageSquare } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import type { PanelHeaderAction } from '@/components/ui/panel-header';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
@@ -24,7 +24,7 @@ export function useDeferredAssistantAction(): PanelHeaderAction | null {
   return {
     id: 'assistant',
     label: t('assistant.explain'),
-    icon: <MessageSquare className="h-4 w-4" />,
+    icon: <Bot className="h-4 w-4" />,
     onSelect: () => {
       void discussion.start(async ({ isCurrent }) => {
         try {

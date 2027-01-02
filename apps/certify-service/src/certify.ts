@@ -25,6 +25,9 @@ const MESSAGE_LIMIT = 400;
 /** Text cut inside a surrogate pair has no canonical JSON form and could not be signed. */
 const clean = (text: string): string => (text.length > MESSAGE_LIMIT ? `${text.slice(0, MESSAGE_LIMIT - 1)}…` : text).toWellFormed();
 
+/** The adapter asks its caller for the EXPRESS schema of IFC2X3. Who sends a file to this service cannot give one. */
+const NEEDS_SCHEMA_FILE = /^IFC2X3 needs IFC2X3_TC1\.exp; pass it as the EXPRESS schema$/;
+
 export function receiptFinding(finding: RattleFinding): ReceiptFinding {
   const { category, rule, check, message, instance, entity, attribute, span } = finding;
   return {
@@ -36,7 +39,8 @@ export function receiptFinding(finding: RattleFinding): ReceiptFinding {
 
 /** A pass needs more than an empty list of findings: every check and every rule must have given its answer. */
 export function verdictOf({ schema, valid, findings, notEvaluated, attestation }: RattleValidationReport): ReceiptVerdict {
-  if (schema === 'unsupported') return 'unsupported';
+  // Without that finding, the file is open for another reason.
+  if (schema === 'unsupported' && findings.length > 0) return 'unsupported';
   if (findings.length > 0) return 'fail';
   // UNKNOWN can also mean a comparison the engine cannot decide. A receipt must
   // not turn that ambiguity into a successful check or a schema violation.
@@ -96,17 +100,21 @@ export async function certify(source: Uint8Array, options: CertifyOptions): Prom
   const { checks, counts, placements, schemaFamily } = attestation;
   const rules = schemaFamily ? await ruleCoverage(binDir, schemaFamily) : { total: 0, skipped: [] };
   const findings = report.findings.map(receiptFinding);
-  const notEvaluated = report.notEvaluated.map(({ label, reason }) => clean(`${label}: ${reason}`));
+  const notEvaluated = report.notEvaluated.map(({ label, reason }) => clean(`${label}: ${NEEDS_SCHEMA_FILE.test(reason) ? 'This service does not check this for IFC2X3 yet.' : reason}`));
+  // No schema and no finding: the guard left this file open before anything of it was read. An unsupported schema is a finding.
+  const [unread] = schema === 'unsupported' && findings.length === 0 ? report.schemaIdentifiers ?? [] : [];
   const hashes = (items: ReadonlyArray<{ name: string; sha256: string }>) => Object.fromEntries(items.map(({ name, sha256 }) => [name, sha256]));
   const body: ReceiptBody = {
     format: RECEIPT_FORMAT, issuer, issuedAt: new Date().toISOString(),
     model: {
       sha256: attestation.sourceSha256, bytes: attestation.sourceBytes, schema: schema === 'unsupported' ? null : schema,
-      declaredSchema: (report.schemaIdentifiers ?? []).map(clean), headerViewDefinition: headerViewDefinition(source),
+      declaredSchema: (report.schemaIdentifiers ?? []).map(clean), headerViewDefinition: unread ?? headerViewDefinition(source),
     },
     verdict: verdictOf(report),
     coverage: {
-      whereCompiled: attestation.whereRulesCompiled, whereTotal: rules.total, skippedRules: rules.skipped, outOfScope: attestation.notCovered,
+      whereCompiled: attestation.whereRulesCompiled, whereTotal: rules.total, skippedRules: rules.skipped,
+      // Not judged, and without effect on the verdict.
+      outOfScope: [...attestation.notCovered, ...(report.headerNote === undefined ? [] : [clean(report.headerNote)])],
       checks: { ...checks }, notEvaluated, records: counts.records, fields: counts.fields,
       whereApplications: attestation.whereApplications, whereUnknown: attestation.whereUnknown,
       placements: { total: placements.total, rational: placements.rational, irrational: placements.irrational, errors: placements.errors },

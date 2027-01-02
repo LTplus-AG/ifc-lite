@@ -63,7 +63,7 @@ async function meshModel(m: LoadedModel, ctx: ToolContext): Promise<MeshData[]> 
     try {
       await gp.init();
       if (ctx.signal.aborted) {
-        throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'Clash run cancelled before meshing.' });
+        throw new ToolExecutionError({ code: ToolErrorCode.CANCELLED, message: 'Clash run cancelled before meshing.' });
       }
       const result = await gp.process(bytes);
       const meshes = result.meshes;

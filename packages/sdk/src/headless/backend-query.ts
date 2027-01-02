@@ -39,7 +39,7 @@ import { foldRelationshipRows } from './backend-query-relationships.js';
 import { createTypePropertiesReader } from './backend-query-type-properties.js';
 import { iterateQueryCandidates, validatePagination } from './backend-query-fast.js';
 import { filterQueryCandidates } from './backend-query-filter.js';
-import { resolveHeadlessDecomposeOverlay, walkDecomposes } from './backend-query-decompose.js';
+import { resolveHeadlessDecomposeOverlay, walkDecomposes, walkRelatedParts } from './backend-query-decompose.js';
 import { createEntityUnitsResolver, createStoreQuantityMapper } from './quantity-unit-mapper.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
@@ -89,8 +89,9 @@ export function createQueryAdapter(
 
   function entityData(ref: EntityRef): EntityData | null {
     const pending = overlay();
-    // A point lookup: `pending.deleted` copies every tombstone, once per entity read.
-    if (liveView()?.isDeleted(ref.expressId)) return null;
+    // With a view a point lookup: `pending.deleted` copies every tombstone, once per entity read.
+    const view = liveView();
+    if (view ? view.isDeleted(ref.expressId) : pending?.deleted.has(ref.expressId)) return null;
     const created = pending?.createdEntity(ref.expressId);
     if (created) {
       const data = createdEntityData(created, ref, store);
@@ -375,10 +376,11 @@ export function createQueryAdapter(
       return out.map((expressId: number) => ({ modelId: ref.modelId, expressId }));
     },
     decomposes(ref: EntityRef): EntityRef[] {
-      const view = mutationView();
-      const relOverlay = resolveHeadlessDecomposeOverlay(store, view);
+      const view = liveView();
+      // A host may fold in an overlay without a writable view; `related` reads that one.
+      if (!view && overlay()) return walkRelatedParts(ref, adapter.related);
       const isDeleted = view ? (id: number) => view.isDeleted(id) : () => false;
-      return walkDecomposes(store, ref, relOverlay, isDeleted);
+      return walkDecomposes(store, ref, resolveHeadlessDecomposeOverlay(store, view ?? null), isDeleted);
     },
   };
   return adapter;

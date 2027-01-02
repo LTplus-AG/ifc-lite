@@ -20,7 +20,9 @@ import { IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '../context.js';
 import { BimHost } from '../host.js';
 import type { BimBackend, EntityRef, SdkEvent, Transport } from '../types.js';
+import { createQueryAdapter } from './backend-query.js';
 import { HeadlessBackend } from './backend.js';
+import { overlayFromView } from './overlay.js';
 
 const bytes = (step: string) => new TextEncoder().encode(step);
 
@@ -256,6 +258,22 @@ describe('single-walk decomposes (#16138)', () => {
       // Real redo via journal replay.
       view.applyMutations([recorded]);
       expect(bim.decomposes(root, { transitive: true }).map((e) => e.ref.expressId)).toEqual([21, 31, 41]);
+    } finally {
+      backend.dispose();
+    }
+  });
+
+  it('reads an overlay that comes without a mutation view', async () => {
+    const { backend, bim, store } = await openHeadless(baseTreeIfc());
+    try {
+      bim.store.removeEntity({ modelId: 'model', expressId: 21 });
+      const pending = overlayFromView(backend.getMutationView(), store);
+      const query = createQueryAdapter(store, 'model', () => pending, () => null);
+      const root: EntityRef = { modelId: 'model', expressId: 20 };
+      expect(query.entityData({ modelId: 'model', expressId: 21 })).toBeNull();
+      expect(query.decomposes!(root, { transitive: true })).toEqual(
+        bim.decomposes(root, { transitive: true }).map((e) => e.ref),
+      );
     } finally {
       backend.dispose();
     }

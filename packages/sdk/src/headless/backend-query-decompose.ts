@@ -108,3 +108,24 @@ export function walkDecomposes(
 
   return out;
 }
+
+/** The same walk through `related`, for a pending overlay that comes without a mutation view. */
+export function walkRelatedParts(
+  ref: EntityRef,
+  related: (ref: EntityRef, relType: string, direction: 'forward' | 'inverse') => EntityRef[],
+): EntityRef[] {
+  const visited = new Set<number>([ref.expressId]);
+  const queue: EntityRef[] = [ref];
+  const out: EntityRef[] = [];
+  for (let head = 0; head < queue.length; head++) {
+    for (const relType of ['IfcRelAggregates', 'IfcRelNests']) {
+      for (const part of related(queue[head], relType, 'forward')) {
+        if (visited.has(part.expressId)) continue;
+        visited.add(part.expressId);
+        out.push(part);
+        queue.push(part);
+      }
+    }
+  }
+  return out;
+}

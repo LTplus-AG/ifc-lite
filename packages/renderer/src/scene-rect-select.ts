@@ -82,7 +82,7 @@ export interface RectangleRteFrame {
  *                       what is visible (same contract as the raycast paths)
  */
 export function selectBoundingBoxesInRect(
-    boundingBoxes: Map<number, BoundingBox>,
+    boundingBoxes: Iterable<readonly [number, BoundingBox]>,
     viewProj: Float32Array,
     rect: ScreenRect,
     viewportWidth: number,
@@ -113,7 +113,7 @@ export function selectBoundingBoxesInRect(
     const dFar = new Float64Array(8);
 
     for (const [expressId, bbox] of boundingBoxes) {
-        if (hiddenIds?.has(expressId)) continue;
+        if (hiddenIds?.has(expressId) || hits.has(expressId)) continue;
         if (isolatedIds !== null && isolatedIds !== undefined && !isolatedIds.has(expressId)) continue;
         if (hasClip && boxFullyClipped(entityClip(clip, expressId), bbox)) continue;
 

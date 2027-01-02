@@ -63,7 +63,9 @@ export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: 
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
-  retainColdFlatBounds(scene.buckets, scene.coldBuckets, scene.boundingBoxes, scene.modelTranslations);
+  if (scene.coldBuckets.size > 0) {
+    retainColdFlatBounds(scene.buckets, scene.coldBuckets, scene.boundingBoxes, scene.modelTranslations);
+  }
   scene.streamingFragments = [];
   scene.fragmentPieces.retainOnly([]);
   scene.buckets.clear();
@@ -124,7 +126,9 @@ export function releaseGeometryDataInScene(scene: SceneBatchLayer): void {
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
-  retainColdFlatBounds(scene.buckets, scene.coldBuckets, scene.boundingBoxes, scene.modelTranslations);
+  if (scene.coldBuckets.size > 0) {
+    retainColdFlatBounds(scene.buckets, scene.coldBuckets, scene.boundingBoxes, scene.modelTranslations);
+  }
   scene.modelTranslations.forgetPlacements(); // placed copies share the source arrays
   // 2. Clear the heavy data structures — typed arrays become GC-eligible
   scene.meshDataMap.clear();

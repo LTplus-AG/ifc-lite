@@ -62,7 +62,7 @@ export function raycastBoundingBoxes(
   rayDir: Vec3,
   rayDirInv: Vec3,
   rayDirSign: [number, number, number],
-  boundingBoxes: Map<number, BoundingBox>,
+  boundingBoxes: Iterable<readonly [number, BoundingBox]>,
   hiddenIds?: Set<number>,
   isolatedIds?: Set<number> | null,
   clip?: PickClipState | null,

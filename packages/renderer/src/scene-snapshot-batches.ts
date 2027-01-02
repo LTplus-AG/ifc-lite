@@ -294,7 +294,9 @@ export function filterVisibleSelectionBoxes(
   for (const [eid, box] of boxes) {
     const occ = instancedEntityMap.get(eid);
     if (!occ || !occ.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1))) { out.set(eid, box); continue; }
-    const flatBox = worldAabbFromPieces(meshDataMap.get(eid), eid) ?? releasedFlat?.(eid);
+    const warmPieces = meshDataMap.get(eid);
+    const flatBox = (warmPieces ? worldAabbFromPieces(warmPieces.filter((p) => !hiddenModels.has(p.modelIndex ?? 0)), eid) : undefined)
+      ?? releasedFlat?.(eid);
     if (flatBox) out.set(eid, flatBox);
     for (const o of occ) {
       if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
@@ -304,4 +306,40 @@ export function filterVisibleSelectionBoxes(
     }
   }
   return out;
+}
+
+/**
+ * Yield visible `[expressId, box]` entries for CPU raycast/rect selection when a
+ * direct-snapshot model is hidden, keeping each surviving flat piece and visible
+ * instanced occurrence as its own box so disjoint models sharing an expressId do
+ * not form a single void-spanning AABB over the hidden model's footprint.
+ */
+export function* filterVisibleSelectionBoxEntries(
+  boxes: Map<number, BoundingBox>,
+  hiddenModels: ReadonlySet<number>,
+  meshDataMap: ReadonlyMap<number, MeshData[]>,
+  instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>,
+  templates: readonly (InstancedTemplateGPU | undefined)[],
+  cpuTemplates: readonly (InstancedTemplateCpu | undefined)[],
+  releasedFlat?: (id: number) => BoundingBox | undefined,
+): IterableIterator<readonly [number, BoundingBox]> {
+  const scratch = new Map<number, BoundingBox>();
+  for (const [eid, box] of boxes) {
+    const occ = instancedEntityMap.get(eid);
+    if (!occ || !occ.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1))) { yield [eid, box]; continue; }
+    const warmPieces = meshDataMap.get(eid);
+    const warmBox = warmPieces ? worldAabbFromPieces(warmPieces.filter((p) => !hiddenModels.has(p.modelIndex ?? 0)), eid) : undefined;
+    if (warmBox) yield [eid, warmBox];
+    const releasedBox = releasedFlat?.(eid);
+    if (releasedBox) yield [eid, releasedBox];
+    for (const o of occ) {
+      if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
+      const cpu = cpuTemplates[o.templateIndex];
+      if (!cpu) continue;
+      scratch.clear();
+      instanceWorldBox(cpu, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, scratch, eid);
+      const occBox = scratch.get(eid);
+      if (occBox) yield [eid, occBox];
+    }
+  }
 }

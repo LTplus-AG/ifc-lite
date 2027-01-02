@@ -24,7 +24,7 @@ type SelectionScene = Pick<Scene,
 >;
 
 function visibleBoxes(scene: SelectionScene) {
-  return scene.snapshots.visibleSelectionBoxes(
+  return scene.snapshots.visibleSelectionBoxEntries(
     scene.boundingBoxes, scene.meshDataMap, scene.instancedEntityMap,
     scene.instancedTemplates, scene.instancedTemplateCpu,
   );

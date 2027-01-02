@@ -8,17 +8,23 @@ import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
 
 Object.assign(globalThis, { GPUBufferUsage: { COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64 } });
-const device = {
-  limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 } as GPUSupportedLimits,
-  createBuffer: ({ size }: GPUBufferDescriptor) => ({
-    size, getMappedRange: () => new ArrayBuffer(size), unmap() {}, destroy() {},
-  } as GPUBuffer),
-  queue: {
-    __brand: 'GPUQueue', label: 'bounds',
-    writeBuffer: () => undefined, writeTexture: () => undefined, submit: () => undefined,
-    copyExternalImageToTexture: () => undefined, onSubmittedWorkDone: () => Promise.resolve(undefined),
-  } satisfies GPUQueue,
-} as GPUDevice;
+const limits: Partial<GPUSupportedLimits> = { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 };
+const queue: Partial<GPUQueue> = {
+  label: 'bounds',
+  writeBuffer: () => undefined, writeTexture: () => undefined, submit: () => undefined,
+  copyExternalImageToTexture: () => undefined, onSubmittedWorkDone: () => Promise.resolve(undefined),
+};
+const mockDevice: Partial<GPUDevice> = {
+  limits: limits as GPUSupportedLimits,
+  createBuffer: ({ size }: GPUBufferDescriptor) => {
+    const buffer: Partial<GPUBuffer> = {
+      size, getMappedRange: () => new ArrayBuffer(size), unmap() {}, destroy() {},
+    };
+    return buffer as GPUBuffer;
+  },
+  queue: queue as GPUQueue,
+};
+const device = mockDevice as GPUDevice;
 
 type RecordInput = DecodedInstancedShard['instances'][number];
 function record(entityId: number, angle = 0, tilt = 0, dx = 0): RecordInput {
@@ -137,6 +143,7 @@ it('projects only surviving model points and a released flat piece for hidden sn
   const pick = (x: number, z: number) => scene.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
   assert.equal(pick(-19, 0), null);
   assert.equal(pick(.7, -1.8), null);
+  assert.equal(pick(5, -.2), null);
   assert.equal(pick(.7, -.8)?.expressId, 7);
   assert.equal(pick(9, -.2)?.expressId, 7);
 });

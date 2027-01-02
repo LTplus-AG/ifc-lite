@@ -22,7 +22,7 @@ import type { BoundingBox } from './scene-raycaster.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { ModelTranslations } from './model-translation.js';
-import { assignSnapshotPieces, filterVisibleSelectionBoxes, FinishedBatchCapture, stageSnapshotBatches, stageSnapshotCompactPages, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
+import { assignSnapshotPieces, filterVisibleSelectionBoxes, filterVisibleSelectionBoxEntries, FinishedBatchCapture, stageSnapshotBatches, stageSnapshotCompactPages, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
 import { requantizedFromBatchId } from './quantized-requantize.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import { sceneSnapshotPolicy, sceneSnapshotPolicyCompatible, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
@@ -124,6 +124,10 @@ export class SceneSnapshotLifecycle {
     const hidden = this.directHiddenModelIndices();
     return hidden ? filterVisibleSelectionBoxes(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates,
       id => this.scene.modelTranslations.releasedEntityBounds(id, hidden)) : boxes;
+  }
+  visibleSelectionBoxEntries(boxes: Map<number, BoundingBox>, meshDataMap: ReadonlyMap<number, MeshData[]>, instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>, templates: readonly (InstancedTemplateGPU | undefined)[], cpuTemplates: readonly (InstancedTemplateCpu | undefined)[]): Iterable<readonly [number, BoundingBox]> {
+    const hidden = this.directHiddenModelIndices();
+    return hidden ? filterVisibleSelectionBoxEntries(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates, id => this.scene.modelTranslations.releasedEntityBounds(id, hidden)) : boxes;
   }
 
   /** Destroy a committed direct snapshot's GPU batches, compact pages, and (unless `keepInstanced`) instanced templates. */

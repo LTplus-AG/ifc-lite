@@ -60,7 +60,43 @@ vi.mock('@ifc-lite/wasm', () => ({
   IfcAPI: wasmMocks.MockIfcAPI,
 }));
 
-import { GeometryProcessor } from './index.js';
+import { GeometryProcessor, type GeometryDiagnostics, type StreamingGeometryEvent } from './index.js';
+
+function makeDiagnostics(overrides: Partial<GeometryDiagnostics> = {}): GeometryDiagnostics {
+  return {
+    schemaVersion: 7,
+    totalCsgFailures: 0,
+    productsWithFailures: 0,
+    hostsWithOpenings: 0,
+    classification: { rectangular: 0, diagonal: 0, nonRectangular: 0, total: 0 },
+    failuresByReason: [],
+    silentNoOps: 0,
+    rectFast: {
+      fired: 0,
+      openingsCut: 0,
+      deferHostNotBox: 0,
+      deferNotThrough: 0,
+      deferOffFace: 0,
+      deferNearEdge: 0,
+      deferNoOpenings: 0,
+      deferTooManyOpenings: 0,
+    },
+    worstHosts: [],
+    ...overrides,
+  };
+}
+
+function makeWallMesh(expressId: number, free: () => void = vi.fn()) {
+  return {
+    expressId,
+    ifcType: 'IfcWall',
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+    color: new Float32Array([1, 0, 0, 1]),
+    free,
+  };
+}
 
 // `processStreaming()` always runs the byte-based prepass/batch path — it is
 // not gated by file size (there is no "small file" alternative streaming
@@ -377,5 +413,298 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
       done: false,
     });
     await retryStream.return?.(undefined);
+  });
+
+  it('merges collection.diagnostics across multi-batch processStreaming including a 0-mesh batch (#16102)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array([100, 0, 42, 200, 42, 84]),
+      totalJobs: 2,
+      unitScale: 1,
+      rtcOffset: new Float64Array(3),
+      needsShift: false,
+      voidKeys: new Uint32Array(),
+      voidCounts: new Uint32Array(),
+      voidValues: new Uint32Array(),
+      styleIds: new Uint32Array(),
+      styleColors: new Uint8Array(),
+    });
+
+    const diag1 = makeDiagnostics({
+      totalCsgFailures: 1,
+      productsWithFailures: 1,
+      failuresByReason: [{ reason: 'void-miss', count: 1 }],
+      totalUnsupportedItems: 1,
+      unsupportedItemsByType: [{ reason: 'IfcRightCircularCylinder', count: 1 }],
+    });
+    const diag2 = makeDiagnostics({
+      totalCsgFailures: 2,
+      productsWithFailures: 1,
+      failuresByReason: [{ reason: 'void-miss', count: 2 }],
+      totalUnsupportedItems: 2,
+      unsupportedItemsByType: [
+        { reason: 'IfcRightCircularCylinder', count: 1 },
+        { reason: 'IfcSphere', count: 1 },
+      ],
+    });
+
+    wasmMocks.processGeometryBatch
+      .mockReturnValueOnce({
+        length: 1,
+        get: (i: number) => (i === 0 ? makeWallMesh(100) : undefined),
+        diagnostics: diag1,
+        free: vi.fn(),
+      })
+      .mockReturnValueOnce({
+        length: 0,
+        get: () => undefined,
+        diagnostics: diag2,
+        free: vi.fn(),
+      });
+
+    const processor = new GeometryProcessor();
+    try {
+      const events: StreamingGeometryEvent[] = [];
+      for await (const event of processor.processStreaming(new Uint8Array([65, 66]), undefined, 1)) {
+        events.push(event);
+      }
+
+      expect(wasmMocks.processGeometryBatch).toHaveBeenCalledTimes(2);
+      expect(events.filter((e) => e.type === 'batch')).toHaveLength(1);
+      const complete = events.find(
+        (e): e is Extract<StreamingGeometryEvent, { type: 'complete' }> => e.type === 'complete',
+      );
+      expect(complete?.diagnostics).toMatchObject({
+        totalCsgFailures: 3,
+        productsWithFailures: 2,
+        failuresByReason: [{ reason: 'void-miss', count: 3 }],
+        totalUnsupportedItems: 3,
+        unsupportedItemsByType: [
+          { reason: 'IfcRightCircularCylinder', count: 2 },
+          { reason: 'IfcSphere', count: 1 },
+        ],
+      });
+    } finally {
+      processor.dispose();
+    }
+  });
+
+  it('merges collection.diagnostics across project-unit batches in small-file processAdaptive (#16102)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array([10, 0, 40, 20, 40, 80]),
+      totalJobs: 2,
+      unitScale: 1,
+      unitRefused: false,
+      projectUnits: {
+        jobIds: Uint32Array.of(10, 20),
+        jobClasses: Uint32Array.of(0, 1),
+        lengthScales: Float64Array.of(1.0, 0.001),
+        planeAngles: Float64Array.of(1.0, 1.0),
+      },
+      rtcOffset: new Float64Array(3),
+      needsShift: false,
+      voidKeys: new Uint32Array(),
+      voidCounts: new Uint32Array(),
+      voidValues: new Uint32Array(),
+      styleIds: new Uint32Array(),
+      styleColors: new Uint8Array(),
+    });
+
+    const diagA = makeDiagnostics({
+      totalUnsupportedItems: 1,
+      unsupportedItemsByType: [{ reason: 'IfcRightCircularCylinder', count: 1 }],
+    });
+    const diagB = makeDiagnostics({
+      totalUnsupportedItems: 2,
+      unsupportedItemsByType: [{ reason: 'IfcBlock', count: 2 }],
+    });
+
+    wasmMocks.processGeometryBatch
+      .mockReturnValueOnce({
+        length: 1,
+        get: (i: number) => (i === 0 ? makeWallMesh(10) : undefined),
+        diagnostics: diagA,
+        free: vi.fn(),
+      })
+      .mockReturnValueOnce({
+        length: 1,
+        get: (i: number) => (i === 0 ? makeWallMesh(20) : undefined),
+        diagnostics: diagB,
+        free: vi.fn(),
+      });
+
+    const processor = new GeometryProcessor();
+    try {
+      const events: StreamingGeometryEvent[] = [];
+      for await (const event of processor.processAdaptive(new Uint8Array([65, 66]), { sizeThreshold: 1024 })) {
+        events.push(event);
+      }
+
+      expect(wasmMocks.processGeometryBatch).toHaveBeenCalledTimes(2);
+      const complete = events.find(
+        (e): e is Extract<StreamingGeometryEvent, { type: 'complete' }> => e.type === 'complete',
+      );
+      expect(complete?.totalMeshes).toBe(2);
+      expect(complete?.diagnostics).toMatchObject({
+        totalUnsupportedItems: 3,
+        unsupportedItemsByType: [
+          { reason: 'IfcBlock', count: 2 },
+          { reason: 'IfcRightCircularCylinder', count: 1 },
+        ],
+      });
+    } finally {
+      processor.dispose();
+    }
+  });
+
+  it('forwards diagnostics on small-file processAdaptive zero-mesh complete after partial refusal (#16102)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array([10, 0, 40, 20, 40, 80]),
+      totalJobs: 2,
+      unitScale: 1,
+      unitRefused: false,
+      projectUnits: {
+        jobIds: Uint32Array.of(10, 20),
+        jobClasses: Uint32Array.of(0, 1),
+        lengthScales: Float64Array.of(1.0, Number.NaN),
+        planeAngles: Float64Array.of(1.0, 1.0),
+      },
+      rtcOffset: new Float64Array(3),
+      needsShift: false,
+      voidKeys: new Uint32Array(),
+      voidCounts: new Uint32Array(),
+      voidValues: new Uint32Array(),
+      styleIds: new Uint32Array(),
+      styleColors: new Uint8Array(),
+    });
+
+    const diag = makeDiagnostics({
+      totalUnsupportedItems: 1,
+      unsupportedItemsByType: [{ reason: 'IfcRightCircularCylinder', count: 1 }],
+    });
+    wasmMocks.processGeometryBatch.mockReturnValueOnce({
+      length: 0,
+      get: () => undefined,
+      diagnostics: diag,
+      free: vi.fn(),
+    });
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const processor = new GeometryProcessor();
+    try {
+      const events: StreamingGeometryEvent[] = [];
+      for await (const event of processor.processAdaptive(new Uint8Array([65, 66]), { sizeThreshold: 1024 })) {
+        events.push(event);
+      }
+
+      expect(events.map((e) => e.type)).toEqual([
+        'start', 'model-open', 'rtcOffset', 'unitRefused', 'complete',
+      ]);
+      const complete = events.find(
+        (e): e is Extract<StreamingGeometryEvent, { type: 'complete' }> => e.type === 'complete',
+      );
+      expect(complete?.totalMeshes).toBe(0);
+      expect(complete?.diagnostics).toMatchObject({
+        totalUnsupportedItems: 1,
+        unsupportedItemsByType: [{ reason: 'IfcRightCircularCylinder', count: 1 }],
+      });
+    } finally {
+      processor.dispose();
+      warn.mockRestore();
+    }
+  });
+
+  it('frees the collection handle when reading collection.diagnostics throws (#16102)', async () => {
+    const prePass = {
+      jobs: new Uint32Array([11, 0, 42]),
+      totalJobs: 1,
+      unitScale: 1,
+      rtcOffset: new Float64Array(3),
+      needsShift: false,
+      voidKeys: new Uint32Array(),
+      voidCounts: new Uint32Array(),
+      voidValues: new Uint32Array(),
+      styleIds: new Uint32Array(),
+      styleColors: new Uint8Array(),
+    };
+
+    const streamingFree = vi.fn();
+    wasmMocks.buildPrePassOnce.mockReturnValue(prePass);
+    wasmMocks.processGeometryBatch.mockReturnValueOnce({
+      length: 1,
+      get: (i: number) => (i === 0 ? makeWallMesh(11) : undefined),
+      get diagnostics(): GeometryDiagnostics {
+        throw new Error('diagnostics read boom');
+      },
+      free: streamingFree,
+    });
+
+    const processor = new GeometryProcessor();
+    try {
+      await expect(async () => {
+        for await (const _event of processor.processStreaming(new Uint8Array([65]))) {
+          // drain
+        }
+      }).rejects.toThrow('diagnostics read boom');
+      expect(streamingFree).toHaveBeenCalledTimes(1);
+
+      const adaptiveFree = vi.fn();
+      wasmMocks.processGeometryBatch.mockReturnValueOnce({
+        length: 1,
+        get: (i: number) => (i === 0 ? makeWallMesh(11) : undefined),
+        get diagnostics(): GeometryDiagnostics {
+          throw new Error('adaptive diagnostics boom');
+        },
+        free: adaptiveFree,
+      });
+
+      await expect(async () => {
+        for await (const _event of processor.processAdaptive(new Uint8Array([65]), { sizeThreshold: 1024 })) {
+          // drain
+        }
+      }).rejects.toThrow('adaptive diagnostics boom');
+      expect(adaptiveFree).toHaveBeenCalledTimes(1);
+    } finally {
+      processor.dispose();
+    }
+  });
+
+  it('leaves complete.diagnostics undefined on clean batches where collection.diagnostics is undefined (#16102)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array([11, 0, 42]),
+      totalJobs: 1,
+      unitScale: 1,
+      rtcOffset: new Float64Array(3),
+      needsShift: false,
+      voidKeys: new Uint32Array(),
+      voidCounts: new Uint32Array(),
+      voidValues: new Uint32Array(),
+      styleIds: new Uint32Array(),
+      styleColors: new Uint8Array(),
+    });
+    wasmMocks.processGeometryBatch.mockImplementation(() => ({
+      length: 1,
+      get: (i: number) => (i === 0 ? makeWallMesh(11) : undefined),
+      diagnostics: undefined,
+      free: vi.fn(),
+    }));
+
+    const processor = new GeometryProcessor();
+    try {
+      for (const stream of [
+        processor.processStreaming(new Uint8Array([65])),
+        processor.processAdaptive(new Uint8Array([65]), { sizeThreshold: 1024 }),
+      ]) {
+        const events: StreamingGeometryEvent[] = [];
+        for await (const event of stream) events.push(event);
+        const complete = events.find(
+          (e): e is Extract<StreamingGeometryEvent, { type: 'complete' }> => e.type === 'complete',
+        );
+        expect(complete).toBeDefined();
+        expect(complete?.diagnostics).toBeUndefined();
+        expect('diagnostics' in (complete ?? {})).toBe(false);
+      }
+    } finally {
+      processor.dispose();
+    }
   });
 });

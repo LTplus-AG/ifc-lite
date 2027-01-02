@@ -131,6 +131,11 @@ interface ViewerRuntimeExports {
     normals: Float32Array;
     indices: Uint32Array;
     color: [number, number, number, number];
+    hasTexture?: boolean;
+    uvs?: Float32Array;
+    textureRgba?: Uint8Array;
+    textureUrl?: string;
+    textureId?: number;
   }>): void;
   entityMap: Map<number, {
     vertexCount: number;
@@ -203,7 +208,12 @@ interface ViewerVmResult {
     vaoAttribBuffers: Map<number, Map<number, number>>;
     subDataByBuffer: Map<number, SubDataUpload[]>;
     sseUrls: string[];
+    warnings: string[];
   };
+}
+
+interface MockWasmApiFactory {
+  (): Record<string, unknown>;
 }
 
 const GL_VERTEX_SHADER = 0x8b31;
@@ -212,7 +222,11 @@ const GL_ARRAY_BUFFER = 0x8892;
 const GL_ELEMENT_ARRAY_BUFFER = 0x8893;
 
 /** Execute the emitted inline `<script type="module">` in a stubbed browser VM. */
-function runViewerScript(modelName: string, response = new Response(null, { status: 204 })): ViewerVmResult {
+function runViewerScript(
+  modelName: string,
+  response = new Response(null, { status: 204 }),
+  wasmApiFactory?: MockWasmApiFactory,
+): ViewerVmResult {
   const html = getViewerHtml(modelName);
   const match = html.match(/<script type="module">([\s\S]*?)<\/script>/);
   assert.ok(match, 'viewer HTML must contain an inline module script');
@@ -231,6 +245,7 @@ function runViewerScript(modelName: string, response = new Response(null, { stat
     vaoAttribBuffers: new Map(),
     subDataByBuffer: new Map(),
     sseUrls: [],
+    warnings: [],
   };
 
   const glConstants: Record<string, number> = {
@@ -359,14 +374,24 @@ function runViewerScript(modelName: string, response = new Response(null, { stat
     fetch: async () => response,
     wasmStub: {
       default: async () => {},
-      IfcAPI: class {
-        buildPrePassOnce() {
-          stats.prePassCalls++;
-          return { totalJobs: 0 };
-        }
-      },
+      IfcAPI: wasmApiFactory
+        ? function MockIfcApi() {
+            return wasmApiFactory();
+          }
+        : class {
+            buildPrePassOnce() {
+              stats.prePassCalls++;
+              return { totalJobs: 0 };
+            }
+          },
     },
-    console: { log: () => {}, warn: () => {}, error: () => {} },
+    console: {
+      log: () => {},
+      warn: (...args: unknown[]) => {
+        stats.warnings.push(args.map(String).join(' '));
+      },
+      error: () => {},
+    },
     performance,
     TextEncoder,
     TextDecoder,
@@ -675,5 +700,160 @@ describe('getViewerHtml — inline client script execution', () => {
     ]);
     assert.deepEqual(received, [101, 303, 202]);
     assert.equal(freed, 2);
+  });
+
+  it('surfaces a HUD notice and console warning when a streamed WASM mesh carries surface textures or UVs', async () => {
+    const none = new Uint32Array(0);
+    const { loaded, elements, stats } = runViewerScript(
+      'textured.ifc',
+      new Response('ISO-10303-21;'),
+      () => ({
+        buildPrePassOnce: () => ({
+          totalJobs: 1,
+          jobs: new Uint32Array([25, 0, 10]),
+          unitScale: 1,
+          rtcOffset: [0, 0, 0],
+          needsShift: false,
+          voidKeys: none,
+          voidCounts: none,
+          voidValues: none,
+          styleIds: none,
+          styleColors: new Float32Array(0),
+          planeAngleToRadians: 1,
+          materialElementIds: none,
+          materialColorCounts: none,
+          materialColors: new Float32Array(0),
+        }),
+        processGeometryBatch: () => {
+          const mesh = {
+            expressId: 25,
+            ifcType: 'IfcWall',
+            positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+            normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+            indices: new Uint32Array([0, 1, 2]),
+            origin: new Float64Array([0, 0, 0]),
+            color: new Float32Array([0.8, 0.8, 0.8, 1]),
+            hasTexture: true,
+            textureId: 25,
+            textureRgba: new Uint8Array([255, 0, 0, 255]),
+            uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+            free: () => {},
+          };
+          return {
+            length: 1,
+            get: (index: number) => (index === 0 ? mesh : undefined),
+            free: () => {},
+          };
+        },
+        clearPrePassCache: () => {},
+      }),
+    );
+
+    await loaded;
+
+    const notice = elements.get('texture-notice');
+    assert.equal(notice?.style.display, 'block');
+    assert.match(notice?.textContent ?? '', /Surface textures omitted: 1 textured mesh \(1 entity\)/);
+    assert.equal(stats.warnings.length, 1);
+    assert.match(stats.warnings[0], /Surface textures omitted: 1 textured mesh \(1 entity\)/);
+  });
+
+  it('does not show a texture omission notice or console warning for untextured meshes', async () => {
+    const none = new Uint32Array(0);
+    const { loaded, elements, stats } = runViewerScript(
+      'plain.ifc',
+      new Response('ISO-10303-21;'),
+      () => ({
+        buildPrePassOnce: () => ({
+          totalJobs: 1,
+          jobs: new Uint32Array([101, 0, 10]),
+          unitScale: 1,
+          rtcOffset: [0, 0, 0],
+          needsShift: false,
+          voidKeys: none,
+          voidCounts: none,
+          voidValues: none,
+          styleIds: none,
+          styleColors: new Float32Array(0),
+          planeAngleToRadians: 1,
+          materialElementIds: none,
+          materialColorCounts: none,
+          materialColors: new Float32Array(0),
+        }),
+        processGeometryBatch: () => {
+          const mesh = {
+            expressId: 101,
+            ifcType: 'IfcWall',
+            positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+            normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+            indices: new Uint32Array([0, 1, 2]),
+            origin: new Float64Array([0, 0, 0]),
+            color: new Float32Array([0.8, 0.8, 0.8, 1]),
+            hasTexture: false,
+            textureId: 0,
+            textureRgba: new Uint8Array(0),
+            uvs: new Float32Array(0),
+            free: () => {},
+          };
+          return {
+            length: 1,
+            get: (index: number) => (index === 0 ? mesh : undefined),
+            free: () => {},
+          };
+        },
+        clearPrePassCache: () => {},
+      }),
+    );
+
+    await loaded;
+
+    const notice = elements.get('texture-notice');
+    assert.notEqual(notice?.style.display, 'block');
+    assert.equal(notice?.textContent ?? '', '');
+    assert.equal(stats.warnings.length, 0);
+  });
+
+  it('reports UV-only and external textureUrl meshes in addMeshBatch without warning on untextured meshes', () => {
+    const { runtime, elements, stats } = runViewerScript('mixed.ifc');
+
+    runtime.addMeshBatch([
+      {
+        expressId: 1,
+        ifcType: 'IfcWall',
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        indices: new Uint32Array([0, 1, 2]),
+        color: [0.8, 0.8, 0.8, 1],
+      },
+    ]);
+    assert.notEqual(elements.get('texture-notice')?.style.display, 'block');
+    assert.equal(stats.warnings.length, 0);
+
+    runtime.addMeshBatch([
+      {
+        expressId: 2,
+        ifcType: 'IfcWall',
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        indices: new Uint32Array([0, 1, 2]),
+        color: [0.8, 0.8, 0.8, 1],
+        uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+      },
+      {
+        expressId: 3,
+        ifcType: 'IfcSlab',
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+        color: [0.7, 0.7, 0.7, 1],
+        textureUrl: 'textures/brick.png',
+      },
+    ]);
+
+    const notice = elements.get('texture-notice');
+    assert.equal(notice?.style.display, 'block');
+    assert.match(notice?.textContent ?? '', /Surface textures omitted: 2 textured meshes \(2 entities\)/);
+    assert.equal(stats.warnings.length, 1);
+    assert.match(stats.warnings[0], /2 textured meshes \(2 entities\)/);
   });
 });

@@ -90,10 +90,20 @@ const viewerOpen: Tool = {
     // bim.viewer.* and bim.visibility.* calls hit this viewer instance.
     const adapters = viewer.adapters();
     if (adapters) m.backend.attachStreamingAdapters(adapters.viewer, adapters.visibility);
-    ctx.log.log('info', 'viewer_open', { url: state.url, model: m.id });
+    const omitted = state.omittedSurfaceTextures;
+    ctx.log.log('info', 'viewer_open', {
+      url: state.url,
+      model: m.id,
+      ...(omitted ? { omittedSurfaceTextures: omitted } : {}),
+    });
+    const baseText = `Viewer ready at ${state.url}. Open it in a browser to see '${m.name}'. Pick interactions sync back via 'ifc-lite://viewer/selection'.`;
     return okResult(
-      `Viewer ready at ${state.url}. Open it in a browser to see '${m.name}'. Pick interactions sync back via 'ifc-lite://viewer/selection'.`,
-      { ...state, instructions: `Open ${state.url} in a browser to interact with the model.` },
+      omitted ? `${baseText} Warning: ${omitted.warning}` : baseText,
+      {
+        ...state,
+        ...(omitted ? { warnings: [omitted.warning] } : {}),
+        instructions: `Open ${state.url} in a browser to interact with the model.`,
+      },
     );
   },
 };
@@ -126,7 +136,12 @@ const viewerStatus: Tool = {
     if (!state) return okResult('Viewer is closed.', { open: false });
     const hidden = hiddenViewerAnswer(ctx);
     if (hidden) return hidden;
-    return okResult(`Viewer open at ${state.url} (${state.clientCount} client${state.clientCount === 1 ? '' : 's'} connected).`, { open: true, ...state });
+    const omitted = state.omittedSurfaceTextures;
+    const statusText = `Viewer open at ${state.url} (${state.clientCount} client${state.clientCount === 1 ? '' : 's'} connected).`;
+    return okResult(
+      omitted ? `${statusText} Warning: ${omitted.warning}` : statusText,
+      { open: true, ...state, ...(omitted ? { warnings: [omitted.warning] } : {}) },
+    );
   },
 };
 

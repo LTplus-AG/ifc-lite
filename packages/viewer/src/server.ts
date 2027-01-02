@@ -20,6 +20,10 @@ import { getViewerHtml } from './viewer-html.js';
 import { checkRequest, PAGE_FRAME_ANCESTORS } from './request-guard.js';
 import { VIEWER_HOST, viewerUrl } from './url.js';
 import { handleApiRoute, type CreateHandler } from './server-api.js';
+import {
+  scanStepStreamForOmittedTextures,
+  type OmittedSurfaceTextureSummary,
+} from './texture-omission.js';
 
 export { VALID_ACTIONS, type CreateHandler, type CreateResult } from './server-api.js';
 
@@ -62,6 +66,12 @@ export interface ViewerServer {
   clientCount: () => number;
   /** Created IFC segments (for export) */
   createdSegments: string[];
+  /** Surface textures and UV maps detected in the model that this lightweight viewer omits. */
+  omittedSurfaceTextures?: {
+    surfaceTextures: number;
+    textureMaps: number;
+    warning: string;
+  };
   /** Close the server */
   close: () => void;
 }
@@ -147,9 +157,28 @@ async function serveModel(source: ModelSource, res: ServerResponse): Promise<voi
   }
 }
 
+async function inspectModelOmittedTextures(
+  source: ModelSource,
+): Promise<OmittedSurfaceTextureSummary | undefined> {
+  try {
+    return await withModelFile(source.path, async (file, info) => {
+      if (info.dev !== source.dev || info.ino !== source.ino || info.size === 0n) {
+        return undefined;
+      }
+      return await scanStepStreamForOmittedTextures(
+        file.createReadStream({ end: Number(info.size) - 1, autoClose: false }),
+      );
+    });
+  } catch {
+    // swallow-ok: unavailable or replaced model files are reported as 403 when /model.ifc is requested
+    return undefined;
+  }
+}
+
 export async function startViewerServer(opts: ViewerServerOptions): Promise<ViewerServer> {
   const { filePath, fileName, port: requestedPort, createHandler } = opts;
   const model = opts.modelSource ? { ...opts.modelSource } : filePath ? await selectedModel(filePath) : null;
+  const omittedSurfaceTextures = model ? await inspectModelOmittedTextures(model) : undefined;
 
   const wasmDir = await resolveWasmDir();
 
@@ -270,6 +299,7 @@ export async function startViewerServer(opts: ViewerServerOptions): Promise<View
       sseClients,
       createdSegments,
       broadcast,
+      omittedSurfaceTextures,
     })) {
       return;
     }
@@ -315,6 +345,7 @@ export async function startViewerServer(opts: ViewerServerOptions): Promise<View
         broadcast,
         clientCount: () => sseClients.size,
         createdSegments,
+        ...(omittedSurfaceTextures ? { omittedSurfaceTextures } : {}),
         close: () => server.close(),
       });
     });

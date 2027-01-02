@@ -41,6 +41,45 @@ let boundsMax = [-Infinity, -Infinity, -Infinity];
 // Type summary
 const typeCounts = new Map();
 
+// Omitted surface-texture / UV tracking (this lightweight WebGL2 viewer renders flat vertex colors only)
+let omittedTextureMeshCount = 0;
+const omittedTextureEntities = new Set();
+let warnedOmittedTextureMeshCount = 0;
+
+function meshHasOmittedTexture(mesh) {
+  if (!mesh) return false;
+  if (mesh.hasTexture) return true;
+  if (typeof mesh.textureUrl === 'string' && mesh.textureUrl.length > 0) return true;
+  if (typeof mesh.textureId === 'number' && mesh.textureId > 0) return true;
+  if (mesh.textureRgba && mesh.textureRgba.length > 0) return true;
+  if (mesh.uvs && mesh.uvs.length > 0) return true;
+  if (mesh.texture || mesh.textureRef) return true;
+  return false;
+}
+
+function formatTextureOmissionNotice(meshCount, entityCount) {
+  const meshLabel = meshCount === 1 ? '1 textured mesh' : meshCount.toLocaleString() + ' textured meshes';
+  const entityLabel = entityCount === 1 ? '1 entity' : entityCount.toLocaleString() + ' entities';
+  return 'Surface textures omitted: ' + meshLabel + ' (' + entityLabel + ') rendered with flat vertex colors (lightweight viewer does not render textures or UVs).';
+}
+
+function reportOmittedTextures(finalSummary = false) {
+  if (omittedTextureMeshCount <= 0) return;
+  const notice = formatTextureOmissionNotice(omittedTextureMeshCount, omittedTextureEntities.size);
+  const el = document.getElementById('texture-notice');
+  if (el) {
+    el.textContent = notice;
+    el.style.display = 'block';
+  }
+  const shouldWarn = finalSummary
+    ? omittedTextureMeshCount > warnedOmittedTextureMeshCount
+    : warnedOmittedTextureMeshCount === 0;
+  if (shouldWarn) {
+    warnedOmittedTextureMeshCount = omittedTextureMeshCount;
+    console.warn('[ifc-lite viewer] ' + notice);
+  }
+}
+
 // WASM API reference (for addGeometry)
 let wasmApi = null;
 
@@ -85,7 +124,13 @@ function computeEntityBounds(posArr, startVert, vertCount) {
 function addMeshBatch(meshes) {
   const prevVerts = totalVertices;
   const prevIndices = totalIndices;
+  let batchOmittedTextures = 0;
   for (const mesh of meshes) {
+    if (meshHasOmittedTexture(mesh)) {
+      batchOmittedTextures++;
+      omittedTextureMeshCount++;
+      omittedTextureEntities.add(mesh.expressId);
+    }
     const vStart = totalVertices;
     const vCount = mesh.positions.length / 3;
     const iStart = totalIndices;
@@ -161,6 +206,9 @@ function addMeshBatch(meshes) {
     totalTriangles += iCount / 3;
   }
   uploadGeometry(prevVerts, prevIndices);
+  if (batchOmittedTextures > 0) {
+    reportOmittedTextures(false);
+  }
 }
 
 // GPU buffer capacity tracking for append-only uploads

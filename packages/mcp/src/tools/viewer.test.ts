@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { viewerTools } from './viewer.js';
 import {
@@ -13,7 +16,7 @@ import {
   type ToolContext,
 } from '../context.js';
 import { FULL_ACCESS } from '../auth/scope.js';
-import { loadIfcModelFromBytes } from '../loader.js';
+import { loadIfcModel, loadIfcModelFromBytes } from '../loader.js';
 import { ViewerManager, type SelectionEvent, type SelectionListener, type ViewerState } from '../viewer-manager.js';
 
 const MODEL = `ISO-10303-21;
@@ -214,5 +217,74 @@ describe('viewerTools', () => {
         { value: '__missing__', count: 1, color: [0x11 / 255, 0x22 / 255, 0x33 / 255, 1] },
       ],
     });
+  });
+
+  it('surfaces omitted surface texture warnings in viewer_open and viewer_status for textured models only', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-viewer-textures-'));
+    const texturedIfc = MODEL.replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      [
+        "#25= IFCPIXELTEXTURE(.T.,.T.,'MODULATE',$,$,1,1,3,(\"0FF0000\"));",
+        '#26= IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));',
+        '#27= IFCINDEXEDTRIANGLETEXTUREMAP((#25),#24,#26,((1,2,3)));',
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+      ].join('\n'),
+    );
+    const registry = new InMemoryModelRegistry();
+    const viewer = new ViewerManager((id) => (id ? registry.get(id) : null));
+    const ctx: ToolContext = {
+      registry,
+      scope: FULL_ACCESS,
+      progress: NOOP_PROGRESS,
+      log: SILENT_LOGGER,
+      signal: new AbortController().signal,
+      config: DEFAULT_CONFIG,
+      viewer,
+    };
+
+    try {
+      const texturedPath = join(dir, 'textured.ifc');
+      const plainPath = join(dir, 'plain.ifc');
+      await writeFile(texturedPath, texturedIfc);
+      await writeFile(plainPath, MODEL);
+
+      registry.add(await loadIfcModel(texturedPath, { modelId: 'textured' }));
+      registry.add(await loadIfcModel(plainPath, { modelId: 'plain' }));
+
+      const openedTextured = await getTool('viewer_open').handler({ model_id: 'textured' }, ctx);
+      const openText = (openedTextured.content[0] as { text: string }).text;
+      expect(openText).toMatch(/Warning:.*omits surface textures/i);
+      const omitted = openedTextured.structuredContent?.omittedSurfaceTextures as
+        | { surfaceTextures: number; textureMaps: number; warning: string }
+        | undefined;
+      expect(omitted).toEqual({
+        surfaceTextures: 1,
+        textureMaps: 1,
+        warning: expect.stringMatching(/omits surface textures/i),
+      });
+      expect(openedTextured.structuredContent?.warnings).toEqual([omitted?.warning]);
+
+      const texturedStatus = await getTool('viewer_status').handler({}, ctx);
+      expect((texturedStatus.content[0] as { text: string }).text).toMatch(/Warning:.*omits surface textures/i);
+      expect(texturedStatus.structuredContent?.omittedSurfaceTextures).toEqual(omitted);
+      expect(texturedStatus.structuredContent?.warnings).toEqual([omitted?.warning]);
+
+      await getTool('viewer_close').handler({}, ctx);
+
+      const openedPlain = await getTool('viewer_open').handler({ model_id: 'plain' }, ctx);
+      const plainText = (openedPlain.content[0] as { text: string }).text;
+      expect(plainText).not.toMatch(/Warning:|surface texture/i);
+      expect(openedPlain.structuredContent?.omittedSurfaceTextures).toBeUndefined();
+      expect(openedPlain.structuredContent?.warnings).toBeUndefined();
+
+      const plainStatus = await getTool('viewer_status').handler({}, ctx);
+      expect((plainStatus.content[0] as { text: string }).text).not.toMatch(/Warning:|surface texture/i);
+      expect(plainStatus.structuredContent?.omittedSurfaceTextures).toBeUndefined();
+      expect(plainStatus.structuredContent?.warnings).toBeUndefined();
+    } finally {
+      viewer.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

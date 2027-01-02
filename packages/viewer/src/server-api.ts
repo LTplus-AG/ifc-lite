@@ -7,6 +7,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { OmittedSurfaceTextureSummary } from './texture-omission.js';
 
 const MIME_IFC = 'application/octet-stream';
 const MIME_JSON = 'application/json; charset=utf-8';
@@ -41,6 +42,7 @@ export interface ApiRouteContext {
   sseClients: ReadonlySet<ServerResponse>;
   createdSegments: string[];
   broadcast: (data: Record<string, unknown>) => void;
+  omittedSurfaceTextures?: OmittedSurfaceTextureSummary;
 }
 
 /** Read full request body as string */
@@ -63,7 +65,7 @@ export async function handleApiRoute(
   path: string,
   ctx: ApiRouteContext,
 ): Promise<boolean> {
-  const { fileName, createHandler, sseClients, createdSegments, broadcast } = ctx;
+  const { fileName, createHandler, sseClients, createdSegments, broadcast, omittedSurfaceTextures } = ctx;
 
   // Command API
   if (path === '/api/command' && req.method === 'POST') {
@@ -161,6 +163,7 @@ export async function handleApiRoute(
       model: fileName,
       clients: sseClients.size,
       createdSegments: createdSegments.length,
+      ...(omittedSurfaceTextures ? { omittedSurfaceTextures } : {}),
     }));
     return true;
   }

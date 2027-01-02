@@ -191,3 +191,46 @@ describe('ViewerManager silent catches', () => {
     });
   });
 });
+
+describe('ViewerManager omitted surface texture reporting', () => {
+  const TEXTURED_MODEL = MODEL.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    [
+      "#25= IFCPIXELTEXTURE(.T.,.T.,'MODULATE',$,$,1,1,3,(\"0FF0000\"));",
+      '#26= IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));',
+      '#27= IFCINDEXEDTRIANGLETEXTUREMAP((#25),#24,#26,((1,2,3)));',
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n'),
+  );
+
+  it('surfaces omittedSurfaceTextures for textured models and clears it for untextured models', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'viewer-manager-textures-'));
+    const vm = new ViewerManager(() => null);
+    try {
+      const texturedPath = join(dir, 'textured.ifc');
+      const plainPath = join(dir, 'plain.ifc');
+      await writeFile(texturedPath, TEXTURED_MODEL);
+      await writeFile(plainPath, MODEL);
+
+      const textured = await loadIfcModel(texturedPath);
+      const plain = await loadIfcModel(plainPath);
+
+      const texturedState = await vm.open(textured);
+      expect(texturedState.omittedSurfaceTextures).toEqual({
+        surfaceTextures: 1,
+        textureMaps: 1,
+        warning: expect.stringMatching(/omits surface textures/i),
+      });
+      expect(vm.state()?.omittedSurfaceTextures).toEqual(texturedState.omittedSurfaceTextures);
+      vm.close();
+
+      const plainState = await vm.open(plain);
+      expect(plainState.omittedSurfaceTextures).toBeUndefined();
+      expect(vm.state()?.omittedSurfaceTextures).toBeUndefined();
+    } finally {
+      vm.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

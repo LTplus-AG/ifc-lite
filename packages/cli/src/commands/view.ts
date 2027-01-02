@@ -113,6 +113,9 @@ export async function viewCommand(args: string[]): Promise<void> {
   } catch (e: unknown) {
     fatal(`Failed to start viewer: ${(e as Error).message}`);
   }
+  if (viewer.omittedSurfaceTextures) {
+    process.stderr.write(`  Warning: ${viewer.omittedSurfaceTextures.warning}\n\n`);
+  }
   // Not in onReady: that runs before startViewerServer resolves.
   setupStdinCommands(viewer);
 }

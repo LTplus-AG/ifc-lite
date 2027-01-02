@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { writtenAttributeEdits } from './effective-index-refs.js';
 import { flattenRelationshipEdges, relationshipTypeName } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { resolveEffectiveRelationshipOverlay, type EffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
@@ -30,7 +31,8 @@ export function parquetRelationshipOverlay(
       }
       return [...ids].filter(id => !view.isDeleted(id));
     },
-    namedAttributes: id => view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
+    namedAttributes: id => writtenAttributeEdits(view, id,
+      effective?.typeOf(id) ?? view.getEntityTypeMutation(id)?.newType ?? view.getNewEntityType?.(id) ?? store.entities.getTypeName(id), store.schemaVersion),
     positionalAttributes: id => view.getPositionalMutationsForEntity(id) ?? [],
     entityType: id => view.getEntityTypeMutation(id)?.newType,
     isDeleted: id => view.isDeleted(id),

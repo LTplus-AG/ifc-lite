@@ -24,7 +24,7 @@ import { getAllFlags, getFlag, hasFlag, printJson } from '../output.js';
 import {
   deleteDraft,
   defaultPrincipal, principalFlag,
-  loadRefLayers,
+  loadStack,
   readDraft,
   readIfcxFile,
   refStackHash,
@@ -182,11 +182,13 @@ export interface PublishResult {
 
 /** Build provenance, content-address, scope-verify and store a delta. */
 export function publishLayer(store: LayerStore, init: PublishInit): PublishResult {
-  const baseLayers = init.baseRef === null ? [] : loadRefLayers(store, init.baseRef);
+  const ids = init.baseRef === null ? [] : requireRef(store, init.baseRef).layers;
+  const stack = loadStack(store, ids);
+  const baseLayers = stack.map(({ file }) => file);
   const base: ProvenanceBase | null =
     init.baseRef === null
       ? null
-      : { kind: 'stack', id: computeStackHash(requireRef(store, init.baseRef).layers) };
+      : { kind: 'stack', id: computeStackHash(ids) };
 
   const scope = init.scope ?? [];
   const manifest = createProvenanceManifest({
@@ -209,7 +211,7 @@ export function publishLayer(store: LayerStore, init: PublishInit): PublishResul
   const layerId = computeLayerId(withManifest);
   const file: IfcxFile = { ...withManifest, header: { ...withManifest.header, id: layerId } };
   const bakeDiagnostics = storedBakeDiagnostics([...baseLayers, file]);
-  storeLayer(store, file);
+  storeLayer(store, file, stack);
   return { layerId, file, opCount: ops.length, scopeVerified: verified, violations, bakeDiagnostics };
 }
 
@@ -245,10 +247,11 @@ export async function layerPublishCommand(args: string[]): Promise<void> {
   const scope = scopeFlags.length > 0 ? scopeFlags : draft?.scope ?? [];
 
   let result;
+  const baseRef = baseFlag === '-' ? null : baseFlag;
   try {
     result = publishLayer(store, {
-      delta: readIfcxFile(deltaPath),
-      baseRef: baseFlag === '-' ? null : baseFlag,
+      delta: readIfcxFile(store, deltaPath, baseRef),
+      baseRef,
       intent,
       scope,
       principal: principalFlag(args),

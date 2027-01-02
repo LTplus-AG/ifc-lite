@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Earthworks prismoid integration accumulates exact cut volume for mixed-sign triangles.",
-  "key": "rust/context/src/earthworks.rs",
-  "mutation": "tests/evidence/context-earthworks-cut-fill-volume/behaviour.oracle.patch",
-  "test": "rust/context/src/earthworks_tests.rs"
-}

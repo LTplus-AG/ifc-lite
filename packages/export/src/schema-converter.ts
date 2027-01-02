@@ -257,7 +257,15 @@ export function convertStepLine(
   const kept = (enums?.materials ?? new MaterialReferents()).apply(line, fromSchema, toSchema); // #10763: null when Material names no one IfcMaterial
   const polyline = enums?.curves.armed ? indexedCurveRecord(enums.curves, line) : undefined; // #12611: an indexed poly curve written as a polyline, or its point list omitted
   if (polyline !== undefined) return polyline === null ? null : (slots ?? new Ifc2x3SlotFill()).apply(polyline, maxReferenceId);
-  let converted = kept === null ? null : retypeInPlace(convertRecord(kept, fromSchema, toSchema, convertEntityType, random, withheldRefIds, fromSchema === 'IFC2X3' && toSchema === 'IFC4' ? enums?.structural.axes.axis(kept) : undefined, enums, maxReferenceId), fromSchema, toSchema);
+  const record = kept === null ? null : convertRecord(
+    kept, fromSchema, toSchema, convertEntityType, random, withheldRefIds,
+    fromSchema === 'IFC2X3' && toSchema === 'IFC4' ? enums?.structural.axes.axis(kept) : undefined, enums, maxReferenceId,
+  );
+  if (record !== null && typeof record === 'object') {
+    // The geometry slots are final. Keep the two postprocessors keyed by record id.
+    return enums ? enums.structural.after(enums.documents.apply(record.geometry, maxReferenceId), withheldRefIds) : record.geometry;
+  }
+  let converted = retypeInPlace(record, fromSchema, toSchema);
   converted = carryUserDefinedLabel(line, converted, fromSchema, toSchema, maxReferenceId); // #10824
   if (converted === null) return null;
   if (enums && toSchema !== 'IFC5') converted = enums.structural.after(enums.documents.apply(enums.apply(enums.forms.apply(converted, fromSchema, toSchema, maxReferenceId), toSchema, maxReferenceId, line, fromSchema), maxReferenceId), withheldRefIds);

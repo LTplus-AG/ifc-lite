@@ -49,7 +49,8 @@ export interface StepGeoreferencingOptions {
 
 /**
  * True when `error` is {@link StepExporter}'s refusal of `georefMutations` it cannot write (an IFC2X3 export, a
- * partial position), which a caller may answer by exporting without the edits. Any other error is a real failure.
+ * partial position, or a CRS edit with no safe target). A caller may retry without the edits.
+ * Any other error is a real failure.
  */
 export function isGeorefRefusal(error: unknown): error is Error {
   return error instanceof Error && error.message.startsWith('Georeferencing ');

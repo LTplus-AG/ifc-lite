@@ -1,6 +1,6 @@
 # @ifc-lite/viewer-core
 
-Interactive 3D viewer for IFC models: a self-contained WebGL 2 browser viewer served from a local Node HTTP server, with a REST command API and server-sent events for live control. This is the engine behind `ifc-lite view` and `ifc-lite analyze` in the CLI; scripts and external tools can drive the running viewer (colorize, isolate, section, camera) over plain HTTP.
+Interactive 3D viewer for IFC models: a self-contained WebGL 2 browser viewer served from a local Node HTTP server, with a REST command API and server-sent events for live control. Run `ifc-lite view model.ifc` to start the local viewer. Use `ifc-lite analyze model.ifc --viewer <port> …` to send results to a running viewer. Scripts and external tools can drive the running viewer (colorize, isolate, section, camera) over plain HTTP.
 
 ## Install
 
@@ -31,6 +31,11 @@ curl -X POST http://127.0.0.1:3456/api/command \
   -H 'Content-Type: application/json' \
   -d '{"action":"colorize","type":"IfcWall","color":[1,0,0,1]}'
 ```
+
+The server answers only local callers. It refuses a request whose `Host` is
+not `localhost`, `127.0.0.1` or `[::1]`, one whose `Origin` is not a page on
+one of those hosts, and a browser's cross-site request without an `Origin`
+(other than opening the viewer page itself).
 
 Routes while the server runs (bound to `127.0.0.1`):
 

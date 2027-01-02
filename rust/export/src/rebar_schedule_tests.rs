@@ -536,3 +536,13 @@ fn issue_5759_type_relation_work_budget_acts_and_reports() {
         .iter()
         .any(|message| message.contains("work budget")));
 }
+
+#[test]
+fn unreadable_project_is_not_a_conversion_factor_15025() {
+    let source = REBAR.replace("(#21),#15);", "(#21),#999);");
+    let schedule = build_rebar_schedule(source.as_bytes(), None, &SweptDiskCheckOptions::default()).unwrap();
+    assert!(schedule.diagnostics.iter().any(|message| {
+        message.contains("length unit cannot be read") && message.contains("IfcProject #22")
+    }), "{:?}", schedule.diagnostics);
+    assert!(!schedule.diagnostics.iter().any(|message| message.contains("ConversionFactor #22")));
+}

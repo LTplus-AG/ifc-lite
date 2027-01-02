@@ -6,9 +6,10 @@ import { EntityExtractor } from './entity-extractor.js';
 import { getReference } from './attribute-helpers.js';
 import { iterateEffectiveEntities } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { copyParsedExtras, parsePropertyValue, parsePropertyValueWithComplex, type ExtractedProperty } from './property-value-parser.js';
+import { copyParsedExtras, parsePropertyValueWithComplex, type ExtractedProperty } from './property-value-parser.js';
 import { resolvePropertyUnit } from './property-unit.js';
 import { ComplexPropertyBudget } from './property-complex-value.js';
+import { readMaterialDefinition, type MaterialDefinition } from './material-members.js';
 import { collectMaterialLeaves, getMaterialDisplay } from './material-resolver.js';
 import type { IfcEntity } from './types.js';
 import { materialAssignmentState, materialRecordReader, type MaterialReadView } from './material-overlay.js';
@@ -37,12 +38,6 @@ export interface MaterialPropertiesView extends MaterialReadView {}
 
 const materialPropertyIndexCache = new WeakMap<IfcDataStore, Map<number, MaterialPsetEntry[]>>();
 const materialPropertyOverlayCache = new WeakMap<IfcDataStore, WeakMap<object, { revision: number; index: Map<number, MaterialPsetEntry[]> }>>();
-
-/** Resolve an entity ref from the primary index, falling back to deferred atoms. */
-function refFromStore(store: IfcDataStore, id: number) {
-    // @raw-entity-enumeration-ok resolve one caller-supplied express id to its source byte span
-    return store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id);
-}
 
 /**
  * Resolve the (materialId, propsList, psetName) triple for a *MaterialProperties
@@ -113,9 +108,9 @@ function getMaterialPropertyIndex(store: IfcDataStore, view?: MaterialProperties
         if (wantedTypes.includes(mutation.newType.toUpperCase())) sourceIds.add(id);
     }
     const read = materialRecordReader(store, view);
-    const readEffective = (id: number): IfcEntity | undefined => {
+    const readEffective = (id: number): IfcEntity | null => {
         const record = read(id);
-        return record ? { expressId: id, type: record.type, attributes: record.attributes as IfcEntity['attributes'] } : undefined;
+        return record ? { expressId: id, type: record.type, attributes: record.attributes as IfcEntity['attributes'] } : null;
     };
 
     for (const row of iterateEffectiveEntities(store, view, wantedTypes, sourceIds)) {
@@ -131,20 +126,13 @@ function getMaterialPropertyIndex(store: IfcDataStore, view?: MaterialProperties
             for (const member of parsed.propsList) {
                 const propRef = getReference(member);
                 if (propRef === undefined) continue;
-                if (view?.isDeleted(propRef)) continue;
-                const propRefEntity = refFromStore(store, propRef);
-                const propType = view?.getTypeMutations?.().get(propRef)?.newType
-                    ?? propRefEntity?.type
-                    ?? view?.getNewEntity?.(propRef)?.type;
-                if (!propType) continue;
                 const propEntity = readEffective(propRef);
                 if (!propEntity) continue;
                 const propAttrs = propEntity.attributes || [];
                 const propName = typeof propAttrs[0] === 'string' ? propAttrs[0] : '';
                 if (!propName) continue;
-                const pv = propRefEntity && store.source?.length
-                    ? parsePropertyValueWithComplex(store, extractor, propEntity, complexBudget)
-                    : parsePropertyValue(propEntity);
+                // A partial overlay can replace any member, at any depth (#16153).
+                const pv = parsePropertyValueWithComplex(store, extractor, propEntity, complexBudget, view ? readEffective : undefined);
                 const entry: MaterialPsetEntry['properties'][number] = {
                     name: propName,
                     type: pv.type,
@@ -153,7 +141,11 @@ function getMaterialPropertyIndex(store: IfcDataStore, view?: MaterialProperties
                 copyParsedExtras(entry, pv);
                 // Same own-Unit read as the element property reader (#12550).
                 // The live overlay's unit edits count here too: the unit record is read through the same effective reader.
-                const unit = resolvePropertyUnit(store, extractor, propEntity.type, propAttrs, pv.dataType, undefined, view ? id => read(id) : undefined);
+                // Exporters also encode MassDensity as a plain IFCREAL. Its
+                // explicit unit must still describe mass per volume (#16154).
+                const measure = parsed.psetName.trim().toLowerCase() === 'pset_materialcommon'
+                    && propName.trim().toLowerCase() === 'massdensity' ? 'IFCMASSDENSITYMEASURE' : pv.dataType;
+                const unit = resolvePropertyUnit(store, extractor, propEntity.type, propAttrs, measure, undefined, view ? id => read(id) : undefined);
                 if (unit) entry.unit = unit.symbol;
                 if (unit?.siScale !== undefined) entry.unitSiScale = unit.siScale;
                 if (unit?.siOffset !== undefined) entry.unitSiOffset = unit.siOffset;
@@ -175,8 +167,9 @@ function getMaterialPropertyIndex(store: IfcDataStore, view?: MaterialProperties
 }
 
 /** Build pset groups for a set of candidate material ids using the reverse index. */
-function buildMaterialPsetGroups(store: IfcDataStore, materialIds: number[], view?: MaterialPropertiesView | null, revision?: number): MaterialPsetGroup[] {
-    const index = getMaterialPropertyIndex(store, view, revision);
+function buildMaterialPsetGroups(store: IfcDataStore, materialIds: number[], view?: MaterialPropertiesView | null, revision?: number,
+    index = getMaterialPropertyIndex(store, view, revision),
+): MaterialPsetGroup[] {
     if (index.size === 0) return [];
 
     const groups: MaterialPsetGroup[] = [];
@@ -194,6 +187,59 @@ function buildMaterialPsetGroups(store: IfcDataStore, materialIds: number[], vie
         });
     }
     return groups;
+}
+
+// The property index already has exactly the lifetime of a store and edit revision.
+// Decode a shared set once, without resolving lengths or reading occurrence quantities.
+const definitionsByIndex = new WeakMap<Map<number, MaterialPsetEntry[]>, Map<number, MaterialDefinition>>();
+
+interface DensityInputs {
+    groups: MaterialPsetGroup[];
+    members: MaterialDefinition['members'];
+    complete: boolean;
+    wholeSetId?: number;
+    single?: boolean;
+}
+
+/**
+ * @internal The viewer needs even the members with no properties. Keep the
+ * definition cache on the same edit revision as the panel's property index.
+ */
+export function materialDensityInputs(store: IfcDataStore, entityId: number, view?: MaterialPropertiesView | null, revision?: number): DensityInputs {
+    const state = materialAssignmentState(store, entityId, view);
+    const { defIds } = state;
+    const members: MaterialDefinition['members'][number][] = [];
+    if (!defIds.length) return { groups: [], members, complete: false, wholeSetId: undefined };
+    const index = getMaterialPropertyIndex(store, view, revision);
+    let cache = definitionsByIndex.get(index);
+    if (!cache) { cache = new Map(); definitionsByIndex.set(index, cache); }
+    const read = materialRecordReader(store, view);
+    const candidates = new Set(defIds);
+    let complete = state.complete && !store.relationshipsPending;
+    let wholeSetId: number | undefined;
+    for (const id of defIds) {
+        const definition = cache.get(id) ?? readMaterialDefinition(read, id, 'strict');
+        cache.set(id, definition);
+        if (definition.unresolved || !definition.members.length) complete = false;
+        if (definition.members[0]?.kind === 'constituent') {
+            // An explicitly incomplete set cannot stand for the whole volume,
+            // even when every listed constituent has the same density.
+            const sum = definition.members.reduce((n, part) => n + (part.fraction ?? 0), 0);
+            if (sum > 1 + 1e-9 || (sum < 1 - 1e-9 && !definition.needsWidths)) complete = false;
+        }
+        if (definition.setId !== undefined) candidates.add(definition.setId);
+        if (complete && defIds.length === 1 && definition.setId !== undefined) {
+            wholeSetId = definition.setId;
+        }
+        for (const member of definition.members) {
+            if (member.materialId === null) complete = false;
+            else candidates.add(member.materialId);
+            if (member.memberId !== undefined) candidates.add(member.memberId);
+            members.push(member);
+        }
+    }
+    const groups = buildMaterialPsetGroups(store, [...candidates], view, revision, index);
+    return { groups, members, complete, wholeSetId, single: defIds.length === 1 };
 }
 
 /**

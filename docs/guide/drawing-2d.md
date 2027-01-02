@@ -37,7 +37,8 @@ In a plan or section drawing, choose **Tag** and click a door, window or space.
 Door and window tags show the IFC `Tag` (or a `Mark` property), falling back to
 `Name`. Space tags show `Name` and, when available,
 `Qto_SpaceBaseQuantities.NetFloorArea`. The area uses the quantity's own unit,
-else the project's area unit, else m². If a declared unit cannot be read, the
+else the project's area unit, else the square of its length unit (or m² when
+no length unit is declared). If a declared unit cannot be read, the
 tag shows the name only. Labels read the current model data,
 so property edits update them. Regenerated drawings anchor tags to the element's
 cut centroid. Use **Select** to drag a tag's offset, or select it and press Delete.
@@ -47,31 +48,11 @@ its built-in font does not contain `≈`.
 
 ## Construction profiles
 
-Construction projection extracts constant `IfcExtrudedAreaSolid` profiles from
-representations selected by the mesh path, including mapped geometry. It excludes
-mapped duplicates of direct geometry and follows up to 32 mapped levels; a solid
-at level 32 remains eligible. Placement and mapping transforms use the mesh
-router's unit and coordinate services, with world translations kept in f64.
-
-Before extraction or product meshing, a private source pass admits selected
-`Items` lists and mapped occurrences across the whole product. Repeated roots and
-shared DAG occurrences pay again, regardless of mesh caches or instancing. Each
-raw list, including ignored non-reference slots, is charged before its members
-are decoded. The independent default allowances are 65,536 mapped attempts and
-65,536 list members. Exhaustion withholds the entire current root and later
-roots, retaining completed roots and reporting one logical refusal. Existing
-per-controller guards separately bound actual rendering work. The dedicated
-`IfcAlignment` directrix route retains its existing behavior; ordinary
-representation fallback uses product admission.
-
-A later malformed representation retains earlier drawing profiles; strict mesh
-entrypoints return the shape error before rendering any root. A terminal resource
-stop instead ends the entire extraction scan, retaining completed profiles and
-the sticky execution stop. Rust's existing diagnostics tuple has no result-level
-typed stop: a known affected product receives an `execution-stop:` reason, while
-no product ID is invented when the stop precedes a known product. WASM currently
-exposes only skipped product IDs. Neither surface certifies completeness of a
-partial drawing.
+Construction projection extracts `IfcExtrudedAreaSolid` profiles (including
+mapped geometry) using the same unit and coordinate transforms as the 3D mesh
+path. For product admission budgets, `execution-stop:` diagnostics and WASM
+skipped-product reporting, see
+[Construction profile extraction](../architecture/geometry-pipeline.md#construction-profile-extraction).
 
 ## Drawings After Repositioning
 
@@ -208,13 +189,40 @@ To symbolize a drawing you cut yourself, call `buildOpeningSymbols(meshes, plane
 ### Generating a Section
 
 ```typescript
-import { generateSection, createSectionConfig } from '@ifc-lite/drawing-2d';
+import { generateSection } from '@ifc-lite/drawing-2d';
 
-// createSectionConfig(axis, position, options?)
-const config = createSectionConfig('z', 5.0);
+const drawing = await generateSection(geometryResult.meshes, 'z', 5.0);
+console.log(drawing.stats.cutLineCount, drawing.stats.projectionLineCount);
+```
 
-// generateSection(meshes: MeshData[], axis: 'x' | 'z', position: number, options?)
-const drawing = await generateSection(meshData, 'z', 5.0);
+Use `'x'` or `'z'` for a vertical section. The position is a coordinate in
+the mesh frame. If you see background outlines but no cut lines, check
+whether the plane crosses the geometry. To inspect just the cut, pass
+`{ includeProjection: false }` as the fourth argument.
+
+For a custom depth, pass a section configuration to `Drawing2DGenerator`.
+The shortcut above creates its own configuration. This example limits the
+background to two model units and omits the band on the opposite side.
+
+```typescript
+import { createSectionConfig, Drawing2DGenerator } from '@ifc-lite/drawing-2d';
+
+const config = createSectionConfig('z', 5, {
+  clipProjectionBands: true,
+  projectionBelowDepth: 2,
+  projectionAboveDepth: 0,
+});
+const generator = new Drawing2DGenerator();
+try {
+  await generator.initialize();
+  const drawing = await generator.generate(geometryResult.meshes, config, {
+    includeProjection: true,
+    includeHiddenLines: false,
+  });
+  console.log(drawing.stats.projectionLineCount);
+} finally {
+  generator.dispose();
+}
 ```
 
 ### Level Markers
@@ -264,7 +272,7 @@ Distance measurements and explicit linear dimensions share the same dimension gr
 For DWG delivery, export DXF and convert it with the free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter) on your computer. The viewer exports DXF directly; the converter is a separate application.
 
 
-Drawings can also be exported as ASCII DXF R12 (`AC1009`) — the universal
+Drawings can also be exported as text DXF R12 (`AC1009`) — the universal
 CAD interop baseline. Coordinates are written verbatim in the drawing's own
 unit (metres); an optional `coordinateTransform` maps every point (drawing
 geometry and underlays alike) right before it reaches the writer, which is
@@ -285,7 +293,7 @@ const dxf = exportToDXF(drawing, {
   // Optional: extra polylines on their own layers, mapped like everything else.
   polylineLayers: [{ name: 'SCAN-OUTLINE', color: '#0d9488', polylines: [[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }]] }],
 });
-// dxf is the full ASCII DXF document text
+// dxf is the document text. Encode it before saving.
 ```
 
 Lines land on per-category layers (`IFC-CUT`, `IFC-PROJECTION`,
@@ -334,14 +342,30 @@ encoder mismatches that declared codepage, and any real DXF reader
 (AutoCAD, `ezdxf`, ...) then decodes non-ASCII text as mojibake:
 
 ```typescript
-import { exportToDXF, encodeDxfCp1252 } from '@ifc-lite/drawing-2d';
+import { encodeDxfCp1252, exportToDXF } from '@ifc-lite/drawing-2d';
 
-declare const dxf: ReturnType<typeof exportToDXF>;
-const { bytes, hadEscaped, hadUnmappable } = encodeDxfCp1252(dxf);
-// bytes is a Uint8Array ready to write to disk or a Blob.
-// hadEscaped reports lossless DXF Unicode escapes for BMP text outside windows-1252.
-// hadUnmappable reports replacement with '?' for unsupported characters such as emoji.
+function dxfFile(dxf: string) {
+  const { bytes, hadEscaped, hadUnmappable } = encodeDxfCp1252(dxf);
+  if (hadUnmappable) throw new Error('Check labels for unsupported characters');
+  if (hadEscaped) console.log('Check Unicode escapes in the receiving CAD reader');
+  return new Blob([new Uint8Array(bytes)], { type: 'application/dxf' });
+}
+
+const file = dxfFile(exportToDXF(drawing, { plotPenColors: true }));
 ```
+
+Pass the string from your configured export to `dxfFile` to keep its
+coordinate transform and extra layers. Save the returned Blob as a
+`.dxf` file. If **Wände** opens as **WÃ¤nde**, check that the file was
+written from the encoded bytes instead of the original string.
+
+The helper stops on `hadUnmappable` because the encoder has substituted
+`?` for a character such as an emoji. Replace that character in the source
+label and export again. `hadEscaped` means the writer used DXF escapes,
+which can preserve characters outside Windows-1252. Check long labels
+separately. R12 limits each TEXT value to 255 encoded bytes and the writer
+can shorten it before encoding the document. Split long notes across
+several TEXT entries.
 
 ## Drawing Sheets
 
@@ -481,13 +505,12 @@ before the next one is taken. Joins across chunks, occlusion and projection
 stay the same, because `generate` drives this same session.
 
 The viewer uses it for the Drawing panel and the 3D section overlay. Resident
-models are cut as before. A model whose CPU arrays were released (today only
-by the test-only release, #10264) is read back from its local backing one
-chunk at a time, and its instanced occurrences are expanded from the backed
-shards in bounded groups. A backing that is missing, incomplete or replaced
-while it is read fails the drawing instead of drawing partial geometry.
-GPU-instanced occurrences are cut like flat geometry in both cases; before,
-the drawing left them out.
+models are cut as before. When a model's CPU arrays have been released, the
+viewer reads it back from its local backing one chunk at a time, and its
+instanced occurrences are expanded from the backed shards in bounded groups. A
+backing that is missing, incomplete or replaced while it is read fails the
+drawing instead of drawing partial geometry. GPU-instanced occurrences are cut
+like flat geometry in both cases.
 
 ## Viewer Integration
 

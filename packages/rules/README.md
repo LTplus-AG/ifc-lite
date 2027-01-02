@@ -30,6 +30,17 @@ if (parsed.ok) {
 }
 ```
 
+## Filtering reopened IFCX files
+
+Use `Rule.attribute('Name', 'isNull', '')` to find elements without a name.
+Use `Rule.name('eq', '')` or `Rule.attribute('Name', 'eq', '')` to find
+explicitly empty names. Both cases display as blank. A readable containment
+label can supply a missing name. A link keyed by its own target path cannot.
+
+`Rule.attribute('Description', 'eq', 'North wall')` reads the IFCX description.
+The entity table represents empty and absent descriptions identically, so
+both match `isNull`.
+
 ## Features
 
 - `isFilterRule` validates mandatory names, operands and operators at JSON boundaries; text operands remain strings and quantity/elevation operands remain finite numbers. `parseFilterGroups` refuses an entire unreadable query, while `parseFilterRules` retains its per-rule filtering behavior. Missing comparison operands are rejected rather than coerced to empty strings.

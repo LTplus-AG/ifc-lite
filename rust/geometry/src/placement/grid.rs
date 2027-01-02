@@ -5,8 +5,10 @@
 //! IfcGridPlacement resolution (#883): locate the grid-axis intersection and orient it.
 
 use super::chain_walk::GridCtx;
+use super::grid_course::{crossing, is_straight, Course};
 use super::grid_frame::GridPlacementLayout;
 use super::{admit_mesh_range, missing, sampled, unsupported, PlacementResult};
+use crate::math::tol;
 use crate::profiles::ProfileProcessor;
 use crate::{Point2, Point3, TessellationQuality, Vector2, Vector3};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcSchema, IfcType, Logical};
@@ -47,7 +49,7 @@ fn try_resolve_grid_intersection(
     layout: &GridPlacementLayout,
     decoder: &mut EntityDecoder,
 ) -> PlacementResult<Matrix4<f64>> {
-    let p = grid_intersection_point(location, decoder)?
+    let GridPoint { at: p, tangent } = grid_intersection_point(location, decoder)?
         .ok_or_else(|| missing(decoder, placement.id, "a resolvable grid intersection"))?;
 
     admit_mesh_range([p.x, p.y, p.z], location.id, decoder)?;
@@ -56,8 +58,11 @@ fn try_resolve_grid_intersection(
     //   • IfcDirection              → its XY is local +X directly.
     //   • IfcVirtualGridIntersection → local +X points from this location
     //                                  to that second intersection.
-    //   • null / readable zero       → axis-aligned (inherit grid orientation).
-    let mut m = match grid_ref_direction_vector(placement, layout.ref_direction, &p, decoder)? {
+    //   • null / readable zero       → the tangent of a first axis that bends
+    //                                  (#15595), else axis-aligned (inherit
+    //                                  grid orientation).
+    let ref_direction = grid_ref_direction_vector(placement, layout.ref_direction, &p, decoder)?;
+    let mut m = match ref_direction.or(tangent) {
         Some(x_dir) => orient_x_in_plane(x_dir),
         None => Matrix4::identity(),
     };
@@ -67,15 +72,24 @@ fn try_resolve_grid_intersection(
     Ok(m)
 }
 
+/// A resolved `IfcVirtualGridIntersection`, grid-local.
+struct GridPoint {
+    at: Point3<f64>,
+    /// The direction of the first axis at `at`, only when that axis bends: a
+    /// straight one keeps the grid's own orientation.
+    tangent: Option<Vector2<f64>>,
+}
+
 /// Resolve an `IfcVirtualGridIntersection` to a grid-local point: intersect
 /// its two `IfcGridAxis` curves in the grid plane, shift by the optional
 /// per-axis lateral `OffsetDistances` (measured along each axis' own sense,
-/// see `grid_axis_line`), and lift by the optional elevation (third offset to
-/// z). `None` when the axes are missing or parallel.
+/// see `grid_axis_path`), and lift by the optional elevation (third offset to
+/// z). `None` when the axes are missing or parallel, or when an axis that bends
+/// crosses the other one more than once.
 fn grid_intersection_point(
     intersection: &DecodedEntity,
     decoder: &mut EntityDecoder,
-) -> PlacementResult<Option<Point3<f64>>> {
+) -> PlacementResult<Option<GridPoint>> {
     // IntersectingAxes (attr 0) — a set of exactly two IfcGridAxis.
     let Some(axes_attr) = intersection.attr(slot::IfcVirtualGridIntersection::INTERSECTING_AXES) else {
         return Ok(None);
@@ -84,14 +98,31 @@ fn grid_intersection_point(
     if axes.len() != 2 || axes.iter().any(|axis| axis.ifc_type != IfcType::IfcGridAxis) {
         return Ok(None);
     }
-    let Some((a0, a_dir)) = grid_axis_line(&axes[0], decoder)? else { return Ok(None) };
-    let Some((b0, b_dir)) = grid_axis_line(&axes[1], decoder)? else { return Ok(None) };
+    let Some(a) = grid_axis_path(&axes[0], decoder)? else { return Ok(None) };
+    let Some(b) = grid_axis_path(&axes[1], decoder)? else { return Ok(None) };
 
     // OffsetDistances (attr 1, optional) — [from axis 1, from axis 2,
     // elevation]. The first two are perpendicular distances from each
     // axis (the point lies on a line parallel to the axis at that
     // distance); the third is a vertical offset.
     let Some([off_u, off_v, off_z]) = grid_offsets(intersection) else { return Ok(None) };
+
+    let (a0, a_dir, b0, b_dir) = match (a, b) {
+        (AxisPath::Straight { start: a0, dir: a_dir, .. }, AxisPath::Straight { start: b0, dir: b_dir, .. }) => {
+            (a0, a_dir, b0, b_dir)
+        }
+        (a, b) => {
+            let bends = matches!(a, AxisPath::Bent(_));
+            let courses = a.into_course(off_u).zip(b.into_course(off_v));
+            return Ok(courses
+                .and_then(|(a, b)| crossing(&a, &b))
+                .map(|c| GridPoint {
+                    at: Point3::new(c.point.x, c.point.y, off_z),
+                    tangent: bends.then_some(c.tangent),
+                })
+                .filter(|p| p.at.coords.iter().all(|c| c.is_finite())));
+        }
+    };
 
     // Shift each axis line parallel to itself toward its left normal by the
     // corresponding offset, then intersect the offset lines.
@@ -102,8 +133,8 @@ fn grid_intersection_point(
     // A point the arithmetic cannot represent (finite inputs whose offset
     // line or intersection overflows) is no intersection, never a NaN frame.
     Ok(line_intersection_2d(pa, a_dir, pb, b_dir)
-        .map(|p| Point3::new(p.x, p.y, off_z))
-        .filter(|p| p.coords.iter().all(|c| c.is_finite())))
+        .map(|p| GridPoint { at: Point3::new(p.x, p.y, off_z), tangent: None })
+        .filter(|p| p.at.coords.iter().all(|c| c.is_finite())))
 }
 
 /// Existing zero defaults apply only to missing offsets, never unreadable ones.
@@ -121,20 +152,40 @@ fn grid_offsets(intersection: &DecodedEntity) -> Option<[f64; 3]> {
     values.iter().all(|v| v.is_finite()).then_some(values)
 }
 
-/// Read an `IfcGridAxis` into a point-and-direction line in the grid
-/// plane: resolve its `AxisCurve` (attr 1) to points and take the first
-/// and last as the line's endpoints. Grid axes are straight in practice;
-/// a multi-segment curve degrades to its chord. `None` when the curve
-/// can't be sampled to ≥ 2 distinct points.
-fn grid_axis_line(
+/// An `IfcGridAxis` in the grid plane, running in its own sense.
+enum AxisPath {
+    /// The line through `start`, the first point of the curve, along `dir`.
+    /// `reversed` when the axis runs against its curve, so ends at `start`.
+    Straight { start: Point2<f64>, dir: Vector2<f64>, reversed: bool },
+    Bent(Course),
+}
+
+impl AxisPath {
+    /// The axis as pieces, moved `by` to its left.
+    fn into_course(self, by: f64) -> Option<Course> {
+        match self {
+            Self::Bent(course) => course,
+            Self::Straight { start, dir, reversed: false } => Course::new([start, start + dir])?,
+            Self::Straight { start, dir, reversed: true } => Course::new([start - dir, start])?,
+        }
+        .offset(by)
+    }
+}
+
+/// Read an `IfcGridAxis` in the grid plane: resolve its `AxisCurve` (attr 1)
+/// to points. Points on one line give the line through the first and last;
+/// any other curve keeps all of them (#15595). `None` when the curve can't be
+/// sampled to ≥ 2 distinct points.
+fn grid_axis_path(
     axis: &DecodedEntity,
     decoder: &mut EntityDecoder,
-) -> PlacementResult<Option<(Point2<f64>, Vector2<f64>)>> {
+) -> PlacementResult<Option<AxisPath>> {
     let Some(curve) = decoder.resolve_optional(axis, slot::IfcGridAxis::AXIS_CURVE.index())? else {
         return Ok(None);
     };
     let processor = ProfileProcessor::new(IfcSchema::new());
-    let Some(pts) = sampled(processor.get_curve_points(&curve, decoder, TessellationQuality::Medium))? else {
+    // The level the axis is drawn at (`grid_axis`): only arcs depend on it.
+    let Some(pts) = sampled(processor.get_curve_points(&curve, decoder, TessellationQuality::Highest))? else {
         return Ok(None);
     };
     if pts.len() < 2 {
@@ -143,22 +194,29 @@ fn grid_axis_line(
     let start = &pts[0];
     let end = &pts[pts.len() - 1];
     let mut dir = Vector2::new(end.x - start.x, end.y - start.y);
-    // A chord that overflows `f64` has no direction to offset along. A chord
-    // whose squared norm overflows (`norm() == inf`) is kept as authored: the
-    // parallel decision is taken on it, and only the normal and intersection
-    // arithmetic use its rescaled copy (`unoverflowed`).
-    if !(dir.x.is_finite() && dir.y.is_finite()) || dir.norm() < 1e-9 {
-        return Ok(None);
-    }
     // `IfcGridAxis.SameSense = .F.`: the axis runs against its curve, so its
     // direction (and the left normal the offsets are measured along) is the
     // reverse. The line itself, hence the intersection, is unchanged. Mirrors
     // `readGridAxisEnds` in packages/create/src/in-store/extract-grids.ts,
     // which swaps the ends for `.F.` only (`.U.`/absent keep curve order).
-    if axis.get_logical(slot::IfcGridAxis::SAME_SENSE.index()) == Some(Logical::False) {
+    let reversed = axis.get_logical(slot::IfcGridAxis::SAME_SENSE.index()) == Some(Logical::False);
+    // A closed curve has no chord at all, but it does have a course.
+    if pts.len() > 2 && (dir.norm() < tol::LENGTH_ZERO_EPS || !is_straight(&pts, dir)) {
+        let plan = pts.iter().map(|p| Point2::new(p.x, p.y));
+        let course = if reversed { Course::new(plan.rev()) } else { Course::new(plan) };
+        return Ok(course.map(AxisPath::Bent));
+    }
+    // A chord that overflows `f64` has no direction to offset along. A chord
+    // whose squared norm overflows (`norm() == inf`) is kept as authored: the
+    // parallel decision is taken on it, and only the normal and intersection
+    // arithmetic use its rescaled copy (`unoverflowed`).
+    if !(dir.x.is_finite() && dir.y.is_finite()) || dir.norm() < tol::LENGTH_ZERO_EPS {
+        return Ok(None);
+    }
+    if reversed {
         dir = -dir;
     }
-    Ok(Some((Point2::new(start.x, start.y), dir)))
+    Ok(Some(AxisPath::Straight { start: Point2::new(start.x, start.y), dir, reversed }))
 }
 
 /// Resolve the optional `PlacementRefDirection` into a 2D local +X
@@ -184,7 +242,8 @@ fn grid_ref_direction_vector(
         }
         IfcType::IfcVirtualGridIntersection => {
             let q = grid_intersection_point(&entity, decoder)?
-                .ok_or_else(|| missing(decoder, entity.id, "a resolvable grid intersection"))?;
+                .ok_or_else(|| missing(decoder, entity.id, "a resolvable grid intersection"))?
+                .at;
             Vector2::new(q.x - origin.x, q.y - origin.y)
         }
         _ => return Err(unsupported(decoder, entity.id, entity.ifc_type)),

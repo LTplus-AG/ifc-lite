@@ -15,19 +15,18 @@
 
 use super::{
     buckets::{self, BucketKey, Buckets},
-    conform::{PlanBucket, PlanRegion},
-    plane_merge, ConsolidationUse, Mesh,
+    conform::{close_needle_gaps, Needle, PlanBucket, PlanRegion},
+    plane_merge, ConsolidationOutcome, ConsolidationUse, Mesh,
 };
 use crate::csg::ClippingProcessor;
 use rustc_hash::FxHashSet;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Input-only plane bucketing shared across every recursive switch pass on the
 /// same mesh so `buckets::build` and rounding-split merging run once, not 6×.
 pub(super) struct SharedGeometry {
     pub(super) buckets: Buckets,
-    pub(super) merged_bucket_keys: HashSet<BucketKey>,
+    pub(super) merged_bucket_keys: FxHashSet<BucketKey>,
 }
 
 struct SharedState {
@@ -65,6 +64,7 @@ pub(super) fn clone_plan(plan: &PlanBucket) -> PlanBucket {
                 holes_welded: r.holes_welded.clone(),
                 changed: false,
                 cached: r.cached.clone(),
+                cached_conformed: None,
             })
             .collect(),
         retry: plan.retry.clone(),
@@ -82,6 +82,52 @@ type ResultKey = (u64, ConsolidationUse, (bool, bool, bool));
 pub(super) struct SubResults {
     results: Vec<(ResultKey, Mesh)>,
     shared: Option<SharedState>,
+    /// The needles every consolidation of this input left out of a torn result.
+    pub(super) dropped: Vec<Needle>,
+    /// The last result came from the #14833 retry, which moves corners.
+    pub(super) retried: bool,
+}
+
+impl ClippingProcessor {
+    /// Borrowed counterpart of [`Self::consolidate_closing_gaps`]: `None` when
+    /// `mesh` itself is returned untouched.
+    pub(super) fn consolidate_closing_gaps_borrowed(
+        mesh: &Mesh,
+        length_unit_scale: f64,
+        preserve_supported: bool,
+        preserve_folds: bool,
+        usage: ConsolidationUse,
+        preserve_connected: bool,
+        prism_host: Option<&Mesh>,
+    ) -> Option<ConsolidationOutcome> {
+        let mut subs = SubResults::default();
+        let mut outcome = Self::consolidate_borrowed(
+            mesh, length_unit_scale, preserve_supported, preserve_folds, usage, preserve_connected,
+            prism_host, &mut subs,
+        )?;
+        close_needle_gaps(&mut outcome.mesh, &subs.dropped, length_unit_scale);
+        Some(outcome)
+    }
+
+    /// One consolidation with those it runs on its own input, then the needles
+    /// they dropped put back where the adopted mesh has a gap for them. Last on
+    /// purpose: every comparison above sees the meshes it was measured on, so
+    /// this adds triangles to the established result and picks no other one.
+    pub(super) fn consolidate_closing_gaps(
+        mesh: Mesh,
+        length_unit_scale: f64,
+        preserve_supported: bool,
+        preserve_folds: bool,
+        usage: ConsolidationUse,
+        preserve_connected: bool,
+        prism_host: Option<&Mesh>,
+    ) -> ConsolidationOutcome {
+        Self::consolidate_closing_gaps_borrowed(
+            &mesh, length_unit_scale, preserve_supported, preserve_folds, usage, preserve_connected,
+            prism_host,
+        )
+        .unwrap_or_else(|| ConsolidationOutcome::established(mesh))
+    }
 }
 
 impl SubResults {

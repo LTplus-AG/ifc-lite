@@ -243,6 +243,10 @@
     "value": "https://example.com/bcf",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
+  "bcf.topicPublish.target": {
+    "value": "{project} · {server} · {user}",
+    "reason": "Composition of interpolated runtime target values separated by middle dots; no English prose."
+  },
   "bcfDrafts.topic.type": {
     "value": "Type",
     "reason": "French uses the same spelling « Type » for this contextual label; reviewed against its feature meaning."
@@ -278,6 +282,10 @@
   "cesiumGeo.basemap.attributionLinkPlaceholder": {
     "value": "https://…/licence",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
+  },
+  "cesiumGeo.google.logo": {
+    "value": "Google Maps",
+    "reason": "Google Maps is the product name that the logo shows."
   },
   "cesiumGeo.basemap.urlPlaceholder": {
     "value": "https://example.org/tiles/{z}/{x}/{y}.png",
@@ -878,6 +886,10 @@
   "gaussianCapture.splats": {
     "value": "Splats",
     "reason": "French uses the same spelling « Splats » for this contextual label; reviewed against its feature meaning."
+  },
+  "geometryExport.daylight.placeCoordinates": {
+    "value": "Latitude {latitude}°, longitude {longitude}°",
+    "reason": "French uses the same words and the same order for geographic coordinates."
   },
   "geometryExport.editCard.axisX": {
     "value": "X",
@@ -1791,10 +1803,6 @@
     "value": "Surface",
     "reason": "French uses the same spelling « Surface » for this contextual label; reviewed against its feature meaning."
   },
-  "ribbon.commandsShortcut": {
-    "value": "Ctrl+K",
-    "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
-  },
   "ribbon.elements.type": {
     "value": "Type",
     "reason": "French uses the same spelling « Type » for this contextual label; reviewed against its feature meaning."
@@ -1954,6 +1962,10 @@
   "section2d.cutNamed": {
     "value": "{name} · {cut}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
+  },
+  "ifcClass.plural.IfcAnnotation": {
+    "value": "Annotations",
+    "reason": "French uses the same spelling « Annotations » for this class name in the plural; reviewed against its feature meaning."
   },
   "section2d.display.ifcAnnotations": {
     "value": "Annotations",
@@ -2318,6 +2330,14 @@
   "exportCommands.cityjson.label": {
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
+  },
+  "exportWarning.unit.list": {
+    "value": "{units}, {next}",
+    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
+  },
+  "exportWarning.unit.volume": {
+    "value": "volume",
+    "reason": "The French word for this quantity is spelled like the English one."
   },
   "exportWarning.andAlso": {
     "value": "{line} {next}",

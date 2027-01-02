@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /** Matches rust/export/src/schema_structural_varying_constant.rs (#11354). */
+import { structuralLoss } from './export-warning-details.js';
 import { holdsValue } from './step-comment-skip.js';
 import type { StructuralRewrite } from './schema-converter-structural-source.js';
 
@@ -29,8 +30,12 @@ export function unusableAppliedLoad(id: number, entity: string): Error {
 export function constantAction(target: string, entity: string, args: readonly string[], load: boolean, carried: boolean): StructuralRewrite {
   const omitted = OMITTED_SLOTS.filter((o) => holdsValue(args[o.slot]));
   // Reported only when a slot held a value, and naming only those (#11354).
-  const losses = omitted.length ? [lossFor(omitted.map((o) => o.words))] : [];
-  if (!carried && holdsValue(args[10])) losses.push(`${entity}.CausedBy has no slot in IFC4; its value is omitted (#11037).`);
+  const losses = omitted.length ? [structuralLoss('structConfig', lossFor(omitted.map((o) => o.words)), {
+    attributes: omitted.map((o) => o.attribute).join(', '),
+  })] : [];
+  if (!carried && holdsValue(args[10])) losses.push(
+    structuralLoss('structSlot', `${entity}.CausedBy has no slot in IFC4; its value is omitted (#11037).`, { type: entity, attribute: 'CausedBy', schema: 'IFC4' }),
+  );
   const dropped = [...(load || !holdsValue(args[7]) ? [] : ['AppliedLoad']), ...omitted.map((o) => o.attribute)];
   if (!load) return { body: null, losses, dropped, unusableAppliedLoad: true };
   return { body: `${target}(${[...args.slice(0, 8), args[8], args[9], args[11], '.CONST.'].join(',')})`, losses, dropped };

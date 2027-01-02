@@ -27,6 +27,7 @@
  * one does. The downgrade checks withheld ids per record, where it writes.
  * Reads the source store, so only an unedited full export arms it.
  */
+import { structuralLoss } from './export-warning-details.js';
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { listItems } from './schema-converter-structural-axes.js';
 import {
@@ -177,9 +178,9 @@ export class StructuralCarriers {
     if (this.mode === 'upgrade') {
       if (this.consumed.has(id)) return { body: null, losses: [] };
       const coefficients = this.loadCases.get(id);
-      if (coefficients !== undefined) return { body: `IFCSTRUCTURALLOADCASE(${[...args, coefficients].join(',')})`, losses: [LOAD_CASE_READ] };
+      if (coefficients !== undefined) return { body: `IFCSTRUCTURALLOADCASE(${[...args, coefficients].join(',')})`, losses: [structuralLoss('structLoadCase', LOAD_CASE_READ)] };
       const placement = this.shared.get(id);
-      if (placement !== undefined) return { body: `IFCSTRUCTURALANALYSISMODEL(${[...args, `#${placement}`].join(',')})`, losses: [SHARED_PLACEMENT] };
+      if (placement !== undefined) return { body: `IFCSTRUCTURALANALYSISMODEL(${[...args, `#${placement}`].join(',')})`, losses: [structuralLoss('structPlacement', SHARED_PLACEMENT)] };
     } else if (this.mode === 'downgrade' && entity === 'IFCSTRUCTURALLOADCASE' && args.length === 11 && this.ids && !namesWithheld(args, withheld)) {
       const property = coefficientsProperty(args[10]);
       if (property === null) return undefined;
@@ -187,7 +188,7 @@ export class StructuralCarriers {
       const group = args.slice(0, 10);
       // The upgrade reads the set back only from a LOAD_CASE group that has no other.
       const restored = isLoadCase(group) && !this.carrierLoadCases.has(id) ? [[id, [COEFFICIENTS]] as const] : [];
-      return { body: `IFCSTRUCTURALLOADGROUP(${group.join(',')})`, losses: [LOAD_CASE_WRITTEN], restored };
+      return { body: `IFCSTRUCTURALLOADGROUP(${group.join(',')})`, losses: [structuralLoss('structLoadGroup', LOAD_CASE_WRITTEN)], restored };
     }
     return undefined;
   }

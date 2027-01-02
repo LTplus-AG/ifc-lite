@@ -22,7 +22,8 @@ export function snapshotWallQuantities(store: IfcDataStore, view: MutablePropert
   let saved: ReturnType<typeof extractQuantitiesOnDemand> | undefined;
   return qto ? { ...qto, quantities: qto.quantities.map(quantity => {
     if (explicitScale(quantity) !== undefined) return { ...quantity };
-    const override = view.getQuantityMutation(wallId, WALL_QTO, quantity.name);
+    // The set was read from the file here if the view has no reader, so the edit is wanted also where a set created again replaced it (#14735).
+    const override = view.getQuantityMutation(wallId, WALL_QTO, quantity.name, { includeReplaced: true });
     if (override?.unitRemoved) return { ...quantity };
     saved ??= savedWallQuantitySets(store, view, wallId);
     const original = saved[0]?.quantities.find(q => q.name === quantity.name);

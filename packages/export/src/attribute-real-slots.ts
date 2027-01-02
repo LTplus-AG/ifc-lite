@@ -27,7 +27,7 @@ import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { resolveExpressBase, serializeSlotValue } from './step-serialization.js';
 import { noteSlot, type NoteWhole, type RoundedSlots } from './rounded-records.js';
-import { serializeQualifiedSelectSlot } from './select-qualification.js';
+import { serializeAuthoredSelectSlot } from './select-qualification.js';
 
 /** Told of an attribute edit or creation slot that was not written, and why. */
 export type OnSlotRejected = (attrName: string, reason: string) => void;
@@ -39,8 +39,7 @@ export function notANumberReason(value: unknown, real: boolean): string {
 
 /**
  * True for the write-only `{ real }` / `{ typed }` markers — an explicit caller
- * intent that `serializeStepValue` handles directly and that must bypass the
- * schema-driven SELECT/REAL inference below.
+ * intent that bypasses ordinary slot formatting after SELECT qualification.
  */
 export function isTypedMarker(value: IfcAttributeValue): boolean {
   return (
@@ -54,6 +53,19 @@ export function isTypedMarker(value: IfcAttributeValue): boolean {
 /** True for `{ literal }` (`stepString`): quoted text that is never valid in a numeric slot (#15069). */
 export function isLiteralMarker(value: IfcAttributeValue): value is { literal: string } {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && 'literal' in value;
+}
+
+/** Check simple quantities before marker formatting or slot rounding (#14820). */
+export function negativeQuantitySlot(entityType: string, index: number, value: IfcAttributeValue): string | undefined {
+  if (index !== 3) return;
+  const upper = entityType.toUpperCase();
+  if (!/^IFCQUANTITY(LENGTH|AREA|VOLUME|COUNT|WEIGHT|TIME)$/.test(upper)) return;
+  const raw = value && typeof value === 'object' && !Array.isArray(value)
+    ? 'real' in value ? value.real : 'typed' in value ? value.typed.value : undefined
+    : value;
+  if (typeof raw !== 'string' && typeof raw !== 'number') return;
+  const n = Number(raw);
+  if (n < 0) return `${n} is negative, and ${IFC_ENTITY_NAMES[upper]} must be at least 0`;
 }
 
 /**
@@ -73,10 +85,24 @@ export function serializeAttributeSlot(
   countSchema?: IfcSchemaVersion,
   onRejected?: OnSlotRejected,
 ): string {
+  const reason = negativeQuantitySlot(entityType, index, value);
+  if (reason) {
+    onRejected?.(schemaAttributeNames(entityType, version)[index] ?? String(index), reason);
+    return '$';
+  }
   const form = { note, registry: typeRegistry(version, countSchema) };
+  // Shared STEP log parity (#14981) preserves bare booleans in the initial
+  // IFC2X3 IfcAppliedValue.AppliedValue slot. Keep positional edits strict.
+  if (version === 'IFC2X3' && entityType.toUpperCase() === 'IFCAPPLIEDVALUE' && index === 2 && typeof value === 'boolean') {
+    return serializeSlotValue(value, form);
+  }
+  const qualified = serializeAuthoredSelectSlot(entityType, index, value, form);
+  if (qualified.kind === 'written') return qualified.token;
+  if (qualified.kind === 'rejected') {
+    onRejected?.(schemaAttributeNames(entityType, version)[index] ?? String(index), qualified.reason);
+    return '$';
+  }
   if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
-  if (qualified !== null) return qualified;
   const real = getRealTypedSlots(entityType, version).has(index);
   const whole = getWholeTypedSlots(entityType, version, countSchema).has(index);
   const number = !whole && !real && getWholeTypedSlots(entityType, version, 'IFC4X3').has(index);

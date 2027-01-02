@@ -20,6 +20,7 @@ import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
 import { bareMeasure, slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { listItems } from './schema-converter-structural-axes.js';
 import { withoutComments } from './step-comment-skip.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 const CRS = 'IFCPROJECTEDCRS';
 const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'] as const;
@@ -254,11 +255,9 @@ export class GeorefPsets {
     return (this.written = lines);
   }
 
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
     if (this.sets.length === 0) return [];
-    const names = this.sets.map((set) => set.name).join(' and ');
-    const base = `${this.omitted.size} IfcProjectedCRS/IfcMapConversion record(s) are written as the ${names} propert${this.sets.length === 1 ? 'y set' : 'y sets'} of IfcProject #${this.host}: IFC2X3 has neither entity (#12564).`;
-    return [base];
+    return [codedLine(details, 'crsAsPropertySets', { count: this.omitted.size, sets: this.sets.map((set) => set.name).join(', '), project: this.host })];
   }
 }
 

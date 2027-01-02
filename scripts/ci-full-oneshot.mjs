@@ -62,9 +62,12 @@ export const FAST_SKIPPED_JOB_NAMES = {
   'viewer-e2e': 'Viewer E2E smoke (',
   'node-tests': 'Node tests (shard ',
   'provenance-tests': 'Provenance tests',
+  'rust-tests-files': 'Rust tests (integration files)',
   'rust-retained': 'Rust tests (retained ',
   'scripts-tests': 'Node scripts tests (shard ',
   'docs-site': 'Docs site build (mkdocs --strict)',
+  'geometry-census': 'Geometry watertightness census',
+  'csg-accept-gates': 'CSG accept gates (',
 };
 
 /** Did any fast-skipped job run to `success` in this run? */

@@ -9,8 +9,9 @@
  * edit by name reaches the first one), or a relation goes that the session edited.
  */
 
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import { getElementQuantityName, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
-import { attributeEdit } from './step-native-set-record.js';
+import { attributeEdit, literalText } from './step-native-set-record.js';
 import { homesInOrder } from './step-relation-homes.js';
 import type { DefinedRelation } from './step-relation-splits.js';
 
@@ -30,6 +31,9 @@ interface Swap {
   readonly first: number;
 }
 
+/** The warning for a name two sets share, and all elements it is about. */
+interface SwapWarning { readonly detail: ExportWarningDetail; readonly elements: readonly number[] }
+
 const NAMED_ELEMENTS = 10;
 
 /**
@@ -46,10 +50,19 @@ export function settleSetOrder<T extends { readonly home: SetHomes }>(
   merged: readonly MergedRelation[],
   all: () => Iterable<MergedRelation>,
   settle: (wanted: ReadonlyMap<number, number>) => T,
-): { readonly settled: T; readonly warnings: { message: string; elements: readonly number[] }[] } {
+): { readonly settled: T; readonly warnings: SwapWarning[] } {
+  return settleSetOrderByName(setNames(ctx), merged, all, settle);
+}
+
+/** {@link settleSetOrder} with a caller-supplied set-name reader (used by the merged exporter), which returns what {@link setNames} does. */
+export function settleSetOrderByName<T extends { readonly home: SetHomes }>(
+  nameOf: (setId: number) => string | null,
+  merged: readonly MergedRelation[],
+  all: () => Iterable<MergedRelation>,
+  settle: (wanted: ReadonlyMap<number, number>) => T,
+): { readonly settled: T; readonly warnings: SwapWarning[] } {
   let settled = settle(new Map());
   let relations: readonly MergedRelation[] | undefined;
-  const nameOf = setNames(ctx);
   const swapsOf = ({ home }: T): Swap[] => {
     const affected = movedElements(merged, home);
     return affected.size === 0 ? [] : swappedSets(merged, home, relations ??= [...all()], affected, nameOf);
@@ -118,7 +131,7 @@ function swappedSets(
   return swaps;
 }
 
-/** What the message calls the sets with the name of `setId`; `null` for a set without one. */
+/** The kind and name of a set, such as `property Pset_WallCommon`; `null` for a set without a name. */
 function setNames(ctx: PropertySetContext): (setId: number) => string | null {
   const names = new Map<number, string | null>();
   return setId => {
@@ -126,14 +139,14 @@ function setNames(ctx: PropertySetContext): (setId: number) => string | null {
     if (name === undefined) {
       const property = getPropertySetName(ctx, setId);
       const quantity = property === null ? getElementQuantityName(ctx, setId) : null;
-      name = property !== null ? `property sets named "${property}"` : quantity !== null ? `quantity sets named "${quantity}"` : null;
+      name = property !== null ? `property ${property}` : quantity !== null ? `quantity ${quantity}` : null;
       names.set(setId, name);
     }
     return name;
   };
 }
 
-function swapWarnings(swaps: readonly Swap[]): { message: string; elements: readonly number[] }[] {
+function swapWarnings(swaps: readonly Swap[]): SwapWarning[] {
   const swapped = new Map<string, Set<number>>();
   for (const { name, element } of swaps) {
     const elements = swapped.get(name);
@@ -143,9 +156,12 @@ function swapWarnings(swaps: readonly Swap[]): { message: string; elements: read
   return Array.from(swapped, ([name, set]) => {
     const elements = [...set];
     const more = elements.length - NAMED_ELEMENTS;
-    const list = elements.slice(0, NAMED_ELEMENTS).map(id => `#${id}`).join(', ') + (more > 0 ? ` and ${more} more` : '');
-    const message = `IFC2X3 lets only one relation name a set, so the ${name} changed places on ${list}. All of them were written, but an edit by that name can now reach a different one.`;
-    return { message, elements };
+    const list = elements.slice(0, NAMED_ELEMENTS).map(id => `#${id}`).join(', ');
+    const [kind] = name.split(' ', 1);
+    const detail = warningDetail(kind === 'property' ? 'propertySetsSwapped' : 'quantitySetsSwapped', {
+      name: name.slice(kind.length + 1), ids: list + (more > 0 ? `, … (+${more})` : ''), idsEn: list + (more > 0 ? ` and ${more} more` : ''),
+    });
+    return { detail, elements };
   });
 }
 
@@ -153,14 +169,14 @@ type Place = readonly [relation: number, part: number];
 
 const isBefore = (a: Place, b: Place): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 
-/** The warning for relation `relId`, which is not written, when that loses a Name or Description the session gave it; else `null`. */
-export function droppedRelationEditWarning(ctx: PropertySetContext, relId: number): string | null {
+/** The warning for relation `relId`, which is not written, when that loses an IfcRoot attribute the session edited; else `null`. */
+export function droppedRelationEditWarning(ctx: PropertySetContext, relId: number): ExportWarningDetail | null {
   const view = ctx.mutationView;
   if (view === null) return null;
-  const lost = ([[2, 'Name'], [3, 'Description']] as const).flatMap(([slot, name]) => {
-    const value = attributeEdit(view, relId, slot, name);
-    return typeof value === 'string' && value !== '' ? [`${name} ${JSON.stringify(value)}`] : [];
+  const lost = ([[0, 'GlobalId'], [1, 'OwnerHistory'], [2, 'Name'], [3, 'Description']] as const).flatMap(([slot, name]) => {
+    const value = literalText(attributeEdit(view, relId, slot, name));
+    return value ? [`${name} ${JSON.stringify(value)}`] : [];
   });
   return lost.length === 0 ? null
-    : `IFC2X3 lets only one relation name a set, so #${relId} was joined with another relation. Its edited ${lost.join(' and ')} ${lost.length > 1 ? 'were' : 'was'} not written.`;
+    : warningDetail('relationEditDropped', { id: relId, edits: lost.join(', '), editsEn: `${lost.join(' and ')} ${lost.length > 1 ? 'were' : 'was'}` });
 }

@@ -8,7 +8,7 @@
  * references, INTEGER vs REAL, enumerations, typed values, `$` and `*`.
  */
 
-import { decodeStepStringLiteral, stepRecordWidthRefusal } from '@ifc-lite/encoding';
+import { decodeStepStringLiteral, isStepPageQuoteOperand, stepRecordWidthRefusal, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { BinaryValue, DERIVED, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, type Aggregate, type Value } from './values.js';
 
 export class StepRecordError extends Error {
@@ -75,16 +75,11 @@ class Cursor {
   }
 
   string(): string {
-    const s = this.s;
-    let j = this.i + 1;
-    for (;;) {
-      const k = s.indexOf("'", j);
-      if (k < 0) this.fail('unterminated string');
-      if (s.charCodeAt(k + 1) === 39) { j = k + 2; continue; }
-      const inner = s.slice(this.i + 1, k);
-      this.i = k + 1;
-      return inner.includes('\\') || inner.includes("''") ? decodeStepStringLiteral(inner) : inner;
-    }
+    const end = stepStringLiteralEnd(this.s, this.i);
+    if (end < 0) this.fail('unterminated string');
+    const inner = this.s.slice(this.i + 1, end - 1);
+    this.i = end;
+    return inner.includes('\\') || inner.includes("''") ? decodeStepStringLiteral(inner) : inner;
   }
 
   number(): number | StepInteger | StepReal {
@@ -188,6 +183,8 @@ function* statements(source: string | Iterable<string>): Generator<{ text: strin
   let quote = '';
   let comment = false;
   let previous = '';
+  // The end of the text before this chunk: a `\S\` directive may straddle the boundary.
+  let carried = '';
   const parts: string[] = [];
   function takeStatement(): string {
     const cursor = new Cursor(parts.join(''), identity);
@@ -206,8 +203,14 @@ function* statements(source: string | Iterable<string>): Generator<{ text: strin
           continue;
         }
       } else if (quote) {
-        // Doubled quotes close and immediately reopen the same string.
-        if (ch === quote) quote = '';
+        // Doubled quotes close and immediately reopen the same string. The
+        // apostrophe after a `\S\` directive is its operand and closes nothing.
+        if (ch === quote) {
+          const operand = quote === "'" && (i < 3
+            ? isStepPageQuoteOperand(carried + chunk.slice(0, i), carried.length + i)
+            : isStepPageQuoteOperand(chunk, i));
+          if (!operand) quote = '';
+        }
       } else if (previous === '/' && ch === '*') {
         comment = true;
         previous = '';
@@ -221,6 +224,7 @@ function* statements(source: string | Iterable<string>): Generator<{ text: strin
       previous = ch;
     }
     if (start < chunk.length) parts.push(chunk.slice(start));
+    carried = (carried + chunk.slice(-3)).slice(-3);
   }
   let tail: string;
   try {

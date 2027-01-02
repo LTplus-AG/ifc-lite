@@ -6,6 +6,7 @@ import { solarReviewFr } from './fr/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionFr } from './fr/param-definition';
 import { siteLayersFr } from './fr/site-layers';
+import { siteIssuesFr } from './fr/site-issues';
 import { noticesFr } from './fr/notices';
 import { editRefusalsFr } from './fr/edit-refusals';
 import { featureRefusalsFr } from './fr/feature-refusals';
@@ -17,6 +18,7 @@ import { terrainRefusalsFr } from './fr/terrain-refusals';
 import { exportWarningsFr } from './fr/export-warnings';
 import { fileOpeningFr } from './fr/file-opening';
 import { captureValidationRefusalsFr } from './fr/capture-validation-refusals';
+import { paramPanelFr } from './fr/param-panel';
 import { productEditorFr } from './fr/product-editor';
 import { ifcrenderFr } from './fr/ifcrender';
 import { pack01Fr } from './fr/pack-01';
@@ -64,6 +66,7 @@ import { pack39Fr } from './fr/pack-39';
 import { viewportLightingFr } from './fr/viewport-lighting';
 import { pack40Fr } from './fr/pack-40';
 import { pack41Fr } from './fr/pack-41';
+import { commandWordsFr } from './fr/command-words';
 import { storeyManagerFr } from './fr/storey-manager';
 import { lcaPanelFr } from './fr/lca-panel';
 
@@ -116,10 +119,12 @@ export default {
   ...viewportLightingFr,
   ...pack40Fr,
   ...pack41Fr,
+  ...commandWordsFr,
   ...storeyManagerFr,
   ...lcaPanelFr,
   ...paramDefinitionFr,
   ...siteLayersFr,
+  ...siteIssuesFr,
   ...noticesFr,
   ...editRefusalsFr,
   ...featureRefusalsFr,
@@ -131,4 +136,5 @@ export default {
   ...exportWarningsFr,
   ...fileOpeningFr,
   ...captureValidationRefusalsFr,
+  ...paramPanelFr,
 } satisfies Catalogue;

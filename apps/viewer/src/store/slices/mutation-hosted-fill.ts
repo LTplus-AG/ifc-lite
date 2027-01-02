@@ -21,7 +21,9 @@
  * whole commit; on its own the action does it, for undo and redo too.
  */
 
-import { failedEdit, refusalFrom, refused, type FailedEdit, type Refused, refusal, type Refusal } from '@/lib/refusal';
+import { recordSchemaOf } from '@ifc-lite/data';
+import { failedEdit, refused, type FailedEdit, type Refused, refusal, type Refusal } from '@/lib/refusal';
+import { hostedRefusalFrom } from '@/lib/wall-section-refusal';
 import {
   editHostedElementInStore,
   readHostedFill,
@@ -30,8 +32,9 @@ import {
 } from '@ifc-lite/create';
 import type { ViewerState } from '../index.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
+import { canPlaceRoomFill } from './roomElementGeometry.js';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 
 export type HostedFillSpec = HostedElementInStoreSpec;
@@ -49,11 +52,12 @@ export interface HostedFillOptions {
 
 const FILL_TYPE: Readonly<Record<'door' | 'window', string>> = { door: 'IFCDOOR', window: 'IFCWINDOW' };
 
-/** Why a model cannot take hosted elements at all (D2: IFC5 / IFCX models are refused), or null. */
+/** Why a model cannot take hosted elements at all (IFC5 / IFCX models are refused), or null. */
 export function hostedFillRefusal(state: ViewerState, modelId: string): Refusal | null {
   const dataStore = state.models.get(modelId)?.ifcDataStore;
   if (!dataStore) return modelUnavailable(modelId);
-  const schema = String(dataStore.schemaVersion ?? 'IFC4').toUpperCase();
+  if (dataStore.sharedFile) return null; // The host reader checks the shared STEP records.
+  const schema = String(recordSchemaOf(dataStore) ?? 'IFC4').toUpperCase();
   if (schema === 'IFC5' || dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0) {
     return refusal('notices.edit.hostedSchema');
   }
@@ -68,8 +72,11 @@ export function addHostedFillIn(
   options: HostedFillOptions = {},
 ): HostedFillOutcome {
   const get = store.getState;
-  const refusal = mutationRefusal(get(), modelId) ?? hostedFillRefusal(get(), modelId);
-  if (refusal) return failedEdit(refusal);
+  const blocked = mutationRefusal(get(), modelId) ?? hostedFillRefusal(get(), modelId);
+  if (blocked) return failedEdit(blocked);
+  if (spec.kind !== 'opening' && !canPlaceRoomFill(get(), modelId, hostExpressId)) {
+    return failedEdit(refusal('notices.edit.roomFillPlacement'));
+  }
   const undoBefore = get().undoStacks.get(modelId)?.length ?? 0;
   let expressId: number;
   try {
@@ -79,7 +86,7 @@ export function addHostedFillIn(
       return methods.addOpening(modelId, hostExpressId, spec.params).expressId;
     });
   } catch (error) {
-    return failedEdit(refusalFrom(error));
+    return failedEdit(hostedRefusalFrom(error));
   }
 
   const state = get();
@@ -90,8 +97,7 @@ export function addHostedFillIn(
   const hierarchy = target?.dataStore.spatialHierarchy;
   const storeyId = hierarchy?.elementToStorey.get(hostExpressId);
   if (spec.kind !== 'opening' && hierarchy && storeyId !== undefined) {
-    const name = target?.view.getNewEntity(expressId)?.attributes?.[2];
-    registerAuthoredElement(hierarchy, storeyId, expressId, FILL_TYPE[spec.kind], typeof name === 'string' ? name : '');
+    registerAuthoredElement(hierarchy, storeyId, expressId, FILL_TYPE[spec.kind], authoredElementName(target?.view.getNewEntity(expressId)));
   }
 
   if (options.batchId === undefined) {
@@ -135,6 +141,6 @@ export function editHostedFillIn(store: ModellingStore, modelId: string, express
     const read = recordModellingEdit(store, modelId, (_methods, draft) => editHostedElementInStore(target.dataStore, draft, expressId, patch));
     return { ok: true, remesh: [read.openingId, ...(read.fillingId === null ? [] : [read.fillingId]), read.hostId] };
   } catch (error) {
-    return refused(refusalFrom(error));
+    return refused(hostedRefusalFrom(error));
   }
 }

@@ -28,6 +28,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { Download } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
+import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Progress } from '@/components/ui/progress';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -40,7 +41,7 @@ import { preferredExportModelId } from './export-model-default';
 import { canExportRoomAsStep } from '@/lib/collab/room-step-export';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { hasScheduleChangesForModel, mergedScheduleRefusal, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
-import { ifcxScheduleRefusalForModel } from '@/lib/export/model-changes';
+import { ifcxScheduleRefusalForModel, singleStepScheduleSource } from '@/lib/export/model-changes';
 import { scheduleRefusalNotice, scheduleStopsIfc2x3 } from '@/sdk/adapters/schedule-refusal';
 import { canWriteIfcFromStores, listExportModels, resolveExportModel, stepSkipReason } from './export-model-selection';
 import { mergedModels, mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
@@ -61,12 +62,10 @@ import {
 } from './export-dialog-runner';
 import { ifcxGeoreferencing, ifcxGeorefNotes } from '@/lib/geo/georef-in-file';
 
-interface ExportDialogProps {
-  surface: ExportSurface; trigger?: React.ReactNode;
-  initialChangesOnly?: boolean;
-}
+interface ExportDialogProps { surface: ExportSurface; trigger?: React.ReactNode; initialChangesOnly?: boolean }
 export function ExportDialog({ surface, trigger, initialChangesOnly = false }: ExportDialogProps) {
   const { t } = useTranslation();
+  const { confirmDialog } = useDialogs(); // In the window this is shown in.
   const models = useViewerStore((s) => s.models);
   const activeModelId = useViewerStore((s) => s.activeModelId);
   const dirtyModels = useViewerStore((s) => s.dirtyModels);
@@ -77,7 +76,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const scheduleData = useViewerStore((s) => s.scheduleData);
   const scheduleIsEdited = useViewerStore((s) => s.scheduleIsEdited);
-  const scheduleSourceModelId = useViewerStore((s) => s.scheduleSourceModelId);
+  const storedScheduleSource = useViewerStore((s) => s.scheduleSourceModelId);
   const georefMutations = useViewerStore((s) => s.georefMutations);
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
   const isolatedEntities = useViewerStore((s) => s.isolatedEntities);
@@ -185,6 +184,13 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     [sourceSchema, schema, landXmlPlan?.covered],
   );
 
+  const scheduleSourceModelId = useMemo(() =>
+    exportScope === 'single' && !changesOnly && !isIfc5 && applyMutations && storedScheduleSource === null
+      ? singleStepScheduleSource({
+          ...useViewerStore.getState(), models, scheduleData, scheduleIsEdited, scheduleSourceModelId: storedScheduleSource,
+        })
+      : storedScheduleSource,
+    [exportScope, changesOnly, isIfc5, applyMutations, storedScheduleSource, models, scheduleData, scheduleIsEdited]);
   const modifiedCount = useMemo(
     () => countExportModifications({
       exportScope,
@@ -293,11 +299,12 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       canExportIfc,
       landXmlSource,
       t,
+      confirmDialog,
       surface,
       sectionOptions,
       setExportProgress,
     }),
-    [selectedModel, selectedModelId, schema, isIfc5, exportScope, includeGeometry, applyMutations, changesOnly, visibleOnly, unitReconciliation, onlyKnownProperties, getMutationView, getLocalHiddenIds, getLocalIsolatedIds, modifiedCount, models, extensionHost, outputInfo, exportAllowed, canExportIfc, landXmlSource, t, surface, sectionOptions],
+    [selectedModel, selectedModelId, schema, isIfc5, exportScope, includeGeometry, applyMutations, changesOnly, visibleOnly, unitReconciliation, onlyKnownProperties, getMutationView, getLocalHiddenIds, getLocalIsolatedIds, modifiedCount, models, extensionHost, outputInfo, exportAllowed, canExportIfc, landXmlSource, t, confirmDialog, surface, sectionOptions],
   );
 
   return (

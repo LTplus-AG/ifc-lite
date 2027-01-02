@@ -67,6 +67,10 @@ export function ifcGuidToUuid(ifcGuid: string): string {
     values.push(value);
   }
 
+  if (values[0] > 3) {
+    throw new Error(`Invalid IFC GUID first character: ${ifcGuid[0]} (must be '0'-'3')`);
+  }
+
   const bytes = new Uint8Array(16);
   bytes[0] = ((values[0] & 0x03) << 6) | (values[1] & 0x3F);
 

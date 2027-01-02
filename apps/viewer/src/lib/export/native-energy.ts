@@ -1,7 +1,9 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { requireStepExportBytes } from '@/lib/export/step-records-reason';
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { exportRadianceFromIfc, packRadianceBundle } from '@ifc-lite/export';
 import { useViewerStore } from '@/store';
 import type { SchemaVersion } from '@/store/types';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
@@ -9,19 +11,29 @@ import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/
 import { ensureModelExportReady } from '@/services/desktop-export';
 import { resolveEnergyExportMutationSource } from '@/components/viewer/energy-export-source';
 import { resolve as t } from '@/i18n/registry';
+import { translateRadianceWarnings } from './radiance-export-messages';
+import { radianceExportSky } from './radiance-export-site';
+
+/** An object so tests can stand in for the WASM-backed exporter. */
+export const radianceEngine = { exportFromIfc: exportRadianceFromIfc };
+
 export class NoEnergyRoomsError extends Error {}
 
-/** Exact native energy dialog producer; preserves skipped-space diagnostics. */
-export async function produceNativeEnergy(selectedModel: { id: string; name: string; schemaVersion: SchemaVersion }, format: 'hbjson' | 'dfjson', checkpoint = () => {}) {
+/** Exact native energy/daylight dialog producer; preserves skipped-space diagnostics. */
+export async function produceNativeEnergy(selectedModel: { id: string; name: string; schemaVersion: SchemaVersion }, format: 'hbjson' | 'dfjson' | 'radiance', checkpoint = () => {}) {
   const models = useViewerStore.getState().models;
   if (hasUnboundedStreamingModel(models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
   if (hasRetainedGeometryModel(models)) throw new Error(t(RETAINED_EXACT_ONLY_REASON));
   checkpoint();
       const modelId = selectedModel.id;
+      // Read before the first await, so the file gets the date and place the dialog showed.
+      const radianceSky = format === 'radiance' ? radianceExportSky(useViewerStore.getState(), modelId) : null;
+      let warnings: string[] = [];
       const exportDataStore = await ensureModelExportReady(modelId); checkpoint();
       if (!exportDataStore) {
         throw new Error(t('geometryExport.energy.modelDataUnavailableError'));
       }
+      requireStepExportBytes(exportDataStore);
       // Serialize the CURRENT model (with mutations applied) to IFC bytes so
       // in-app edits — e.g. spaces created by the Room tool — are in
       // the export; reading the retained source bytes alone would miss them.
@@ -53,6 +65,12 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
       // ceiling); DFJSON models are small 2D plates, so that exporter stays
       // a string.
       const runExport = async (content: Uint8Array): Promise<Uint8Array | string> => {
+        if (radianceSky) {
+          const rad = await radianceEngine.exportFromIfc(content, { name: baseName, ...radianceSky });
+          checkpoint();
+          warnings = translateRadianceWarnings(rad.warnings);
+          return packRadianceBundle(rad);
+        }
         // A fresh processor is cheap: wasm-bindgen shares one module singleton,
         // so init() no-ops when the viewer already initialised the engine. It
         // owns a WASM `IfcLiteBridge` handle, so it must be freed on every path
@@ -137,5 +155,6 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
         out = await exportDataStore.source.withMaterializedAsync(runExport);
       }
 
-      checkpoint(); return { blob: new Blob([out as BlobPart], { type: 'application/json' }), hbjsonSkipNote, stats: hbjsonStats };
+      const mimeType = format === 'radiance' ? 'application/zip' : 'application/json';
+      checkpoint(); return { blob: new Blob([out as BlobPart], { type: mimeType }), hbjsonSkipNote, stats: hbjsonStats, warnings };
 }

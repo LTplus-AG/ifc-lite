@@ -17,6 +17,7 @@ import { holdsValue } from './step-comment-skip.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, stepRecordFrame, stepRecordHead } from './step-record-frame.js';
 import type { ExportPass } from './step-export-types.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 const BOUNDARY = 'IFCRELSPACEBOUNDARY';
 const ELEMENT = 'RelatedBuildingElement';
@@ -79,10 +80,10 @@ export class SpaceBoundaryElements {
    */
   note(ids: Iterable<number>): void { this.noted = true; for (const id of ids) this.dropped.add(id); }
 
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
     if (!this.dropped.size) return [];
     const sites = [...this.dropped].sort((a, b) => a - b).map((id) => `#${id}`);
-    return [`${this.dropped.size} IfcRelSpaceBoundary record(s) were not written: IFC4 and IFC4X3 require RelatedBuildingElement and the source names none: ${sites.join(', ')}.`];
+    return [codedLine(details, 'spaceBoundaries', { count: sites.length, ids: sites.join(', ') })];
   }
 }
 

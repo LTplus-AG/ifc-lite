@@ -29,6 +29,7 @@ import { formatDistance } from '../formatDistance';
 import { formatThreePointAngle, threePointAngle, type ThreePointAngle } from './three-point-angle';
 import { edgePairAngle, facePairAngle, formatAnglePair, type AnglePairOutcome } from './edge-face-angle';
 import { fitRadius, formatRadius, type Point3 as RadiusPoint3 } from './radius';
+export { MEASURE_MODE_LABELS } from './mode-labels';
 
 export { ANGLE_REQUIRED_PICKS };
 
@@ -37,15 +38,6 @@ export const ANGLE_KIND_LABELS: ReadonlyArray<readonly [AngleKind, TranslationKe
   ['points', 'measure.angleKind.points.label', 'measure.angleKind.points.hint'],
   ['edges', 'measure.angleKind.edges.label', 'measure.angleKind.edges.hint'],
   ['faces', 'measure.angleKind.faces.label', 'measure.angleKind.faces.hint'],
-];
-
-/** The five measure modes in UI order, with their label keys. */
-export const MEASURE_MODE_LABELS: ReadonlyArray<readonly [MeasureMode, TranslationKey]> = [
-  ['drag', 'measure.mode.distance'],
-  ['polyline', 'measure.mode.polyline'],
-  ['angle', 'measure.mode.angle'],
-  ['radius', 'measure.mode.radius'],
-  ['point', 'measure.mode.point'],
 ];
 
 /**

@@ -30,6 +30,7 @@ import { isPanelOffered } from '@/lib/panels/availability';
 import { resetLayout } from '@/store/layoutReset';
 import { dispatchKeyboardDown, registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { LayoutPresetSection } from './LayoutPresetSection';
+import { panelIcon } from '../house-icons';
 
 const iconClass = 'h-6 w-6 shrink-0 rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25';
 const textClass = 'h-6 shrink-0 gap-1 rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground';
@@ -182,7 +183,7 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
                   const def = getPanelDef(id);
                   if (!def) return null;
                   const title = t(def.titleKey);
-                  const Icon = def.Icon;
+                  const Icon = panelIcon(def.id) ?? def.Icon;
                   return (
                     <div key={id} className="flex items-center gap-1.5 px-2 py-1.5 mx-1 rounded-md">
                       <span className="w-3.5 shrink-0" aria-hidden />
@@ -259,7 +260,7 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
               const def = getPanelDef(id);
               if (!def) return null;
               const title = t(def.titleKey);
-              const Icon = def.Icon;
+              const Icon = panelIcon(def.id) ?? def.Icon;
               return (
                 <div key={id} className="flex items-center gap-1.5 px-2 py-1.5 mx-1 rounded-md text-muted-foreground">
                   <span className="w-3.5 shrink-0" aria-hidden />
@@ -313,7 +314,7 @@ function CustomizeReorderRow({
   const def = getPanelDef(id);
   if (!def) return null;
   const title = t(def.titleKey);
-  const Icon = def.Icon;
+  const Icon = panelIcon(def.id) ?? def.Icon;
   const locked = id === 'properties';
   const unpin = mode === 'pinned';
   return (

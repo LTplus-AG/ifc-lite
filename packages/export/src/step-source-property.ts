@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { escapeStepString, RelationshipType, safeUtf8Decode } from '@ifc-lite/data';
+import { escapeStepString, PropertyValueType, RelationshipType, safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -11,6 +11,7 @@ import { getCompleteEntityIndex } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
+import { sourceSlotKeepsUnit } from './step-property-unit-compat.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
 interface PropertyPatch { offset: number; length: number; bytes: Uint8Array; }
@@ -44,8 +45,9 @@ function privateSourceRecords(bytes: Uint8Array, setId: number, propertyId: numb
 }
 
 /** A single live SET of an existing private IfcPropertySingleValue keeps its
- * identities, updating only FILE_NAME's timestamp and NominalValue. The
- * change names the value if it is not written as given (#14819). */
+ * identities, updating only FILE_NAME's timestamp, NominalValue and empty
+ * header lists that Part 21 does not allow. The change names the value if it
+ * is not written as given (#14819). */
 export function patchSourceProperty(
   store: IfcDataStore, source: IfcSourceBytes, view: MutablePropertyView, timeStamp?: string,
 ): { content: Uint8Array; changedValues: ChangedValue[] } | undefined {
@@ -64,6 +66,8 @@ export function patchSourceProperty(
   const properties = sets.length === 1 ? sets[0].properties.filter((property) => property.name === name) : [];
   if (properties.length !== 1) return undefined;
   const [property] = properties;
+  // Lists need the source member type, unit and property name from the full writer.
+  if (property.type === PropertyValueType.List && property.value !== null && property.value !== undefined) return undefined;
   const replacement = wholeCountMeasure(serializeNominalValue(property.value, property.type, property.dataType), store.schemaVersion);
   if (replacement.startsWith('(')) return undefined;
 
@@ -103,18 +107,22 @@ export function patchSourceProperty(
   if (matches.length !== 1) return undefined;
   const [{ id, member }] = matches;
   if (member.record.type !== 'IFCPROPERTYSINGLEVALUE' || member.record.slots.length !== 4) return undefined;
+  if (withoutComments(member.record.slots[3]) !== '$' && !sourceSlotKeepsUnit(member.record.slots[2], mutation.valueType, mutation.value)) return undefined;
 
   const patch = propertyPatch(source, member, replacement);
   if (!patch) return undefined;
   return source.withMaterialized((original) => {
     if (!privateSourceRecords(original, edge.target, id)) return undefined;
-    const tsPatch = headerTimestampPatch(original, timeStamp);
-    if (!tsPatch || tsPatch.offset + tsPatch.length > patch.offset) return undefined;
-    const parts = [
-      original.subarray(0, tsPatch.offset), tsPatch.bytes,
-      original.subarray(tsPatch.offset + tsPatch.length, patch.offset), patch.bytes,
-      original.subarray(patch.offset + patch.length),
-    ];
+    const header = headerPatches(original, timeStamp);
+    if (!header) return undefined;
+    const parts: Uint8Array[] = [];
+    let copied = 0;
+    for (const { offset, length, bytes } of [...header, patch]) {
+      if (offset < copied) return undefined;
+      parts.push(original.subarray(copied, offset), bytes);
+      copied = offset + length;
+    }
+    parts.push(original.subarray(copied));
     const content = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
     let dst = 0;
     for (const part of parts) { content.set(part, dst); dst += part.length; }
@@ -123,7 +131,17 @@ export function patchSourceProperty(
   });
 }
 
-function headerTimestampPatch(original: Uint8Array, timeStamp?: string): PropertyPatch | undefined {
+/** Index right behind the `(` of a list that holds nothing but trivia, or -1. */
+function emptyListStart(slot: string): number {
+  const open = skipStepTrivia(slot, 0);
+  if (open < 0 || slot[open] !== '(') return -1;
+  const close = skipStepTrivia(slot, open + 1);
+  return close >= 0 && slot[close] === ')' && skipStepTrivia(slot, close + 1) === slot.length ? open + 1 : -1;
+}
+
+/** The new time stamp, and `''` for each header list that is empty although
+ * Part 21 (8.2.2, 8.2.3) asks for at least one text. In file order. */
+function headerPatches(original: Uint8Array, timeStamp?: string): PropertyPatch[] | undefined {
   const startByte = original[0] === 0xef && original[1] === 0xbb && original[2] === 0xbf ? 3 : 0;
   const text = safeUtf8Decode(original, startByte, Math.min(original.length, startByte + 65_536));
   const statements: Array<[number, number]> = [];
@@ -155,12 +173,21 @@ function headerTimestampPatch(original: Uint8Array, timeStamp?: string): Propert
     || upper(statements[statements.length - 1]) !== 'ENDSEC;') return undefined;
 
   let fileName: { start: number; record: NonNullable<ReturnType<typeof readStepSlots>> } | undefined;
+  const emptyLists: number[] = [];
   for (const [stmtStart, stmtEnd] of statements.slice(2, -1)) {
     const stmt = text.slice(stmtStart, stmtEnd);
     const record = readStepSlots(`#1=${stmt}`);
-    if (record?.type !== 'FILE_NAME') continue;
-    if (fileName || record.slots.length !== 7) return undefined;
-    fileName = { start: stmtStart, record };
+    if (!record) continue;
+    if (record.type === 'FILE_NAME') {
+      if (fileName || record.slots.length !== 7) return undefined;
+      fileName = { start: stmtStart, record };
+    }
+    const lists = record.type === 'FILE_NAME' ? [2, 3] : record.type === 'FILE_DESCRIPTION' && record.slots.length === 2 ? [0] : [];
+    for (const slot of lists) {
+      const inside = emptyListStart(record.slots[slot]);
+      const before = record.prefix.slice(3) + record.slots.slice(0, slot).map((text) => `${text},`).join('');
+      if (inside >= 0) emptyLists.push(stmtStart + before.length + inside);
+    }
   }
   if (!fileName) return undefined;
   const slot1 = fileName.record.slots[1];
@@ -180,7 +207,15 @@ function headerTimestampPatch(original: Uint8Array, timeStamp?: string): Propert
   for (let i = 0; i < oldTsBytes.length; i++) if (original[tsOffset + i] !== oldTsBytes[i]) return undefined;
 
   const stamp = timeStamp ?? new Date().toISOString().replace(/\.\d{3}Z$/, '');
-  return { offset: tsOffset, length: oldTsBytes.length, bytes: encoder.encode(`'${escapeStepString(stamp)}'`) };
+  const patches: PropertyPatch[] = [{ offset: tsOffset, length: oldTsBytes.length, bytes: encoder.encode(`'${escapeStepString(stamp)}'`) }];
+  for (const at of emptyLists) {
+    // Bytes that are not UTF-8 shift the positions. Such a list stays as it is.
+    const before = encoder.encode(text.slice(0, at));
+    if (before.every((byte, i) => byte === original[startByte + i])) {
+      patches.push({ offset: startByte + before.length, length: 0, bytes: encoder.encode("''") });
+    }
+  }
+  return patches.sort((a, b) => a.offset - b.offset);
 }
 
 function propertyPatch(

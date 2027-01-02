@@ -21,7 +21,7 @@ export function replaceElementIn(
   const undoBefore = store.getState().undoStacks.get(modelId)?.length ?? 0;
   const built = recordModellingCommit(store, modelId, (editor, dataStore) =>
     replaceElementInStore(dataStore, editor, oldId, draft => {
-      ensureStoreyPlacement(dataStore, draft, storeyId);
+      ensureStoreyPlacement(dataStore, draft, storeyId, store.getState().models.get(modelId));
       return resolveSpatialAnchor(dataStore, storeyId, draft.getMutationView());
     }, element));
   completeElementReplacement(store,modelId,storeyId,element,built,undoBefore);

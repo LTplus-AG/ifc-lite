@@ -17,8 +17,14 @@
 import * as THREE from 'three';
 import type { MeshData, GeometryResult } from '@ifc-lite/geometry';
 
-/** Map from expressId → Three.js mesh, for picking / highlighting */
-export type ExpressIdMap = Map<number, THREE.Mesh>;
+/** All Three.js meshes of an element, by expressId. One element can have several, for example one per material. */
+export type ExpressIdMap = Map<number, THREE.Mesh[]>;
+
+function addToMap(map: ExpressIdMap, expressId: number, mesh: THREE.Mesh): void {
+  const known = map.get(expressId);
+  if (known) known.push(mesh);
+  else map.set(expressId, [mesh]);
+}
 
 /**
  * Maps a contiguous triangle range within a merged mesh back to an expressId.
@@ -31,6 +37,23 @@ export type TriangleRange = { expressId: number; start: number; count: number };
  * Keys are the actual Three.js Mesh objects added to the scene.
  */
 export type TriangleMaps = Map<THREE.Mesh, TriangleRange[]>;
+
+/**
+ * Copy the positions of `mesh` into a merged buffer, as scene coordinates.
+ *
+ * `positions` are relative to `mesh.origin`. A merged buffer has one transform
+ * for all of its elements, so the origin has to go into the vertices. Without
+ * it every element ends up around the zero point of the scene.
+ */
+export function copyScenePositions(mesh: MeshData, target: Float32Array, offset: number): void {
+  const [ox, oy, oz] = mesh.origin ?? [0, 0, 0];
+  const source = mesh.positions;
+  for (let i = 0; i < source.length; i += 3) {
+    target[offset + i] = source[i] + ox;
+    target[offset + i + 1] = source[i + 1] + oy;
+    target[offset + i + 2] = source[i + 2] + oz;
+  }
+}
 
 /**
  * Convert a single MeshData into a Three.js Mesh.
@@ -51,7 +74,8 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 
   const [r, g, b, a] = mesh.color;
   const material = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(r, g, b),
+    // IFC colours are sRGB. `new THREE.Color(r, g, b)` would read them as linear and draw them too pale.
+    color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
     transparent: a < 1,
     opacity: a,
     // DoubleSide even for opaque: IFC triangle winding is not reliably
@@ -64,6 +88,8 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
   });
 
   const threeMesh = new THREE.Mesh(geometry, material);
+  // `positions` are relative to `origin`: render position = origin + position.
+  if (mesh.origin) threeMesh.position.fromArray(mesh.origin);
   threeMesh.userData.expressId = mesh.expressId;
   threeMesh.userData.ifcType = mesh.ifcType;
 
@@ -73,9 +99,9 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 /**
  * Convert an entire GeometryResult into a Three.js Group.
  *
- * Returns the group and an expressId→Mesh map for picking.
+ * Returns the group and an expressId→meshes map for highlighting.
  */
-export function geometryResultToThree(result: GeometryResult): {
+export function geometryResultToThree(result: Pick<GeometryResult, 'meshes'>): {
   group: THREE.Group;
   expressIdMap: ExpressIdMap;
 } {
@@ -85,7 +111,7 @@ export function geometryResultToThree(result: GeometryResult): {
   for (const mesh of result.meshes) {
     const threeMesh = meshDataToThree(mesh);
     group.add(threeMesh);
-    expressIdMap.set(mesh.expressId, threeMesh);
+    addToMap(expressIdMap, mesh.expressId, threeMesh);
   }
 
   return { group, expressIdMap };
@@ -98,12 +124,8 @@ export function geometryResultToThree(result: GeometryResult): {
  * BufferGeometry objects. For large models this reduces draw calls
  * from thousands to dozens.
  */
-export function geometryResultToBatched(result: GeometryResult): {
-  group: THREE.Group;
-  expressIdMap: ExpressIdMap;
-} {
+export function geometryResultToBatched(result: Pick<GeometryResult, 'meshes'>): { group: THREE.Group } {
   const group = new THREE.Group();
-  const expressIdMap: ExpressIdMap = new Map();
 
   const colorBuckets = new Map<string, MeshData[]>();
   for (const mesh of result.meshes) {
@@ -133,7 +155,7 @@ export function geometryResultToBatched(result: GeometryResult): {
     let vertexOffset = 0;
 
     for (const m of meshes) {
-      positions.set(m.positions, posOffset);
+      copyScenePositions(m, positions, posOffset);
       normals.set(m.normals, posOffset);
 
       for (let i = 0; i < m.indices.length; i++) {
@@ -153,7 +175,7 @@ export function geometryResultToBatched(result: GeometryResult): {
 
     const [r, g, b, a] = meshes[0].color;
     const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(r, g, b),
+      color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
       transparent: a < 1,
       opacity: a,
       // DoubleSide for opaque too — see meshDataToThree: IFC winding varies and
@@ -164,13 +186,9 @@ export function geometryResultToBatched(result: GeometryResult): {
 
     const batchedMesh = new THREE.Mesh(geometry, material);
     group.add(batchedMesh);
-
-    for (const m of meshes) {
-      expressIdMap.set(m.expressId, batchedMesh);
-    }
   }
 
-  return { group, expressIdMap };
+  return { group };
 }
 
 /**
@@ -187,11 +205,9 @@ export function geometryResultToBatched(result: GeometryResult): {
  */
 export function batchWithVertexColors(meshes: MeshData[]): {
   group: THREE.Group;
-  expressIdMap: ExpressIdMap;
   triangleMaps: TriangleMaps;
 } {
   const group = new THREE.Group();
-  const expressIdMap: ExpressIdMap = new Map();
   const triangleMaps: TriangleMaps = new Map();
 
   const opaque = meshes.filter((m) => m.color[3] >= 1);
@@ -201,7 +217,6 @@ export function batchWithVertexColors(meshes: MeshData[]): {
     const { mesh, triangleRanges } = mergeWithVertexColors(opaque, false);
     group.add(mesh);
     triangleMaps.set(mesh, triangleRanges);
-    for (const m of opaque) expressIdMap.set(m.expressId, mesh);
   }
 
   if (transparent.length > 0) {
@@ -219,11 +234,10 @@ export function batchWithVertexColors(meshes: MeshData[]): {
       const { mesh, triangleRanges } = mergeWithVertexColors(group_, true, alpha);
       group.add(mesh);
       triangleMaps.set(mesh, triangleRanges);
-      for (const m of group_) expressIdMap.set(m.expressId, mesh);
     }
   }
 
-  return { group, expressIdMap, triangleMaps };
+  return { group, triangleMaps };
 }
 
 /**
@@ -249,6 +263,15 @@ export function findEntityByFace(
     }
   }
   return null;
+}
+
+/** Free the GPU memory of everything in a group. */
+export function disposeGroup(group: THREE.Object3D): void {
+  group.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    child.geometry.dispose();
+    for (const material of [child.material].flat()) material.dispose();
+  });
 }
 
 /** Merge an array of MeshData into one Mesh with per-vertex RGB colors. */
@@ -277,10 +300,12 @@ function mergeWithVertexColors(
     const vertCount = m.positions.length / 3;
     const triCount = m.indices.length / 3;
 
-    positions.set(m.positions, vOffset * 3);
+    copyScenePositions(m, positions, vOffset * 3);
     normals.set(m.normals, vOffset * 3);
 
-    const [r, g, b] = m.color;
+    // Three.js expects linear vertex colours; the IFC colour is sRGB.
+    const [red, green, blue] = m.color;
+    const { r, g, b } = new THREE.Color().setRGB(red, green, blue, THREE.SRGBColorSpace);
     for (let v = 0; v < vertCount; v++) {
       colors[(vOffset + v) * 3 + 0] = r;
       colors[(vOffset + v) * 3 + 1] = g;
@@ -320,7 +345,7 @@ function mergeWithVertexColors(
 /**
  * Process streaming geometry events into Three.js.
  *
- * Call this inside a `for await` loop over GeometryProcessor.processStreaming().
+ * Call this inside a `for await` loop over GeometryProcessor.processAdaptive().
  * Each batch of MeshData is converted and added to the scene incrementally.
  */
 export function addStreamingBatchToScene(
@@ -332,7 +357,7 @@ export function addStreamingBatchToScene(
   for (const mesh of meshes) {
     const threeMesh = meshDataToThree(mesh);
     batchGroup.add(threeMesh);
-    expressIdMap.set(mesh.expressId, threeMesh);
+    addToMap(expressIdMap, mesh.expressId, threeMesh);
   }
   scene.add(batchGroup);
   return batchGroup;

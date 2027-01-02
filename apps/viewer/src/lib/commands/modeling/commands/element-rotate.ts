@@ -26,11 +26,11 @@ import type { CommandContext, CommandField, ModelingCommand, Workplane } from '.
 const MIN_RADIUS = 0.6;
 
 function init(ctx: CommandContext): ElementRotateGesture {
-  const selected = readTransformSelection(ctx.get());
+  const selected = readTransformSelection(ctx.get(), 'rotate');
   // #8947: registration replaces the live view map; read fresh state for the gesture.
   if (selected && !selected.refusal) modelEditTarget(ctx.get(), selected.modelId);
   const s = ctx.get();
-  const selection = readTransformSelection(s);
+  const selection = readTransformSelection(s, 'rotate');
   const extent = selection && ctx.workplane ? selectionExtent(s, selection, ctx.workplane) : null;
   return {
     selection,

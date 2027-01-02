@@ -10,6 +10,7 @@ import { useMemo } from 'react';
 import { AlertCircle, CheckCircle, Clock } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
+import { bcfTopicNumber } from '@/lib/bcf-topic-number';
 
 // ============================================================================
 // Constants
@@ -58,6 +59,17 @@ export function StatusBadge({ status }: { status?: string }) {
       <Icon className="h-3 w-3" />
       {status || t('bcf.helpers.statusOpen')}
     </Badge>
+  );
+}
+
+/** The server's issue number, which tells topics with the same title apart (#15994). */
+export function TopicNumber({ topic }: { topic: Parameters<typeof bcfTopicNumber>[0] }) {
+  const number = bcfTopicNumber(topic);
+  if (!number) return null;
+  return (
+    <span title={number} data-topic-number className="max-w-24 shrink-0 truncate text-xs font-medium tabular-nums leading-5 text-muted-foreground">
+      {number}
+    </span>
   );
 }
 

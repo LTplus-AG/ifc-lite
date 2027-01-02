@@ -34,9 +34,13 @@ function casesOf(schema: Schema): Case[] {
     const attributes = entity.allAttributes ?? entity.attributes;
     return attributes.map((attribute, index) => {
       const base = resolveExpressBase(attribute.type, registry);
-      const [value, token] = registry.enums[attribute.type] ? ['ABC', '.ABC.']
+      const isAgg = attribute.isList || attribute.isSet || attribute.isArray
+        || /^(LIST|SET|ARRAY)\b/.test(registry.types[attribute.type] ?? '');
+      const refs = registry.entities[attribute.type] || getSelectMembers(attribute.type, registry).some(m => registry.entities[m]);
+      const [value, token] = isAgg ? ['#7', refs ? '(#7)' : '$']
+        : registry.enums[attribute.type] ? ['ABC', '.ABC.']
         : base === 'STRING' ? ['#7', "'#7'"]
-        : base === 'INTEGER' && !attribute.isList && !attribute.isSet && !attribute.isArray ? ['7', '7']
+        : base === 'INTEGER' ? ['7', '7']
         : ['#7', '#7'];
       return { type, name: attribute.name, index, arity: attributes.length, value, token };
     }).filter(({ name, index }) => attributes.findIndex((attribute) => attribute.name === name) === index)
@@ -211,5 +215,22 @@ describe('references set by name (#14967)', () => {
 
     expect(text).toBe(line);
     expect(refused).toEqual([expect.stringContaining('OffsetValues "#7" is not a number')]);
+  });
+
+  it('wraps a single reference into a STEP list for list/set/array ref slots and refuses invalid values with a warning (#15337)', () => {
+    const line = '#15=IFCSTYLEDITEM(#11,(#14),$);';
+    const singleRef = applySourceLineMutations(null, 15, line, 'IfcStyledItem', new Map([['Styles', '#0018']]), 'IFC4', false);
+    expect(singleRef.text).toBe('#15=IFCSTYLEDITEM(#11,(#18),$);');
+
+    const explicitList = applySourceLineMutations(null, 15, line, 'IfcStyledItem', new Map([['Styles', '(#14, #0018)']]), 'IFC4', false);
+    expect(explicitList.text).toBe('#15=IFCSTYLEDITEM(#11,(#14,#18),$);');
+
+    for (const bad of ['not-a-list', '(#14, bad)']) {
+      const refused: string[] = [];
+      const kept = applySourceLineMutations(null, 15, line, 'IfcStyledItem', new Map([['Styles', bad]]), 'IFC4', false,
+        (name, reason) => refused.push(`${name} ${reason}`));
+      expect(kept.text).toBe(line);
+      expect(refused).toEqual([expect.stringContaining('not a valid STEP reference list')]);
+    }
   });
 });

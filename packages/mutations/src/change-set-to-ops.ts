@@ -22,14 +22,15 @@
 
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { PredefinedTypeFold, type PredefinedSource } from './change-set-predefined.js';
+import { recordsInEffect } from './settled-journal.js';
+import { ownRows } from './stored-set-rows.js';
 import type { ChangeSet, Mutation, PropertyValue } from './types.js';
 
 /** Adapter over the store's id table, supplied by the caller at freeze time. */
-export interface EntityIdentityResolver {
+export interface EntityIdentityResolver extends PredefinedSource {
   /** The entity's IFC `GlobalId`, when present and trusted. */
   globalIdOf(expressId: number): string | undefined;
-  /** IFC type name, used by the content-derived fallback. */
-  ifcTypeOf?(expressId: number): string | undefined;
   /** Stable spatial parent path (e.g. `/project/storey-EG`). */
   spatialParentPathOf?(expressId: number): string | undefined;
   /** Entity `Name`, used by the content-derived fallback. */
@@ -92,7 +93,11 @@ export function deriveEntityIdentity(input: {
 /**
  * Map a change set's mutations onto component-granular ops keyed by
  * stable entity identity. Mutations fold LWW per (entity, componentKey)
- * in change-set order, matching layer composition semantics.
+ * in change-set order, matching layer composition semantics. A set that was
+ * deleted and then written again gives a `tombstone-component` followed by its
+ * `set-component`, so apply the ops in the order given. Undone edits are left
+ * out: the deletion of an element that was restored, and that of one added in
+ * the session, which the file never had.
  */
 export function changeSetToOps(
   changeSet: ChangeSet,
@@ -123,6 +128,8 @@ export function changeSetToOps(
   // Fold per (entity, componentKey); entity-level ops tracked separately.
   const components = new Map<string, Map<string, Record<string, PropertyValue | null> | null>>();
   const entityOps = new Map<string, ChangeSetOp>();
+  // Entity → its sets that were deleted at some point. A later edit writes a new set; the old members stay gone (#14827).
+  const deletedSets = new Map<string, Set<string>>();
 
   const componentFor = (entity: string) => {
     let perEntity = components.get(entity);
@@ -142,18 +149,26 @@ export function changeSetToOps(
     const perEntity = componentFor(entity);
     const existing = perEntity.get(componentKey);
     const values = existing === null || existing === undefined ? {} : existing;
-    values[member] = value;
+    // IFC member names are data, including "__proto__" on an ordinary object.
+    Object.defineProperty(values, member, { value, enumerable: true, writable: true, configurable: true });
     perEntity.set(componentKey, values);
   };
 
   const skipped: Mutation[] = [];
-  for (const mutation of changeSet.mutations) {
+  const predefined = new PredefinedTypeFold(resolver);
+  const ctx: FoldContext = { setMember, componentFor, entityOps, deletedSets, resolver, skipped, predefined };
+  for (const mutation of recordsInEffect(changeSet.mutations)) {
     // Session layouts belong to local history, never IFC collaboration ops.
     if (mutation.type === 'SESSION_EDIT') continue;
     const entity = identityOf(mutation.entityId);
     if (entity === undefined) continue;
-    applyMutation(mutation, entity, setMember, componentFor, entityOps, resolver, skipped);
+    applyMutation(mutation, entity, ctx);
   }
+  predefined.finish(
+    (entity) => components.get(entity)?.get('attr:core'),
+    (entity, member, value) => setMember(entity, 'attr:core', member, value),
+    skipped,
+  );
 
   const ops: ChangeSetOp[] = [...entityOps.values()];
   // Component ops fold in mutation order alongside entityOps above, but an
@@ -169,26 +184,47 @@ export function changeSetToOps(
   for (const [entity, perEntity] of components) {
     if (entityOps.get(entity)?.op === 'tombstone-entity') continue;
     for (const [componentKey, values] of perEntity) {
-      if (values === null) {
-        ops.push({ op: 'tombstone-component', entity, componentKey });
-      } else {
-        ops.push({ op: 'set-component', entity, componentKey, values });
-      }
+      if (deletedSets.get(entity)?.has(componentKey)) ops.push({ op: 'tombstone-component', entity, componentKey });
+      if (values !== null) ops.push({ op: 'set-component', entity, componentKey, values });
     }
   }
 
   return { ops, identityMap, unresolved, skipped };
 }
 
-function applyMutation(
-  mutation: Mutation,
-  entity: string,
-  setMember: (entity: string, componentKey: string, member: string, value: PropertyValue | null) => void,
-  componentFor: (entity: string) => Map<string, Record<string, PropertyValue | null> | null>,
-  entityOps: Map<string, ChangeSetOp>,
-  resolver: EntityIdentityResolver,
-  skipped: Mutation[]
-): void {
+type Values = Record<string, PropertyValue | null>;
+
+/** What a new set starts from. Where the file has the set, the new one is written over it, and earlier edits of other
+ * members stay: the record still lists their rows. A set that was deleted or added in the session is replaced. */
+function editsKeptByNewSet(mutation: Mutation, earlier: Values | null | undefined): Values {
+  const after = mutation.setOverlay?.after;
+  if (!earlier || !after || after.masked) return {};
+  const members = new Set(ownRows(after).map(([member]) => member));
+  return Object.fromEntries(Object.entries(earlier).filter(([name]) => members.has(name)));
+}
+
+interface FoldContext {
+  setMember: (entity: string, componentKey: string, member: string, value: PropertyValue | null) => void;
+  componentFor: (entity: string) => Map<string, Record<string, PropertyValue | null> | null>;
+  entityOps: Map<string, ChangeSetOp>;
+  deletedSets: Map<string, Set<string>>;
+  resolver: EntityIdentityResolver;
+  skipped: Mutation[];
+  predefined: PredefinedTypeFold;
+}
+
+function applyMutation(mutation: Mutation, entity: string, ctx: FoldContext): void {
+  const { setMember, componentFor, entityOps, deletedSets, resolver, skipped } = ctx;
+  function startSet(componentKey: string): void {
+    const overlay = mutation.setOverlay;
+    // A rename can mask a file set vacated by moving its last member.
+    // No whole-set deletion preceded it, so clear the base before writing.
+    if (overlay?.after.masked && !overlay.before.masked) {
+      deletedSets.set(entity, (deletedSets.get(entity) ?? new Set()).add(componentKey));
+    }
+    const perEntity = componentFor(entity);
+    perEntity.set(componentKey, editsKeptByNewSet(mutation, perEntity.get(componentKey)));
+  }
   switch (mutation.type) {
     case 'CREATE_PROPERTY':
     case 'UPDATE_PROPERTY':
@@ -223,7 +259,7 @@ function applyMutation(
         // so the whole set still vanished with zero trace for exactly the
         // empty-array case — the same #2263 shape surviving in a corner the
         // original fix didn't cover.
-        componentFor(entity).set(qsetComponentKey, {});
+        startSet(qsetComponentKey);
         for (const q of mutation.newValue as Array<{ name?: string; value?: PropertyValue }>) {
           if (q && typeof q.name === 'string') {
             setMember(entity, qsetComponentKey, q.name, q.value ?? null);
@@ -240,7 +276,7 @@ function applyMutation(
       if (mutation.psetName) {
         const componentKey = `pset:${mutation.psetName}`;
         // Materialize the (possibly empty) set.
-        componentFor(entity).set(componentKey, {});
+        startSet(componentKey);
         // `MutablePropertyView.createPropertySet()` (whole-pset creation, e.g.
         // `StoreEditor.addPropertySet`) records ONE CREATE_PROPERTY_SET mutation
         // for the whole set — `newValue` is the full properties array — and does
@@ -265,35 +301,48 @@ function applyMutation(
     case 'DELETE_QUANTITY_SET':
       if (mutation.setGlobalId !== undefined) throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
       if (mutation.psetName) {
-        const kind = mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset';
-        componentFor(entity).set(`${kind}:${mutation.psetName}`, null);
+        const componentKey = `${mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset'}:${mutation.psetName}`;
+        componentFor(entity).set(componentKey, null);
+        deletedSets.set(entity, (deletedSets.get(entity) ?? new Set()).add(componentKey));
       }
       break;
     case 'UPDATE_ATTRIBUTE':
-    case 'UPDATE_POSITIONAL_ATTRIBUTE':
-      if (mutation.attributeName) {
+      if (mutation.attributeName === 'PredefinedType') {
+        ctx.predefined.choose(entity, mutation, 'named');
+      } else if (mutation.attributeName) {
         setMember(entity, 'attr:core', mutation.attributeName, mutation.newValue ?? null);
       }
       break;
-    case 'CREATE_ENTITY':
+    case 'UPDATE_POSITIONAL_ATTRIBUTE':
+      if (mutation.attributeName) {
+        const match = /^@(\d+)$/.exec(mutation.attributeName);
+        if (match && ctx.predefined.isPredefinedSlot(entity, mutation.entityId, Number(match[1]))) {
+          ctx.predefined.choose(entity, mutation, 'positional');
+        } else {
+          setMember(entity, 'attr:core', mutation.attributeName, mutation.newValue ?? null);
+        }
+      }
+      break;
+    case 'CREATE_ENTITY': {
+      const ifcType = resolver.ifcTypeOf?.(mutation.entityId);
+      ctx.predefined.create(entity, mutation.entityId, ifcType);
       entityOps.set(entity, {
         op: 'add-entity',
         entity,
-        ifcType: resolver.ifcTypeOf?.(mutation.entityId),
+        ifcType,
       });
       break;
+    }
     case 'DELETE_ENTITY':
       entityOps.set(entity, { op: 'tombstone-entity', entity });
       break;
     case 'UPDATE_ENTITY_TYPE':
       // Retype = a class-component opinion; the wire layer serializes it
       // as `bsi::ifc::class` (code only, like add-entity). PredefinedType
-      // rides the core-attribute channel; explicit null clears it.
+      // rides the core-attribute channel once the final class is known (#15380).
       if (mutation.entityType) {
         setMember(entity, 'attr:class', 'code', mutation.entityType);
-        if (mutation.predefinedType !== undefined) {
-          setMember(entity, 'attr:core', 'PredefinedType', mutation.predefinedType);
-        }
+        ctx.predefined.retype(entity, mutation, mutation.entityType);
       }
       break;
     default:

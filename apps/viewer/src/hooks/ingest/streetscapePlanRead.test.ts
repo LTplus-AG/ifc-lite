@@ -41,13 +41,13 @@ const pand = (id: number) => ({
   type: 'Feature', properties: { identificatie: String(363_100_012_168_595 + id).padStart(16, '0'), status: 'Pand in gebruik' },
   geometry: { type: 'Polygon', coordinates: [ring(5)] },
 });
-const bgt = (id: string, points: number) => ({
+const bgt = (id: string, points: number, level: number | null = 0) => ({
   type: 'Feature', id, geometry: { type: 'Polygon', coordinates: [ring(points)] },
-  properties: { lokaal_id: id, version: 'v1', status: 'bestaand', eind_registratie: null, termination_date: null, relatieve_hoogteligging: 0 },
+  properties: { lokaal_id: id, version: 'v1', status: 'bestaand', eind_registratie: null, termination_date: null, relatieve_hoogteligging: level },
 });
 
 /** A vector tile with a road from corner to corner and a lake on one side of it. */
-function roadTile(): Uint8Array<ArrayBuffer> {
+function roadTile(withTree = false): Uint8Array<ArrayBuffer> {
   const varint = (value: number): number[] => value < 128 ? [value] : [value & 127 | 128, ...varint(value >> 7)];
   const field = (tag: number, body: number[]) => [tag << 3 | 2, ...varint(body.length), ...body];
   const text = (value: string) => [...new TextEncoder().encode(value)];
@@ -56,7 +56,8 @@ function roadTile(): Uint8Array<ArrayBuffer> {
   const layer = (name: string, cls: string, type: number, geometry: number[]) => field(3, [
     ...field(1, text(name)), ...field(2, [8, 1, ...field(2, [0, 0]), 24, type, ...field(4, geometry)]),
     ...field(3, text('class')), ...field(4, field(1, text(cls))), 40, ...varint(4096), 120, 2]);
-  return Uint8Array.from([...layer('transportation', 'minor', 2, across), ...layer('water', 'lake', 3, beside)]);
+  return Uint8Array.from([...layer('transportation', 'minor', 2, across), ...layer('water', 'lake', 3, beside),
+    ...(withTree ? layer('poi', 'tree', 1, [9, ...varint(1024), ...varint(7168)]) : [])]);
 }
 
 /** Replaces the network. The datum grid of the Netherlands is served unless the test says otherwise. */
@@ -110,7 +111,7 @@ test('a service that hangs costs its own layers, not the ones that finished', as
   time.abort(new Error('Out of time'));
   const plan = await reading;
   assert.deepEqual(summary(plan), {
-    road: ['unknown', 0], water: ['unknown', 0], bridge: ['unknown', 0], tree: ['received', 1], vegetation: ['unknown', 0],
+    road: ['unknown', 0], water: ['unknown', 0], bridge: ['unknown', 0], tree: ['received', 1], vegetation: ['unknown', 0], rail: ['unknown', 0],
   });
   assert.ok(plan.layers.filter(layer => layer.kind !== 'tree').every(layer => layer.reasons.length > 0), 'each missing layer has a cause');
 });
@@ -172,4 +173,52 @@ test('OpenFreeMap fills in what a service leaves out, with its own credit', asyn
   assert.deepEqual(lake?.outline?.map(line => line.length), [2], 'its shore, without the edges of the requested box');
   assert.ok(plan.layers.find(layer => layer.kind === 'road')?.attribution.some(credit => credit.datasetId === 'osm-openmaptiles'));
   assert.match(plan.layers.find(layer => layer.kind === 'tree')?.reasons.join(' ') ?? '', /Vienna tree inventory unavailable/);
+});
+
+const freeMap: Record<string, Answer> = {
+  '.pbf': () => new Response(roadTile(), { headers: { 'content-type': 'application/x-protobuf' } }),
+  'openfreemap.org': () => Response.json({ tiles: ['https://tiles.openfreemap.org/planet/20261214_190122_pt/{z}/{x}/{y}.pbf'], maxzoom: 14 }),
+};
+const roadsOf = (plan: StreetscapePlan) => plan.layers.find(layer => layer.kind === 'road')?.features;
+
+test('a road says whether it lies on the ground, if its source does', async t => {
+  answering(t, {
+    '/wegdeel/': () => rd([bgt('street', 5, 0), bgt('viaduct', 5, 1), bgt('tunnel', 5, -1), bgt('unsaid', 5, null)]),
+    '/bgt/': () => rd([]), 'openfreemap.org': refused,
+  });
+  const plan = await readPlanLayers({ ...AMSTERDAM, sources: [AMSTERDAM.sources[1]] });
+  assert.deepEqual(roadsOf(plan)?.map(road => road.onGround), [true, false, false, undefined]);
+  assert.equal(plan.groundRoads, undefined, 'the source answers for itself');
+});
+
+test('an OpenStreetMap road lies on the ground unless it is marked otherwise', async t => {
+  answering(t, { 'data.wien.gv.at': refused, ...freeMap });
+  assert.deepEqual(roadsOf(await readPlanLayers(VIENNA))?.map(road => road.onGround), [true]);
+});
+
+test('Helsinki’s street areas stay in the plan, and the roads for the terrain come from OpenStreetMap', async t => {
+  const [west, south, east, north] = [25_496_700, 6_673_100, 25_496_900, 6_673_300];
+  const area = { type: 'Polygon', coordinates: [[[west, south], [east, south], [east, north], [west, south]]] };
+  answering(t, {
+    'kartta.hel.fi': url => {
+      const name = url.searchParams.get('typeNames')?.replace('avoindata:', '');
+      return Response.json({ type: 'FeatureCollection', numberMatched: 1, crs: { properties: { name: 'urn:ogc:def:crs:EPSG::3879' } },
+        features: [{ id: `${name}.1`, geometry: area }] });
+    },
+    ...freeMap,
+  });
+  const box: StreetscapeWorkerRequest['bounds'] = [24.9265, 60.168, 24.9295, 60.1697];
+  const plan = await readPlanLayers({ bounds: box, sources: [{ provider: 'helsinki', bounds: [west, south, east, north] }], fallback: { bounds: box } });
+  assert.deepEqual(roadsOf(plan)?.map(road => [road.geometry.type, road.onGround]), [['MultiPolygon', undefined]]);
+  assert.deepEqual(plan.groundRoads?.features.map(road => [road.geometry.type, road.onGround]), [['LineString', true]]);
+  assert.ok(plan.groundRoads?.attribution.some(credit => credit.datasetId === 'osm-openmaptiles'), 'with its own credit');
+});
+
+test('an OpenFreeMap tree point retains the fallback credits and an unstated ground level', async t => {
+  const bounds: StreetscapeWorkerRequest['bounds'] = [0.001, 0.001, 0.004, 0.004];
+  answering(t, { ...freeMap, '.pbf': () => new Response(roadTile(true), { headers: { 'content-type': 'application/x-protobuf' } }) });
+  const plan = await readPlanLayers({ bounds, sources: [], fallback: { bounds } });
+  const trees = plan.layers.find(layer => layer.kind === 'tree');
+  assert.deepEqual(trees?.features.map(feature => [feature.geometry.type, feature.onGround]), [['Point', undefined]]);
+  assert.deepEqual(trees?.attribution.map(entry => entry.datasetId), ['openfreemap', 'openmaptiles', 'osm-openmaptiles']);
 });

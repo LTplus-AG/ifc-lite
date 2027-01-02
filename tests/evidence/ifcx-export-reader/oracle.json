@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Let a mismatched port digest through while keeping the new reader modules available to the tests.",
+  "key": "packages/ifcx/src/param/export-product.ts",
+  "mutation": "tests/evidence/ifcx-export-reader/regression.oracle.patch",
+  "test": "packages/ifcx/src/param/export-values.test.ts"
+}

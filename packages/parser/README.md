@@ -1,6 +1,6 @@
 # @ifc-lite/parser
 
-High-performance IFC parser. Tokenizes STEP files at high throughput, builds columnar TypedArray storage, and ships full type-safe coverage of all 776 IFC4 entities. IFC2X3, IFC4, and IFC4X3 files are detected and parsed at runtime; IFC5 (IFCX) files are handled via `parseAuto`.
+Columnar IFC parser for your own viewer or pipeline. Tokenizes STEP files, builds columnar TypedArray storage, and ships full type-safe coverage of all 776 IFC4 entities. Use `parseModel` for STEP or IFCZIP and check `report.completeness`. This checks the record scan, not schema validity or geometry. IFC2X3, IFC4, and IFC4X3 files are detected and parsed at runtime; mixed STEP and IFC5 (IFCX) inputs are handled via `parseAuto`.
 
 ## Installation
 
@@ -11,22 +11,27 @@ npm install @ifc-lite/parser
 ## Parse a file
 
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 
-const parser = new IfcParser();
-const buffer = await fetch('model.ifc').then(r => r.arrayBuffer());
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
 
-const t0 = performance.now();
-const store = await parser.parseColumnar(buffer, {
+const started = performance.now();
+const { store, report } = await parseModel(buffer, {
   onProgress: ({ phase, percent }) => console.log(`${phase}: ${percent.toFixed(1)}%`),
 });
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete record scan: ${report.completeness}`);
+}
 
-console.log(`Parsed ${store.entityCount} entities in ${(performance.now() - t0).toFixed(0)}ms`);
+// store.entities    - typed access by expressId
+// STEP property and quantity tables are empty. Use store.getProperties(id) and store.getQuantities(id) on demand.
+// store.spatialHierarchy.byStorey  - Map<storeyId, elementIds[]>
+console.log(`${store.entityCount} entities, schema ${store.schemaVersion} (${(performance.now() - started).toFixed(0)} ms)`);
 ```
 
-`parseColumnar()` is the canonical STEP parser. It uses TypedArray-backed storage,
-shared scan selection, and on-demand extraction for properties, quantities,
-materials, classifications, documents, and attributes.
+`parseModel` validates STEP or IFCZIP input and uses `parseColumnar`'s scan selection and TypedArray storage. It reads properties, quantities, materials, classifications, documents and attributes on demand.
 
 `extractDocumentsOnDemand(store, expressId, mutationView?)` folds current native
 document and association edits with the same positional precedence as STEP export.
@@ -34,24 +39,33 @@ Existing normalized document fields keep their casing. Optional target identity 
 `unresolved`/`sourceOrigin` distinguish unreadable metadata and immutable forwarded
 associations when source bytes are absent; such rows do not prove current membership.
 
-```typescript
-const store = await parser.parseColumnar(buffer);
+### Other ways
 
-// store.entities    - typed access by expressId
-// store.properties  - flattened pset table
-// store.quantities  - flattened qset table
-// store.spatialHierarchy.byStorey  - Map<storeyId, elementIds[]>
-console.log(`${store.entityCount} entities, schema ${store.schemaVersion}`);
-```
-
-To handle IFC5 (IFCX) files with the same entry point, use `parseAuto`:
+- **Best-effort recovery:** For recovery, import `IfcParser` from `@ifc-lite/parser` and call `new IfcParser().parseColumnar(buffer)`. It skips `parseModel`'s input checks and may return partial data.
+- **Keep a browser page responsive:** `WorkerParser` from `@ifc-lite/parser/browser` runs `parseColumnar()` in a Web Worker.
+- **Mixed STEP and IFCX inputs:** `parseAuto(buffer)` returns `{ format, data }`. STEP `data` is an `IfcDataStore`. IFCX `data` is an `IfcxParseResult` and the result also exposes `meshes`. For direct IFCX parsing or layer composition use [`@ifc-lite/ifcx`](https://www.npmjs.com/package/@ifc-lite/ifcx).
 
 ```typescript
 import { parseAuto } from '@ifc-lite/parser';
 
 const result = await parseAuto(buffer);
-// result.format is 'ifc' (STEP -> IfcDataStore) or 'ifcx' (JSON -> IfcxParseResult + meshes)
+// result.format is 'ifc' (data: IfcDataStore) or 'ifcx' (data: IfcxParseResult, meshes)
 ```
+
+### Project length units
+
+For STEP files, `store.lengthUnitScale` converts project lengths to metres.
+An `IfcConversionBasedUnitWithOffset` with a zero `ConversionOffset` uses
+the same conversion as an `IfcConversionBasedUnit`, including when another
+unit refers to it. A one-yard edge measures 0.9144 metres.
+
+A nonzero or unreadable length offset, or an `IfcContextDependentUnit` used
+for length, leaves the scale unconfirmed. So does a conversion-based length unit
+whose chain of units cannot be followed to metres: a unit it is given in is
+missing or cannot be read as a length, the chain loops, or it names more than eight further
+conversion-based units. The parser reports a unit diagnostic
+and sets `store.lengthUnitSource` to `'default'`. Geometry processing refuses
+to generate meshes for those declarations.
 
 ## Type-safe entity access
 
@@ -63,9 +77,11 @@ import { isKnownEntity, getEntityMetadata } from '@ifc-lite/parser';
 
 // Schema metadata
 const meta = getEntityMetadata('IfcWall');
-console.log(meta.parent);              // 'IfcBuildingElement'
-console.log(meta.inheritanceChain);    // ['IfcRoot', ..., 'IfcWall']
-console.log(meta.allAttributes);       // every attribute including inherited
+if (meta) {
+  console.log(meta.parent);              // 'IfcBuildingElement'
+  console.log(meta.inheritanceChain);    // ['IfcRoot', ..., 'IfcWall']
+  console.log(meta.allAttributes);       // every attribute including inherited
+}
 
 // Schema membership check
 console.log(isKnownEntity('IfcWall'));     // true
@@ -123,6 +139,11 @@ if (georef?.hasGeoreference) {
   console.log(`Grid north: ${georef.mapConversion?.xAxisAbscissa}, ${georef.mapConversion?.xAxisOrdinate}`);
 }
 ```
+
+In a file with several projects, the georeference can belong to a later project in another length unit than the
+file's (the first project's). Read the map conversion with `georeferenceLengthUnitScale(georef, store.lengthUnitScale ?? 1)`:
+it returns that project's unit (`georef.projectLengthUnitScale`) when there is one, else the file's. When the units of
+that project cannot be read, `projectLengthUnitScale` is `null` and only the CRS is returned.
 
 The exported, immutable `SI_PREFIX_MULTIPLIERS` table maps the exact `IfcSIPrefix`
 enumeration names to their numeric prefix factors. IFC readers and STEP compatibility writers
@@ -182,7 +203,7 @@ See the [Parsing Guide](https://ifclite.dev/docs/guide/parsing/) and [API Refere
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)
 
 `effectiveMetadataRecord(store, expressId, mutationView?)` is the shared native
 metadata read primitive used by classification, document and viewer structural

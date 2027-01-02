@@ -4,8 +4,9 @@
 
 import { ExpressIdsExhaustedError, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import { getInheritanceChainAcrossSchemas, isInstantiable, type IfcDataStore } from '@ifc-lite/parser';
-import { entityForPath, registerEntityPath, unregisterEntityPath } from './entity-paths';
+import { entityForPath, pathForEntity, registerEntityPath, unregisterEntityPath } from './entity-paths';
 import { applyRemoteAttribute } from './mutation-bridge';
+import { restoreRemoteSource } from './remote-entity-delete';
 import { collabNotice } from './collab-notices';
 export { deleteRemoteOverlayEntity } from './remote-entity-delete';
 
@@ -36,8 +37,14 @@ export function createRemoteOverlayEntity(
     if (currentOwner !== null) unregisterEntityPath(store, currentOwner);
     registerEntityPath(store, expressId, entityPath);
   };
+  const restored = restoreRemoteSource(store, view, entityPath, ifcClass);
+  if (restored !== null) {
+    register(restored);
+    return write(restored);
+  }
   const guid = entityPath.slice(entityPath.lastIndexOf('/') + 1);
-  if (sourceExpressId !== undefined && !view.isDeleted(sourceExpressId)) {
+  // The number is that of the file. In a model rebuilt from the room it can be another record, which has its own path.
+  if (sourceExpressId !== undefined && !view.isDeleted(sourceExpressId) && !pathForEntity(store, sourceExpressId)) {
     const source = store.getEntity?.(sourceExpressId);
     if (source && !store.entities.getGlobalId(sourceExpressId) && source.type.toUpperCase() === ifcClass.toUpperCase()) {
       register(sourceExpressId);

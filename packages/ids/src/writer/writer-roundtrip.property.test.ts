@@ -68,10 +68,12 @@ function number(g: Gen): number {
   return g.bool(0.7) ? g.pick(NUMBERS) : (g.next() - 0.5) * 10 ** g.int(-10, 12);
 }
 
-/** A bound in the lexical space of `base` (#7399): integer bases take no fraction. */
+/** A bound in the lexical space of `base` (#7399, #15613): integer bases take safe integers only. */
 function boundFor(g: Gen, base: string): number {
   const n = number(g);
-  return base === 'xs:integer' ? Math.trunc(n) || 0 : n;
+  if (base !== 'xs:integer') return n;
+  const t = Math.trunc(n) || 0;
+  return Number.isSafeInteger(t) ? t : Number.MAX_SAFE_INTEGER;
 }
 /** Date bounds are kept as lexemes on `temporalBounds` (#7399). */
 const DATES = ['2024-01-01', '1999-12-31Z', '2024-02-29+05:30', '0001-01-01'];

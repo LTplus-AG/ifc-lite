@@ -55,6 +55,8 @@ describe('schema registry compact encoding', () => {
       ]) {
         expect(registryFingerprint(mod.SCHEMA_REGISTRY)).toBe(registryFingerprint(expected));
         expect(mod.getSchemaRegistry()).toBe(mod.SCHEMA_REGISTRY);
+        // #15446: worker messages must be able to clone the public registry directly.
+        expect(registryFingerprint(structuredClone(mod.getSchemaRegistry()))).toBe(registryFingerprint(expected));
       }
     });
   }

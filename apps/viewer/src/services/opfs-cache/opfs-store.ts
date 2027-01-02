@@ -28,6 +28,8 @@ import {
   type OpfsManifest,
   type OpfsManifestEntry,
 } from './opfs-format.js';
+import { isAbortError } from '../../lib/runs/abort.js';
+import { isOutOfMemory } from './out-of-memory.js';
 import type { OpfsManifestReply, OpfsWorkerCall, OpfsWorkerRequest, OpfsWorkerResponse } from './opfs-io.worker.js';
 
 export interface OpfsLookupResult {
@@ -39,6 +41,8 @@ export interface OpfsStreamingRead {
   gpu: Promise<ArrayBuffer | null>;
   meta: Promise<ArrayBuffer | null>;
   source: Promise<ArrayBuffer | null>;
+  /** A cancelled read or memory shortage says nothing about the stored copy (#15335). */
+  interrupted(): boolean;
 }
 
 export interface RetainedOpfsRead extends OpfsStreamingRead {
@@ -80,7 +84,7 @@ class OpfsWorkerClient {
         return;
       }
       this.pending.delete(msg.id);
-      if (msg.kind === 'error') rpc.reject(new Error(msg.message));
+      if (msg.kind === 'error') rpc.reject(msg.aborted ? new DOMException(msg.message, 'AbortError') : new Error(msg.message));
       else if (msg.kind === 'manifest') rpc.resolve(msg);
       else rpc.resolve(undefined);
     };
@@ -156,31 +160,16 @@ class OpfsWorkerClient {
 
   /** Read `gpu.bin`, `meta.bin`, and `source.bin` pipelined so GPU adoption runs immediately. */
   readSnapshotFiles(dirName: string): OpfsStreamingRead {
-    let resolveGpu!: (b: ArrayBuffer | null) => void;
-    let resolveMeta!: (b: ArrayBuffer | null) => void;
-    let resolveSource!: (b: ArrayBuffer | null) => void;
-    const gpu = new Promise<ArrayBuffer | null>((r) => { resolveGpu = r; });
-    const meta = new Promise<ArrayBuffer | null>((r) => { resolveMeta = r; });
-    const source = new Promise<ArrayBuffer | null>((r) => { resolveSource = r; });
-    const received = new Set<string>();
-    const dispatch = (name: string, buf: ArrayBuffer | null) => {
-      received.add(name);
-      if (name === 'gpu.bin') resolveGpu(buf);
-      else if (name === 'meta.bin') resolveMeta(buf);
-      else if (name === 'source.bin') resolveSource(buf);
-    };
-    void this.call<void>(
-      { kind: 'readFiles', dirName, files: ['gpu.bin', 'meta.bin', 'source.bin'] },
-      undefined,
-      dispatch,
-    ).catch((err: unknown) => {
+    const parts = new Map<string, (buffer: ArrayBuffer | null) => void>();
+    const part = (name: string) => new Promise<ArrayBuffer | null>((resolve) => { parts.set(name, resolve); });
+    let interrupted = false;
+    const read = { gpu: part('gpu.bin'), meta: part('meta.bin'), source: part('source.bin'), interrupted: () => interrupted };
+    void this.call<void>({ kind: 'readFiles', dirName, files: [...parts.keys()] }, undefined, (name, buffer) => parts.get(name)?.(buffer)).catch((err: unknown) => {
+      interrupted = isAbortError(err) || isOutOfMemory(err);
+      if (isAbortError(err)) return;
       console.warn('[OPFS Cache] streaming read failed:', err);
-    }).finally(() => {
-      if (!received.has('gpu.bin')) resolveGpu(null);
-      if (!received.has('meta.bin')) resolveMeta(null);
-      if (!received.has('source.bin')) resolveSource(null);
-    });
-    return { gpu, meta, source };
+    }).finally(() => { for (const resolve of parts.values()) resolve(null); }); // nothing for a part that has arrived
+    return read;
   }
 
   async readCpuFile(dirName: string): Promise<ArrayBuffer | null> {
@@ -321,7 +310,8 @@ export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): RetainedOpfsRea
       ready(null);
     });
   });
-  const stream = lease.then(release => release ? client.readSnapshotFiles(entry.dirName) : null).catch(error => {
+  let started: OpfsStreamingRead | null = null;
+  const stream = lease.then(release => (started = release ? client.readSnapshotFiles(entry.dirName) : null)).catch(error => {
     console.warn('[OPFS Cache] retained snapshot read failed:', error);
     return null;
   });
@@ -329,6 +319,7 @@ export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): RetainedOpfsRea
     gpu: stream.then(read => read?.gpu ?? null),
     meta: stream.then(read => read?.meta ?? null),
     source: stream.then(read => read?.source ?? null),
+    interrupted: () => started?.interrupted() ?? true,
     release: () => { void lease.then(release => release?.()); },
   };
 }

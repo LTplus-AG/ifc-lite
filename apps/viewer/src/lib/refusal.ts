@@ -12,15 +12,19 @@
  * that has no catalogue; its English is shown as it is.
  */
 
+import { SetRenameConflictError } from '@ifc-lite/mutations';
 import { getLocale, resolve, resolveEnglish } from '@/i18n/registry';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import type { TranslationParameter } from '@/i18n/types';
 
+/** A number in the format of the language it is shown in, and what follows it, such as ` m`. */
+export interface ShownNumber { readonly number: number; readonly after?: string }
+
 export interface RefusalMessage {
   readonly labelKey: TranslationKey;
   /** A refusal as a parameter is resolved together with the sentence that quotes it. */
-  readonly params?: Readonly<Record<string, TranslationParameter | Refusal>>;
+  readonly params?: Readonly<Record<string, TranslationParameter | Refusal | ShownNumber>>;
 }
 
 export interface Refusal {
@@ -44,6 +48,18 @@ export function refusal(labelKey: TranslationKey, params?: RefusalMessage['param
 /** The refusal behind a caught error: the one it was thrown with, else its own words. */
 export function refusalFrom(error: unknown): Refusal {
   if (error instanceof RefusalError) return error.refusal;
+  if (error instanceof SetRenameConflictError) {
+    const message: RefusalMessage = {
+      labelKey: 'editRefusal.setRenameConflict',
+      params: {
+        entityId: error.entityId,
+        memberName: error.memberName,
+        newName: error.newName,
+        oldName: error.oldName,
+      },
+    };
+    return { reason: error.message, message };
+  }
   return { reason: error instanceof Error ? error.message : String(error) };
 }
 
@@ -61,15 +77,26 @@ export class RefusalError extends Error {
 export const refused = ({ reason, message }: Refusal): Refused => ({ ok: false, reason, ...(message && { message }) });
 export const failedEdit = ({ reason, message }: Refusal): FailedEdit => ({ error: reason, ...(message && { message }) });
 
+const PARENTHETICAL_DETAIL_KEYS = new Set<string>([
+  'workflowRefusal.bcf.outcomeUnknown.createTopic',
+  'workflowRefusal.bcf.outcomeUnknown.createComment',
+]);
+
 /** A message in the language `t` speaks. Call it where the text is shown, and keep the message, not the result. */
 export function messageText({ labelKey, params }: RefusalMessage, t: Translate = resolve): string {
   if (!params) return t(labelKey);
   const resolved: Record<string, TranslationParameter> = {};
+  const locale = t === resolveEnglish ? 'en' : getLocale();
   for (const [name, value] of Object.entries(params)) {
-    resolved[name] = typeof value === 'object' ? (t === resolveEnglish ? value.reason : shownRefusal(value, t)) : value;
+    resolved[name] = typeof value === 'object' && 'number' in value
+      ? formatLocaleNumber(locale, value.number, { maximumSignificantDigits: 9, useGrouping: false }) + (value.after ?? '')
+      : typeof value === 'object' ? (t === resolveEnglish ? value.reason : shownRefusal(value, t)) : value;
+  }
+  if (PARENTHETICAL_DETAIL_KEYS.has(labelKey) && typeof resolved.detail === 'string') {
+    resolved.detail = resolved.detail.replace(/\.$/, '');
   }
   if (typeof resolved.count === 'number' && resolved.countDisplay === undefined) {
-    resolved.countDisplay = formatLocaleNumber(t === resolveEnglish ? 'en' : getLocale(), resolved.count);
+    resolved.countDisplay = formatLocaleNumber(locale, resolved.count);
   }
   return t(labelKey, resolved);
 }

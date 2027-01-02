@@ -4,6 +4,7 @@
 
 import type { SerializedEntityBlocks } from './entity-block-index.js';
 import type { AppendScanPayload } from './opfs-storage-host.js';
+import type { ProjectUnitClasses } from './project-unit-classes.js';
 import type { UnboundedTileMeta } from './tile-codec.js';
 import type { UnboundedSpatialTreeData } from './unbounded-spatial-tree.js';
 
@@ -11,8 +12,14 @@ type Point = [number, number, number];
 
 export interface ScanFrame {
   lengthScale: number;
+  /** The scan measures no angles. It only compares this one with those of the projects. */
+  planeAngleToRadians?: number;
   rtcZup: Point;
   needsShift: boolean;
+  /** The scout could not establish a usable scale. A duplicate may replace that unit in the full scan. */
+  lengthUnitRefused?: true;
+  /** Resolve a missing scout reference against the block index before publishing geometry. */
+  lengthUnitPending?: true;
 }
 
 export interface ScoutResult extends ScanFrame {
@@ -20,6 +27,8 @@ export interface ScoutResult extends ScanFrame {
   planeAngleToRadians: number;
   /** What the scan assumed about the units and wrote to the console. */
   unitReports?: string[];
+  /** The units of the projects in the head, when they differ. The full scan reads all of them. */
+  projectUnits?: ProjectUnitClasses;
   preamble: Uint8Array;
   blocks: SerializedEntityBlocks;
   firstProductIds: Uint32Array;
@@ -34,6 +43,7 @@ export interface ScoutResult extends ScanFrame {
   typeVals: Uint32Array;
   window0BoundsMin: Point;
   window0BoundsMax: Point;
+  shadowedRecords?: Blob;
 }
 
 export interface ScanCompletePayload {
@@ -50,6 +60,14 @@ export interface ScanCompletePayload {
   spatialTree: UnboundedSpatialTreeData;
   /** Set when the heights of storeys are looked up. */
   unreadStoreys?: number;
+  shadowedRecords?: File;
+  unresolvedDuplicates?: true;
+  joinedBlocks?: boolean;
+  /** With more than one, in the order of the file. */
+  projectIds?: number[];
+  /** What the second scan was made with, in place of what the scout said. */
+  replayUnits?: Pick<ScoutResult, 'lengthScale' | 'planeAngleToRadians' | 'unitReports' | 'projectUnits'>
+    & Partial<Pick<ScanFrame, 'rtcZup' | 'needsShift'>>;
 }
 
 // The hot tables live in OPFS. Bound the remaining resident metadata too,
@@ -62,12 +80,15 @@ export const MAX_TILES = 2 ** 19;
 export const SCAN_CREDITS = 4;
 export type ScanRequest =
   | { kind: 'scout'; file: File; wasmModule: WebAssembly.Module | null }
-  | { kind: 'scanFull'; file: File; frame: ScanFrame }
+  | { kind: 'scanFull'; file: File; frame: ScanFrame; folder?: string }
+  | { kind: 'replayReady' }
   | { kind: 'credit' };
 
 export type ScanReply =
   | { kind: 'scoutDone'; scout: ScoutResult }
   | { kind: 'scanBatch'; batch: AppendScanPayload; bytesScanned: number; totalEntities: number }
+  | { kind: 'scanAlive'; limitMs: number }
+  | { kind: 'scanReplay'; projectUnits?: true }
   | { kind: 'scanComplete'; result: ScanCompletePayload }
   | { kind: 'error'; error: string; lengthUnitRefused?: true };
 

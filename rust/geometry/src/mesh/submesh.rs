@@ -121,6 +121,7 @@ impl SubMeshCollection {
         for sub in self.sub_meshes {
             combined.merge(&sub.mesh);
         }
+        combined.drop_duplicate_restored_needles();
         combined
     }
 

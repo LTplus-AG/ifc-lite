@@ -26,6 +26,7 @@ interface TerrainCandidate {
   area: number;
   verticalCrs?: string;
   approximateHeights?: boolean;
+  sourceDatasetId?: string;
 }
 
 const BARY_EPS = -1e-7;
@@ -147,7 +148,7 @@ function isCellCoveredByTriangles(cellTris: readonly ProjectedTriangle[], x0: nu
 }
 
 function rasterizeTerrainCandidate(candidate: TerrainCandidate, gridSize: number): TerrainGroundGrid | null {
-  const { tris, minE, minN, maxE, maxN, verticalCrs, approximateHeights } = candidate;
+  const { tris, minE, minN, maxE, maxN, verticalCrs, approximateHeights, sourceDatasetId } = candidate;
   const spanE = maxE - minE;
   const spanN = maxN - minN;
   if (!(spanE > 0) || !(spanN > 0)) return null;
@@ -226,6 +227,7 @@ function rasterizeTerrainCandidate(candidate: TerrainCandidate, gridSize: number
     minE, minN, maxE, maxN, cols, rows, heights, cellCovered,
     ...(verticalCrs ? { verticalCrs } : {}),
     ...(approximateHeights ? { approximateHeights: true } : {}),
+    ...(sourceDatasetId ? { sourceDatasetId } : {}),
   };
 }
 
@@ -305,6 +307,8 @@ export function extractTerrainGroundGrid(
 
     if (tris.length === 0 || !(maxE > minE) || !(maxN > minN)) continue;
     const approximateHeights = info.issues.some((issue) => issue.code === APPROXIMATE_HEIGHTS);
+    const sources = info.snapshot?.sources ?? [];
+    const sourceDatasetId = sources.length === 1 ? sources[0].datasetId : undefined;
     candidates.push({
       tris,
       minE,
@@ -315,6 +319,7 @@ export function extractTerrainGroundGrid(
       area: (maxE - minE) * (maxN - minN),
       verticalCrs: ref.vertical?.id,
       ...(approximateHeights ? { approximateHeights: true } : {}),
+      ...(sourceDatasetId ? { sourceDatasetId } : {}),
     });
   }
 

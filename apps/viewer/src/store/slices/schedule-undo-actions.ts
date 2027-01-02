@@ -116,8 +116,12 @@ export function commitEdit(
     const newDirty = new Set(state.dirtyModels);
     if (sourceModelId) newDirty.add(sourceModelId);
     const bump = (state.mutationVersion ?? 0) + 1;
+    const txnPatch = state.scheduleTransaction.active && !state.scheduleTransaction.dirty
+      ? { scheduleTransaction: { ...state.scheduleTransaction, dirty: true } }
+      : null;
     return {
       ...extra,
+      ...txnPatch,
       scheduleData: next,
       scheduleRange: range,
       scheduleIsEdited: true,
@@ -265,30 +269,50 @@ export function createScheduleUndoActions(set: ScheduleSet, get: ScheduleGet): S
     beginScheduleTransaction: (label) => {
       const s = get();
       if (s.scheduleTransaction.active) return;
+      // Hold the pre-transaction snapshot outside the undo stack so a cancelled
+      // or no-op drag neither evicts history at the 50-entry cap nor clears redo (#15623).
+      const snapshot: ScheduleFullSnapshot | null = s.scheduleData
+        ? {
+            kind: 'full',
+            label,
+            data: cloneExtraction(s.scheduleData),
+            range: s.scheduleRange,
+            isEdited: s.scheduleIsEdited,
+          }
+        : null;
       set({
         scheduleTransaction: {
           active: true,
           label,
           pushedAt: s.scheduleUndoStack.length,
+          snapshot,
+          dirty: false,
         },
       });
-      pushScheduleSnapshot(get, set, label, /* forceIgnoreTxn */ true);
     },
 
     endScheduleTransaction: () => {
-      set({ scheduleTransaction: { active: false, label: '', pushedAt: -1 } });
+      const s = get();
+      const txn = s.scheduleTransaction;
+      const closed = { active: false, label: '', pushedAt: -1 };
+      if (!txn.active || !txn.dirty || !txn.snapshot) {
+        set({ scheduleTransaction: closed });
+        return;
+      }
+      const nextUndo = [...s.scheduleUndoStack, txn.snapshot].slice(-SCHEDULE_STACK_MAX);
+      set({
+        scheduleUndoStack: nextUndo,
+        scheduleRedoStack: [], // fork — clear redo only on committed change
+        scheduleTransaction: closed,
+      });
     },
 
     abortScheduleTransaction: () => {
       const s = get();
       const txn = s.scheduleTransaction;
       if (!txn.active) return;
-      if (s.scheduleUndoStack.length === txn.pushedAt + 1) {
-        const entry = s.scheduleUndoStack[s.scheduleUndoStack.length - 1];
-        if (entry.label === txn.label) {
-          const newUndo = s.scheduleUndoStack.slice(0, -1);
-          applySnapshot(get, set, entry, newUndo, s.scheduleRedoStack);
-        }
+      if (txn.dirty && txn.snapshot) {
+        applySnapshot(get, set, txn.snapshot, s.scheduleUndoStack, s.scheduleRedoStack);
       }
       set({ scheduleTransaction: { active: false, label: '', pushedAt: -1 } });
     },

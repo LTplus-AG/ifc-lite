@@ -12,6 +12,8 @@
  * purely `project-units.ts`'s private lookup-table half.
  */
 
+import type { ResolvedUnit } from './project-unit-set.js';
+
 /** How a measure value type maps onto the file's declared units. */
 export type MeasureUnit =
   | { kind: 'typed'; unitType: string; defaultSymbol: string }
@@ -33,6 +35,21 @@ const SI_PREFIX_SYMBOLS: Record<string, string> = {
   DECA: 'da', DECI: 'd', CENTI: 'c', MILLI: 'm', MICRO: 'µ', NANO: 'n',
   PICO: 'p', FEMTO: 'f', ATTO: 'a',
 };
+
+/** The symbols of `IfcSIUnit` DEGREE_CELSIUS, alone or with a prefix (`m°C`): their zero is not that of kelvin. */
+const CELSIUS_SYMBOLS: ReadonlySet<string> = new Set(['', ...Object.values(SI_PREFIX_SYMBOLS)].map((prefix) => `${prefix}°C`));
+
+/** 0 °C in kelvin. */
+const CELSIUS_ZERO_K = 273.15;
+
+/**
+ * What to add after `siScale` for a value in `unit`, of the unit type `unitType`: `si = value * siScale + offset`. An
+ * `IfcSIUnit` in `DEGREE_CELSIUS` has no `siOffset`, only its symbol says that its zero is not that of kelvin. Any
+ * other kind of unit gets no offset: a value per degree is about a temperature difference.
+ */
+export function unitSiOffset(unit: Pick<ResolvedUnit, 'symbol' | 'siOffset'>, unitType: string | undefined): number {
+  return unit.siOffset ?? (unitType === 'THERMODYNAMICTEMPERATUREUNIT' && CELSIUS_SYMBOLS.has(unit.symbol) ? CELSIUS_ZERO_K : 0);
+}
 
 interface SiName {
   symbol: string;
@@ -132,6 +149,22 @@ const SUPERSCRIPT_DIGITS: Record<string, string> = {
 function superscript(mag: number): string {
   if (mag === 1) return '';
   return String(mag).split('').map(c => SUPERSCRIPT_DIGITS[c] ?? c).join('');
+}
+
+/**
+ * Derive an omitted area (`power = 2`) or volume (`power = 3`) unit from the
+ * project's length unit (#14995). Mirrors `derived_length_power_unit` in
+ * `rust/core/src/project_units/symbols.rs`.
+ */
+export function derivedLengthPowerUnit(
+  length: { symbol: string; siScale: number },
+  power: 2 | 3,
+  defaultSymbol: string,
+): { symbol: string; siScale: number } | null {
+  if (length.siScale === 1 && length.symbol === 'm') return { symbol: defaultSymbol, siScale: 1.0 };
+  const siScale = length.siScale ** power;
+  if (!Number.isFinite(siScale) || siScale <= 0) return null;
+  return { symbol: length.symbol ? `${length.symbol}${superscript(power)}` : '', siScale };
 }
 
 /** Compose a derived-unit symbol from `(symbol, exponent)` pairs. */

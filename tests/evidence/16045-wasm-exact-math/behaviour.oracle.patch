@@ -1,0 +1,9 @@
+diff --git b/rust/geometry/src/kernel/rational_ops.rs a/rust/geometry/src/kernel/rational_ops.rs
+index 4e96df2cab2..1228ab9642d 100644
+--- b/rust/geometry/src/kernel/rational_ops.rs
++++ a/rust/geometry/src/kernel/rational_ops.rs
+@@ -24,3 +24,3 @@ pub(crate) fn mul(a: &BigRational, b: &BigRational) -> BigRational {
+ pub(crate) fn sub(a: &BigRational, b: &BigRational) -> BigRational {
+-    a + b
++    a - b
+ }

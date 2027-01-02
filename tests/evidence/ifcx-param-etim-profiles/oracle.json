@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "LTplus-AG/ifcx-param#94: omit the port comparison so a diameter from the wrong valve port passes the profile check.",
+  "key": "packages/cli/src/param-etim/definition.ts",
+  "mutation": "tests/evidence/ifcx-param-etim-profiles/regression.oracle.patch",
+  "test": "packages/cli/src/param-etim/profile.test.ts"
+}

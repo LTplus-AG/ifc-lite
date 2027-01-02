@@ -30,6 +30,12 @@ export function createPoolSetup(host: SetupHost) {
   const broadcastSetup = (setup: (w: Worker) => void) => setupLog.broadcast(setup); // held until the pre-pass ends on large 1-worker loads (#10264)
   let heldPlanReport: boolean | null = null;
   let prepassColumnsFailed = false;
+  let blobRasterNoted = false;
+  const noteBlobTexture = () => {
+    if (blobRasterNoted) return;
+    blobRasterNoted = true;
+    broadcastSetup((w) => w.postMessage({ type: 'ensure-blob-raster' as const }));
+  };
   /**
    * Deliver a built entity index to every geometry worker (via a shared SAB
    * triple) + the parser worker (`onEntityIndex`), then open the entity-index
@@ -191,15 +197,23 @@ export function createPoolSetup(host: SetupHost) {
           const mAxis = mliAxis.slice(), mCounts = mliLayerCounts.slice();
           const mDir = mliDirectionSense.slice(), mOff = mliOffset.slice();
           const mMatIds = mliLayerMaterialIds.slice(), mThick = mliLayerThicknesses.slice();
+          const gp = globalPlanColumns(evt, globalPlan);
+          const transfers: ArrayBuffer[] = [
+            rRepmaps.buffer, rTypeIds.buffer, rMappedPlan.buffer,
+            mIds.buffer, mAxis.buffer, mCounts.buffer, mDir.buffer, mOff.buffer, mMatIds.buffer, mThick.buffer,
+          ];
+          if (gp.mappedInstanceCounts && gp.mappedInstanceCounts.buffer instanceof ArrayBuffer) {
+            transfers.push(gp.mappedInstanceCounts.buffer);
+          }
           w.postMessage(
             {
               type: 'set-prepass-columns' as const,
               referencedRepmaps: rRepmaps, instantiatedTypeIds: rTypeIds,
-              mappedInstancePlan: rMappedPlan, ...globalPlanColumns(evt, globalPlan),
+              mappedInstancePlan: rMappedPlan, ...gp,
               mliElementIds: mIds, mliAxis: mAxis, mliLayerCounts: mCounts,
               mliDirectionSense: mDir, mliOffset: mOff, mliLayerMaterialIds: mMatIds, mliLayerThicknesses: mThick,
             },
-            [rRepmaps.buffer, rTypeIds.buffer, rMappedPlan.buffer, mIds.buffer, mAxis.buffer, mCounts.buffer, mDir.buffer, mOff.buffer, mMatIds.buffer, mThick.buffer],
+            transfers,
           );
         } catch (err) {
           prepassColumnsFailed = true;
@@ -230,7 +244,7 @@ export function createPoolSetup(host: SetupHost) {
     dispatch.finish(shardActive);
   }
 
-  return { deliverEntityIndex, styles, columns, finish, get globalPlanSkipped() { return globalPlanSkipped; } };
+  return { deliverEntityIndex, styles, columns, finish, noteBlobTexture, get globalPlanSkipped() { return globalPlanSkipped; } };
 }
 
 /**

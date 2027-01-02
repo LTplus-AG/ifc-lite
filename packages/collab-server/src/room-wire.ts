@@ -19,7 +19,7 @@ export const MESSAGE_AWARENESS = 1;
  * `applyAwarenessUpdate` decodes it as a no-op, but it is a real WebSocket
  * message, which is the point. See `Room.sendKeepalive`.
  */
-const EMPTY_AWARENESS_UPDATE = new Uint8Array([0]);
+const KEEPALIVE = framePayload(MESSAGE_AWARENESS, new Uint8Array([0]));
 
 /**
  * Hard ceiling on a single awareness frame. Presence/cursor payloads are
@@ -36,26 +36,40 @@ export function encodeSyncStep1Message(doc: Y.Doc): Uint8Array {
   return encoding.toUint8Array(enc);
 }
 
+// Copy the payload straight into the final frame instead of through encoder
+// chunks. The message tags and lengths below 128 are single-byte varUints.
+function framePayload(type: number, payload: Uint8Array, subtype?: number): Uint8Array {
+  if (payload.byteLength < 128) {
+    const offset = subtype === undefined ? 2 : 3;
+    const frame = new Uint8Array(offset + payload.byteLength);
+    frame[0] = type;
+    if (subtype !== undefined) frame[1] = subtype;
+    frame[offset - 1] = payload.byteLength;
+    frame.set(payload, offset);
+    return frame;
+  }
+  const enc = encoding.createEncoder();
+  encoding.writeVarUint(enc, type);
+  if (subtype !== undefined) encoding.writeVarUint(enc, subtype);
+  encoding.writeVarUint(enc, payload.byteLength);
+  const header = encoding.toUint8Array(enc);
+  const frame = new Uint8Array(header.length + payload.byteLength);
+  frame.set(header);
+  frame.set(payload, header.length);
+  return frame;
+}
+
 /** Encode a doc update broadcast frame. */
 export function encodeSyncUpdateMessage(update: Uint8Array): Uint8Array {
-  const enc = encoding.createEncoder();
-  encoding.writeVarUint(enc, MESSAGE_SYNC);
-  syncProtocol.writeUpdate(enc, update);
-  return encoding.toUint8Array(enc);
+  return framePayload(MESSAGE_SYNC, update, syncProtocol.messageYjsUpdate);
 }
 
 /** Encode an awareness update frame for the given client IDs. */
 export function encodeAwarenessMessage(awareness: Awareness, clients: number[]): Uint8Array {
-  const enc = encoding.createEncoder();
-  encoding.writeVarUint(enc, MESSAGE_AWARENESS);
-  encoding.writeVarUint8Array(enc, encodeAwarenessUpdate(awareness, clients));
-  return encoding.toUint8Array(enc);
+  return framePayload(MESSAGE_AWARENESS, encodeAwarenessUpdate(awareness, clients));
 }
 
 /** Encode an empty awareness keepalive frame. */
 export function encodeKeepaliveMessage(): Uint8Array {
-  const enc = encoding.createEncoder();
-  encoding.writeVarUint(enc, MESSAGE_AWARENESS);
-  encoding.writeVarUint8Array(enc, EMPTY_AWARENESS_UPDATE);
-  return encoding.toUint8Array(enc);
+  return KEEPALIVE.slice();
 }

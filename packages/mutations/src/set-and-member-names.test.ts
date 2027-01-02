@@ -84,7 +84,7 @@ interface Case {
   edits: (model: Model) => unknown;
   /** Undo and redo, and edits that no journal carries. */
   later?: (model: Model) => unknown;
-  expected: Sets | ((kind: Kind) => Sets);
+  expected: Sets;
 }
 
 const cases: Record<string, Case> = {
@@ -116,6 +116,10 @@ const cases: Record<string, Case> = {
     file: { Q: { B: 1 }, 'Q:Part': { A: 2 } }, edits: m => m.drop('Q').create('Q', { 'Part:Net': 2 }).set('Q:Part', 'Net', 7).drop('Q'),
     expected: { 'Q:Part': { A: 2, Net: 7 } },
   },
+  'deleting a set written again leaves the row of the other set': {
+    file: { Q: { B: 1 }, 'Q:Part': { A: 2 } }, edits: m => m.drop('Q').set('Q', 'Part:Net', 2).set('Q:Part', 'Net', 7).drop('Q'),
+    expected: { 'Q:Part': { A: 2, Net: 7 } },
+  },
   'deleting a set leaves a row that the file’s new name of another set brought': {
     file: { Q: { B: 1 }, R: { A: 2 } },
     edits: m => {
@@ -144,7 +148,7 @@ const cases: Record<string, Case> = {
       expect(m.row('Q:X', 'A')?.value).toBe(7);
       expect(m.row('Q', 'X:A')).toBeUndefined();
     },
-    expected: (kind): Sets => (kind === 'property' ? { Q: { B: 1 }, 'Q:X': { A: 7 } } : { Q: { B: 1 } }),
+    expected: { Q: { B: 1 }, 'Q:X': { A: 7 } },
   },
   'a creation that names X:A leaves the value of Q:X, also after undo and redo': {
     file: { 'Q:X': { A: 2 } }, edits: m => m.set('Q:X', 'A', 9).create('Q', { 'X:A': 5 }), later: m => m.undo('Q').redo('Q'),
@@ -157,21 +161,20 @@ describe('sets and members whose joined names are the same (#14841)', () => {
 
   for (const kind of KINDS) describe(kind, () => {
     for (const [name, { file, edits, later, expected }] of Object.entries(cases)) {
-      const want = typeof expected === 'function' ? expected(kind) : expected;
       it(`${name}: in one view`, () => {
         const model = new Model(kind, file);
         edits(model); later?.(model);
-        expect(model.shown()).toEqual(want);
+        expect(model.shown()).toEqual(expected);
       });
       it(`${name}: after a journal export and import`, () => {
         const model = new Model(kind, file);
         edits(model); model.importJournal(); later?.(model);
-        expect(model.shown()).toEqual(want);
+        expect(model.shown()).toEqual(expected);
       });
       it(`${name}: saved and opened after every step`, () => {
         const model = new Model(kind, file, true);
         edits(model); later?.(model);
-        expect(model.shown()).toEqual(want);
+        expect(model.shown()).toEqual(expected);
       });
     }
 

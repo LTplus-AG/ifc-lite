@@ -77,7 +77,6 @@ export interface SurfaceCommandDefinition {
   ribbonTooltipKey?: TranslationKey;
   contextLabelKey?: TranslationKey;
   contextLabelParams?: (state: SurfaceCommandState) => TranslationParameters;
-  contextIcon?: Command['icon'];
   contextShortcut?: Command['shortcut'];
   surfaces: readonly CommandSurface[];
   enabled: (state: SurfaceCommandState) => boolean;

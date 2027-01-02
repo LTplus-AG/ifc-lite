@@ -7,7 +7,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { structuralReferenceAttributes } from './_structural-reference.js';
 import { asRef } from './style-entity-reader.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
-import { ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 import { assertActivitySchema, assertBoolean, assertEnum, type ActivityAnchor, type ActivityParams } from './_structural-activity.js';
 
 export interface StructuralCurveActionInStoreParams extends ActivityParams {
@@ -55,5 +55,5 @@ export function addStructuralCurveActionToStore(editor: StoreEditor, anchor: Act
   }
   if (params.PredefinedType === 'USERDEFINED' && !params.ObjectType) throw new Error(`${label}: USERDEFINED requires ObjectType`);
   if (params.ProjectedOrTrue === 'PROJECTED_LENGTH' && params.GlobalOrLocal === 'LOCAL_COORDS') throw new Error(`${label}: PROJECTED_LENGTH requires GLOBAL_COORDS`);
-  return editor.addEntity('IfcStructuralCurveAction', [productGuid(params, anchor.guidRandom), ownerHistoryRef(anchor.ownerHistoryId), params.Name ?? null, params.Description ?? null, params.ObjectType ?? null, null, null, `#${params.AppliedLoad}`, `.${params.GlobalOrLocal ?? 'GLOBAL_COORDS'}.`, params.DestabilizingLoad ?? null, params.ProjectedOrTrue ? `.${params.ProjectedOrTrue}.` : null, `.${params.PredefinedType ?? 'NOTDEFINED'}.`]).expressId;
+  return editor.addEntity('IfcStructuralCurveAction', [productGuid(params, anchor.guidRandom), ownerHistoryRef(anchor.ownerHistoryId), stepText(params.Name), stepText(params.Description), stepText(params.ObjectType), null, null, `#${params.AppliedLoad}`, `.${params.GlobalOrLocal ?? 'GLOBAL_COORDS'}.`, params.DestabilizingLoad ?? null, params.ProjectedOrTrue ? `.${params.ProjectedOrTrue}.` : null, `.${params.PredefinedType ?? 'NOTDEFINED'}.`]).expressId;
 }

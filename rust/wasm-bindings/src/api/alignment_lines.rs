@@ -79,6 +79,10 @@ pub(crate) fn extract_alignment_line_vertices(
     content: &str,
     frame: Option<MeshFrame>,
 ) -> Vec<f32> {
+    ifc_lite_geometry::with_alignment_sampling_budget(|| extract_lines(content, frame))
+}
+
+fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
     let entity_index = build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, entity_index);
 
@@ -86,16 +90,20 @@ pub(crate) fn extract_alignment_line_vertices(
     // pipeline does, so the alignment shares the model's scale; a refused
     // length unit draws nothing (#7678), like the grid and symbolic overlays.
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
-    let router = GeometryRouter::with_units(content, &mut decoder);
-    if router.length_unit_refused() {
+    let first_scales = ifc_lite_processing::prepass::resolve_unit_scales(content.as_bytes(), None, &mut decoder);
+    let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::from_decoder(
+        content.as_bytes(), &first_scales, &mut decoder,
+    );
+    if unit_plan.all_refused() {
         return Vec::new();
     }
-    let unit_scale = router.unit_scale();
+    let router = GeometryRouter::with_units(content, &mut decoder);
+    let default_scale = router.unit_scale();
 
     // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
     // otherwise the standalone whole-source choice (#4665, #4799).
     let rtc = frame
-        .unwrap_or_else(|| MeshFrame::for_overlay(&router, content.as_bytes(), &mut decoder))
+        .unwrap_or_else(|| MeshFrame::for_overlay_in_units(&unit_plan, &router, content.as_bytes(), &mut decoder))
         .rtc_offset();
 
     // Pass 1 keeps only the alignment spans to size each one's share; pass 2
@@ -111,24 +119,42 @@ pub(crate) fn extract_alignment_line_vertices(
     let max_segments = segments_per_axis(spans.len());
 
     let mut out: Vec<f32> = Vec::new();
+    let mut omitted = 0usize;
+    let mut first_error = None;
     for (id, start, end) in spans {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
+            continue;
+        };
+        let Some(unit_scale) = unit_plan.resolve_element_scale(id, default_scale, &mut decoder) else {
             continue;
         };
         let Some(axis) = locate_axis_curve(&entity, &mut decoder) else {
             continue;
         };
-        let Ok(Some(alignment)) = AlignmentCurve::parse(&axis, &mut decoder) else {
-            continue;
+        let alignment = match AlignmentCurve::parse(&axis, &mut decoder) {
+            Ok(Some(alignment)) => alignment,
+            Ok(None) => continue,
+            Err(error) => {
+                omitted += 1;
+                first_error.get_or_insert((id, error));
+                continue;
+            }
         };
-        // Curve coordinates are relative to the alignment's ObjectPlacement
-        // (metres, column-major); identity when it has none (`$`). An
-        // authored placement that cannot be resolved skips this alignment
-        // rather than drawing it at the origin (#7779 W1).
-        let Ok(placement) = router.resolve_scaled_placement(&entity, &mut decoder) else {
+        let Some(placement) = super::grid_lines::resolve_element_placement(
+            &router,
+            &unit_plan,
+            unit_scale,
+            &entity,
+            &mut decoder,
+        ) else {
             continue;
         };
         append_alignment_segments(&alignment, unit_scale, &placement, rtc, max_segments, &mut out);
+    }
+    if let Some((id, error)) = first_error {
+        super::gpu_meshes::batch_host::warn(&format!(
+            "Omitted {omitted} alignment(s) with parse errors. First failure at #{id}: {error}"
+        ));
     }
     out
 }

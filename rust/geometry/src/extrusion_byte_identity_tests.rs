@@ -19,10 +19,11 @@ use crate::profile::Profile2D;
 mod reference {
     //! Verbatim pre-refactor implementations. Do not "clean up".
     //!
-    //! One deliberate amendment: #5410 fixed hole side walls, which were wound
-    //! as if each hole were an outer boundary (into the solid). The reference
-    //! `create_side_walls` takes the same `is_hole` flag as production; every
-    //! outer-loop byte is still the pre-refactor code.
+    //! Two deliberate amendments. #5410 fixed hole side walls, which were wound
+    //! as if each hole were an outer boundary (into the solid): the reference
+    //! `create_side_walls` takes the same `is_hole` flag as production. And
+    //! profiles longer than 10000 times their width get their caps, which both
+    //! sides used to leave out. Every other byte is still the pre-refactor code.
     #![allow(clippy::needless_range_loop)]
 
     use crate::error::{Error, Result};
@@ -41,32 +42,18 @@ mod reference {
             ));
         }
 
-        let should_skip_caps = profile_has_extreme_aspect_ratio(&profile.outer);
+        let triangulation = triangulate(profile)?;
 
-        let triangulation = if should_skip_caps {
-            None
-        } else {
-            Some(triangulate(profile)?)
-        };
-
-        let cap_vertex_count = triangulation
-            .as_ref()
-            .map(|t| t.points.len() * 2)
-            .unwrap_or(0);
+        let cap_vertex_count = triangulation.points.len() * 2;
         let side_vertex_count = profile.outer.len() * 2;
         let total_vertices = cap_vertex_count + side_vertex_count;
 
-        let cap_index_count = triangulation
-            .as_ref()
-            .map(|t| t.indices.len() * 2)
-            .unwrap_or(0);
+        let cap_index_count = triangulation.indices.len() * 2;
         let mut mesh =
             Mesh::with_capacity(total_vertices, cap_index_count + profile.outer.len() * 6);
 
-        if let Some(ref tri) = triangulation {
-            create_cap_mesh(tri, 0.0, Vector3::new(0.0, 0.0, -1.0), &mut mesh);
-            create_cap_mesh(tri, depth, Vector3::new(0.0, 0.0, 1.0), &mut mesh);
-        }
+        create_cap_mesh(&triangulation, 0.0, Vector3::new(0.0, 0.0, -1.0), &mut mesh);
+        create_cap_mesh(&triangulation, depth, Vector3::new(0.0, 0.0, 1.0), &mut mesh);
 
         create_side_walls(&profile.outer, depth, false, &mut mesh);
 
@@ -123,35 +110,6 @@ mod reference {
         }
 
         Ok(Triangulation { points, indices })
-    }
-
-    fn profile_has_extreme_aspect_ratio(outer: &[Point2<f64>]) -> bool {
-        if outer.len() < 3 {
-            return false;
-        }
-
-        let mut min_x = f64::MAX;
-        let mut max_x = f64::MIN;
-        let mut min_y = f64::MAX;
-        let mut max_y = f64::MIN;
-
-        for p in outer {
-            min_x = min_x.min(p.x);
-            max_x = max_x.max(p.x);
-            min_y = min_y.min(p.y);
-            max_y = max_y.max(p.y);
-        }
-
-        let width = max_x - min_x;
-        let height = max_y - min_y;
-
-        if width < 0.001 || height < 0.001 {
-            return false;
-        }
-
-        let aspect_ratio = (width / height).max(height / width);
-
-        aspect_ratio > 10000.0
     }
 
     fn create_cap_mesh(
@@ -452,8 +410,8 @@ fn random_profile(rng: &mut Rng, kind: usize) -> Profile2D {
             ]);
             p
         }
-        // Extreme aspect ratio -> cap-skipping branch.
-        6 => crate::profile::create_rectangle(rng.range(1e-5, 1e-4), rng.range(5.0, 20.0)),
+        // Extreme aspect ratio, from 1:2500 to 1:200000.
+        6 => crate::profile::create_rectangle(rng.range(1e-4, 2e-3), rng.range(5.0, 20.0)),
         // Duplicate consecutive vertices -> safe_earcut sanitisation + degenerate
         // side-wall edges.
         _ => {
@@ -577,4 +535,121 @@ fn extrusion_local_transform_is_bit_identical_to_pre_refactor() {
             (a, b) => panic!("dir {dir:?}: {a:?} vs {b:?}"),
         }
     }
+}
+
+// #13918. Compare ordered triples, including the starting corner of each
+// triangle. Equal area, a matching diagonal or a cyclic permutation won't do.
+#[test]
+fn quad_caps_match_guarded_earcut_13918() -> Result<()> {
+    let check = |points: [Point2<f64>; 4]| -> Result<()> {
+        let data: Vec<_> = points.iter().flat_map(|p| [p.x, p.y]).collect();
+        let expected =
+            crate::triangulation::safe_earcut(&data, &[], 2).map_err(Error::TriangulationError)?;
+        let cap = Profile2D::new(points.to_vec()).triangulate()?;
+        assert_eq!(cap.indices, expected, "{points:?}");
+        assert_eq!(cap.points.len(), points.len());
+        for (got, want) in cap.points.iter().zip(points) {
+            assert_eq!(got.x.to_bits(), want.x.to_bits());
+            assert_eq!(got.y.to_bits(), want.y.to_bits());
+        }
+        Ok(())
+    };
+
+    // All ordered quads on a small grid, including coincident points,
+    // concavities, collinear turns, bow ties and both authored windings.
+    for mut code in 0..9_u32.pow(4) {
+        check(std::array::from_fn(|_| {
+            let cell = code % 9;
+            code /= 9;
+            Point2::new(f64::from(cell % 3), f64::from(cell / 3))
+        }))?;
+    }
+
+    let next = f64::from_bits(1.0_f64.to_bits() + 1);
+    for mut quad in [
+        [(-0.0, 0.0), (1.0, 1.0), (2.0, next + next), (0.0, 3.0)],
+        [(0.0, 0.0), (1.0, 1.0), (next, 1.0), (1.0, -0.0)],
+        [
+            (1e12, 1e12),
+            (1e12 + 2.0, 1e12),
+            (1e12 + 2.0, 1e12 + 0.25),
+            (1e12, 1e12 + 0.25),
+        ],
+    ] {
+        for _ in 0..2 {
+            for _ in 0..4 {
+                check(quad.map(|(x, y)| Point2::new(x, y)))?;
+                quad.rotate_left(1);
+            }
+            quad.reverse();
+        }
+    }
+    let mut invalid = crate::profile::create_rectangle(1.0, 2.0);
+    invalid.outer[1].x = f64::INFINITY;
+    assert!(matches!(
+        invalid.triangulate(),
+        Err(Error::TriangulationError(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn borrowed_caps_and_transformed_walls_match_reference_13918() -> Result<()> {
+    use crate::profile::{create_circle, create_rectangle};
+    let ring = |xy: &[(f64, f64)]| xy.iter().map(|&(x, y)| Point2::new(x, y)).collect();
+    let mut slab = create_rectangle(16.0, 12.0);
+    slab.add_hole(ring(&[
+        (-6.0, -2.0),
+        (-6.0, 1.0),
+        (-2.0, 1.0),
+        (-2.0, -2.0),
+    ]));
+    slab.add_hole(ring(&[(1.0, 2.0), (4.0, 4.0), (6.0, 2.0)]));
+    let l_shape = Profile2D::new(ring(&[
+        (-0.0, 0.0),
+        (7.0, 0.0),
+        (7.0, 1.5),
+        (1.0, 1.5),
+        (1.0, 5.0),
+        (0.0, 5.0),
+    ]));
+    let mut closed = create_rectangle(3.0, 4.0);
+    closed.outer.push(closed.outer[0]);
+    let transform = Matrix4::from_euler_angles(0.5, -0.25, 1.25)
+        * Matrix4::new_nonuniform_scaling(&Vector3::new(3.0, 0.5, 2.0));
+    for mut profile in [
+        create_rectangle(4.25, 1.5),
+        l_shape,
+        slab,
+        create_circle(9.0, Some(6.25), crate::TessellationQuality::Medium),
+        closed,
+    ] {
+        for _ in 0..2 {
+            for matrix in [None, Some(transform)] {
+                let got = extrude_profile(&profile, 2.75, matrix)?;
+                let want = reference::extrude_profile(&profile, 2.75, matrix)?;
+                assert_mesh_bit_identical(&got, &want, "cap and wall emission");
+            }
+            profile.outer.reverse();
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn nondegenerate_extrusions_fill_reserved_buffers_13918() -> Result<()> {
+    // The former outer-only estimate forced growth during wall emission.
+    // With every edge present the final buffers should have no spare slots.
+    let mut profile = crate::profile::create_rectangle(10.0, 6.0);
+    for hole_count in 0..=1 {
+        if hole_count == 1 {
+            profile.add_hole(crate::profile::create_rectangle(2.0, 1.0).outer);
+        }
+        let mesh = extrude_profile(&profile, 3.0, None)?;
+        assert_eq!(mesh.vertex_count(), 24 * (1 + hole_count));
+        assert_eq!(mesh.positions.capacity(), mesh.positions.len());
+        assert_eq!(mesh.normals.capacity(), mesh.normals.len());
+        assert_eq!(mesh.indices.capacity(), mesh.indices.len());
+    }
+    Ok(())
 }

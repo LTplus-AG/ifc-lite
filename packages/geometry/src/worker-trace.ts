@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createWorkerTraceHost } from '@ifc-lite/load-trace';
-import { postWorkerMessage, workerEndpoint } from './worker-post.js';
+import { collectTransferableBuffers, postWorkerMessage, workerEndpoint } from './worker-post.js';
 
 // #6957: the worker's counter helpers, re-exported so geometry.worker.ts keeps one load-trace import.
 export { countCopy, meterTypedArrayArgs } from '@ifc-lite/load-trace';
@@ -44,5 +44,6 @@ export function postPrepassEvent(event: unknown): void {
     traceGeometryWorkerMessage.flush('prepass.sharded');
     traceGeometryWorkerMessage.flush('prepass.sparse');
   }
-  postWorkerMessage({ type: 'prepass-stream', event });
+  const transfers = collectTransferableBuffers(event);
+  postWorkerMessage({ type: 'prepass-stream', event }, transfers.length > 0 ? transfers : undefined);
 }

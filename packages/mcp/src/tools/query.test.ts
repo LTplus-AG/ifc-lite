@@ -25,7 +25,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CallToolResult } from '../protocol/index.js';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
@@ -212,6 +212,62 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await rm(tmp, { recursive: true, force: true });
+});
+
+describe('large query pages and duplicate identities (#13918)', () => {
+  it('counts every match, pages in match order and keeps the SDK result intact', async () => {
+    const { bim } = ctx.registry.get('group')!;
+    const builder = bim.query().byType('IfcWall');
+    const walls = builder.toArray().sort((a, b) => a.ref.expressId - b.ref.expressId);
+    expect(walls.map(w => w.ref.expressId)).toEqual([70, 71, 72, 73, 74, 75, 76, 77]);
+    const candidates = Array.from({ length: 10_000 }, (_, i) => walls[i % walls.length]);
+    const query = vi.spyOn(bim, 'query').mockReturnValueOnce(builder);
+    const rows = vi.spyOn(builder, 'toArray').mockReturnValueOnce(candidates);
+    const lookup = vi.spyOn(bim, 'storey');
+    try {
+      const out = await call('query_entities', {
+        model_id: 'group', in_storey: guid('STOB'), offset: 3745, limit: 3, fields: ['type', 'name', 'name', 'unknown'],
+      });
+      const lookups = lookup.mock.calls.length;
+      expect(lookups).toBe(10_000);
+      expect(out.structuredContent).toMatchObject({ count: 3750, truncated: true });
+      expect(out.structuredContent?.entities).toEqual([
+        { expressId: 72, name: 'B2', type: 'IfcWall' },
+        { expressId: 73, name: 'B3', type: 'IfcWall' },
+        { expressId: 71, name: 'B1', type: 'IfcWall' },
+      ]);
+      expect(text(out)).toContain('Found 3,750 matching entities (showing 3).');
+      expect(candidates).toHaveLength(10_000);
+      expect(candidates[0].ref.expressId).toBe(70);
+    } finally {
+      lookup.mockRestore();
+      rows.mockRestore();
+      query.mockRestore();
+    }
+  }, 20_000);
+
+  it('keeps slice semantics for direct calls outside schema bounds and empty pages', async () => {
+    for (const [offset, limit] of [[-2, 1], [1.5, 1.5], [NaN, 2], [0, -1], [3, 2], [0, 0]]) {
+      const out = await call('query_entities', {
+        model_id: 'group', type: 'IfcWall', in_storey: guid('STOB'), offset, limit, fields: ['expressId'],
+      });
+      expect(out.structuredContent).toMatchObject({
+        count: 3, truncated: offset + limit < 3,
+        entities: [71, 72, 73].slice(offset, offset + limit).map(expressId => ({ expressId })),
+      });
+    }
+  });
+
+  it('retains GlobalId precedence and lists each displaced express id in discovery order', async () => {
+    // manyWallsBody pads W1 and W10 to the same GlobalId (likewise W2 and W20).
+    const out = await call('get_entities_bulk', {
+      model_id: 'many', global_ids: [guid('W1')], express_ids: [110, 120, 102, 120, 101], include: [],
+    });
+    expect(out.structuredContent?.ambiguousGlobalIds).toEqual([
+      { globalId: guid('W1'), expressIds: [101, 110], returned: 101 },
+      { globalId: guid('W2'), expressIds: [120, 102], returned: 120 },
+    ]);
+  });
 });
 
 describe('query_entities → shapeEntities (default fields)', () => {

@@ -165,7 +165,10 @@ function parseRestrictionFamilies(el: Element): IDSConstraint[] {
       if (!e) return undefined;
       const raw = rawValueOf(e);
       const text = raw.trim();
-      if (NON_NEGATIVE_INTEGER.test(text)) return Number(text);
+      if (NON_NEGATIVE_INTEGER.test(text)) {
+        const n = Number(text);
+        if (Number.isSafeInteger(n)) return n;
+      }
       unparseable.push({ facet, rawValue: raw });
       return undefined;
     };

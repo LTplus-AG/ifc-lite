@@ -24,6 +24,7 @@
  */
 
 import type { MeshData } from './types.js';
+import { ownedWasmBuffer } from './wasm-owned-buffer.js';
 
 export interface PackedFlatVertices {
   positions: Float32Array;
@@ -56,40 +57,50 @@ function packable(mesh: MeshData): boolean {
   return a.kind === 'canonical-item' && a.indices === mesh.indices && a.sourceIndices === mesh.indices && a.cornerIndices === undefined;
 }
 
+function queueOwnedBuffer(view: ArrayBufferView, queued: Set<ArrayBuffer>, transfers: ArrayBuffer[]): void {
+  const buffer = ownedWasmBuffer(view);
+  if (queued.has(buffer)) return;
+  queued.add(buffer);
+  transfers.push(buffer);
+}
+
 /**
- * Worker side. Clears the packed meshes' three arrays (and their fence) in
- * place, returns the batch's `meshes` and the streams, and removes the packed meshes' own buffers from
- * `transfers` (their bytes are copied, so they need not move). Adds the
- * streams' buffers to `transfers`. A batch with no packable mesh is returned
- * as it is.
+ * Worker side. On entry `transfers` holds textures and side channels only.
+ * Append the buffers of whole meshes and the packed streams. Clear packed
+ * arrays and fences in place, preserving key order for the receiver.
  */
 export function packFlatBatch(
   meshes: MeshData[],
   transfers: ArrayBuffer[],
 ): { meshes: PackedMesh[]; flatVertices?: PackedFlatVertices } {
   const n = meshes.length;
+  if (n === 0) return { meshes };
   const packed = new Uint8Array(n);
+  let queued: Set<ArrayBuffer> | undefined;
   let p = 0, q = 0, r = 0, count = 0;
   for (let k = 0; k < n; k++) {
     const m = meshes[k];
-    if (!packable(m)) continue;
+    if (!packable(m)) {
+      // Multiple views can share a buffer. Only batches with whole meshes
+      // need a set, and packed-only buffers never enter it.
+      queued ??= new Set(transfers);
+      queueOwnedBuffer(m.positions, queued, transfers);
+      queueOwnedBuffer(m.normals, queued, transfers);
+      queueOwnedBuffer(m.indices, queued, transfers);
+      continue;
+    }
     packed[k] = 1; count++;
     p += m.positions.length; q += m.normals.length; r += m.indices.length;
   }
   if (count === 0) return { meshes };
   const positions = new Float32Array(p), normals = new Float32Array(q), indices = new Uint32Array(r);
   const ends = new Uint32Array(3 * n), fence = new Uint8Array(n);
-  const moved = new Set<ArrayBufferLike>();
-  // Buffers still used by a mesh that travels whole stay on the transfer list.
-  const kept = new Set<ArrayBufferLike>();
-  for (let k = 0; k < n; k++) if (!packed[k]) { const m = meshes[k]; kept.add(m.positions.buffer); kept.add(m.normals.buffer); kept.add(m.indices.buffer); }
   p = 0; q = 0; r = 0;
   for (let k = 0; k < n; k++) {
     const m = meshes[k];
     if (packed[k]) {
       positions.set(m.positions, p); normals.set(m.normals, q); indices.set(m.indices, r);
       p += m.positions.length; q += m.normals.length; r += m.indices.length;
-      for (const b of [m.positions.buffer, m.normals.buffer, m.indices.buffer]) if (!kept.has(b)) moved.add(b);
       // Cleared in place, not rebuilt without them: the keys keep their order, so the
       // main thread refills the same object shape. The input array is consumed: its
       // packed meshes are PackedMesh from here, as the return type says.
@@ -99,9 +110,6 @@ export function packFlatBatch(
     }
     ends[3 * k] = p; ends[3 * k + 1] = q; ends[3 * k + 2] = r;
   }
-  let w = 0;
-  for (let i = 0; i < transfers.length; i++) if (!moved.has(transfers[i])) transfers[w++] = transfers[i];
-  transfers.length = w;
   transfers.push(positions.buffer, normals.buffer, indices.buffer, ends.buffer, packed.buffer, fence.buffer);
   return { meshes, flatVertices: { positions, normals, indices, ends, packed, fence } };
 }

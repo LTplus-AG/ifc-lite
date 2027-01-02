@@ -7,6 +7,20 @@ import assert from 'node:assert/strict';
 import { useViewerStore } from '../../store/index.js';
 import { addIfcxOverlayFiles, loadFederatedIfcxFiles } from './federatedIfcxActions.js';
 
+it('#15115 keeps the composed inputs when a caller replaces layers during load', async () => {
+  const { composeIfcxViewerModel } = await import('./federatedIfcxComposition.js');
+  const layer = (name: string) => ({ name, buffer: new TextEncoder().encode(JSON.stringify({
+    header: { ifcxVersion: 'ifcx_alpha' }, imports: [], schemas: {}, data: [{ path: name }],
+  })).buffer });
+  const layers = [layer('a.ifcx')];
+  const loading = composeIfcxViewerModel(layers, () => { layers[0] = layer('c.ifcx'); });
+  layers[0] = layer('b.ifcx');
+  const result = await loading;
+  assert.deepEqual(result.layerStack.map(entry => entry.name), ['a.ifcx']);
+  assert.match(new TextDecoder().decode(result.dataStore.source.materialize()), /a\.ifcx/);
+  assert.deepEqual(Reflect.get(result.dataStore, '_federatedBuffers'), [layer('a.ifcx')]);
+});
+
 afterEach(() => {
   useViewerStore.getState().resetViewerState();
 });

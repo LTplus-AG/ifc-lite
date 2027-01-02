@@ -30,6 +30,7 @@ import { editRefusal } from '@/lib/edit-refusals';
 import { refusalFrom, refused, type Refused } from '@/lib/refusal';
 import { emitProfileSection, toNativeLength, validateProfileSection, type ProfileSection, type SpatialAnchor } from '@ifc-lite/create';
 import type { ViewerState } from '../index.js';
+import { elementUnitRefusal } from '@/lib/element-unit-guard.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { resolveLinearElementChain } from '@/lib/linear-element-edit.js';
 import { modelEditTarget, type ModelEditTarget } from './mutation-modelling-records.js';
@@ -78,6 +79,8 @@ export function setElementProfile(get: () => ViewerState, modelId: string, expre
 export function writeElementProfile(target: ModelEditTarget, expressId: number, section: ProfileSection,
   write: (updates: Array<{ entityId: number; index: number; value: number | string }>) => void,
 ): ElementProfileOutcome {
+  const otherUnit = elementUnitRefusal(target.dataStore, target.view, expressId);
+  if (otherUnit) return refused({ reason: otherUnit });
   const scale = getModelLengthUnitScale(target.dataStore);
   const chain = resolveLinearElementChain(target.dataStore, target.view, target.editor, expressId, scale);
   if (!chain) return refused(editRefusal('editRefusal.profileNotEditable'));

@@ -24,7 +24,7 @@
 //! guessing "off" would recreate the silent-pass failure.
 
 use std::env::VarError;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Why a fixture could not be returned (the pure decision, see [`classify`]).
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +43,51 @@ pub fn repo_root() -> PathBuf {
 /// Absolute path of the catalogued fixture `rel` (relative to `tests/models/`).
 pub fn fixture_path(rel: &str) -> PathBuf {
     repo_root().join("tests/models").join(rel)
+}
+
+/// One IFC STEP model listed in `tests/models/manifest.json`.
+#[derive(Debug, Clone)]
+pub struct CataloguedModel {
+    /// Path relative to `tests/models/`, the key a golden should use.
+    pub rel: String,
+    /// Absolute path; the file is there only once the fixtures are fetched.
+    pub path: PathBuf,
+    /// Size in bytes as the manifest records it.
+    pub size: u64,
+}
+
+/// Whether `path` names an IFC STEP file. The ending counts in any casing:
+/// one catalogued model ends in `.IFC`, and a plain `ends_with(".ifc")`
+/// leaves it out without a word.
+pub fn is_ifc_path(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ifc"))
+}
+
+/// Every IFC STEP model in the manifest, sorted by path, fetched or not. The
+/// manifest is committed, so a missing or unreadable one panics.
+pub fn catalogued_ifc_models() -> Vec<CataloguedModel> {
+    let mut models: Vec<_> = manifest_files()
+        .into_iter()
+        .filter(|(rel, _)| is_ifc_path(rel))
+        .map(|(rel, size)| CataloguedModel { path: fixture_path(&rel), rel, size })
+        .collect();
+    models.sort_by(|a, b| a.rel.cmp(&b.rel));
+    models
+}
+
+/// `(path, size)` of every manifest entry, whatever its kind.
+fn manifest_files() -> Vec<(String, u64)> {
+    let file = fixture_path("manifest.json");
+    let raw = std::fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let json: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let files = json["files"].as_array().unwrap_or_else(|| panic!("{}: no `files` list", file.display()));
+    files
+        .iter()
+        .map(|entry| match (entry["path"].as_str(), entry["size"].as_u64()) {
+            (Some(path), Some(size)) => (path.to_string(), size),
+            _ => panic!("{}: an entry without path or size: {entry}", file.display()),
+        })
+        .collect()
 }
 
 /// Parse `IFC_LITE_REQUIRE_FIXTURES`, failing closed on the config itself.
@@ -182,4 +227,37 @@ macro_rules! fixture_bytes_or_skip {
             None => return,
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Endings of the catalogued files that are not IFC STEP models. Exact
+    /// casing on purpose: a file with any other ending has to be either a model
+    /// the sweeps see or a deliberate new entry here.
+    const OTHER_KINDS: [&str; 11] =
+        ["3dm", "e57", "ifcx", "ifczip", "json", "laz", "ply", "splat", "tif", "xml", "xyz"];
+
+    #[test]
+    fn no_catalogued_model_is_left_out() {
+        let models: Vec<String> = catalogued_ifc_models().into_iter().map(|m| m.rel).collect();
+        let left_out: Vec<String> = manifest_files()
+            .into_iter()
+            .map(|(rel, _)| rel)
+            .filter(|rel| !models.contains(rel))
+            .filter(|rel| !OTHER_KINDS.iter().any(|kind| rel.ends_with(&format!(".{kind}"))))
+            .collect();
+        assert!(left_out.is_empty(), "no sweep would read these catalogued files: {left_out:?}");
+    }
+
+    #[test]
+    fn the_ending_counts_in_any_casing() {
+        for path in ["a/b.ifc", "a/b.IFC", "a/b.Ifc", "a.b/c d.iFc"] {
+            assert!(is_ifc_path(path), "{path}");
+        }
+        for path in ["a/b.ifcx", "a/b.ifczip", "a/ifc", "a/b.ifc.json", "a.ifc/b", ""] {
+            assert!(!is_ifc_path(path), "{path}");
+        }
+    }
 }

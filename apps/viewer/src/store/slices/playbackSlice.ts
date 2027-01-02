@@ -20,8 +20,8 @@
  */
 
 import type { StateCreator } from 'zustand';
-import type { AnimationSettings } from '@/components/viewer/schedule/schedule-animator';
-import { DEFAULT_ANIMATION_SETTINGS } from '@/components/viewer/schedule/schedule-animator';
+import type { AnimationSettings } from '@/components/viewer/schedule/animation-settings';
+import { DEFAULT_ANIMATION_SETTINGS } from '@/components/viewer/schedule/animation-settings';
 import { resolveActiveCalendar, skipToNextWorkingInstant } from '@/components/viewer/schedule/work-calendar';
 import type { ScheduleExtraction } from '@ifc-lite/parser';
 import type { ScheduleTimeRange } from './scheduleSlice.js';

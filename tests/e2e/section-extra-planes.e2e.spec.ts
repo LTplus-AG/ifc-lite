@@ -4,6 +4,7 @@
 
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
+import type { OverlayClipReport } from './overlay-section-clip.gpu.js';
 import type { SectionPlanesReport } from './section-extra-planes.gpu.js';
 import { DEVICE_LOST_SIGNAL, skipForGpuDeviceLoss, watchGpuDeviceLoss } from './gpu-device-loss.js';
 import { startViewerDevServer } from './viewer-dev-server.js';
@@ -47,5 +48,36 @@ test('colour, GPU pick and CPU raycast agree through 0 -> 7 -> 2 -> 0 -> 7 cutti
     }
     // The CPU raycaster must actually be in the comparison for the families it supports.
     expect(report.rows.filter(r => r.family !== 'point').every(r => r.cpuSupported), 'CPU raycaster sees flat and instanced meshes').toBe(true);
+  } finally { await server.close(); }
+});
+
+test('section caps and annotation overlays are cut by every plane and the clip box', async ({ page }, info) => {
+  const gpu = await watchGpuDeviceLoss(page);
+  const server = await startViewerDevServer('overlay-section-clip');
+  try {
+    await page.goto(new URL('/oauth/autodesk/callback', server.url).href);
+    const moduleUrl = `/@fs/${fileURLToPath(new URL('./overlay-section-clip.gpu.ts', import.meta.url))}`;
+    // SwiftShader compiles the loop this guards against correctly: only a run on an Apple GPU can catch its return.
+    const report: OverlayClipReport = await gpu.requireLiveGpu('the overlay clip witness', async () => {
+      try {
+        return await page.evaluate(async url => {
+          const module: { runOverlaySectionClipWitness(): Promise<OverlayClipReport> } = await import(url);
+          return module.runOverlaySectionClipWitness();
+        }, moduleUrl);
+      } catch (error) {
+        if (DEVICE_LOST_SIGNAL.test(String(error))) skipForGpuDeviceLoss('the overlay clip witness', String(error).slice(0, 300));
+        throw error;
+      }
+    });
+    await info.attach('overlay-section-clip-report', { body: JSON.stringify(report, null, 2), contentType: 'application/json' });
+    expect(report.errors, 'real GPU validation errors').toEqual([]);
+    expect(report.rows, 'four families, each through six states').toHaveLength(24);
+    for (const row of report.rows) {
+      const where = `${row.family}, ${row.state}`;
+      expect(row.wrong, `drawn exactly where every cut keeps it: ${where}`).toEqual([]);
+      expect(row.kept, `something survives: ${where}`).toBeGreaterThan(0);
+      if (row.state.startsWith('none')) expect(row.removed, `nothing is cut: ${where}`).toBe(0);
+      else expect(row.removed, `something is cut: ${where}`).toBeGreaterThan(0);
+    }
   } finally { await server.close(); }
 });

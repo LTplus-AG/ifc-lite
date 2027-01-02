@@ -19,6 +19,36 @@ import { epochToIsoInRange } from '@/lib/schedule/date-range';
 // ISO-8601 date/time helpers
 // ═════════════════════════════════════════════════════════════════════
 
+const ISO_TZ_SUFFIX = /(Z|[+-]\d{2}:?\d{2})$/;
+const ISO_NUMERIC_OFFSET = /([+-])(\d{2}):?(\d{2})$/;
+
+/** Explicit trailing timezone designator (`Z`, `+HH:MM`, `+HHMM`), or empty string. */
+export function extractIsoOffset(value: string | undefined): string {
+  if (!value) return '';
+  return value.match(ISO_TZ_SUFFIX)?.[1] ?? '';
+}
+
+function formatEpochWithStartOffset(
+  ms: number,
+  startIso: string | undefined,
+  keepSubseconds: boolean,
+): string | undefined {
+  const utc = epochToIsoInRange(ms);
+  if (utc === null) return undefined;
+  const match = startIso?.match(ISO_NUMERIC_OFFSET);
+  if (!match) {
+    return keepSubseconds ? utc.replace(/(?:\.000)?Z$/, '') : utc.slice(0, 19);
+  }
+  const hours = Number(match[2]);
+  const mins = Number(match[3]);
+  if (hours > 23 || mins > 59) return undefined;
+  const sign = match[1] === '-' ? -1 : 1;
+  const local = epochToIsoInRange(ms + sign * (hours * 60 + mins) * 60_000);
+  if (local === null) return undefined;
+  const base = keepSubseconds ? local.replace(/(?:\.000)?Z$/, '') : local.slice(0, 19);
+  return `${base}${match[0]}`;
+}
+
 /**
  * Convert an ISO 8601 datetime string to epoch ms. Returns undefined when
  * the input is missing or unparseable.
@@ -33,7 +63,7 @@ import { epochToIsoInRange } from '@/lib/schedule/date-range';
  */
 export function parseIsoDate(value: string | undefined): number | undefined {
   if (!value) return undefined;
-  const hasTz = /Z$|[+-]\d{2}:?\d{2}$/.test(value);
+  const hasTz = ISO_TZ_SUFFIX.test(value);
   const normalized = hasTz ? value : `${value}Z`;
   const t = Date.parse(normalized);
   return Number.isNaN(t) ? undefined : t;
@@ -154,9 +184,9 @@ export function reconcileTaskTime(
   if (preferDuration && start !== undefined && merged.scheduleDuration !== undefined) {
     const finishMs = addIsoDurationToEpoch(start, merged.scheduleDuration);
     if (finishMs === undefined || finishMs < start) return null;
-    const finish = epochToIsoInRange(finishMs);
-    if (finish === null) return null;
-    merged.scheduleFinish = finish.replace(/(?:\.000)?Z$/, '');
+    const finish = formatEpochWithStartOffset(finishMs, merged.scheduleStart, true);
+    if (finish === undefined) return null;
+    merged.scheduleFinish = finish;
     return merged;
   }
   const finish = parseIsoDate(merged.scheduleFinish as string | undefined);
@@ -167,7 +197,7 @@ export function reconcileTaskTime(
   } else if (start !== undefined && merged.scheduleDuration) {
     const finishMs = addIsoDurationToEpoch(start, merged.scheduleDuration);
     if (finishMs !== undefined) {
-      const finish = toIsoUtc(finishMs);
+      const finish = formatEpochWithStartOffset(finishMs, merged.scheduleStart, false);
       if (finish === undefined) return null;
       merged.scheduleFinish = finish;
     }

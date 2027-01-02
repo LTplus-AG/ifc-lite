@@ -2,6 +2,15 @@
 
 IFClite supports **IDS (Information Delivery Specification)**, the buildingSMART standard for defining and validating information requirements in BIM models. The `@ifc-lite/ids` package implements IDS 1.0 with full facet and constraint support.
 
+### Which check tool to use
+
+| What you want to check | CLI command | Other surfaces |
+|---|---|---|
+| Check file structure (add `--express` for EXPRESS checks) | `ifc-lite validate model.ifc` ([CLI](cli.md#validate-structural-express-schema-validation)) | — |
+| Check IDS XML (for an `.idsz` archive, open it in IDS Studio and export `.ids` first) | `ifc-lite ids model.ifc rules.ids` ([CLI](cli.md#ids-ids-validation)) | Viewer **Data validation** & **IDS Studio** (this page) · `@ifc-lite/ids` TS API (below) · MCP `ids_validate` ([MCP](mcp.md)) · SDK `bim.ids.validateModel` / sandbox `bim.ids.validate` ([Scripting SDK](scripting-sdk.md)) |
+| Check your own JSON rule set (`.rules.json`) | `ifc-lite check model.ifc --rules file.rules.json` ([CLI](cli.md#check-rule-set-validation)) | Viewer **Data validation** · MCP `check_rules` |
+| Lint or audit an IDS document while authoring | Lint with `ifc-lite ids lint rules.ids` ([IDS Lint Rules](ids-lint/index.md)). Audit with `ifc-lite ids audit rules.ids`. | Viewer **IDS Studio** · `@ifc-lite/ids-authoring` · MCP `ids_lint` / `ids_audit` / `ids_apply_ops` · [Viewer Assistant](viewer-assistant.md#reviewed-ids-rule-and-report-drafts) |
+
 
 ## IDS Studio drafts
 
@@ -135,7 +144,7 @@ The easiest way to validate a parsed model is the bridge, which builds the data 
 ```typescript
 import { parseIDS, validateIDS } from '@ifc-lite/ids';
 import { createDataAccessor } from '@ifc-lite/ids/bridge';
-import type { IDSModelInfo } from '@ifc-lite/ids';
+import type { ValidationModelInfo } from '@ifc-lite/ids';
 
 const idsDocument = parseIDS(idsXml);
 
@@ -143,9 +152,9 @@ const idsDocument = parseIDS(idsXml);
 const accessor = createDataAccessor(dataStore);
 
 // Model info for the validation report
-const modelInfo: IDSModelInfo = {
+const modelInfo: ValidationModelInfo = {
   modelId: 'model.ifc',
-  schemaVersion: 'IFC4',
+  schemaVersion: dataStore.schemaVersion,
   entityCount: dataStore.entityCount,
 };
 
@@ -154,14 +163,40 @@ const report = await validateIDS(idsDocument, accessor, modelInfo, {
   onProgress: (progress) => console.log(`${progress.phase}: ${progress.percentage}%`),
 });
 
-console.log(`${report.summary.totalEntitiesChecked} entities checked`);
-console.log(`${report.summary.totalEntitiesPassed} passed`);
-console.log(`${report.summary.totalEntitiesFailed} failed`);
+for (const result of report.specificationResults) {
+  const checked = result.passedCount + result.failedCount;
+  console.log(result.specification.name, result.status,
+    `${checked} checked of ${result.applicableCount} applicable`);
+  if (result.error) console.error(result.error);
+  if (result.cardinalityResult?.passed === false) {
+    console.warn(result.cardinalityResult.message);
+  }
+}
 ```
 
-The bridge mirrors IfcOpenShell `ifctester` semantics (classification sub-reference walking, length unit conversion, predefined property-set unwrapping, schema-driven attribute types). It also exports `narrowSchemaVersion` for mapping a parsed schema string to an IDS `IFCVersion`.
+### Read the verdict before counting failures
 
-Other options in `ValidatorOptions`: `translator` (see below), `includePassingEntities` (default `true`), `maxEntities` to validate only a sample, `yieldEveryMs` (default 40) to keep the thread responsive on large models, and `preview` for the [IDS 1.1 preview](#ids-11-preview-unstable).
+A specification can fail with **zero failing entities**. Check `error` for
+an evaluation problem and `cardinalityResult` for a missing or excessive
+number of matches. For example, a rule requiring at least one door fails
+when the model has no applicable doors. Look for `Expected at least 1, found 0`.
+Check the model and applicability filters before editing door properties.
+
+A positive `maxEntities` checks only the first matches **per specification**.
+With 80 matches and a limit of 10, `applicableCount` is 80 while
+`passedCount + failedCount` is 10. Cardinality still uses all 80 matches.
+The summary’s `totalEntitiesChecked` adds up the full applicable counts,
+so use the per-specification counts above to spot partial runs. Omit
+`maxEntities` for a complete run. To keep only failure details while checking
+all matches, use `includePassingEntities: false`.
+
+The bridge follows IfcOpenShell `ifctester` semantics for classification
+references, length conversion, predefined property sets and attribute types.
+The report uses the parsed schema name. For schema table lookups the bridge
+also exports `narrowSchemaVersion`, which maps `IFC4X3_ADD2` and `IFC5` to
+`IFC4X3` and defaults unknown names to `IFC4`. Other options include
+`translator`, `yieldEveryMs` (default 40) and `preview` for the
+[IDS 1.1 preview](#ids-11-preview-unstable).
 
 ### Reusing viewer checks
 

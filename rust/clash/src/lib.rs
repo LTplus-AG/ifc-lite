@@ -37,6 +37,7 @@ mod narrow;
 mod narrow_scan;
 mod obb;
 mod session;
+mod shells;
 mod tri_bvh;
 mod tri_mesh;
 mod triangle;

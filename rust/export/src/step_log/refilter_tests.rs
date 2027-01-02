@@ -7,7 +7,7 @@ use super::*;
 /// reference after it is its own item.
 #[test]
 fn list_items_keep_a_page_operand_inside_its_string_7589() {
-    assert_eq!(list_items(r"'Para \S\' 5',#7, 'Art \S\' 7'"), vec![r"'Para \S\' 5'", "#7", r"'Art \S\' 7'"]);
+    assert_eq!(split_list_body(r"'Para \S\' 5',#7, 'Art \S\' 7'"), vec![r"'Para \S\' 5'", "#7", r"'Art \S\' 7'"]);
 }
 
 /// #7711: a palette attachment must not retain a dangling MappedTo after a

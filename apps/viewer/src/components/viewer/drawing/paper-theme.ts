@@ -28,6 +28,7 @@
  */
 
 import type { ThemeMode } from '@/store/slices/uiSlice';
+import { PRINT_INK, PRINT_PAPER } from '@/lib/print-colors';
 import { OVERLAY_PALETTES } from '@/lib/viewport-ui/overlay-theme';
 
 export interface DrawingPaperTheme {
@@ -52,7 +53,7 @@ const SHEET_DESK: Readonly<Record<ThemeMode, string>> = {
   dark: '#2a2b3d',
 };
 
-const WHITE_PAPER: DrawingPaperTheme = { paper: '#ffffff', ink: '#000000', isDark: false, desk: SHEET_DESK.light };
+const WHITE_PAPER: DrawingPaperTheme = { paper: PRINT_PAPER, ink: PRINT_INK, isDark: false, desk: SHEET_DESK.light };
 
 /**
  * Resolve the paper/ink the Drawing canvas should use right now.
@@ -63,6 +64,6 @@ export function resolveDrawingPaperTheme(theme: ThemeMode, printPreview: boolean
   if (printPreview) return WHITE_PAPER;
   const palette = OVERLAY_PALETTES[theme];
   const paper = palette.paper;
-  const isDark = paper.toLowerCase() !== '#ffffff';
+  const isDark = paper.toLowerCase() !== PRINT_PAPER;
   return { paper, ink: palette['paper-ink'], isDark, desk: SHEET_DESK[theme] };
 }

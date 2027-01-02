@@ -12,7 +12,7 @@ import type { ComposedNode, IfcClass } from './types.js';
 import { ATTR } from './types.js';
 import { buildReachableAttributeIndex, collectIncomingEdgeNames, collectSiblingEdgeNames } from './traversal.js';
 import { nodeName } from './names.js';
-import { materialDefinitions, typeDefinitions } from './definitions.js';
+import { ifcClassCode, materialDefinitions, typeDefinitions } from './definitions.js';
 import { POINTCLOUD_ATTR_KEYS } from '@ifc-lite/pointcloud/ifcx';
 import {
   StringTable,
@@ -88,25 +88,20 @@ export function extractEntities(
     // Pointcloud nodes that omit bsi::ifc::class get a synthetic class
     // — IfcGeographicElement is the closest IFC4.3 fit for "georeferenced
     // scan attached to a project". Real IFC class wins when present.
-    const typeCode = typeDefs.get(node.path) ?? ifcClass?.code ?? (isPointCloud ? 'IfcGeographicElement' : '');
+    const rawCode = ifcClassCode(node);
+    const typeCode = typeDefs.get(node.path) ?? rawCode ?? (isPointCloud ? 'IfcGeographicElement' : '');
 
     const expressId = idFor(node.path);
-    if (typeDefs.has(node.path) && ifcClass?.code) retyped.set(expressId, ifcClass.code);
+    if (typeDefs.has(node.path) && rawCode) retyped.set(expressId, rawCode);
     for (const [key, value] of node.attributes) {
       if (value !== null && key.startsWith('ifcxparam::')) { parametric.add(expressId); break; }
     }
     pathToId.set(node.path, expressId);
     idToPath.set(expressId, node.path);
 
-    // Extract name from attributes. No source attribute and no usable
-    // incoming edge name means the entity genuinely has no Name — stay
-    // '' (the STEP parser's own convention for a missing Name, see
-    // `columnar-parser.ts`'s `addEntityBatch`) rather than fabricating one
-    // from a slice of the internal IFCX path, which reads as a plausible
-    // short name/code no source data backs and pre-empts the viewer's own
-    // "Name absent" display convention (`getName(id) || '${type} #${id}'`
-    // in treeDataBuilder.ts).
-    const name = nodeName(node, incomingEdgeNames.get(node.path) ?? [], siblingEdgeNames.get(node.path)) ?? '';
+    // Keep an absent Name distinct from explicit empty text for name filters
+    // (#4930, #14993). getName still displays both as an empty string.
+    const name = nodeName(node, incomingEdgeNames.get(node.path) ?? [], siblingEdgeNames.get(node.path)) ?? undefined;
 
     // Extract description from attributes (writer.ts writes it to the same
     // `bsi::ifc::prop::Description` attribute it writes name to under

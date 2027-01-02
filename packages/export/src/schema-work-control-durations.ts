@@ -5,6 +5,7 @@ import { slotRef, type SourceStore } from './schema-converter-structural-source.
 import { durationFromSeconds, durationToSeconds } from './schema-converter-durations.js';
 import { sourceTimeScale, writtenTimeScale } from './schema-project-time-unit.js';
 import { toStepReal } from './step-serialization.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 type Model = { source: SourceStore; projects: readonly number[] };
 type Conversion = { index: number; up: boolean; model?: Model };
@@ -70,10 +71,10 @@ export class WorkControlDurations {
     this.pending.clear();
   }
 
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
     return [
-      ...(this.unresolved ? ['Work-control duration conversion assumed seconds because the applicable project TIMEUNIT was unresolved or conflicting (#11192).'] : []),
-      ...(this.overflow ? ['A work-control duration or total float overflowed during project TIMEUNIT conversion and was omitted (#11192).'] : []),
+      ...(this.unresolved ? [codedLine(details, 'workDurationSeconds')] : []),
+      ...(this.overflow ? [codedLine(details, 'workDurationOverflow')] : []),
     ];
   }
 }

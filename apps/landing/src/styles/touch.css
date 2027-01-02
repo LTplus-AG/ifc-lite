@@ -13,8 +13,8 @@
   .world .more:not(:has(.btn)) { margin: -8px 0 -10px; }
   .more :is(a, .link), .index-foot a, .register .d a { display: inline-flex; align-items: center; min-height: 44px; min-width: 24px; position: relative; }
   .more :is(a, .link)::after { content: ''; position: absolute; inset: 0 -11px; }
-  .register .t { position: relative; justify-self: start; }
-  .register .t::after { content: ''; position: absolute; inset: -9px -8px; }
+  .register .t { justify-self: start; }
+  .register .t { padding-block: 9px; margin-block: -9px; }
   .register .d { margin: -4px 0 -9px; }
   .index-side li { padding: 0; }
   .index-side :is(li, section > p) a { display: inline-flex; align-items: center; min-height: 44px; }

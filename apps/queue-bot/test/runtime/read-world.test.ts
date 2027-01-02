@@ -1365,4 +1365,18 @@ describe('readWorld with a null connection node (#13700)', () => {
     gh.on('GET', `${API}/pulls/1/files`, { status: 200, body: [{ filename: 'src/a.ts' }] });
     expect((await read(client)).world.prs[0].changesFiles).toEqual(['.github/workflows/x.yml', 'src/a.ts']);
   });
+
+  it('skips extra context pages for non-batch GitHub stacked PRs while keeping stacked batch members eligible', async () => {
+    const { gh, client } = harness();
+    const nonBatchStacked = rawPr(1, { stack: { id: 'PRS_kwDOQ3UF-84AWY7y' } });
+    const batchStacked = rawPr(2, { stack: { id: 'PRS_kwDOQ3UF-84AWY7z' } });
+    armNextPage(nonBatchStacked, 'cur-1');
+    armNextPage(batchStacked, 'cur-2');
+    scriptRepo(gh, { prs: [nonBatchStacked, batchStacked], contextPages: { 'cur-2': finalContextPage() } });
+    const memory = buildingBatch(2, NOW);
+    const { world } = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    expect(contextCursors(gh)).toEqual(['cur-2']);
+    expect(world.prs.find((p) => p.number === 1)?.inGitHubStack).toBe(true);
+    expect(world.prs.find((p) => p.number === 2)?.inGitHubStack).toBe(true);
+  });
 });

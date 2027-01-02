@@ -23,6 +23,7 @@ import {
   effectiveMetadataRecord,
   EntityExtractor,
   resolveAllMaterialDefIds,
+  type EffectiveRelationship,
   type EffectiveRelationshipOverlay,
   type IfcDataStore,
 } from '@ifc-lite/parser';
@@ -83,9 +84,33 @@ interface MaterialRecord {
 
 type EntityReader = (id: number) => MaterialRecord | null;
 
+interface CutOverlay {
+  readonly supersededSourceIds: ReadonlySet<number>;
+  readonly materials: ReadonlyMap<number, readonly EffectiveRelationship[]>;
+  readonly types: ReadonlyMap<number, readonly EffectiveRelationship[]>;
+}
+
+/** Build the inverse links once for this model's cut, preserving overlay order. */
+function indexCutOverlay(overlay: EffectiveRelationshipOverlay): CutOverlay {
+  const materials = new Map<number, EffectiveRelationship[]>();
+  const types = new Map<number, EffectiveRelationship[]>();
+  for (const rel of overlay.relationships) {
+    const kind = rel.relationshipType.toUpperCase();
+    const index = kind === 'IFCRELASSOCIATESMATERIAL' ? materials : kind === 'IFCRELDEFINESBYTYPE' ? types : null;
+    if (!index) continue;
+    for (const id of rel.related) {
+      const rows = index.get(id);
+      // A repeated RelatedObjects member still represents one relationship.
+      if (!rows) index.set(id, [rel]);
+      else if (rows[rows.length - 1] !== rel) rows.push(rel);
+    }
+  }
+  return { materials, types, supersededSourceIds: overlay.supersededSourceIds };
+}
+
 interface StoreMaterialCache {
   readonly view: MutablePropertyView | undefined;
-  readonly overlay: EffectiveRelationshipOverlay | null;
+  readonly overlay: CutOverlay | null;
   readonly readEntity: EntityReader;
   readonly byDefId: Map<number, number | null>;
 }
@@ -124,9 +149,8 @@ function createEntityReader(store: IfcDataStore, view?: MutablePropertyView): En
 function effectiveRelatedTargets(
   store: IfcDataStore,
   view: MutablePropertyView,
-  overlay: EffectiveRelationshipOverlay,
-  relType: number,
-  relNameUpper: string,
+  overlay: CutOverlay,
+  relType: RelationshipType.AssociatesMaterial | RelationshipType.DefinesByType,
   expressId: number,
 ): number[] {
   if (view.isDeleted(expressId)) return [];
@@ -145,8 +169,8 @@ function effectiveRelatedTargets(
       if (!view.isDeleted(target)) edges.push({ relId: 0, target });
     }
   }
-  for (const rel of overlay.relationships) {
-    if (rel.relationshipType.toUpperCase() !== relNameUpper || !rel.related.includes(expressId)) continue;
+  const index = relType === RelationshipType.AssociatesMaterial ? overlay.materials : overlay.types;
+  for (const rel of index.get(expressId) ?? []) {
     for (const target of rel.relating) {
       if (!view.isDeleted(target)) edges.push({ relId: rel.relationshipId, target });
     }
@@ -167,7 +191,7 @@ function effectiveRelatedTargets(
 function effectiveMaterialDefIds(
   store: IfcDataStore,
   view: MutablePropertyView | undefined,
-  overlay: EffectiveRelationshipOverlay | null,
+  overlay: CutOverlay | null,
   expressId: number,
 ): number[] {
   if (!view || !overlay) return resolveAllMaterialDefIds(store, expressId);
@@ -175,14 +199,14 @@ function effectiveMaterialDefIds(
   const baseId = view.resolveBaseEntityId?.(expressId) ?? expressId;
   const subjects = baseId !== expressId ? [baseId, expressId] : [expressId];
   const own = [...new Set(subjects.flatMap((subject) =>
-    effectiveRelatedTargets(store, view, overlay, RelationshipType.AssociatesMaterial, 'IFCRELASSOCIATESMATERIAL', subject)))];
+    effectiveRelatedTargets(store, view, overlay, RelationshipType.AssociatesMaterial, subject)))];
   if (own.length > 0) return own;
-  const currentTypes = effectiveRelatedTargets(store, view, overlay, RelationshipType.DefinesByType, 'IFCRELDEFINESBYTYPE', expressId);
+  const currentTypes = effectiveRelatedTargets(store, view, overlay, RelationshipType.DefinesByType, expressId);
   const typeIds = currentTypes.length > 0 || expressId === baseId
     ? currentTypes
-    : effectiveRelatedTargets(store, view, overlay, RelationshipType.DefinesByType, 'IFCRELDEFINESBYTYPE', baseId);
+    : effectiveRelatedTargets(store, view, overlay, RelationshipType.DefinesByType, baseId);
   for (const typeId of typeIds) {
-    const typeDefs = effectiveRelatedTargets(store, view, overlay, RelationshipType.AssociatesMaterial, 'IFCRELASSOCIATESMATERIAL', typeId);
+    const typeDefs = effectiveRelatedTargets(store, view, overlay, RelationshipType.AssociatesMaterial, typeId);
     if (typeDefs.length > 0) return typeDefs;
   }
   return [];
@@ -276,7 +300,7 @@ function soleMaterial(
       rawView && (rawView.getEffectiveChanges().length > 0 || rawView.getNewEntities().length > 0 || rawView.getTombstones().size > 0),
     );
     const view = hasEdits ? rawView : undefined;
-    const overlay = view ? effectiveMutationRelationships(store, view) : null;
+    const overlay = view ? indexCutOverlay(effectiveMutationRelationships(store, view)) : null;
     cache = { view, overlay, readEntity: createEntityReader(store, view), byDefId: new Map() };
     storeCaches.set(owner.modelId, cache);
   }

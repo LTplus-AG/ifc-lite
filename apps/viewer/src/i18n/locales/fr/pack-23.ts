@@ -72,6 +72,7 @@ export const pack23Fr = {
   'lists.panel.editConfiguration': 'Modifier la configuration',
   'lists.panel.backToLists': 'Retour aux listes',
   'lists.panel.copyName': '{name} (copie)',
+  'lists.panel.zoneGeometryChanged': 'Un déplacement a eu lieu pendant l’exécution de la liste. Relancez la liste.',
   // ListLibrary
   'lists.library.newList': 'Nouvelle liste',
   'lists.library.import': 'Importer',
@@ -126,6 +127,7 @@ export const pack23Fr = {
   'lists.resultsTable.exportAriaLabel': 'Exporter',
   'lists.resultsTable.exportEllipsis': 'Exporter…',
   'lists.resultsTable.exportFailed': 'Échec de l’export : {message}',
+  'lists.resultsTable.saved': 'Enregistré : {file}',
   'lists.resultsTable.groupedAriaLabel': 'groupé',
   'lists.resultsTable.groupingLevelAriaLabel': 'niveau de regroupement {level}',
   'lists.resultsTable.expandGroupAriaLabel': 'Développer {name}',

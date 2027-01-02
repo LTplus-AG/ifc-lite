@@ -9,6 +9,7 @@
 //! matches on it instead of comparing the returned mesh against the host (the
 //! triangle-count and 0.1 % volume decoder of #1788, deleted in #4692).
 
+use super::opening_pairing::Pairing;
 use super::{record_csg_op, ClippingProcessor};
 use crate::kernel::mesh_bridge::{subtract_many_with_conformity, BatchSubtract};
 use crate::mesh::Mesh;
@@ -199,7 +200,14 @@ impl ClippingProcessor {
             // Validate each intermediate BEFORE it becomes the next chunk's host:
             // a non-watertight / invalid intermediate would silently corrupt every
             // subsequent subtraction. Same guard as `subtract_mesh`, per chunk.
-            let (next, closed) = match self.accept_cut(raw, OPENING) {
+            // Enclosed cutters can add complete shells without splitting the
+            // host (#15111). Use the face count only to scope the extra audit.
+            // It proves neither containment nor closure.
+            let check_shells = changed && chunk.len() > 1
+                && raw.triangle_count() == current.triangle_count().saturating_add(chunk_tris);
+            let cutters = if changed { chunk } else { &[] };
+            let batch = Pairing { host: current, cutters, live: live.len() };
+            let (next, closed) = match self.accept_cut(raw, OPENING, batch, check_shells) {
                 Ok(accepted) => accepted,
                 Err(refused) => {
                     #[cfg(feature = "opening-perf-trace")]
@@ -214,6 +222,16 @@ impl ClippingProcessor {
         }
         match cut {
             Some((result, closed)) => {
+                let (result, closed) = if result.triangle_count() < 4
+                    && live.len() <= MAX_CUTTERS_PER_ARRANGEMENT
+                {
+                    match self.finer_rest_many(host_mesh, &live, OPENING) {
+                        Some(rest) => (rest, None),
+                        None => (result, closed),
+                    }
+                } else {
+                    (result, closed)
+                };
                 self.record_final_tear(&result, closed);
                 GroupCut::Cut(result)
             }

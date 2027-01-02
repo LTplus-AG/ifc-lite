@@ -10,14 +10,14 @@
 import { yieldToEventLoop } from '@ifc-lite/data';
 import { checkByteSpan } from './checked-byte-span.js';
 import { checkedExpressId } from './express-id.js';
-import { internType, type CompactEntityIndexColumns } from './compact-entity-index-columns.js';
+import { internType, widenTypeIndices, type CompactEntityIndexColumns, type TypeIndexArray } from './compact-entity-index-columns.js';
 import type { EntityRef } from './types.js';
 
 export interface GrownBuilderColumns {
   expressIds: Uint32Array;
   byteOffsets: Uint32Array;
   byteLengths: Uint32Array;
-  typeIndices: Uint16Array;
+  typeIndices: TypeIndexArray;
   capacity: number;
 }
 
@@ -28,7 +28,7 @@ export function growBuilderColumns(
   expressIds: Uint32Array,
   byteOffsets: Uint32Array,
   byteLengths: Uint32Array,
-  typeIndices: Uint16Array,
+  typeIndices: TypeIndexArray,
   capacity: number,
 ): GrownBuilderColumns {
   const newCap = Math.max(capacity * 2, 1024);
@@ -37,8 +37,8 @@ export function growBuilderColumns(
     a.set(old);
     return a;
   };
-  const copyU16 = (old: Uint16Array) => {
-    const a = new Uint16Array(newCap);
+  const copyTypes = (old: TypeIndexArray): TypeIndexArray => {
+    const a = old instanceof Uint32Array ? new Uint32Array(newCap) : new Uint16Array(newCap);
     a.set(old);
     return a;
   };
@@ -46,7 +46,7 @@ export function growBuilderColumns(
     expressIds: copyU32(expressIds),
     byteOffsets: copyU32(byteOffsets),
     byteLengths: copyU32(byteLengths),
-    typeIndices: copyU16(typeIndices),
+    typeIndices: copyTypes(typeIndices),
     capacity: newCap,
   };
 }
@@ -60,7 +60,7 @@ export function sortAndCompactBuilderColumns(
   expressIds: Uint32Array,
   byteOffsets: Uint32Array,
   byteLengths: Uint32Array,
-  typeIndices: Uint16Array,
+  typeIndices: TypeIndexArray,
   typeStrings: string[],
 ): CompactEntityIndexColumns {
   // Check if already sorted (true for 99%+ of IFC files)
@@ -81,7 +81,7 @@ export function sortAndCompactBuilderColumns(
     const sortedIds = new Uint32Array(count);
     const sortedOffsets = new Uint32Array(count);
     const sortedLens = new Uint32Array(count);
-    const sortedTypes = new Uint16Array(count);
+    const sortedTypes = typeIndices instanceof Uint32Array ? new Uint32Array(count) : new Uint16Array(count);
     for (let i = 0; i < count; i++) {
       const j = indices[i];
       sortedIds[i] = expressIds[j];
@@ -136,7 +136,7 @@ export function packEntityRefsColumns(entityRefs: EntityRef[]): CompactEntityInd
   const expressIds = new Uint32Array(count);
   const byteOffsets = new Uint32Array(count);
   const byteLengths = new Uint32Array(count);
-  const typeIndices = new Uint16Array(count);
+  let typeIndices: TypeIndexArray = new Uint16Array(count);
 
   for (let i = 0; i < count; i++) {
     const ref = sorted[i];
@@ -145,7 +145,9 @@ export function packEntityRefsColumns(entityRefs: EntityRef[]): CompactEntityInd
     byteOffsets[i] = ref.byteOffset;
     byteLengths[i] = ref.byteLength;
 
-    typeIndices[i] = internType(typeStrings, typeStringMap, ref.type);
+    const typeIdx = internType(typeStrings, typeStringMap, ref.type);
+    typeIndices = widenTypeIndices(typeIndices, i, typeIdx);
+    typeIndices[i] = typeIdx;
   }
 
   return {
@@ -190,7 +192,7 @@ export async function packEntityRefsColumnsAsync(
   const expressIds = new Uint32Array(count);
   const byteOffsets = new Uint32Array(count);
   const byteLengths = new Uint32Array(count);
-  const typeIndices = new Uint16Array(count);
+  let typeIndices: TypeIndexArray = new Uint16Array(count);
   chunkStart = performance.now();
 
   for (let i = 0; i < count; i++) {
@@ -204,7 +206,9 @@ export async function packEntityRefsColumnsAsync(
     byteOffsets[i] = ref.byteOffset;
     byteLengths[i] = ref.byteLength;
 
-    typeIndices[i] = internType(typeStrings, typeStringMap, ref.type);
+    const typeIdx = internType(typeStrings, typeStringMap, ref.type);
+    typeIndices = widenTypeIndices(typeIndices, i, typeIdx);
+    typeIndices[i] = typeIdx;
   }
 
   return {

@@ -6,12 +6,14 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import type { LevelStorey } from '@ifc-lite/drawing-2d';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { readEffectiveEntity, type EffectiveEntity } from '../lib/effective-entity.js';
+import { authoredText } from '../utils/authoredText.js';
 import { getIfcLengthUnitScale } from '../lib/geo/effective-georef.js';
 import { resolveProductPlacementMeters } from '../lib/geo/product-origin.js';
+import { entityLengthScale } from '../lib/units/entity-owner-units.js';
 
 /** What the level markers read off the model. */
 export type LevelSource = Pick<IfcDataStore, 'spatialHierarchy' | 'entities' | 'getEntity'> &
-  Partial<Pick<IfcDataStore, 'entityIndex' | 'source' | 'lengthUnitScale' | 'sourceKind' | 'schemaVersion'>>;
+  Partial<Pick<IfcDataStore, 'entityIndex' | 'source' | 'relationships' | 'lengthUnitScale' | 'sourceKind' | 'schemaVersion'>>;
 
 function parseElevationValue(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -71,9 +73,11 @@ function storeyName(
     const fromTable = typeof source.entities?.getName === 'function' ? source.entities.getName(storeyId) : '';
     if (fromTable) return fromTable;
   }
-  const rawName = typeof effective?.attributes?.[2] === 'string' && effective.attributes[2] ? effective.attributes[2] : '';
+  const name = authoredText(effective?.attributes?.[2]);
+  const rawName = typeof name === 'string' && name ? name : '';
   if (rawName) return rawName;
-  const rawLongName = typeof effective?.attributes?.[7] === 'string' && effective.attributes[7] ? effective.attributes[7] : '';
+  const longName = authoredText(effective?.attributes?.[7]);
+  const rawLongName = typeof longName === 'string' && longName ? longName : '';
   return rawLongName || `#${storeyId}`;
 }
 
@@ -83,8 +87,8 @@ function storeyName(
  * present (covering edited `Elevation`/`Name`, overlay-created storeys on
  * parsed or cache-reopened models, and tombstones) while keeping the
  * placement-derived line height (`world Z - shift + displacement`) separate
- * from the model-relative label `Elevation`. A storey whose placement chain
- * does not resolve is left out rather than drawn at a guess.
+ * from the model-relative label `Elevation`. Both use the storey's own
+ * project units (#14634). Skip storeys with an unresolved placement.
  */
 export function levelStoreys(
   source: LevelSource,
@@ -95,7 +99,7 @@ export function levelStoreys(
   const out: LevelStorey[] = [];
   if (typeof source.getEntity !== 'function') return out;
   const fromHierarchy = source.spatialHierarchy?.storeyElevations;
-  const unitScale = getIfcLengthUnitScale(source as IfcDataStore);
+  const fileScale = getIfcLengthUnitScale(source as IfcDataStore);
   const effectiveSource = view
     ? { ...source, getEntity: (id: number) => readEffectiveEntity(source, id, view) }
     : source;
@@ -118,11 +122,12 @@ export function levelStoreys(
     const rawElevation = parseElevationValue(entity?.attributes?.[9]);
     let elevation: number;
     if (rawElevation === null) {
+      // The placement is already in metres in the owning project.
       elevation = placement.localZ;
     } else if (!hasElevationOverride && fromHierarchy?.has(storeyId)) {
       elevation = fromHierarchy.get(storeyId)!;
     } else {
-      elevation = rawElevation * unitScale;
+      elevation = rawElevation * entityLengthScale(source, storeyId, fileScale);
     }
     if (!Number.isFinite(elevation)) continue;
     out.push({

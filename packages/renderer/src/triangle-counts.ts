@@ -126,9 +126,8 @@ export class SceneTriangleCounts {
   }
 
   remove(id: number): void {
-    const pending = this.queued.byEntity.get(id);
-    if (pending) this.flat.byEntity.set(id, pending);
-    else this.flat.byEntity.delete(id);
+    this.flat.byEntity.delete(id);
+    this.queued.byEntity.delete(id);
     this.cached = undefined;
   }
   clear(): void { this.sourceKnown = false; this.replayComplete = false; this.flat = new TriangleCounts(); this.queued = new TriangleCounts(); this.cached = undefined; this.cachedDirect = undefined; this.revision = -1; }

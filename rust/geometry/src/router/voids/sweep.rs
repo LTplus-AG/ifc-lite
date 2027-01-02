@@ -6,7 +6,7 @@
 //! host continues as, and the stray-shard sweep against the original (pre-cut)
 //! host.
 
-use super::geom::{mesh_is_closed_exact, mesh_point, point_outside_mesh_agreed};
+use super::geom::{mesh_is_closed_exact, mesh_point, point_outside_mesh_agreed, retessellation_degrades_multiplicity};
 use crate::csg::GroupCut;
 use crate::math::aabb::Aabb3f32;
 use crate::{Mesh, Point3};
@@ -30,7 +30,9 @@ use crate::{Mesh, Point3};
 pub(super) fn mesh_to_keep(outcome: GroupCut, host: &Mesh) -> Option<Mesh> {
     match outcome {
         GroupCut::Cut(cut) => Some(cut),
-        GroupCut::Retessellated(m) if m.triangle_count() != host.triangle_count() => Some(m),
+        GroupCut::Retessellated(m)
+            if m.triangle_count() != host.triangle_count()
+                && !retessellation_degrades_multiplicity(&m, host) => Some(m),
         GroupCut::Retessellated(_) | GroupCut::Rejected(_) => None,
     }
 }
@@ -50,7 +52,7 @@ const SWEEP_COST_BUDGET: usize = 2_000_000;
 /// `true` iff `p` is farther than `tol` from EVERY triangle of `mesh`
 /// (point-to-triangle distance, plain f64). Early-outs on the first triangle
 /// within `tol`.
-fn point_mesh_distance_exceeds(mesh: &Mesh, p: &Point3<f64>, tol: f64) -> bool {
+pub(super) fn point_mesh_distance_exceeds(mesh: &Mesh, p: &Point3<f64>, tol: f64) -> bool {
     let tol2 = tol * tol;
     for tri in mesh.indices.chunks_exact(3) {
         let (Some(a), Some(b), Some(c)) = (
@@ -117,7 +119,7 @@ fn point_mesh_distance_exceeds(mesh: &Mesh, p: &Point3<f64>, tol: f64) -> bool {
 /// parity sound (a point is interior to at most one shell) and stay eligible.
 /// Components by bit-exact vertex position (the mesh is pre-welded).
 fn overlapping_components(mesh: &Mesh) -> bool {
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap;
     let nverts = mesh.positions.len() / 3;
     let mut parent: Vec<u32> = (0..nverts as u32).collect();
     fn find(parent: &mut [u32], mut x: u32) -> u32 {
@@ -129,7 +131,7 @@ fn overlapping_components(mesh: &Mesh) -> bool {
     }
     // Merge bit-identical positions (welded mesh; belt-and-braces), then
     // merge each triangle's vertices.
-    let mut by_pos: HashMap<(u32, u32, u32), u32> = HashMap::new();
+    let mut by_pos: FxHashMap<(u32, u32, u32), u32> = FxHashMap::default();
     for i in 0..nverts {
         let b = i * 3;
         let key = (
@@ -156,7 +158,7 @@ fn overlapping_components(mesh: &Mesh) -> bool {
         parent[b as usize] = c;
     }
     // Per-component AABB over triangle vertices.
-    let mut boxes: HashMap<u32, ([f32; 3], [f32; 3])> = HashMap::new();
+    let mut boxes: FxHashMap<u32, ([f32; 3], [f32; 3])> = FxHashMap::default();
     for tri in mesh.indices.chunks_exact(3) {
         let root = find(&mut parent, tri[0]);
         let entry = boxes
@@ -311,15 +313,22 @@ pub(super) fn drop_faces_outside_host(result: Mesh, original_host: &Mesh) -> Mes
     // Rebuild with COMPACTED vertex arrays: bounds/hull consumers read the
     // position array directly, so an orphaned shard vertex would keep
     // inflating them even with its faces gone.
+    let restored_set = result.restored_index_set();
     let mut remap: Vec<u32> = vec![u32::MAX; vert_count];
     let mut out = result.clone();
     out.positions.clear();
     out.normals.clear();
     out.indices.clear();
+    out.restored_needles.clear();
     let has_normals = result.normals.len() == result.positions.len();
     for (i, tri) in result.indices.chunks_exact(3).enumerate() {
         if !keep[i] {
             continue;
+        }
+        if let Some(ref set) = restored_set {
+            if set.contains(&(i as u32)) {
+                out.restored_needles.push((out.indices.len() / 3) as u32);
+            }
         }
         for &vi in tri {
             let v = vi as usize;
@@ -336,6 +345,48 @@ pub(super) fn drop_faces_outside_host(result: Mesh, original_host: &Mesh) -> Mes
         }
     }
     out
+}
+
+#[cfg(test)]
+mod restored_marker_tests {
+    use super::*;
+    use crate::{mesh::Mesh, Vector3};
+
+    #[test]
+    fn sweep_drops_removed_marker_and_remaps_surviving_marker() {
+        let corners = [
+            Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0), Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0), Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 1.0, 1.0), Point3::new(0.0, 1.0, 1.0),
+        ];
+        let mut host = Mesh::with_capacity(24, 36);
+        for f in [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [0, 4, 7, 3], [1, 2, 6, 5]] {
+            let n = (corners[f[1]] - corners[f[0]]).cross(&(corners[f[2]] - corners[f[0]])).normalize();
+            let b = host.vertex_count() as u32;
+            for &i in &f { host.add_vertex(corners[i], n); }
+            host.add_triangle(b, b + 1, b + 2);
+            host.add_triangle(b, b + 2, b + 3);
+        }
+        let build = |markers: Vec<u32>| {
+            let mut m = Mesh::with_capacity(6, 6);
+            let n = Vector3::z();
+            for p in [
+                Point3::new(0.5, 0.5, 0.5), Point3::new(0.5, 0.5, 0.6), Point3::new(1.0011, 0.5, 0.5),
+                Point3::new(0.2, 0.2, 0.2), Point3::new(0.3, 0.2, 0.2), Point3::new(0.2, 0.3, 0.2),
+            ] { m.add_vertex(p, n); }
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(3, 4, 5);
+            m.restored_needles = markers;
+            m
+        };
+        let out_dropped = drop_faces_outside_host(build(vec![0]), &host);
+        assert_eq!(out_dropped.triangle_count(), 1);
+        assert!(out_dropped.restored_needles.is_empty(), "removed marker must not land on anchor");
+        let out_kept = drop_faces_outside_host(build(vec![1]), &host);
+        assert_eq!(out_kept.triangle_count(), 1);
+        assert_eq!(out_kept.restored_needles, vec![0], "surviving marker must remap 1 -> 0");
+    }
 }
 
 #[cfg(test)]

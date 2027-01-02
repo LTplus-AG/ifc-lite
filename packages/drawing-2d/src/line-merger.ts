@@ -9,13 +9,9 @@
  * segments that lie on the same line and are connected or overlapping.
  */
 
-import type { Point2D, Line2D, DrawingLine } from './types.js';
-import {
-  point2DSub,
-  point2DDot,
-  point2DCross,
-  lineDirection,
-} from './math.js';
+import type { Line2D, DrawingLine } from './types.js';
+import { EPSILON } from './math.js';
+import { groupByLine } from './line-collinear-group.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LINE MERGER
@@ -48,12 +44,16 @@ export function mergeDrawingLines(
   // Group lines by entity and category
   const groups = new Map<string, DrawingLine[]>();
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const key = `${line.modelIndex}:${line.entityId}:${line.category}:${line.visibility}:${line.openSurfaceCut ?? false}`;
-    if (!groups.has(key)) {
-      groups.set(key, []);
+    let bucket = groups.get(key);
+    if (!bucket) {
+      bucket = [line];
+      groups.set(key, bucket);
+    } else {
+      bucket.push(line);
     }
-    groups.get(key)!.push(line);
   }
 
   // Merge within each group
@@ -61,7 +61,9 @@ export function mergeDrawingLines(
 
   for (const groupLines of groups.values()) {
     const merged = mergeLineGroup(groupLines, opts);
-    result.push(...merged);
+    for (let i = 0; i < merged.length; i++) {
+      result.push(merged[i]);
+    }
   }
 
   return result;
@@ -74,7 +76,10 @@ function mergeLineGroup(lines: DrawingLine[], opts: LineMergerOptions): DrawingL
   if (lines.length <= 1) return lines;
 
   // Extract just the Line2D parts for merging
-  const line2Ds = lines.map((l) => l.line);
+  const line2Ds: Line2D[] = new Array(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    line2Ds[i] = lines[i].line;
+  }
   const mergedSegments = mergeCollinearSegments(line2Ds, opts);
 
   // Map merged lines back to DrawingLines. The non-depth properties are
@@ -87,7 +92,9 @@ function mergeLineGroup(lines: DrawingLine[], opts: LineMergerOptions): DrawingL
   // against the merged line's direction.
   const template = lines[0];
 
-  return mergedSegments.map((m) => {
+  const out: DrawingLine[] = new Array(mergedSegments.length);
+  for (let i = 0; i < mergedSegments.length; i++) {
+    const m = mergedSegments[i];
     const depth = endpointDepth(lines[m.startSource.index], m.startSource.endpoint);
     const depthEnd = endpointDepth(lines[m.endSource.index], m.endSource.endpoint);
     const merged: DrawingLine = { ...template, line: m.line, depth };
@@ -97,8 +104,9 @@ function mergeLineGroup(lines: DrawingLine[], opts: LineMergerOptions): DrawingL
       // "Omitted means constant depth" — don't leak the template's depthEnd.
       delete merged.depthEnd;
     }
-    return merged;
-  });
+    out[i] = merged;
+  }
+  return out;
 }
 
 /** View depth at one endpoint of a DrawingLine (absent depthEnd = constant). */
@@ -138,19 +146,58 @@ interface MergedSegment {
  * merged endpoint so callers can carry endpoint metadata (view depth) over.
  */
 function mergeCollinearSegments(lines: Line2D[], opts: LineMergerOptions): MergedSegment[] {
-  // Group lines by direction (using angle buckets)
-  const buckets = groupByDirection(lines, opts.angleTolerance);
+  const n = lines.length;
+  const dirX = new Float64Array(n);
+  const dirY = new Float64Array(n);
+
+  // Precompute unit directions once and bucket indices by angle.
+  const buckets = new Map<number, number[]>();
+  const bucketSize = opts.angleTolerance * 2;
+
+  for (let i = 0; i < n; i++) {
+    const line = lines[i];
+    const dx = line.end.x - line.start.x;
+    const dy = line.end.y - line.start.y;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    let ux: number;
+    let uy: number;
+    if (len < EPSILON) {
+      ux = 0;
+      uy = 0;
+    } else {
+      ux = dx / len;
+      uy = dy / len;
+    }
+    dirX[i] = ux;
+    dirY[i] = uy;
+
+    // Normalize angle to [0, π) since direction is symmetric
+    let angle = Math.atan2(uy, ux);
+    if (angle < 0) angle += Math.PI;
+    if (angle >= Math.PI) angle -= Math.PI;
+
+    const bucketIdx = Math.floor(angle / bucketSize);
+    let bucket = buckets.get(bucketIdx);
+    if (!bucket) {
+      bucket = [i];
+      buckets.set(bucketIdx, bucket);
+    } else {
+      bucket.push(i);
+    }
+  }
 
   const result: MergedSegment[] = [];
 
   // Process each direction bucket
   for (const bucket of buckets.values()) {
-    // Further group by actual line (same direction, same line equation)
-    const lineGroups = groupByLine(lines, bucket, opts.distanceTolerance);
+    const lineGroups = groupByLine(lines, bucket, dirX, dirY, opts.distanceTolerance);
 
-    for (const group of lineGroups) {
-      // Merge segments on the same line
-      result.push(...mergeSegmentsOnLine(lines, group, opts.gapTolerance));
+    for (let g = 0; g < lineGroups.length; g++) {
+      const group = lineGroups[g];
+      const merged = mergeSegmentsOnLine(lines, group, dirX[group[0]], dirY[group[0]], opts.gapTolerance);
+      for (let k = 0; k < merged.length; k++) {
+        result.push(merged[k]);
+      }
     }
   }
 
@@ -158,105 +205,20 @@ function mergeCollinearSegments(lines: Line2D[], opts: LineMergerOptions): Merge
 }
 
 /**
- * Group line indices by their direction (angle bucket)
- */
-function groupByDirection(
-  lines: Line2D[],
-  angleTolerance: number
-): Map<number, number[]> {
-  const buckets = new Map<number, number[]>();
-  const bucketSize = angleTolerance * 2;
-
-  for (let i = 0; i < lines.length; i++) {
-    const dir = lineDirection(lines[i]);
-    // Normalize angle to [0, π) since direction is symmetric
-    let angle = Math.atan2(dir.y, dir.x);
-    if (angle < 0) angle += Math.PI;
-    if (angle >= Math.PI) angle -= Math.PI;
-
-    // Find bucket
-    const bucketIdx = Math.floor(angle / bucketSize);
-
-    if (!buckets.has(bucketIdx)) {
-      buckets.set(bucketIdx, []);
-    }
-    buckets.get(bucketIdx)!.push(i);
-  }
-
-  return buckets;
-}
-
-/**
- * Group line indices whose lines lie on the same infinite line
- */
-function groupByLine(
-  lines: Line2D[],
-  indices: number[],
-  distanceTolerance: number
-): number[][] {
-  const groups: number[][] = [];
-  const assigned = new Set<number>();
-
-  for (let i = 0; i < indices.length; i++) {
-    if (assigned.has(i)) continue;
-
-    const group: number[] = [indices[i]];
-    assigned.add(i);
-
-    // Find all other lines on the same line
-    for (let j = i + 1; j < indices.length; j++) {
-      if (assigned.has(j)) continue;
-
-      if (linesOnSameLine(lines[indices[i]], lines[indices[j]], distanceTolerance)) {
-        group.push(indices[j]);
-        assigned.add(j);
-      }
-    }
-
-    groups.push(group);
-  }
-
-  return groups;
-}
-
-/**
- * Check if two lines lie on the same infinite line
- */
-function linesOnSameLine(a: Line2D, b: Line2D, tolerance: number): boolean {
-  const dirA = lineDirection(a);
-
-  // Distance from b.start to line a
-  const toB = point2DSub(b.start, a.start);
-  const distStart = Math.abs(point2DCross(dirA, toB));
-
-  if (distStart > tolerance) return false;
-
-  // Distance from b.end to line a
-  const toBEnd = point2DSub(b.end, a.start);
-  const distEnd = Math.abs(point2DCross(dirA, toBEnd));
-
-  return distEnd <= tolerance;
-}
-
-/**
  * Merge segments (given by index into `lines`) that lie on the same line.
- * Uses 1D projection along the line. Each merged endpoint is, by
- * construction, the projection of some SOURCE endpoint (intervals are the
- * min/max of endpoint parameters and merging keeps the extremes), so the
- * returned provenance is exact — no interpolation is involved.
+ * Uses 1D projection along the line.
  */
 function mergeSegmentsOnLine(
   lines: Line2D[],
   indices: number[],
+  dirX: number,
+  dirY: number,
   gapTolerance: number
 ): MergedSegment[] {
-  // Project all segments to 1D parameter space along the line
-  const baseLine = lines[indices[0]];
-  const dir = lineDirection(baseLine);
-  const origin = baseLine.start;
+  const origin = lines[indices[0]].start;
+  const ox = origin.x;
+  const oy = origin.y;
 
-  // Represent each segment as [t0, t1] interval, remembering which source
-  // endpoint sits at each side (a segment running against `dir` swaps them).
   interface Interval {
     t0: number;
     t1: number;
@@ -264,74 +226,61 @@ function mergeSegmentsOnLine(
     s1: EndpointRef;
   }
 
-  const intervals: Interval[] = indices.map((index) => {
+  const count = indices.length;
+  const intervals: Interval[] = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const index = indices[i];
     const line = lines[index];
-    const tStart = projectPoint1D(line.start, origin, dir);
-    const tEnd = projectPoint1D(line.end, origin, dir);
+    const tStart = (line.start.x - ox) * dirX + (line.start.y - oy) * dirY;
+    const tEnd = (line.end.x - ox) * dirX + (line.end.y - oy) * dirY;
     if (tStart <= tEnd) {
-      return {
+      intervals[i] = {
         t0: tStart,
         t1: tEnd,
-        s0: { index, endpoint: 'start' as const },
-        s1: { index, endpoint: 'end' as const },
+        s0: { index, endpoint: 'start' },
+        s1: { index, endpoint: 'end' },
+      };
+    } else {
+      intervals[i] = {
+        t0: tEnd,
+        t1: tStart,
+        s0: { index, endpoint: 'end' },
+        s1: { index, endpoint: 'start' },
       };
     }
-    return {
-      t0: tEnd,
-      t1: tStart,
-      s0: { index, endpoint: 'end' as const },
-      s1: { index, endpoint: 'start' as const },
-    };
-  });
+  }
 
-  // Sort by start parameter
   intervals.sort((a, b) => a.t0 - b.t0);
 
-  // Merge overlapping/adjacent intervals
   const merged: Interval[] = [];
   let current = intervals[0];
 
-  for (let i = 1; i < intervals.length; i++) {
+  for (let i = 1; i < count; i++) {
     const next = intervals[i];
-
-    // Check if intervals overlap or are adjacent (within gap tolerance)
     if (next.t0 <= current.t1 + gapTolerance) {
-      // Merge; the far endpoint (and its provenance) moves only when the
-      // next interval actually extends past the current one.
       if (next.t1 > current.t1) {
         current = { t0: current.t0, s0: current.s0, t1: next.t1, s1: next.s1 };
       }
     } else {
-      // Gap too large, start new interval
       merged.push(current);
       current = next;
     }
   }
   merged.push(current);
 
-  // Convert back to Line2D, keeping endpoint provenance
-  return merged.map((interval) => ({
-    line: {
-      start: {
-        x: origin.x + dir.x * interval.t0,
-        y: origin.y + dir.y * interval.t0,
+  const out: MergedSegment[] = new Array(merged.length);
+  for (let i = 0; i < merged.length; i++) {
+    const interval = merged[i];
+    out[i] = {
+      line: {
+        start: { x: ox + dirX * interval.t0, y: oy + dirY * interval.t0 },
+        end: { x: ox + dirX * interval.t1, y: oy + dirY * interval.t1 },
       },
-      end: {
-        x: origin.x + dir.x * interval.t1,
-        y: origin.y + dir.y * interval.t1,
-      },
-    },
-    startSource: interval.s0,
-    endSource: interval.s1,
-  }));
-}
-
-/**
- * Project point to 1D parameter along direction from origin
- */
-function projectPoint1D(point: Point2D, origin: Point2D, dir: Point2D): number {
-  const toPoint = point2DSub(point, origin);
-  return point2DDot(toPoint, dir);
+      startSource: interval.s0,
+      endSource: interval.s1,
+    };
+  }
+  return out;
 }
 
 export { deduplicateLines, splitLineAtParams } from './line-segment-ops.js';

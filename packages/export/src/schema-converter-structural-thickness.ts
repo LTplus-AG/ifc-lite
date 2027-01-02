@@ -18,6 +18,7 @@
  *
  * Reads the source store, so only an unedited full export arms it.
  */
+import { structuralLoss } from './export-warning-details.js';
 import { listItems } from './schema-converter-structural-axes.js';
 import { bareMeasure, conversionMode, readCarrierSets, slotRef, slotUnset, SourceRecords, writeCarrierSet, type ConversionMode, type StructuralRewrite } from './schema-converter-structural-source.js';
 import { parseStepNumber } from './step-slot-grammar.js';
@@ -141,7 +142,7 @@ export class StructuralThickness {
     const own = thickness(args[8]);
     if (own !== null && parseStepNumber(own) !== parseStepNumber(first)) return undefined;
     const values = [...args.slice(0, 8), own === null ? first : args[8], `(${rest.join(',')})`, `#${aspect}`];
-    return { body: `${ENTITY}(${values.join(',')})`, losses: [THICKNESS_READ] };
+    return { body: `${ENTITY}(${values.join(',')})`, losses: [structuralLoss('structThicknessDown', THICKNESS_READ)] };
   }
 
   /** Records written so far, to append after the source records. */

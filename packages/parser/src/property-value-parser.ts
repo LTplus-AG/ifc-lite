@@ -12,13 +12,14 @@
  * module-size budget.
  */
 
-import type { MetadataReadView } from './effective-metadata-record.js';
+import type { PropertyRecordView } from './current-property-record.js';
 import type { IfcAttributeValue, IfcEntity } from './types.js';
+import { reportNominalReference } from './property-reports.js';
 import type { EntityExtractor } from './entity-extractor.js';
-import { PropertyValueType } from '@ifc-lite/data';
+import { holdsInteger, PropertyValueType } from '@ifc-lite/data';
 import type { PropertyValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { typedIntegerDigits } from './decoded-step-kind.js';
+import { nominalTargets, typedIntegerDigits } from './decoded-step-kind.js';
 import { resolvePropertyReferenceValue } from './property-reference-value.js';
 import { ComplexPropertyBudget, resolveComplexPropertyValue } from './property-complex-value.js';
 
@@ -85,9 +86,9 @@ function memberValues(members: unknown[]): { values: string[]; types: Array<stri
     const types: Array<string | undefined> = [];
     for (const m of members) {
         const typed = Array.isArray(m) && m.length === 2;
-        const v = typed ? typedIntegerDigits(m) ?? String(m[1]) : String(m);
-        if (v === 'null' || v === 'undefined') continue;
-        values.push(v);
+        const raw = typed ? m[1] : m;
+        if (raw === null || raw === undefined) continue;
+        values.push(typed ? typedIntegerDigits(m) ?? String(raw) : String(raw));
         types.push(typed ? String(m[0]).toUpperCase() : undefined);
     }
     return { values, types };
@@ -257,7 +258,11 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
                     // the source explicitly tagged the value, so don't
                     // re-infer from JS number-ness (which would
                     // misclassify e.g. `IFCREAL(0.0)` as integer).
-                    if (typeName === 'IFCINTEGER' || typeName === 'IFCCOUNTMEASURE') {
+                    // IfcCountMeasure is NUMBER through IFC4X2. Fractional counts
+                    // need the Real column to avoid truncation in the Integer column.
+                    const integer = typeName === 'IFCINTEGER' ||
+                        (typeName === 'IFCCOUNTMEASURE' && Number.isInteger(innerValue));
+                    if (integer) {
                         type = PropertyValueType.Integer;
                     } else if (
                         typeName === 'IFCREAL' ||
@@ -270,7 +275,10 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
                     } else {
                         type = PropertyValueType.Real;
                     }
-                    value = innerValue;
+                    // The decoder keeps digits on the original tuple, before attrs maps it.
+                    value = holdsInteger(typeName)
+                        ? typedIntegerDigits(propEntity.attributes?.[2]) ?? innerValue
+                        : innerValue;
                 } else {
                     type = PropertyValueType.String;
                     value = String(innerValue);
@@ -326,13 +334,26 @@ export function copyParsedExtras(entry: ExtractedProperty, parsed: ParsedIfcProp
     if (parsed.valueDataTypes) entry.valueDataTypes = parsed.valueDataTypes;
 }
 
+/** NominalValue is an IfcValue. A STEP reference in this slot cannot stand
+ * for its numeric id, even when a record with that id exists. #16153 */
+function invalidNominalReference(
+    store: IfcDataStore, entity: IfcEntity,
+): boolean {
+    const id = entity.expressId;
+    if (!store.source?.length || !entity.attributes) return false;
+    const target = nominalTargets.get(entity.attributes);
+    if (target === undefined) return false;
+    reportNominalReference(store, id, entity.attributes[0], target);
+    return true;
+}
+
 /** Dispatch a pset member to {@link resolveComplexPropertyValue} for
  *  `IfcComplexProperty`, else the single-entity {@link parsePropertyValue}. */
 export function parsePropertyValueWithComplex(
     store: IfcDataStore,
     extractor: EntityExtractor,
     propEntity: IfcEntity,
-    budget?: ComplexPropertyBudget, view?: MetadataReadView
+    budget?: ComplexPropertyBudget, view?: PropertyRecordView
 ): ParsedIfcPropertyValue {
     const type = propEntity.type.toUpperCase();
     if (type === 'IFCCOMPLEXPROPERTY') {
@@ -340,6 +361,9 @@ export function parsePropertyValueWithComplex(
     }
     if (type === 'IFCPROPERTYREFERENCEVALUE') {
         return resolvePropertyReferenceValue(store, extractor, propEntity, view);
+    }
+    if (type === 'IFCPROPERTYSINGLEVALUE' && invalidNominalReference(store, propEntity)) {
+        return { type: PropertyValueType.Reference, value: null, structure: 'reference' };
     }
     return parsePropertyValue(propEntity);
 }

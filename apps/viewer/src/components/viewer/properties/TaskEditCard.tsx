@@ -28,7 +28,9 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { ClipboardList, ChevronDown, Diamond, Trash2, Info } from 'lucide-react';
+import type { ScheduleTaskInfo } from '@ifc-lite/parser';
 import { useShallow } from 'zustand/react/shallow';
+import { collectTaskDeletionPlan } from '@/store/slices/schedule-selectors';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
@@ -36,6 +38,8 @@ import { EXPRESS_GLOBAL_ID_ATTRIBUTE, EXPRESS_IDENTIFICATION_ATTRIBUTE, EXPRESS_
 import { PersistentCollapsible } from './PersistentCollapsible';
 import { TaskProductsSection } from './TaskProductsSection';
 import { useTaskDrafts } from './useTaskDrafts';
+
+const EMPTY_TASKS: readonly ScheduleTaskInfo[] = [];
 
 /** IfcTaskTypeEnum values — same list as the Generate dialog. */
 const TASK_TYPES: readonly string[] = [
@@ -55,11 +59,13 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
   // re-renders stay predictable.
   const {
     task,
+    tasks,
     updateTask,
     deleteTask,
     scheduleIsEdited,
   } = useViewerStore(useShallow((s) => ({
     task: s.scheduleData?.tasks.find((t) => t.globalId === taskGlobalId) ?? null,
+    tasks: s.scheduleData?.tasks ?? EMPTY_TASKS,
     updateTask: s.updateTask,
     deleteTask: s.deleteTask,
     scheduleIsEdited: s.scheduleIsEdited,
@@ -68,9 +74,14 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
   const { values: drafts, edit, endEdit } = useTaskDrafts(taskGlobalId, task);
 
   const [showDetails, setShowDetails] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
+  if (confirmDeleteTaskId !== null && confirmDeleteTaskId !== taskGlobalId) {
+    setConfirmDeleteTaskId(null);
+  }
+  const confirmDelete = confirmDeleteTaskId === taskGlobalId;
 
   if (!task) return null;
+  const descendantCount = confirmDelete ? collectTaskDeletionPlan(tasks, taskGlobalId).descendantCount : 0;
 
   return (
     <PersistentCollapsible id="task-edit" className="border-2 border-primary/40 bg-primary/5 w-full max-w-full overflow-hidden">
@@ -216,7 +227,7 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => setConfirmDelete(true)}
+                onClick={() => setConfirmDeleteTaskId(taskGlobalId)}
                 className="gap-1 h-7 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
               >
                 <Trash2 className="h-3 w-3" />
@@ -225,12 +236,12 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
             ) : (
               <>
                 <span className="text-2xs text-muted-foreground">
-                  {task.childGlobalIds.length > 0 ? t('properties.taskEdit.confirmDeleteWithDescendants', { count: task.childGlobalIds.length, countDisplay: formatLocaleNumber(locale, task.childGlobalIds.length) }) : t('properties.taskEdit.confirmDelete')}
+                  {descendantCount > 0 ? t('properties.taskEdit.confirmDeleteWithDescendants', { count: descendantCount, countDisplay: formatLocaleNumber(locale, descendantCount) }) : t('properties.taskEdit.confirmDelete')}
                 </span>
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => setConfirmDelete(false)}
+                  onClick={() => setConfirmDeleteTaskId(null)}
                   className="h-7 text-xs"
                 >
                   {t('properties.taskEdit.cancel')}
@@ -239,8 +250,9 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
                   size="sm"
                   variant="destructive"
                   onClick={() => {
+                    if (confirmDeleteTaskId !== taskGlobalId) return;
                     deleteTask(taskGlobalId);
-                    setConfirmDelete(false);
+                    setConfirmDeleteTaskId(null);
                   }}
                   className="h-7 text-xs"
                 >

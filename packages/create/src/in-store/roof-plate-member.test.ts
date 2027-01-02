@@ -40,7 +40,7 @@ describe('addRoofToStore', () => {
     expect(roof?.attributes[8]).toBe('.FLAT_ROOF.');
   });
 
-  it('drops PredefinedType for IFC2X3', () => {
+  it('gives an IFC2X3 roof its mandatory ShapeType', () => {
     const view = new MutablePropertyView(null, 'm1');
     const editor = new StoreEditor(makeStore(50), view);
     const result = addRoofToStore(
@@ -49,7 +49,8 @@ describe('addRoofToStore', () => {
       { Position: [0, 0, 0], Width: 6, Depth: 4, Thickness: 0.3 },
     );
     const roof = view.getNewEntities().find((e) => e.expressId === result.roofId);
-    expect(roof?.attributes).toHaveLength(8);
+    expect(roof?.attributes).toHaveLength(9);
+    expect(roof?.attributes[8]).toBe('.FLAT_ROOF.');
   });
 
   it('supports polygon profile', () => {
@@ -134,9 +135,12 @@ describe('addMemberToStore', () => {
 
     const byId = new Map(view.getNewEntities().map((e) => [e.expressId, e]));
     const placement = byId.get(result.placementId);
-    const axisPlacement = byId.get(Number((placement?.attributes[1] as string).replace('#', '')));
-    const refDirRef = axisPlacement?.attributes[2] as string;
-    const refDir = byId.get(Number(refDirRef.replace('#', '')));
+    const axisRef = placement?.attributes[1];
+    expect(typeof axisRef).toBe('string');
+    const axisPlacement = byId.get(Number((axisRef as string).replace('#', '')));
+    const refDirRef = axisPlacement?.attributes[2];
+    expect(typeof refDirRef).toBe('string');
+    const refDir = byId.get(Number((refDirRef as string).replace('#', '')));
     // cross([1,0,0], [0,0,1]) normalised = [0,-1,0].
     expect(refDir?.attributes[0]).toEqual([0, -1, 0]);
   });

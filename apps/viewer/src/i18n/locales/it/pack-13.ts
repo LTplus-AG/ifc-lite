@@ -22,7 +22,7 @@ export const pack13It = {
   "compareAnalysis.source.clash": "Interferenze",
   "compareAnalysis.source.validation": "Esiti negativi della validazione",
   "compareAnalysis.source.list": "Righe degli elenchi",
-  "compareAnalysis.source.bcf": "Argomenti BCF",
+  "compareAnalysis.source.bcf": "Problemi",
   "compareAnalysis.status.available": {
     "one": "{count} interessato",
     "other": "{count} interessati",

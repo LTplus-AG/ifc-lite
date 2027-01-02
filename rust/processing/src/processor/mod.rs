@@ -23,6 +23,7 @@ mod csg_summary;
 #[path = "csg_summary_tests.rs"]
 mod csg_summary_tests;
 mod diagnostics;
+mod unit_meta;
 mod entity_index;
 pub(crate) mod entry_points;
 #[allow(deprecated)]// the deprecated delegates stay exported until the next major
@@ -40,6 +41,7 @@ pub(crate) mod instancing;
 mod job;
 use job::{normalize_optional_string, EntityJob};
 mod jobs;
+mod model_needs;
 mod model_structure;
 pub use model_structure::{BuildingStorey, ModelStructure};
 mod opening_filter;

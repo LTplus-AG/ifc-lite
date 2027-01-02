@@ -1,0 +1,964 @@
+{
+ "format": "ifc-certify-trust/v1",
+ "commit": "3661df5a9b2f2c6bd1f1944317291a7e4bc30fce",
+ "rattleCommit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+ "manifestSha256": "7db5b325da483947bf92b2e8e5ca447a303549f6bff1dbad196a1d63032147f1",
+ "source": {
+  "programs": {
+   "files": 103,
+   "lines": 28073
+  },
+  "proofs": {
+   "files": 230,
+   "lines": 38146
+  }
+ },
+ "axioms": {
+  "targets": 92,
+  "declaring": 0
+ },
+ "foreignCode": 0,
+ "libraries": {
+  "count": 56,
+  "total": 56
+ },
+ "entryPoints": {
+  "count": 30,
+  "total": 0
+ },
+ "rules": [
+  {
+   "schema": "IFC4_ADD2_TC1",
+   "compiled": 651,
+   "total": 652
+  },
+  {
+   "schema": "IFC4X3_DEV_923B0514",
+   "compiled": 752,
+   "total": 752
+  }
+ ],
+ "controls": [
+  {
+   "crate": "scanner",
+   "name": "decimal",
+   "function": "extend",
+   "before": "Some(id * 10 + d)",
+   "after": "Some(id * 9 + d)"
+  },
+  {
+   "crate": "scanner",
+   "name": "keyword",
+   "function": "keyword",
+   "before": "b != b'_'",
+   "after": "b != b'!'"
+  },
+  {
+   "crate": "scanner",
+   "name": "short comment",
+   "function": "comment",
+   "before": "return Some(i + 1);",
+   "after": "return Some(i);"
+  },
+  {
+   "crate": "scanner",
+   "name": "quotes",
+   "function": "literal",
+   "before": "bytes[i] != 39",
+   "after": "bytes[i] != 33"
+  },
+  {
+   "crate": "scanner",
+   "name": "separator",
+   "function": "group",
+   "before": "b == b';' || b == b'='",
+   "after": "b == b';' || b == b'!'"
+  },
+  {
+   "crate": "scanner",
+   "name": "record end",
+   "function": "next",
+   "before": "Ok(Some((id, k, h, start, end)))",
+   "after": "Ok(Some((id, k, h, start, h)))"
+  },
+  {
+   "crate": "scanner",
+   "name": "truncated input",
+   "function": "next",
+   "before": "if start == bytes.len() {",
+   "after": "if start <= bytes.len() {"
+  },
+  {
+   "crate": "scanner",
+   "name": "spurious refusal",
+   "function": "record",
+   "before": "bytes[start] != b'#' {",
+   "after": "start == 0 || bytes[start] != b'#' {"
+  },
+  {
+   "crate": "scanner",
+   "name": "synthetic ID",
+   "function": "next",
+   "before": "Ok(Some((id, k, h, start, end)))",
+   "after": "Ok(Some((0, k, h, start, end)))"
+  },
+  {
+   "crate": "values",
+   "name": "discard accepted result",
+   "function": "valid",
+   "before": "    accepted\n}",
+   "after": "    false\n}"
+  },
+  {
+   "crate": "values",
+   "name": "reject all lists",
+   "function": "valid",
+   "before": "scanner::trivia(bytes, end) == bytes.len()",
+   "after": "false"
+  },
+  {
+   "crate": "values",
+   "name": "extra nesting level",
+   "function": "valid",
+   "before": "group(bytes, start, 127, false)",
+   "after": "group(bytes, start, 128, false)"
+  },
+  {
+   "crate": "values",
+   "name": "accept broken lists",
+   "function": "valid",
+   "before": "        None => false,",
+   "after": "        None => true,"
+  },
+  {
+   "crate": "envelope",
+   "name": "false overlap",
+   "function": "locate",
+   "before": "if start > stop {",
+   "after": "if start >= stop {"
+  },
+  {
+   "crate": "wire",
+   "name": "changed record marker",
+   "function": "line",
+   "before": "out.push(b'R');",
+   "after": "out.push(b'X');"
+  },
+  {
+   "crate": "wire",
+   "name": "wrong digit",
+   "function": "number",
+   "before": "out.push(b'0' + n as u8);",
+   "after": "out.push(b'1' + n as u8);"
+  },
+  {
+   "crate": "refs",
+   "name": "lost reference",
+   "function": "walk",
+   "before": "ids.push(id);",
+   "after": "ids.push(0);"
+  },
+  {
+   "crate": "ids",
+   "name": "allow duplicates",
+   "function": "unique",
+   "before": "ids[i - 1] >= ids[i]",
+   "after": "ids[i - 1] > ids[i]"
+  },
+  {
+   "crate": "ids",
+   "name": "accept missing ID",
+   "function": "contains",
+   "before": "Err(_) => false,",
+   "after": "Err(_) => true,"
+  },
+  {
+   "crate": "graph",
+   "name": "ignore duplicate",
+   "function": "check",
+   "before": "return 2;",
+   "after": "return 0;"
+  },
+  {
+   "crate": "graph",
+   "name": "ignore broken link",
+   "function": "check",
+   "before": "return 3;",
+   "after": "return 0;"
+  },
+  {
+   "crate": "kinds",
+   "name": "mislabel direction",
+   "function": "decide",
+   "before": "return 3;",
+   "after": "return 1;"
+  },
+  {
+   "crate": "shape",
+   "name": "one point line",
+   "function": "close",
+   "before": "n != 0 || m < 2",
+   "after": "n != 0 || m < 1"
+  },
+  {
+   "crate": "shape",
+   "name": "reject three coordinates",
+   "function": "close",
+   "before": "n > 3",
+   "after": "n > 2"
+  },
+  {
+   "crate": "magnitude",
+   "name": "accept zero digit",
+   "function": "component",
+   "before": "b >= b'1'",
+   "after": "b >= b'0'"
+  },
+  {
+   "crate": "dimensions",
+   "name": "index directions as points",
+   "function": "points",
+   "before": "node.1 == 1",
+   "after": "node.1 == 3"
+  },
+  {
+   "crate": "model",
+   "name": "claim every row covered",
+   "function": "covered",
+   "before": "if node.1 == 0",
+   "after": "if node.1 == 4"
+  },
+  {
+   "crate": "lookup",
+   "name": "return first row for any match",
+   "function": "find",
+   "before": "return Some(i);",
+   "after": "return Some(0);"
+  },
+  {
+   "crate": "fields",
+   "name": "accept missing close",
+   "function": "closing",
+   "before": "return false;",
+   "after": "return true;"
+  },
+  {
+   "crate": "fixed",
+   "name": "rescale tenths",
+   "function": "pad",
+   "before": "return Some(raw * 100000);",
+   "after": "return Some(raw * 10000);"
+  },
+  {
+   "crate": "metric",
+   "name": "drop Z axis",
+   "function": "squared",
+   "before": "Some(x + y + z)",
+   "after": "Some(x + y)"
+  },
+  {
+   "crate": "segment",
+   "name": "use first vertex twice",
+   "function": "edge",
+   "before": "refs[index + 1]",
+   "after": "refs[index]"
+  },
+  {
+   "crate": "segment",
+   "name": "swap endpoint identities",
+   "function": "measure",
+   "before": "Some((line, left, right, squared))",
+   "after": "Some((line, right, left, squared))"
+  },
+  {
+   "crate": "wide",
+   "name": "invert coordinate sign",
+   "function": "parse",
+   "before": "if negative {",
+   "after": "if !negative {"
+  },
+  {
+   "crate": "precise",
+   "name": "return delta without squaring",
+   "function": "component",
+   "before": "Some(d * d)",
+   "after": "Some(d)"
+  },
+  {
+   "crate": "exact",
+   "name": "exchange high precision endpoints",
+   "function": "measure",
+   "before": "Some((line, left, right, squared))",
+   "after": "Some((line, right, left, squared))"
+  },
+  {
+   "crate": "bignat",
+   "name": "discard carry",
+   "function": "step",
+   "before": "(n % 10, n / 10)",
+   "after": "(n % 10, 0)"
+  },
+  {
+   "crate": "bignat",
+   "name": "drop addend",
+   "function": "add",
+   "before": "accumulate(a, 1, b)",
+   "after": "accumulate(a, 0, b)"
+  },
+  {
+   "crate": "bignat",
+   "name": "reverse strict comparison",
+   "function": "lt",
+   "before": "!le(b, a)",
+   "after": "!le(a, b)"
+  },
+  {
+   "crate": "bignat",
+   "name": "lose borrow",
+   "function": "subtract_digit",
+   "before": "(x + 10 - debt, 1)",
+   "after": "(x + 10 - debt, 0)"
+  },
+  {
+   "crate": "decimal",
+   "name": "duplicate Y",
+   "function": "squared",
+   "before": "bignat::add(&xy, &z)",
+   "after": "bignat::add(&xy, &y)"
+  },
+  {
+   "crate": "layout",
+   "name": "allow missing mandatory",
+   "function": "accepts",
+   "before": "(arg == b'1' && slot == b'1')",
+   "after": "(arg == b'1' && slot == b'0')"
+  },
+  {
+   "crate": "frame",
+   "name": "invert translation",
+   "function": "dot",
+   "before": "x + y + z + t",
+   "after": "x + y + z - t"
+  },
+  {
+   "crate": "conformance",
+   "name": "invert class match",
+   "function": "reaches",
+   "before": "if a == b { return true; }",
+   "after": "if a == b { return false; }"
+  },
+  {
+   "crate": "aggregate",
+   "name": "reject lower boundary",
+   "function": "valid",
+   "before": "classes.len() < lo as usize",
+   "after": "classes.len() <= lo as usize"
+  },
+  {
+   "crate": "required",
+   "name": "misreport missing offset",
+   "function": "inspect",
+   "before": "Some(offset)",
+   "after": "Some(h)"
+  },
+  {
+   "crate": "positive",
+   "name": "accept wrong entity",
+   "function": "inspect",
+   "before": "!kinds::same(key, keyword)",
+   "after": "kinds::same(key, keyword)"
+  },
+  {
+   "crate": "dispatch",
+   "name": "substitute first schema entry",
+   "function": "find",
+   "before": "return Some(i);",
+   "after": "return Some(0);"
+  },
+  {
+   "crate": "globalid",
+   "name": "accept excessive leading digit",
+   "function": "check",
+   "before": "first > b'3'",
+   "after": "first > b'4'"
+  },
+  {
+   "crate": "assessment",
+   "name": "suppress wrapped failure",
+   "function": "supplied",
+   "before": "if sign == 4 || sign == 5 { return 3; }",
+   "after": "if sign == 4 || sign == 5 { return 0; }"
+  },
+  {
+   "crate": "assessment",
+   "name": "accept malformed identifier",
+   "function": "content",
+   "before": "return 7;",
+   "after": "return 0;"
+  },
+  {
+   "crate": "signs",
+   "name": "reverse mantissa sign",
+   "function": "sign",
+   "before": "if bytes[start] == b'-' { return 1; }",
+   "after": "if bytes[start] == b'-' { return 3; }"
+  },
+  {
+   "crate": "binding",
+   "name": "accept truncated row",
+   "function": "row_status",
+   "before": "else if declared == supplied { 0 } else { 1 }",
+   "after": "else if declared == supplied { 0 } else { 0 }"
+  },
+  {
+   "crate": "binding",
+   "name": "redirect field to slot zero",
+   "function": "cell",
+   "before": "policy(slots, index)",
+   "after": "policy(slots, 0)"
+  },
+  {
+   "crate": "binding",
+   "name": "invent passing verdict",
+   "function": "cell",
+   "before": "base + b, code, verdict",
+   "after": "base + b, code, 0"
+  },
+  {
+   "crate": "binding",
+   "name": "suppress result rows",
+   "function": "load",
+   "before": "Some((rows, nodes))",
+   "after": "Some((rows, Vec::new()))"
+  },
+  {
+   "crate": "profile",
+   "name": "invert schema uniqueness",
+   "function": "accept",
+   "before": "if seen || !selected(args, x3)",
+   "after": "if !seen || !selected(args, x3)"
+  },
+  {
+   "crate": "wr11",
+   "name": "render non-targets",
+   "function": "row",
+   "before": "if e.1 != 4",
+   "after": "if e.1 == 4"
+  },
+  {
+   "crate": "wr11",
+   "name": "replace map count with aspect count",
+   "function": "row",
+   "before": "wire::field(&mut out, v.1);",
+   "after": "wire::field(&mut out, v.2);"
+  },
+  {
+   "crate": "wr11",
+   "name": "invert verdict",
+   "function": "bit",
+   "before": "if pass { 1 } else { 0 }",
+   "after": "if pass { 0 } else { 1 }"
+  },
+  {
+   "crate": "wr11",
+   "name": "swap WR11 table",
+   "function": "select",
+   "before": "checked(bytes, false, four)",
+   "after": "checked(bytes, false, three)"
+  },
+  {
+   "crate": "sources",
+   "name": "read map origin",
+   "function": "links",
+   "before": "if code == 2 { return read(args, code, 1); }",
+   "after": "if code == 2 { return read(args, code, 0); }"
+  },
+  {
+   "crate": "sources",
+   "name": "accept non-reference",
+   "function": "bare",
+   "before": "bytes[start] == b'#'",
+   "after": "bytes[start] != b'#'"
+  },
+  {
+   "crate": "roles",
+   "name": "wrong role count",
+   "function": "decide",
+   "before": "let a = count(events, target, 3);",
+   "after": "let a = count(events, target, 2);"
+  },
+  {
+   "crate": "roles",
+   "name": "use equality for parity",
+   "function": "xor",
+   "before": "    a != b",
+   "after": "    a == b"
+  },
+  {
+   "crate": "chain",
+   "name": "reject i64 max",
+   "function": "narrow",
+   "before": "x > 9223372036854775807",
+   "after": "x > 9223372036854775806"
+  },
+  {
+   "crate": "ledger",
+   "name": "invert header check",
+   "function": "checked",
+   "before": "if !profile::matches(bytes, x3)",
+   "after": "if profile::matches(bytes, x3)"
+  },
+  {
+   "crate": "ledger",
+   "name": "swap IFC4 table",
+   "function": "select",
+   "before": "checked(bytes, false, four)",
+   "after": "checked(bytes, false, three)"
+  },
+  {
+   "crate": "ledger",
+   "name": "erase row verdict",
+   "function": "row",
+   "before": "wire::field(&mut out, node.4 as usize);",
+   "after": "wire::field(&mut out, 0);"
+  },
+  {
+   "crate": "ledger",
+   "name": "substitute policy for verdict",
+   "function": "cell",
+   "before": "wire::field(out, c.3 as usize);",
+   "after": "wire::field(out, c.2 as usize);"
+  },
+  {
+   "crate": "ledger",
+   "name": "corrupt ledger prefix",
+   "function": "row",
+   "before": "out.push(b'R');",
+   "after": "out.push(b'X');"
+  },
+  {
+   "crate": "precision",
+   "name": "drop final nine",
+   "function": "put",
+   "before": "b <= b'9'",
+   "after": "b < b'9'"
+  },
+  {
+   "crate": "scale",
+   "name": "reject exact shift limit",
+   "function": "sum_at",
+   "before": "gap > 1000000",
+   "after": "gap >= 1000000"
+  },
+  {
+   "crate": "scale",
+   "name": "invert combined operand",
+   "function": "combine",
+   "before": "return signed(&left, sa, &right, !sb);",
+   "after": "return signed(&left, sa, &right, sb);"
+  },
+  {
+   "crate": "scale",
+   "name": "misalign exponent",
+   "function": "common",
+   "before": "return (x, 0, (y as i64 - x as i64) as usize);",
+   "after": "return (x, 1, (y as i64 - x as i64) as usize);"
+  },
+  {
+   "crate": "compose",
+   "name": "drop homogeneous translation",
+   "function": "columns",
+   "before": "(a.3, b.3, c.3, w)",
+   "after": "(a.3, b.3, c.3, 0)"
+  },
+  {
+   "crate": "logic",
+   "name": "negate true incorrectly",
+   "function": "complement",
+   "before": "if x == b'T' { return b'F'; }",
+   "after": "if x == b'T' { return b'T'; }"
+  },
+  {
+   "crate": "negative",
+   "name": "accept a plus sign",
+   "function": "negative",
+   "before": "bytes[start] != b'-'",
+   "after": "bytes[start] != b'+'"
+  },
+  {
+   "crate": "project",
+   "name": "ignore broken graph",
+   "function": "certify",
+   "before": "return 3;",
+   "after": "return 0;"
+  },
+  {
+   "crate": "project",
+   "name": "accept another project",
+   "function": "check",
+   "before": "return 2;",
+   "after": "return 0;"
+  },
+  {
+   "crate": "parser",
+   "name": "wrong error byte",
+   "function": "body",
+   "before": "Some(base + start)",
+   "after": "Some(base + h)"
+  },
+  {
+   "crate": "parser",
+   "name": "empty output",
+   "function": "parse",
+   "before": "Some((base, stop)) => body(bytes.split_at(stop).0.split_at(base).1, base)",
+   "after": "Some((base, stop)) => (Vec::new(), None)"
+  },
+  {
+   "crate": "expschema",
+   "name": "drop compiled result",
+   "function": "compile",
+   "before": "build(exp_bytes)",
+   "after": "None"
+  },
+  {
+   "crate": "inverses",
+   "name": "off-by-one upper bound",
+   "function": "within",
+   "before": "rule.3 <= n && n <= rule.4",
+   "after": "rule.3 <= n && n < rule.4"
+  },
+  {
+   "crate": "inverses",
+   "name": "swap owner and referrer",
+   "function": "blocks",
+   "before": "let referrers = mask(parents, rule.1);",
+   "after": "let referrers = mask(parents, rule.0);"
+  },
+  {
+   "crate": "uniqueness",
+   "name": "keep leading zeros in instance name",
+   "function": "name",
+   "before": "if lead && b == b'0' { continue; }",
+   "after": "if false && lead && b == b'0' { continue; }"
+  },
+  {
+   "crate": "uniqueness",
+   "name": "ignore derived marker",
+   "function": "marker",
+   "before": "value[0] == b'$' || value[0] == b'*'",
+   "after": "value[0] == b'$' || value[0] == b'$'"
+  },
+  {
+   "crate": "uniqueness",
+   "name": "force passing duplicate verdict",
+   "function": "step",
+   "before": "line(out, k, node.0, nodes[j].0, j == i)",
+   "after": "line(out, k, node.0, nodes[j].0, true)"
+  },
+  {
+   "crate": "reftypes",
+   "name": "drop derived marker",
+   "function": "marker",
+   "before": "b == b'$' || b == b'*'",
+   "after": "b == b'$'"
+  },
+  {
+   "crate": "reftypes",
+   "name": "allow trailing ref bytes",
+   "function": "instance",
+   "before": "if end != bytes.len() { return None; }",
+   "after": "if end > bytes.len() { return None; }"
+  },
+  {
+   "crate": "reftypes",
+   "name": "skip subtype check",
+   "function": "reference_id",
+   "before": "if !conformance::accepts(parents, class as u32 + 1, choices) { return None; }",
+   "after": "if false && !conformance::accepts(parents, class as u32 + 1, choices) { return None; }"
+  },
+  {
+   "crate": "reftypes",
+   "name": "allow integer for real",
+   "function": "scalar",
+   "before": "9 => number(bytes) && !integer(bytes),",
+   "after": "9 => number(bytes),"
+  },
+  {
+   "crate": "reftypes",
+   "name": "disable ref set uniqueness",
+   "function": "ref_list",
+   "before": "aggregate::valid(bounds.0, bounds.1, bounds.2, ids)",
+   "after": "aggregate::valid(bounds.0, bounds.1, false, ids)"
+  },
+  {
+   "crate": "reftypes",
+   "name": "accept extra supplied slot",
+   "function": "check_cell",
+   "before": "if i >= slots.len() { return (a, b, status, false); }",
+   "after": "if i >= slots.len() { return (a, b, status, true); }"
+  },
+  {
+   "crate": "wherevm",
+   "name": "invert tri_not(0)",
+   "function": "tri_not",
+   "before": "if x == 0 { return 1; }",
+   "after": "if x == 0 { return 0; }"
+  },
+  {
+   "crate": "wherevm",
+   "name": "absent TYPEOF returns Unknown",
+   "function": "eval_type_of",
+   "before": "    let Some(k) = deref_node(bytes, nodes, node, slot) else { return 0; };\n    if matches_class(parents, &nodes[k], target_class) { 1 } else { 0 }",
+   "after": "    let Some(k) = deref_node(bytes, nodes, node, slot) else { return 2; };\n    if matches_class(parents, &nodes[k], target_class) { 1 } else { 0 }"
+  },
+  {
+   "crate": "wherevm",
+   "name": "corrupt verdict wire prefix",
+   "function": "verdict_line",
+   "before": "out.push(b'V');",
+   "after": "out.push(b'X');"
+  },
+  {
+   "crate": "wherevm",
+   "name": "accept wrong-arity row",
+   "function": "arity_ok",
+   "before": "status == 0 || status == 2",
+   "after": "status == 0 || status == 1"
+  },
+  {
+   "crate": "wherevm",
+   "name": "allow zero class ID",
+   "function": "valid_class",
+   "before": "cls > 0 && (cls as usize) < parents.len()",
+   "after": "(cls as usize) < parents.len()"
+  },
+  {
+   "crate": "wherevm",
+   "name": "treat derived '*' as supplied",
+   "function": "is_absent",
+   "before": "b - a == 1 && (bytes[a] == b'$' || bytes[a] == b'*')",
+   "after": "b - a == 1 && bytes[a] == b'$'"
+  },
+  {
+   "crate": "placement",
+   "name": "strict square root",
+   "function": "isqrt",
+   "before": "if mid * mid <= n {",
+   "after": "if mid * mid < n {"
+  },
+  {
+   "crate": "placement",
+   "name": "reflect 2D frame",
+   "function": "build_basis_2d",
+   "before": "let y: Vec3 = (ndy, dx, 0);",
+   "after": "let y: Vec3 = (dy, dx, 0);"
+  },
+  {
+   "crate": "placement",
+   "name": "drop minus sign",
+   "function": "parse_decimal",
+   "before": "Some((-val, norm_exp))",
+   "after": "Some((val, norm_exp))"
+  },
+  {
+   "crate": "placement",
+   "name": "swap point X and Y",
+   "function": "read_point",
+   "before": "align_point(d0, d1, d2)",
+   "after": "align_point(d1, d0, d2)"
+  }
+ ],
+ "artifacts": [
+  {
+   "name": "ifc-scan",
+   "sha256": "eea4ab31fe5d3dfe1cacd829d86707279b4438ba5f9475f887e961e75640db1f",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-parse",
+   "sha256": "2d3fc0f32f5ad1217e8c28a846f117361565f3c65776c574ee65662483646544",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-check",
+   "sha256": "855632c01695665aea8d6ffc441e2aa63ff225f3c0da61acc22c9715bdf695cc",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-objects",
+   "sha256": "212489f8afeb72e9805dd0fc81a4db634212f87318ca5542653faf6401a6bc7d",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-columns",
+   "sha256": "f4ac8e089a2b1c418c22fd994ae128b137d10107e3a6e3e72f8d72b6bbbd1048",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-segments",
+   "sha256": "44214ded04f3d25d947c24676d0e7913ae24f4e04205aec04f1d5835fe741793",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-exact",
+   "sha256": "7a1baa6c590b2baa248fd2cf8d42e9672aa01dbcc1416962bafbba89d1d7e27c",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-big",
+   "sha256": "eeb0f8457a662fa2d20cc796c032041270f1271236f4d53e9d7e700f119c29a1",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-decimal",
+   "sha256": "8b4309f55e1173ebb228d62f31311ad570cf532f8b76f909c7bf5a32bd48a46e",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-frame",
+   "sha256": "852ce1d2ea92cfd1d8f3f9922b7c1626867dedaeb3c80500a698aca5af0cc3fa",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-layout",
+   "sha256": "1448baa21357403afb886a706659b481d3d9052345d8f9ec2e78c7420aaa73ff",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-conform",
+   "sha256": "07d5d85c0c6fc581899cbca95ee4e23eb900f3b2dd12a3309f42a2c0b6949384",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-aggregate",
+   "sha256": "5b722ef091b67ab450f4b0ad56b4b81f8dfa7338c84f16f8d5c3f55d93be50a9",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-required",
+   "sha256": "15ed89468b3a9920f0d5baf48776ff9a7de49623edecdea44fd00382769188e7",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-positive",
+   "sha256": "78d2ae369a30e90b96022e4b8c31cc058863acdc61e5b1faa99cc52001a95b6b",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-negative",
+   "sha256": "f1f56595df481ae5f488dcb5e3aa96dc96e42a66cf947bd6db162ad4339ae7d5",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-project",
+   "sha256": "28b566f16ea67ba2cccab3fd66d35048c809cea0a9b22bdcb4485b0e0ddad055",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-scale",
+   "sha256": "2fdd889c780afd9d8b1918a40e567fe4670ebfb488aa70c13922ebd225dba946",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-logic",
+   "sha256": "dae19876370fb68253e3ca3af2fd3d9669c0fc7319cb3077520bb0331bee1787",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-compose",
+   "sha256": "1a0646477f444c96657ae07eb2e6110b70e7f2d515c5dab5df16eece2ad92f02",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-bind",
+   "sha256": "0304e038354f3679b5eb2914aef7def6402d02fce0734393a0ac35470207bff7",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-exp",
+   "sha256": "881f548b80f6cdec28e1f29da8bef43139083a29e81d0ced047532e2e8a9ed56",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-rel",
+   "sha256": "097f0a7a0f5bc5b68312745732928f2ef943f3c23d5ac9523b78ba1f9fec9bc2",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-type",
+   "sha256": "c8c5aabf6844ac4d25eff043e86852446f403e6115054df6e0670292c93ed650",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-where",
+   "sha256": "da76475ed274910c5be907d9377046985567e16cd36df8953b645f1016132874",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-place",
+   "sha256": "d16d45b26b46092cdfb41ea327177870ab27cce9d125b02e8feba5d684c10253",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-certify",
+   "sha256": "0f0d634d38c9c595305e72517120faca6adfadaadd60e470e7261ba7559cbd77",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-str",
+   "sha256": "a2d959983d4a223f87a3345e8c1fb636775e200904d87b5378c4eaa899f469c4",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-exptype",
+   "sha256": "b1ff09c0eb4bf36a45f3f22bb343855f73bcd19f1a6f525a9819f8b5e26edf48",
+   "kind": "program"
+  },
+  {
+   "name": "ifc-expwhere",
+   "sha256": "388d5c0fca59d3c36a09718e32b9ef2cbfae02d1b84946185f9628db4a97b17b",
+   "kind": "program"
+  },
+  {
+   "name": "ifc4.wherebin",
+   "sha256": "6f464831c780076f90bf19d28b1c8fbfe2798a2d06d0faf76fb68a90edd316c5",
+   "kind": "rules"
+  },
+  {
+   "name": "ifc4.where.json",
+   "sha256": "35f09ff8b005ec50d920e85df9405608eeb72d79b48cf09b6e826d864fde3355",
+   "kind": "rules"
+  },
+  {
+   "name": "ifc4.typebin",
+   "sha256": "d8fbc9a8490cc18d4f961f9659577d1c494d1e005263a34806c5f2075e64e439",
+   "kind": "rules"
+  },
+  {
+   "name": "ifc4x3.wherebin",
+   "sha256": "adb01c50f0dd221f04e5e4d9fd75531fe92851133feb001c4a4b5735cd7aceb5",
+   "kind": "rules"
+  },
+  {
+   "name": "ifc4x3.where.json",
+   "sha256": "bf86ea91b43b5254f4a3b00cc892ed4ca743d5f4271d4e686d0c9800c5c07dde",
+   "kind": "rules"
+  },
+  {
+   "name": "ifc4x3.typebin",
+   "sha256": "faa8e99a8d59eee1980991bf353b24276db90e8b1c5bcb118b75a96412327b4b",
+   "kind": "rules"
+  },
+  {
+   "name": "rattle-ifc.bundle",
+   "sha256": "43e6b63fba903f2c45ff22bbd96551d88fabda3dc8e4296812f9ed6329dded26",
+   "kind": "evidence"
+  },
+  {
+   "name": "verification.txt",
+   "sha256": "947d848680cf08b754a6026f6f32fd7cf63f92e932c17d382db5f1ff2fb273ff",
+   "kind": "evidence"
+  }
+ ],
+ "buildLog": "Rattle IFC verification on Linux x86-64\nRattle 3237c1496bb7566637d2bacf51c67d8c984d4e56, Bazel 9.3.1\nSee docs/execution.md, docs/exact.md, docs/review.md and docs/verification.md for the formal scope, reproduction steps and assumptions.\nFinal commit 3661df5a9b2f2c6bd1f1944317291a7e4bc30fce\nWorker jobs 703f2a35-df62-46fc-bb4e-3d5ccdf18b69, 9a8d2581-1cff-474d-93b2-e98204e31fdf, and b917282d-a5a8-492c-a992-a9b8362eb182 passed. All 30 standalone executable hashes checked against the linked build.\n3661df5a9b2f2c6bd1f1944317291a7e4bc30fce\neea4ab31fe5d3dfe1cacd829d86707279b4438ba5f9475f887e961e75640db1f  bazel-bin/cli/cli\n2d3fc0f32f5ad1217e8c28a846f117361565f3c65776c574ee65662483646544  bazel-bin/parse/parse\n855632c01695665aea8d6ffc441e2aa63ff225f3c0da61acc22c9715bdf695cc  bazel-bin/audit/audit\n212489f8afeb72e9805dd0fc81a4db634212f87318ca5542653faf6401a6bc7d  bazel-bin/objects/objects\nf4ac8e089a2b1c418c22fd994ae128b137d10107e3a6e3e72f8d72b6bbbd1048  bazel-bin/columns/columns\n44214ded04f3d25d947c24676d0e7913ae24f4e04205aec04f1d5835fe741793  bazel-bin/segments/segments\n7a1baa6c590b2baa248fd2cf8d42e9672aa01dbcc1416962bafbba89d1d7e27c  bazel-bin/exactcli/exactcli\neeb0f8457a662fa2d20cc796c032041270f1271236f4d53e9d7e700f119c29a1  bazel-bin/bigcli/bigcli\n8b4309f55e1173ebb228d62f31311ad570cf532f8b76f909c7bf5a32bd48a46e  bazel-bin/decimalcli/decimalcli\n852ce1d2ea92cfd1d8f3f9922b7c1626867dedaeb3c80500a698aca5af0cc3fa  bazel-bin/framecli/framecli\n1448baa21357403afb886a706659b481d3d9052345d8f9ec2e78c7420aaa73ff  bazel-bin/layoutcli/layoutcli\n07d5d85c0c6fc581899cbca95ee4e23eb900f3b2dd12a3309f42a2c0b6949384  bazel-bin/conformcli/conformcli\n5b722ef091b67ab450f4b0ad56b4b81f8dfa7338c84f16f8d5c3f55d93be50a9  bazel-bin/aggcli/aggcli\n15ed89468b3a9920f0d5baf48776ff9a7de49623edecdea44fd00382769188e7  bazel-bin/requiredcli/requiredcli\n78d2ae369a30e90b96022e4b8c31cc058863acdc61e5b1faa99cc52001a95b6b  bazel-bin/positivecli/positivecli\nf1f56595df481ae5f488dcb5e3aa96dc96e42a66cf947bd6db162ad4339ae7d5  bazel-bin/negativecli/negativecli\n28b566f16ea67ba2cccab3fd66d35048c809cea0a9b22bdcb4485b0e0ddad055  bazel-bin/projectcli/projectcli\n2fdd889c780afd9d8b1918a40e567fe4670ebfb488aa70c13922ebd225dba946  bazel-bin/scalecli/scalecli\ndae19876370fb68253e3ca3af2fd3d9669c0fc7319cb3077520bb0331bee1787  bazel-bin/logiccli/logiccli\n1a0646477f444c96657ae07eb2e6110b70e7f2d515c5dab5df16eece2ad92f02  bazel-bin/composecli/composecli\n0304e038354f3679b5eb2914aef7def6402d02fce0734393a0ac35470207bff7  bazel-bin/bindingcli/bindingcli\n881f548b80f6cdec28e1f29da8bef43139083a29e81d0ced047532e2e8a9ed56  bazel-bin/expcli/expcli\n097f0a7a0f5bc5b68312745732928f2ef943f3c23d5ac9523b78ba1f9fec9bc2  bazel-bin/relcli/relcli\nc8c5aabf6844ac4d25eff043e86852446f403e6115054df6e0670292c93ed650  bazel-bin/typecli/typecli\nda76475ed274910c5be907d9377046985567e16cd36df8953b645f1016132874  bazel-bin/wherecli/wherecli\nd16d45b26b46092cdfb41ea327177870ab27cce9d125b02e8feba5d684c10253  bazel-bin/placecli/placecli\n0f0d634d38c9c595305e72517120faca6adfadaadd60e470e7261ba7559cbd77  bazel-bin/certifycli/certifycli\na2d959983d4a223f87a3345e8c1fb636775e200904d87b5378c4eaa899f469c4  bazel-bin/strcli/strcli\nb1ff09c0eb4bf36a45f3f22bb343855f73bcd19f1a6f525a9819f8b5e26edf48  bazel-bin/exptypecli/exptypecli\n388d5c0fca59d3c36a09718e32b9ef2cbfae02d1b84946185f9628db4a97b17b  bazel-bin/expwherecli/expwherecli\nAll 30 standalone verified binaries built and checked with zero axioms and zero Python in the IFC4/IFC4X3 bundle pipeline (104/104 mutation controls + 75/75 wherevm + 20/20 exptype + 53/53 expwhere + 9/9 reftypes + 27/27 certify/stepstr/uniqueness/step controls rejected by AnTT; 1,403/1,404 WHERE rules compiled by proved ifc-expwhere; O(N) wherevm; wrapped-SELECT reftypes; C8 certify escapes).\n"
+}

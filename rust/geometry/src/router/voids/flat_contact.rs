@@ -8,8 +8,10 @@
 //! are parallel to the host's or well clear of them. A recess turned against
 //! its host is not: its floor or its open end crosses a host face at a flat
 //! angle, the cut leaves a wedge thinner than the grid there, and the host
-//! comes back torn (#11604). Such a box keeps the cut it had, as its bounds,
-//! which removes too much but stays closed (#14853).
+//! can come back torn (#11604). Keep the conservative bounds except for
+//! a single recess in a split wall. Its bounds can cut through the core
+//! (#14853). The prism stage can repair a coincident interface and
+//! closed_cut still checks the result before accepting it.
 
 use super::geom::{is_axis_aligned_direction, project_aabb_in_frame};
 use super::{CutterKind, VoidContext};
@@ -19,7 +21,88 @@ use crate::{GeometryRouter, Mesh, Point3, Vector3};
 /// none and stays as it is.
 pub(super) fn as_bounds(host: &Mesh, ctx: &VoidContext) -> Option<VoidContext> {
     let crosses = |op: &CutterKind| crosses_host_face(host, op);
-    ctx.openings.iter().any(crosses).then(|| with_bounds(ctx, &crosses))
+    if !ctx.openings.iter().any(crosses) || split_layers(host, ctx) {
+        return None;
+    }
+    Some(with_bounds(ctx, &crosses))
+}
+
+/// A covering AABB only excludes the recess shortcut. Keep the real cutter
+/// so the ordinary solid containment check decides whether to consume the
+/// host (#14853). Compare both meshes in the host frame, including RTC.
+pub(super) fn split_recess(host: &Mesh, ctx: &VoidContext) -> bool {
+    use super::admission::{aabb_engulfs, ENGULF_TOLERANCE};
+    if !split_layers(host, ctx) {
+        return false;
+    }
+    let [CutterKind::DiagonalRectangular(tool, _)] = ctx.openings.as_slice() else { return false };
+    let (lo, hi) = tool.bounds();
+    let (min, max) = host.bounds();
+    let local = |p: Point3<f32>| std::array::from_fn(|i| {
+        (tool.origin[i] - host.origin[i]) + f64::from(p[i])
+    });
+    !aabb_engulfs(
+        local(lo), local(hi),
+        std::array::from_fn(|i| f64::from(min[i])),
+        std::array::from_fn(|i| f64::from(max[i])),
+        ENGULF_TOLERANCE,
+    )
+}
+
+/// The two rectangular wall items can have different lengths. In particular,
+/// the finish may stop at the jamb and have no whole face in common with the
+/// core. Only the interface repair needs a complete shared face.
+fn split_layers(host: &Mesh, ctx: &VoidContext) -> bool {
+    let [CutterKind::DiagonalRectangular(_, frame)] = ctx.openings.as_slice() else {
+        return false;
+    };
+    if frame.near_axis_bounds.is_none() || host.indices.len() != 72 {
+        return false;
+    }
+    let Some(ranges) = crate::mesh_check::EdgeLedger::closed_shell_ranges(host) else {
+        return false;
+    };
+    let [a, b] = ranges.as_slice() else { return false };
+    if a.len() != 36 || b.len() != 36 {
+        return false;
+    }
+    let triangle = |indices: &[u32]| {
+        [indices[0], indices[1], indices[2]].map(|i| {
+            Vector3::from(std::array::from_fn::<_, 3, _>(|k| {
+                f64::from(host.positions[3 * i as usize + k])
+            }))
+        })
+    };
+    host.indices[a.clone()].chunks_exact(3).any(|lhs| {
+        let left = triangle(lhs);
+        host.indices[b.clone()].chunks_exact(3).any(|rhs| faces_overlap(left, triangle(rhs)))
+    })
+}
+
+/// A finish inset at both ends shares no vertices with the core. Require
+/// oppositely wound coplanar triangles with positive overlap on every
+/// separating axis in their plane. A common point or edge is insufficient.
+fn faces_overlap(a: [Vector3<f64>; 3], b: [Vector3<f64>; 3]) -> bool {
+    let normal = |p: [Vector3<f64>; 3]| (p[1] - p[0]).cross(&(p[2] - p[0]));
+    let Some(n) = normal(a).try_normalize(super::NORMALIZE_EPSILON) else { return false };
+    let Some(m) = normal(b).try_normalize(super::NORMALIZE_EPSILON) else { return false };
+    let eps = crate::kernel::mesh_bridge::SNAP_GRID * 0.5;
+    if n.dot(&m) > -0.999999 || b.iter().any(|p| (p - a[0]).dot(&n).abs() > eps)
+        || a.iter().any(|p| (p - b[0]).dot(&m).abs() > eps)
+    {
+        return false;
+    }
+    [a, b].iter().all(|tri| (0..3).all(|i| {
+        let edge = tri[(i + 1) % 3] - tri[i];
+        let Some(axis) = n.cross(&edge).try_normalize(super::NORMALIZE_EPSILON) else { return false };
+        let span = |p: [Vector3<f64>; 3]| {
+            let [x, y, z] = p.map(|q| (q - a[0]).dot(&axis));
+            (x.min(y).min(z), x.max(y).max(z))
+        };
+        let (lo, hi) = span(a);
+        let (other_lo, other_hi) = span(b);
+        hi.min(other_hi) - lo.max(other_lo) > eps
+    }))
 }
 
 /// `ctx` with each box that `picked` names replaced by its bounds, if it is one
@@ -49,6 +132,17 @@ pub(super) fn with_bounds(ctx: &VoidContext, picked: &dyn Fn(&CutterKind) -> boo
 fn crosses_host_face(host: &Mesh, op: &CutterKind) -> bool {
     let CutterKind::DiagonalRectangular(cutter, frame) = op else { return false };
     if frame.near_axis_bounds.is_none() {
+        return false;
+    }
+    // #14855: after declining a snapped parametric cut, the bounding box
+    // would erase the same slope again at a shallow breakout. Try the
+    // authored cutter on a single box, including a tessellated wall.
+    // closed_cut still retries with bounds if the result tears or gives up.
+    if host.indices.len() == 36
+        && super::geom::is_rectangular_box_mesh(host)
+        && crate::mesh_check::EdgeLedger::closed_shell_ranges(host)
+            .is_some_and(|ranges| ranges.len() == 1)
+    {
         return false;
     }
     let axes = [frame.depth, frame.cross_a, frame.cross_b];

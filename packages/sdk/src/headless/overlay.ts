@@ -29,7 +29,7 @@
  */
 
 import { countEffectiveEntityTypes, type PropertySet, type QuantitySet } from '@ifc-lite/data';
-import { storeHasSourceEntity, type MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
+import { namedEditsAfterClassChange, storeHasSourceEntity, type MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
 import {
   getInheritanceChainAcrossSchemas,
   createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type SchemaEntityNameSnapshot,
@@ -185,6 +185,7 @@ class ViewOverlay implements PendingOverlay {
     this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(this.store.schemaVersion === 'IFC2X3' ? 'IFC2X3' : this.store.schemaVersion === 'IFC4X3' || this.store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4'));
     const record = resolveEffectiveEntityRecord({ type: entity.type, attributes: entity.attributes.map(sealMark) }, {
       retype: this.view.getEntityTypeMutation(entity.expressId)?.newType,
+      predefinedType: this.view.getEntityTypeMutation(entity.expressId)?.predefinedType,
       named: this.view.getAttributeMutationsForEntity(entity.expressId).map(({ name, value }) => [name, sealNamedText(name, value)] as const),
       positional: [...this.view.getPositionalMutationsForEntity(entity.expressId) ?? []].map(([index, value]) => [index, sealMark(value)] as const),
     }, this.store.schemaVersion, this.schemaNames);
@@ -232,7 +233,8 @@ class ViewOverlay implements PendingOverlay {
     // Every queued write, not a chosen few. Last write wins, which is what
     // `getAttributeMutationsForEntity` already orders for us.
     const out = new Map<string, string>();
-    for (const { name, value } of this.view.getAttributeMutationsForEntity(expressId)) {
+    const named = this.view.getAttributeMutationsForEntity(expressId);
+    for (const { name, value } of namedEditsAfterClassChange(named, this.view.getEntityTypeMutation(expressId), this.store.schemaVersion)) {
       out.set(name, value);
     }
     return out;

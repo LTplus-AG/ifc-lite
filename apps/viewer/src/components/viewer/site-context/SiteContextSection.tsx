@@ -9,14 +9,16 @@
  * data. Nothing is fetched before the user chooses to load.
  */
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { isFeatureEnabled } from '@/lib/features';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
-import { crsNetworkStarts, restartCrsNetwork, subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
+import { crsLabel, useEpsgIndex } from '@/hooks/useEpsgIndex';
+import { crsNetworkStarts, subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
 import { GEOREF_FOCUS_CLASS, useGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
 import {
   captureSiteContextAnchorInputs,
@@ -25,9 +27,15 @@ import {
   siteContextPlacementKey,
   type SiteContextAnchor,
 } from '@/lib/site-context/site-context-anchor';
+import { openGeorefSection } from '@/lib/site-context/site-context-command';
+import { UnknownPosition } from './UnknownPosition';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
-import { SwissLayersPanel, type SwissContextLoader } from './SwissLayersPanel';
-import { WorldwideContextSection } from './WorldwideContextSection';
+import { UnloadSurroundings } from './UnloadSurroundings';
+import type { SwissContextLoader } from './SwissLayersPanel';
+
+const SwissLayersPanel = lazyChunk(() => import('./SwissLayersPanel').then((m) => ({ default: m.SwissLayersPanel })));
+const WorldwideContextSection = lazyChunk(() => import('./WorldwideContextSection').then((m) => ({ default: m.WorldwideContextSection })));
+const TerrainRoadsNote = lazyChunk(() => import('./TerrainRoadsNote').then((m) => ({ default: m.TerrainRoadsNote })));
 
 const importContextLoader: SwissContextLoader = () => import('@/lib/site-context/site-context-fetch');
 
@@ -40,14 +48,15 @@ const importContextLoader: SwissContextLoader = () => import('@/lib/site-context
  * out is tried again whenever the projection engine starts over.
  */
 export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null {
-  const models = useViewerStore((s) => s.models);
-  const mutations = useViewerStore((s) => s.georefMutations);
+  // Subscribe to potential changes, but restart only for effective inputs.
+  // An unrelated edit may also create the model's first mutation view.
+  useViewerStore((s) => s.models);
+  useViewerStore((s) => s.georefMutations);
   const placementKey = useViewerStore((s) => siteContextPlacementKey(s, modelId));
-  const shapeRevision = useViewerStore((s) => {
-    void s.mutationVersion;
-    return s.getMutationView(modelId)?.getShapeRevision() ?? 0;
-  });
-  const override = useViewerStore((s) => s.anchorModelIdOverride);
+  const view = useViewerStore((s) => s.getMutationView(modelId));
+  const subscribe = useCallback((notify: () => void) => view?.subscribeOverlayChanges(notify) ?? (() => {}), [view]);
+  useSyncExternalStore(subscribe, () => view?.getMutationRevision() ?? 0);
+  useViewerStore((s) => s.anchorModelIdOverride);
   const inputs = captureSiteContextAnchorInputs(modelId);
   const starts = useSyncExternalStore(subscribeCrsNetworkStarts, crsNetworkStarts);
   const [result, setResult] = useState<{ inputs: typeof inputs; starts: number; anchor: SiteContextAnchor | null } | null>(null);
@@ -59,7 +68,8 @@ export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null 
       (error: unknown) => { console.warn('[site-context] anchor resolution failed:', error); if (live) setResult({ inputs: captured, starts, anchor: null }); },
     );
     return () => { live = false; };
-  }, [modelId, models, mutations, placementKey, shapeRevision, override, inputs.placement, starts]);
+  }, [modelId, placementKey, inputs.placement, inputs.hasModel, inputs.geometry, inputs.data,
+    inputs.shapeView, inputs.shapeRevision, inputs.egid, starts]);
   if (!result || result.inputs.modelId !== modelId || !siteContextAnchorInputsCurrent(result.inputs)) return null;
   const retrying = result.starts !== starts && result.anchor?.ok === false && result.anchor.reason === 'position-unknown';
   return retrying ? { ok: false, reason: 'loading' } : result.anchor;
@@ -74,10 +84,12 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
   loadContext?: SwissContextLoader;
 }) {
   const { t } = useTranslation();
+  const epsg = useEpsgIndex();
   const anchor = useSiteContextAnchor(modelId);
   const sectionRef = useRef<HTMLElement>(null);
   const titleId = useId();
   const isContextModel = useViewerStore((s) => s.siteContextModels.has(modelId));
+  const running = useViewerStore((s) => s.siteContextAbort !== null);
   const { addModel, removeModel } = useIfc();
 
   useGeorefSectionFocus(modelId, 'siteContext', sectionRef, anchor !== null && !isContextModel);
@@ -100,20 +112,24 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
         </h3>
       </div>
       {anchor.ok ? (
-        <SwissLayersPanel modelId={modelId} anchor={anchor} addModel={addModel} removeModel={removeModel} loadContext={loadContext} />
+        <Suspense fallback={null}>
+          <SwissLayersPanel modelId={modelId} anchor={anchor} addModel={addModel} removeModel={removeModel} loadContext={loadContext} />
+          <TerrainRoadsNote modelId={modelId} />
+        </Suspense>
       ) : anchor.reason === 'outside-switzerland' ? (
-        <WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} onConfirmVerticalDatum={onConfirmVerticalDatum} />
+        <Suspense fallback={null}>
+          <WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} onConfirmVerticalDatum={onConfirmVerticalDatum} />
+          <TerrainRoadsNote modelId={modelId} />
+        </Suspense>
       ) : anchor.reason === 'loading' || anchor.reason === 'streaming' ? (
         <p className="text-xs text-muted-foreground" data-testid="site-context-waiting" data-reason={anchor.reason}>
           {t(anchor.reason === 'loading' ? 'siteContext.worldwide.planning' : 'unboundedStreaming.readOnlyReason')}
         </p>
       ) : anchor.reason === 'position-unknown' ? (
-        <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
-          <p role="alert" className="text-xs text-error">{t('siteContext.worldwide.locationFailed')}</p>
-          <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" onClick={restartCrsNetwork}>
-            {t('siteContext.worldwide.retry')}
-          </Button>
-        </div>
+        <>
+          <UnknownPosition modelId={modelId} crs={anchor.detail ?? ''} />
+          <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={running} />
+        </>
       ) : (
         <>
           <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
@@ -121,14 +137,20 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
               {anchor.reason === 'shapes-unreadable'
                 ? (anchor.detail ?? '')
                 : anchor.reason === 'height-datum'
-                ? t('siteContext.refusal.heightDatum', { datum: anchor.detail ?? '' })
+                ? t('siteContext.refusal.heightDatum', { datum: crsLabel(epsg, anchor.detail ?? '') })
                 : anchor.reason === 'height-unknown' ? t('siteContext.refusal.heightUnknown')
                 : anchor.reason === 'unknown-crs'
                   ? t('siteContext.refusal.unknownCrs', { crs: anchor.detail ?? '' })
                   : t('siteContext.refusal.notGeoreferenced')}
             </p>
             {editable && anchor.reason === 'not-georeferenced' && (
-              <p className="text-xs text-muted-foreground">{t('siteContext.refusal.addHint')}</p>
+              <>
+                <p className="text-xs text-muted-foreground">{t('siteContext.refusal.addHint')}</p>
+                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
+                  onClick={() => openGeorefSection(modelId, 'addGeoref')}>
+                  {t('siteContext.worldwide.openLocation')}
+                </Button>
+              </>
             )}
             {editable && anchor.reason === 'height-unknown' && onConfirmVerticalDatum && (
               <Button
@@ -144,6 +166,7 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
             {editable && (anchor.reason === 'unknown-crs' || anchor.reason === 'height-unknown' || anchor.reason === 'height-datum') && (
               <p className="text-xs text-muted-foreground">{t('siteContext.refusal.crsHint')}</p>
             )}
+            <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={running} />
           </div>
           <RegionalCoverageSummary defaultOpen />
         </>

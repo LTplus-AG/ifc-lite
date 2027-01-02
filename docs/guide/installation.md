@@ -85,8 +85,8 @@ The fastest way to get started is using the `create-ifc-lite` CLI:
     # With rendering
     pnpm add @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
 
-    # Server client SDK
-    pnpm add @ifc-lite/server-client
+    # Server client SDK (the last two are needed for parseParquet)
+    pnpm add @ifc-lite/server-client parquet-wasm apache-arrow
 
     # IFC5 support
     pnpm add @ifc-lite/ifcx
@@ -101,8 +101,8 @@ The fastest way to get started is using the `create-ifc-lite` CLI:
     # With rendering
     npm install @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
 
-    # Server client SDK
-    npm install @ifc-lite/server-client
+    # Server client SDK (the last two are needed for parseParquet)
+    npm install @ifc-lite/server-client parquet-wasm apache-arrow
 
     # IFC5 support
     npm install @ifc-lite/ifcx
@@ -117,12 +117,14 @@ The fastest way to get started is using the `create-ifc-lite` CLI:
     # With rendering
     yarn add @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
 
-    # Server client SDK
-    yarn add @ifc-lite/server-client
+    # Server client SDK (the last two are needed for parseParquet)
+    yarn add @ifc-lite/server-client parquet-wasm apache-arrow
 
     # IFC5 support
     yarn add @ifc-lite/ifcx
     ```
+
+The `ifc-lite` CLI (`@ifc-lite/cli`) needs Node.js 22 or later.
 
 ### Available Packages
 
@@ -165,6 +167,12 @@ See the [TypeScript API Reference](../api/typescript.md) for the documented API 
 
 ## Server Installation
 
+Pick one option:
+
+- **Quick and local:** `npx @ifc-lite/server-bin`
+- **Production:** Docker (`ghcr.io/ltplus-ag/ifc-lite-server`)
+- **From source:** `cargo build --profile server-release -p ifc-lite-server`
+
 ### Option 1: Docker (Recommended for Production)
 
 ```bash
@@ -182,43 +190,33 @@ docker run -p 3001:8080 \
   ghcr.io/ltplus-ag/ifc-lite-server
 ```
 
+Without a tag, Docker runs `latest`, the newest release. Pin a version tag in production — see [Image tags](server.md#image-tags).
+
 ### Option 2: Native Binary
 
+Quick and local: the native launcher downloads the binary on first use.
+
 ```bash
-# Install the server-bin package
-npm install -g @ifc-lite/server-bin
-
-# Start the server (downloads binary on first run)
-ifc-lite-server
-
-# Or use npx
+# Run directly without installing
 npx @ifc-lite/server-bin
+
+# Or install globally
+npm install -g @ifc-lite/server-bin
+ifc-lite-server
 ```
 
-**Environment Variables** (the most common ones; the full list, including
-`CORS_ORIGINS`, `IFC_SERVER_API_TOKEN` and the memory/admission knobs, is in the
-[Server guide](server.md#environment-variables)):
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PORT` | 8080 | Server port |
-| `RUST_LOG` | info | Log level (error, warn, info, debug) |
-| `MAX_FILE_SIZE_MB` | 500 | Maximum upload size |
-| `WORKER_THREADS` | CPU cores (4 in the Docker image) | Parallel processing threads |
-| `CACHE_DIR` | `./.cache` (`/app/cache` in Docker) | Cache directory |
-| `REQUEST_TIMEOUT_SECS` | 300 | Request timeout |
-| `INITIAL_BATCH_SIZE` | 100 | Streaming initial batch |
-| `MAX_BATCH_SIZE` | 1000 | Streaming max batch |
-| `CACHE_MAX_AGE_DAYS` | 7 | Days until a cache entry expires (`0` = never) |
+For environment variables (`PORT`, `RUST_LOG`, `MAX_FILE_SIZE_MB`, `WORKER_THREADS`, `CACHE_DIR`, `REQUEST_TIMEOUT_SECS`, `INITIAL_BATCH_SIZE`, `MAX_BATCH_SIZE`, `CACHE_MAX_AGE_DAYS`, `CORS_ORIGINS`, `IFC_SERVER_API_TOKEN`, memory/admission settings) and Docker Compose setup, see the [Server guide](server.md#environment-variables).
 
 ### Option 3: Build from Source
 
 From the repository root (the server is a workspace member, so the binary lands in the root `target/` directory):
 
 ```bash
-cargo build --release -p ifc-lite-server
-./target/release/ifc-lite-server
+cargo build --profile server-release -p ifc-lite-server
+./target/server-release/ifc-lite-server
 ```
+
+Always use `--profile server-release`, never `--release`: the workspace `[profile.release]` sets `panic = 'abort'` to keep the WASM bundle small, so a panic on one malformed upload would abort the entire server process. `[profile.server-release]` inherits release optimizations with `panic = "unwind"`. This lets the server catch unwinding panics during request processing.
 
 ## Rust Installation
 
@@ -240,32 +238,26 @@ Native geometry tessellation for Python (no Node, no WASM) is published as [`ifc
 pip install ifclite-geom
 ```
 
-Prebuilt wheels ship for CPython 3.9+ on Linux (x86_64, aarch64), macOS (Apple silicon and Intel), and Windows (x64). See `rust/python/README.md` in the repository for the API.
+Prebuilt wheels ship for CPython 3.9+ on Linux (x86_64, aarch64), macOS (Apple silicon and Intel), and Windows (x64). See the [Python API Reference](../api/python.md) for the API.
 
 ## Desktop App (Tauri)
 
 ifc-lite no longer ships its own desktop app. The published `@ifc-lite/*` packages still support native desktop targets (via the platform bridge in `@ifc-lite/geometry`), so you can build your own native Tauri app on top of them. See the [Building for Desktop](desktop.md) guide for a step-by-step walkthrough.
 
-If you need large IFC benchmark fixtures, fetch only the specific files you plan to use:
-
-```bash
-pnpm fixtures tests/models/ara3d/AC20-FZK-Haus.ifc
-```
-
 !!! note "Prerequisites for a Desktop Build"
     Building a desktop app on the packages requires the Rust toolchain. See [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-### Desktop vs Web Comparison
+### Choosing a runtime
 
-| Feature | Web (WASM) | Desktop (Native) |
-|---------|-----------|------------------|
-| **Parsing** | Single-threaded | Multi-threaded (Rayon) |
-| **Memory** | WASM 4GB limit | System RAM |
-| **File Access** | User upload only | Direct filesystem |
-| **Startup** | Download WASM | Instant |
-| **Large Files** | ~100MB practical limit | 500MB+ supported |
+The browser viewer loads the WASM engine and processes selected files locally.
+For a native integration, package the Rust engine with your application and
+configure filesystem access for the target platform. Test representative models
+on the intended hardware. Geometry complexity, available memory and GPU limits
+all affect how large a model you can work with.
 
 ## Building from Source
+
+For full contributor setup, test commands, and fixture management, see [Development Setup](../contributing/setup.md).
 
 ### Prerequisites
 
@@ -288,6 +280,12 @@ pnpm build
 
 # Start the viewer
 pnpm dev
+```
+
+If you need large IFC benchmark fixtures, fetch only the specific files you plan to use:
+
+```bash
+pnpm fixtures tests/models/ara3d/AC20-FZK-Haus.ifc
 ```
 
 !!! tip "Type-checking without Rust"
@@ -316,28 +314,31 @@ For quick prototyping without a build step:
 
 ```html
 <script type="module">
-  import { IfcParser } from 'https://cdn.jsdelivr.net/npm/@ifc-lite/parser/+esm';
+  import { parseModel } from 'https://cdn.jsdelivr.net/npm/@ifc-lite/parser@11.10.0/+esm';
 
-  const parser = new IfcParser();
   const response = await fetch('model.ifc');
+  if (!response.ok) throw new Error(response.statusText);
   const buffer = await response.arrayBuffer();
-  const store = await parser.parseColumnar(buffer);
+  const { store, report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') {
+    throw new Error(`Incomplete parse: ${report.completeness}`);
+  }
   console.log('Entities:', store.entityCount);
 </script>
 ```
 
-For geometry processing with WASM, you must initialize the WASM module explicitly:
+For geometry processing with WASM, initialize the WASM module explicitly. This example initializes the processor only:
 
 ```html
 <script type="module">
-  import { GeometryProcessor } from 'https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/+esm';
-  import initWasm from 'https://cdn.jsdelivr.net/npm/@ifc-lite/wasm/+esm';
+  import { GeometryProcessor } from 'https://cdn.jsdelivr.net/npm/@ifc-lite/geometry@12.1.4/+esm';
+  import initWasm from 'https://cdn.jsdelivr.net/npm/@ifc-lite/wasm@20.1.0/+esm';
 
   // Initialize WASM with explicit path (required for CDN)
-  const wasmUrl = 'https://cdn.jsdelivr.net/npm/@ifc-lite/wasm/pkg/ifc-lite_bg.wasm';
+  const wasmUrl = 'https://cdn.jsdelivr.net/npm/@ifc-lite/wasm@20.1.0/pkg/ifc-lite_bg.wasm';
   await initWasm({ module_or_path: wasmUrl });
 
-  const processor = new GeometryProcessor();
+  const processor = new GeometryProcessor({ enableInstancing: false });
   await processor.init();
   // ... process geometry
 </script>
@@ -354,11 +355,15 @@ For geometry processing with WASM, you must initialize the WASM module explicitl
 ### Client-Side
 
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 
-const parser = new IfcParser();
-const buffer = await fetch('model.ifc').then(r => r.arrayBuffer());
-const store = await parser.parseColumnar(buffer);
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete parse: ${report.completeness}`);
+}
 
 console.log('Schema:', store.schemaVersion);
 console.log('Entities:', store.entityCount);
@@ -424,6 +429,8 @@ ifc-lite/
 │   ├── cloud-service/         # Hosted Dropbox and Microsoft read gateway
 │   ├── autodesk-service/      # Autodesk cloud API gateway
 │   ├── autodesk-exchange-worker/ # Windows .NET Autodesk Data Exchange worker
+│   ├── certify-web/           # certify.ifclite.dev: check files, verify receipts
+│   ├── certify-service/       # Signs receipts for files checked by the verified programs
 │   └── report-service/        # Private model reports and GitHub issue submission
 │
 └── docs/                      # Documentation (MkDocs)

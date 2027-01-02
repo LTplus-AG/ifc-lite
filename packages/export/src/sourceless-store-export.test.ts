@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { EMPTY_SOURCE_BYTES, asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import { EMPTY_SOURCE_BYTES, EntityExtractor, asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView as LiveMutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter, exportToStep } from './step-exporter.js';
@@ -66,6 +66,10 @@ function buildParsedStore(entries: Array<[number, string, string]>): IfcDataStor
     parseTime: 0,
     source: asSourceBytes(source),
     entityIndex: { byId, byType },
+    getEntity: (id: number) => {
+      const ref = byId.get(id);
+      return ref ? new EntityExtractor(source).extractEntity(ref) : null;
+    },
   } as unknown as IfcDataStore;
 }
 

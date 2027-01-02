@@ -118,19 +118,23 @@ export function readChildHistory(doc: Y.Doc, keep: (key: string) => boolean = ()
 export function edgeOpinions(
   holder: string, past: EdgePast, current: string | undefined, start?: string,
 ): Array<string | null> {
-  const others = [...past.lost].filter(([child]) => child !== current && child !== start)
-    .sort(([a], [b]) => (a < b ? -1 : 1));
-  const removed = others.filter(([, byNull]) => byNull);
-  const displaced = others.filter(([, byNull]) => !byNull);
+  // Most snapshot edges still hold their sole recorded child.
+  if (start === undefined && current !== undefined &&
+      (past.lost.size === 0 || (past.lost.size === 1 && past.lost.has(current)))) return [current];
+  const removed: string[] = [];
+  const displaced: string[] = [];
+  for (const [child, byNull] of past.lost) {
+    if (child !== current && child !== start) (byNull ? removed : displaced).push(child);
+  }
   const lostStart = start !== undefined && start !== current;
   const opinions: Array<string | null> = [];
   if (lostStart && past.lost.get(start)) opinions.push(null);
-  for (const [child] of displaced) opinions.push(child);
+  for (const child of displaced.sort()) opinions.push(child);
   // A displaced child needs a successor: before a `null` it would count as
   // removed. Failing any other, the holder itself, which no edge places there.
   const needsSuccessor = displaced.length > 0 || (lostStart && !past.lost.get(start));
   if (needsSuccessor && removed.length === 0 && current === undefined) opinions.push(holder);
-  for (const [child] of removed) opinions.push(child, null);
+  for (const child of removed.sort()) opinions.push(child, null);
   if (current !== undefined) opinions.push(current);
   else if (opinions.at(-1) !== null && (opinions.length > 0 || past.nulled)) opinions.push(null);
   return opinions;
@@ -154,7 +158,8 @@ export function childRecords(edges: Iterable<[string, ReadonlyArray<string | nul
  */
 export function goneHolders(doc: Y.Doc, history: ChildHistory, all: ChildHistory = history): ChildHistory {
   const entities = entitiesMap(doc);
-  const gone: ChildHistory = new Map([...history].filter(([holder]) => !entities.has(holder)));
+  const gone: ChildHistory = new Map();
+  for (const [holder, edges] of history) if (!entities.has(holder)) gone.set(holder, edges);
   if (gone.size === 0) return gone;
   const held = heldByRoots(doc, all);
   // An alias (`q/c`) starts with the path of an entity; a deleted child does not.

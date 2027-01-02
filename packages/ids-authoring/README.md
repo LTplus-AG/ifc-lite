@@ -384,14 +384,15 @@ IDS test suites are "unit tests for information requirements": each
 specification can carry cases (`meta.tests[specId]`), each an IFC fixture
 and the verdict the specification must give on it (`pass`, `fail`, or
 `notApplicable`; a `fail` case may name exactly the requirements that
-fail). Fixtures are `synthetic` (a recipe for `@ifc-lite/ids-testgen`),
-`snapshot` (a subset pinned from a real model) or `file`.
+fail). Fixtures are `synthetic` (a `FixtureRecipe` with `generator: 'ids-testgen/1'`
+evaluated by the host), `snapshot` (a subset pinned from a real model) or `file`.
+Neither the recipe nor `runTestSuites` supplies a fixture generator.
 
 ```ts
 import { junitXml, outcomeFromSpecResult, runTestSuites, testSuitesView, type CaseEvaluator, type StudioDocument } from '@ifc-lite/ids-authoring';
 
 declare const doc: StudioDocument;
-declare const evaluate: CaseEvaluator; // e.g. from @ifc-lite/ids-testgen, or a viewer worker
+declare const evaluate: CaseEvaluator; // host-supplied evaluator, e.g. a viewer worker or test harness
 const report = await runTestSuites(doc, evaluate);
 // report.summary: { total, passed, failed, error, skipped }
 const xml = junitXml(report); // for CI

@@ -30,6 +30,7 @@ import {
 import type { BimcollabProvider } from '@ifc-lite/source-bimcollab';
 import { loadBcfServerConfig } from '../bcf-server-config.js';
 import type { BcfServerConfig } from '../bcf-server-config.js';
+import { isAllowedHost } from './host-fetch.js';
 
 export const BIMCOLLAB_RELAY_PATH = '/api/bimcollab';
 const AUTH_EVENTS_KEY = 'authEvents';
@@ -74,7 +75,7 @@ export function retryUnauthorized(fetchFn: typeof fetch, refresh: () => Promise<
 
 export class BimcollabNotConnectedError extends Error {
   constructor() {
-    super('Connect your BIMcollab space first: open BCF Topics, choose BCF server, pick BIMcollab and sign in. Then return here.');
+    super('Connect your BIMcollab space first: open Issues, choose BCF server, pick BIMcollab and sign in. Then return here.');
     this.name = 'BimcollabNotConnectedError';
   }
 }
@@ -209,6 +210,7 @@ export class ViewerBimcollabProvider implements FileSourceProvider {
         key, config: session.config,
         provider: new BimcollabProvider({
           session: { spaceGuid: session.spaceGuid, spaceLabel: session.spaceLabel, getAccessToken: tokens.getAccessToken },
+          canFetchPublicHost: hostname => isAllowedHost(this.manifest.permissions.publicNetwork ?? [], hostname),
           transport: new RelayBimcollabTransport(BIMCOLLAB_RELAY_PATH, retryUnauthorized(this.fetchFn, tokens.refreshAfterUnauthorized)),
         }),
       };

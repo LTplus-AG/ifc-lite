@@ -10,6 +10,10 @@ import type { IDSClassificationFacet, IFCDataAccessor } from '../types.js';
 import type { FacetCheckResult } from './index.js';
 import { matchConstraint, formatConstraint } from '../constraints/index.js';
 
+// IfcClassification.Name is an IfcLabel and the reference code is an
+// IfcIdentifier. Numeric coercion would equate distinct codes such as 03 and 3.
+const CLASSIFICATION_TEXT = { stringOnly: true };
+
 /**
  * Check if an entity matches a classification facet
  */
@@ -104,7 +108,7 @@ export function checkClassificationFacet(
   let matchingClassifications = resolvedClassifications;
   if (facet.system) {
     matchingClassifications = resolvedClassifications.filter((c) =>
-      matchConstraint(facet.system!, c.system)
+      matchConstraint(facet.system!, c.system, CLASSIFICATION_TEXT)
     );
 
     if (matchingClassifications.length === 0) {
@@ -136,7 +140,7 @@ export function checkClassificationFacet(
   // Check value if specified
   if (facet.value) {
     const matchingValues = matchingClassifications.filter((c) =>
-      matchConstraint(facet.value!, c.value)
+      matchConstraint(facet.value!, c.value, CLASSIFICATION_TEXT)
     );
 
     if (matchingValues.length === 0) {

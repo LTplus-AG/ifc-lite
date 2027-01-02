@@ -20,23 +20,19 @@ export class BufferBuilder {
    * Format: [x,y,z,nx,ny,nz] per vertex
    */
   buildInterleavedBuffer(mesh: MeshData): Float32Array {
-    const vertexCount = mesh.positions.length / 3;
+    const positions = mesh.positions;
+    const normals = mesh.normals;
+    const posLen = positions.length;
+    const vertexCount = posLen / 3;
     const buffer = new Float32Array(vertexCount * 6); // 6 floats per vertex (pos + normal)
 
-    for (let i = 0; i < vertexCount; i++) {
-      const base = i * 6;
-      const posBase = i * 3;
-      const normBase = i * 3;
-
-      // Position
-      buffer[base] = mesh.positions[posBase];
-      buffer[base + 1] = mesh.positions[posBase + 1];
-      buffer[base + 2] = mesh.positions[posBase + 2];
-
-      // Normal
-      buffer[base + 3] = mesh.normals[normBase];
-      buffer[base + 4] = mesh.normals[normBase + 1];
-      buffer[base + 5] = mesh.normals[normBase + 2];
+    for (let p = 0, b = 0; p < posLen; p += 3, b += 6) {
+      buffer[b] = positions[p];
+      buffer[b + 1] = positions[p + 1];
+      buffer[b + 2] = positions[p + 2];
+      buffer[b + 3] = normals[p];
+      buffer[b + 4] = normals[p + 1];
+      buffer[b + 5] = normals[p + 2];
     }
 
     return buffer;
@@ -49,7 +45,8 @@ export class BufferBuilder {
     let totalTriangles = 0;
     let totalVertices = 0;
 
-    for (const mesh of meshes) {
+    for (let i = 0; i < meshes.length; i++) {
+      const mesh = meshes[i];
       totalTriangles += mesh.indices.length / 3;
       totalVertices += mesh.positions.length / 3;
     }

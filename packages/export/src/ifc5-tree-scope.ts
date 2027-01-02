@@ -8,6 +8,7 @@ import { RelationshipType, createLogger, flattenRelationshipEdges } from '@ifc-l
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import { writtenAttributeEdits } from './effective-index-refs.js';
 import { addEdge, newEdges, refs, type RelationEdges } from './ifc5-tree-edges.js';
 export const TREE_RELATIONS: ReadonlySet<RelationshipType> = new Set([RelationshipType.Aggregates, RelationshipType.Nests, RelationshipType.ContainsElements]);
 const CYCLE_CHECK_VISIT_BUDGET = 2_000_000;
@@ -41,22 +42,22 @@ const existsOrWasDeleted = (dataStore: IfcDataStore, effective: EffectiveEntityI
   effective.has(id) || effective.isDeleted(id) || (dataStore.sourceKind === 'tabular' && dataStore.getEntity(id) !== null);
 
 function effectiveAttributes(
-  id: number,
+  id: number, type: string, schema: string,
   sourceAttributes: unknown[] | undefined,
   created: NewEntity | undefined,
   view: MutablePropertyView | null,
 ): unknown[] | undefined {
   const attributes = created ? [...created.attributes] : sourceAttributes?.slice();
   if (!attributes || !view) return attributes;
-  for (const [index, value] of view.getPositionalMutationsForEntity(id) ?? []) attributes[index] = value;
   const slots = new Map<string, number>([
     ['RelatingObject', 4], ['RelatedObjects', 5],
     ['RelatedElements', 4], ['RelatingStructure', 5],
   ]);
-  for (const { name, value } of view.getAttributeMutationsForEntity(id)) {
+  for (const [name, value] of writtenAttributeEdits(view, id, type, schema)) {
     const index = slots.get(name);
     if (index !== undefined) attributes[index] = value;
   }
+  for (const [index, value] of view.getPositionalMutationsForEntity(id) ?? []) attributes[index] = value;
   return attributes;
 }
 
@@ -126,7 +127,7 @@ function addRawEdges(
       : rawContainment && isContainment
         ? [null, null, null, null, relation.children, relation.parent]
         : new Array<unknown>(6).fill(null);
-    const attributes = effectiveAttributes(id, source, undefined, view) as unknown[];
+    const attributes = effectiveAttributes(id, type, dataStore.schemaVersion, source, undefined, view) as unknown[];
     const parentId = refs(attributes[isDecomposition ? 4 : 5], modified)[0];
     const edges = isDecomposition ? graph.decomposition : graph.containment;
     if (parentId === undefined || !existsOrWasDeleted(dataStore, effective, parentId)) continue;
@@ -134,13 +135,13 @@ function addRawEdges(
       if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId, id);
     }
   }
-  addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(dataStore, effective, id));
+  addCreatedEdges(graph, created, effective, view, dataStore.schemaVersion, (id) => existsOrWasDeleted(dataStore, effective, id));
 }
 
 /** Add the relations the session created. Returns the children they place. */
 function addCreatedEdges(
   graph: EffectiveTreeGraph, created: ReadonlyMap<number, NewEntity>, effective: EffectiveEntityIndex,
-  view: MutablePropertyView | null, known: (id: number) => boolean,
+  view: MutablePropertyView | null, schema: string, known: (id: number) => boolean,
 ): Set<number> {
   const placed = new Set<number>();
   for (const entity of created.values()) {
@@ -150,7 +151,7 @@ function addCreatedEdges(
     if (!decomposition && !containment) continue;
     if (decomposition) graph.decompositionModified = true;
     else graph.containmentModified = true;
-    const attributes = effectiveAttributes(entity.expressId, undefined, entity, view) as unknown[];
+    const attributes = effectiveAttributes(entity.expressId, type, schema, undefined, entity, view) as unknown[];
     const parentId = refs(attributes[decomposition ? 4 : 5], true)[0];
     if (parentId === undefined || !known(parentId)) continue;
     const edges = decomposition ? graph.decomposition : graph.containment;
@@ -180,7 +181,7 @@ function addIfcxEdges(
   dataStore: IfcDataStore, graph: EffectiveTreeGraph, effective: EffectiveEntityIndex, view: MutablePropertyView | null,
 ): void {
   const created = new Map((view?.readNewEntities?.() ?? view?.getNewEntities?.() ?? []).map((entity) => [entity.expressId, entity]));
-  const placed = addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(dataStore, effective, id));
+  const placed = addCreatedEdges(graph, created, effective, view, dataStore.schemaVersion, (id) => existsOrWasDeleted(dataStore, effective, id));
   graph.placed = placed;
   const edges = flattenRelationshipEdges(dataStore.relationships.forward)
     .filter((edge) => TREE_RELATIONS.has(edge.type) && !placed.has(edge.targetId))
@@ -238,7 +239,7 @@ function buildEffectiveTreeGraph(
     // @raw-entity-enumeration-ok effective iteration chose this surviving id; source bytes supply its pre-edit attributes
     const sourceRef = createdEntity ? undefined : dataStore.entityIndex.byId.get(id);
     const sourceEntity = sourceRef ? extractor.extractEntity(sourceRef) : null;
-    const attributes = effectiveAttributes(id, sourceEntity?.attributes, createdEntity, view);
+    const attributes = effectiveAttributes(id, type, dataStore.schemaVersion, sourceEntity?.attributes, createdEntity, view);
     if (!attributes) continue;
     const parentIndex = decomposition ? 4 : 5;
     const childrenIndex = decomposition ? 5 : 4;

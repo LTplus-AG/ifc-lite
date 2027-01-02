@@ -1,0 +1,28 @@
+{
+  "name": "@ifc-lite/certify-receipt",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Signed IFC conformance receipts (ifc-certify-receipt/v1): RFC 8785 JCS, Ed25519 signing in Node and verification in Node and browsers",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./node": { "types": "./dist/node.d.ts", "default": "./dist/node.js" },
+    "./browser": { "types": "./dist/browser.d.ts", "default": "./dist/browser.js" }
+  },
+  "scripts": {
+    "build": "pnpm exec tsc",
+    "typecheck": "node ../../scripts/typecheck-tests.mjs",
+    "test": "vitest run"
+  },
+  "files": ["dist", "README.md"],
+  "devDependencies": {
+    "@mergifyio/vitest": "^2026.11.8",
+    "@types/node": "^26.6.6",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  },
+  "engines": { "node": ">=22.0.0" },
+  "license": "MPL-2.0"
+}

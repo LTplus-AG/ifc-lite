@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { getMountedFileHost } from '@/components/viewer/toolbar/mounted-file-host';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { useViewerStore } from '@/store';
 import { coordination } from './coordination-common';
 import { disabled, internal, invalidInput, stale, unavailable } from './refusals';
@@ -50,7 +51,12 @@ export const coordinationCollabOperations = [
     try { await shareHost.preloadShareDialog(); }
     catch (cause) { throw internal('The Share consent dialog could not load. Reload the viewer before preparing a share.', { cause: cause instanceof Error ? cause.message : String(cause) }); }
     c.checkpoint?.();
-    const prepared = state.collabRoomId ? null : await prepareShareSeed(state.models, state.mutationViews, state.activeModelId, i.scope, state.georefMutations); c.checkpoint?.();
+    const prepared = state.collabRoomId ? null : await prepareShareSeed(state.models, state.mutationViews, state.activeModelId, i.scope, state.georefMutations).catch((err: unknown) => {
+      if (err instanceof ModelShapesChangedError) throw stale(err.message);
+      if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
+      throw err;
+    });
+    c.checkpoint?.();
     return c.commit(() => {
       const currentHost = getMountedFileHost();
       if (!currentHost?.openShareDialog || currentHost.owner !== shareHost.owner || currentHost.preloadShareDialog !== shareHost.preloadShareDialog) {

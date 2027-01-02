@@ -21,7 +21,8 @@ import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import type { ViewerState } from '@/store';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from '@/store/slices/mutation-modelling-records';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy';
+import { roomCopyRefusal } from './room-copy-refusal.js';
 
 export type { CopyTransform };
 
@@ -50,6 +51,8 @@ function readContext(state: ViewerState, modelId: string): CopyContext | null {
 export function copySources(state: ViewerState, modelId: string, ids: readonly number[]): { ids: number[] } | { refusal: Refusal } {
   const ctx = readContext(state, modelId);
   if (!ctx) return { refusal: modelUnavailable(modelId) };
+  const inRoom = roomCopyRefusal(state, ctx, ids);
+  if (inRoom) return { refusal: inRoom };
   const sources = copySourcesInStore(ctx, ids);
   return 'refusal' in sources ? { refusal: { reason: sources.refusal } } : sources;
 }
@@ -71,6 +74,8 @@ export function copyElements(
 ): CopyOutcome {
   const target = modelEditTarget(store.getState(), modelId);
   if (!target) throw new RefusalError(modelUnavailable(modelId));
+  const inRoom = target.dataStore.sharedFile ? roomCopyRefusal(store.getState(), createCopyContext(target.dataStore, target.editor), ids) : null;
+  if (inRoom) throw new RefusalError(inRoom);
   const results = recordModellingEdit(store, modelId, (_methods, draft) =>
     copyBatchInStore(target.dataStore, draft, ids, transforms, options), options.batchId);
   // The copies, their doors and windows and their assembly parts join their storey in the spatial tree,
@@ -81,8 +86,7 @@ export function copyElements(
     for (const id of [result.copyId, ...result.partIds, ...result.fillingIds]) {
       const record = target.view.getNewEntity(id);
       if (!record) continue;
-      const name = record.attributes[2];
-      registerAuthoredElement(hierarchy, result.storeyId, id, record.type.toUpperCase(), typeof name === 'string' ? name : '');
+      registerAuthoredElement(hierarchy, result.storeyId, id, record.type.toUpperCase(), authoredElementName(record));
     }
   }
   const cameFree = results.reduce((count, r) => count + r.cameFree.length, 0);

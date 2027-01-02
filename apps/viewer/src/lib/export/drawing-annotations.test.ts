@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { it, type TestContext } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
@@ -11,6 +11,7 @@ import { IfcCreator } from '@ifc-lite/create';
 import { IfcParser, effectiveMetadataRecord, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
+import { joinProjects, LATER } from '../../../../../packages/parser/test/support/joined-projects.js';
 import { prepareDrawingAnnotations, readDrawingAnnotations, restoredDrawingAnnotations, type DrawingAnnotations } from './drawing-annotations';
 
 const localPython = join(homedir(), 'modelling-parity/venv/bin/python');
@@ -357,4 +358,41 @@ it('#9296: refuses unit changes with a retained frame instead of corrupting its 
   assert.throws(() => viewerDrawingAnnotations('not-the-active-model', mixed, metres), /Cannot change IFC length units.*retained annotations/);
   const unchanged = decode(new StepExporter(mixed, prepareDrawingAnnotations(mixed, undefined, owned)).export({ schema: 'IFC4' }).content);
   assert.equal(stable(unchanged), stable(before), 'unchanged units preserve every frame and native record');
+});
+
+describe('drawing annotations in a file with several projects (#14634)', () => {
+  const metres = (() => {
+    const creator = new IfcCreator({ Name: 'Annotations', Schema: 'IFC4', Timestamp: 0 });
+    creator.addIfcBuildingStorey({ Name: 'Ground', Elevation: 0 });
+    return decode(creator.toIfc().content);
+  })();
+  const millimetres = metres.replace(/(\.LENGTHUNIT\.,)\s*\$/, '$1.MILLI.');
+  const storeyOf = (store: IfcDataStore, from: number) =>
+    store.entityIndex.byType.get('IFCBUILDINGSTOREY')!.find(id => Math.floor(id / LATER) * LATER === from)!;
+  const input = (storeyId: number): DrawingAnnotations => ({
+    measures: [{ id: 'm', start: { x: 1, y: 2 }, end: { x: 5, y: 2 }, distance: 4 }], dimensions: [], tags: [],
+    plane: { axis: 'down', position: 1, flipped: false }, storeyId, paperScale: 100,
+  });
+  /** The points the annotation is written with, in the numbers of the file. */
+  const written = (store: IfcDataStore, from: number) => {
+    const view = prepareDrawingAnnotations(store, undefined, input(storeyOf(store, from)))!;
+    return view.getNewEntities().filter(({ type }) => type.toUpperCase() === 'IFCCARTESIANPOINT').map(({ attributes }) => attributes[0]);
+  };
+
+  it('writes the annotation in the length unit of the project that has the storey', async () => {
+    assert.notEqual(millimetres, metres);
+    for (const [first, later, name] of [[metres, millimetres, 'millimetres'], [millimetres, metres, 'metres']] as const) {
+      const expected = written(await parse(later), 0);
+      assert.ok(expected.length >= 3, name);
+      assert.deepEqual(written(await parse(joinProjects(first, later)), LATER), expected, name);
+    }
+  });
+
+  it('writes nothing where that unit cannot be read', async () => {
+    const broken = metres.replace(/IFCUNITASSIGNMENT\(\(#\d+/, 'IFCUNITASSIGNMENT((#999999');
+    assert.notEqual(broken, metres);
+    const store = await parse(joinProjects(metres, broken));
+    assert.throws(() => written(store, LATER), /length unit/);
+    assert.ok(written(store, 0).length >= 3);
+  });
 });

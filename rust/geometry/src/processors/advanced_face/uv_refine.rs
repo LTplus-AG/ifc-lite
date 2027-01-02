@@ -4,7 +4,7 @@
 use super::parametric::Basis;
 use crate::math::tol::SURFACE_CREASE_EPS;
 use crate::{scale_segments, Point3, TessellationQuality};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::f64::consts::TAU;
 
 /// Most triangles a refined patch may reach. A pass that would exceed it is
@@ -64,7 +64,7 @@ fn pass(
     indices: &[u32],
     split: &impl Fn(&Point3<f64>, &Point3<f64>) -> Option<f64>,
 ) -> Option<Vec<u32>> {
-    let mut cuts = HashMap::new();
+    let mut cuts = FxHashMap::default();
     let mut cut = |a: u32, b: u32| -> Option<u32> {
         let (low, high) = (a.min(b), a.max(b));
         *cuts.entry((low, high)).or_insert_with(|| {

@@ -64,6 +64,12 @@ interface BuildContext {
   attrExtractor?: EntityExtractor;
 }
 
+interface BuildFrame {
+  expressId: number; typeEnum: IfcTypeEnum; name: string; longName: string | undefined;
+  elevation: number | undefined; elements: number[]; spatialChildIds: Set<number>;
+  pendingChildIds: number[]; nextChild: number; childNodes: SpatialNode[];
+}
+
 export class SpatialHierarchyBuilder {
   /**
    * Fresh-parse build. Extracts storey elevations from the source buffer.
@@ -177,7 +183,28 @@ export class SpatialHierarchyBuilder {
     };
   }
 
-  private buildNode(expressId: number, ctx: BuildContext): SpatialNode {
+  private buildNode(rootId: number, ctx: BuildContext): SpatialNode {
+    const start = this.enterNode(rootId, ctx);
+    if ('leaf' in start) return start.leaf;
+    const stack: BuildFrame[] = [start.frame];
+    let rootNode: SpatialNode | undefined;
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (frame.nextChild < frame.pendingChildIds.length) {
+        const next = this.enterNode(frame.pendingChildIds[frame.nextChild++], ctx);
+        if ('leaf' in next) frame.childNodes.push(next.leaf);
+        else stack.push(next.frame);
+        continue;
+      }
+      stack.pop();
+      const node = this.finishNode(frame, ctx);
+      if (stack.length > 0) stack[stack.length - 1].childNodes.push(node);
+      else rootNode = node;
+    }
+    return rootNode!;
+  }
+
+  private enterNode(expressId: number, ctx: BuildContext): { leaf: SpatialNode } | { frame: BuildFrame } {
     const { entities, relationships } = ctx;
     const typeEnum = entities.getTypeEnum(expressId);
     const rawName = entities.getName(expressId);
@@ -205,7 +232,7 @@ export class SpatialHierarchyBuilder {
     // weakened; if it does fire, a revisited node is returned as a leaf so
     // the rest of the hierarchy still builds.
     if (ctx.visited.has(expressId)) {
-      return { expressId, type: typeEnum, name, longName, elevation: undefined, children: [], elements: [] };
+      return { leaf: { expressId, type: typeEnum, name, longName, elevation: undefined, children: [], elements: [] } };
     }
     ctx.visited.add(expressId);
 
@@ -252,7 +279,7 @@ export class SpatialHierarchyBuilder {
 
     // Spatial child nodes come from BOTH aggregation and containment. Dedupe so a
     // space referenced by both relationships isn't built twice.
-    const childNodes: SpatialNode[] = [];
+    const pendingChildIds: number[] = [];
     const spatialChildIds = new Set<number>();
     const addSpatialChild = (childId: number) => {
       if (spatialChildIds.has(childId)) return;
@@ -260,7 +287,7 @@ export class SpatialHierarchyBuilder {
       if (isSpatialStructureType(childType) && childType !== IfcTypeEnum.IfcProject) {
         if (ctx.canonicalParent.get(childId) !== expressId) return; // canonical parent only, no phantom stub (#4095)
         spatialChildIds.add(childId);
-        childNodes.push(this.buildNode(childId, ctx));
+        pendingChildIds.push(childId);
       }
     };
     for (const childId of aggregatedChildren) {
@@ -275,6 +302,17 @@ export class SpatialHierarchyBuilder {
       }
     }
     for (const childId of containedSpatialChildren) addSpatialChild(childId);
+    return {
+      frame: {
+        expressId, typeEnum, name, longName, elevation,
+        elements, spatialChildIds, pendingChildIds, nextChild: 0, childNodes: [],
+      },
+    };
+  }
+
+  private finishNode(frame: BuildFrame, ctx: BuildContext): SpatialNode {
+    const { entities, relationships } = ctx;
+    const { expressId, typeEnum, name, longName, elevation, elements, spatialChildIds, childNodes } = frame;
 
     // Roll the node's elements up to the appropriate map.
     if (isStoreyLikeSpatialType(typeEnum)) {

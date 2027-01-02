@@ -7,14 +7,21 @@ import type {
   LensEvaluationResult,
   LensDataProvider,
   RGBAColor,
-  LensRule,
   AutoColorSpec,
   AutoColorLegendEntry,
 } from './types.js';
-import { classificationAbsenceReason, extractAutoColorValues } from './auto-color-values.js';
+import { collectAutoColorGroups } from './auto-color-values.js';
 import { resolveLensScope } from './scoped-provider.js';
 import type { CapturedEntityScope } from '@ifc-lite/rules';
 import { hexToRgba, GHOST_COLOR, uniqueColor } from './colors.js';
+
+interface CompiledRule {
+  id: string;
+  matched: ReadonlySet<number>;
+  ids: number[];
+  rgba: RGBAColor | null;
+  hide: boolean;
+}
 
 /**
  * Evaluate a lens against all entities in the data provider.
@@ -54,31 +61,70 @@ export function evaluateLens(
   const ruleCounts = new Map<string, number>();
   const ruleEntityIds = new Map<string, number[]>();
 
-  for (const rule of enabledRules) {
+  for (let i = 0; i < enabledRules.length; i++) {
+    const rule = enabledRules[i];
     ruleCounts.set(rule.id, 0);
     ruleEntityIds.set(rule.id, []);
   }
 
-  provider.forEachEntity((globalId) => {
-    if (scopedIds && !scopedIds.has(globalId)) return;
-    let matched = false;
+  // Precompile active rules once before scanning entities: resolve matched sets
+  // and read-only RGBA tuples up front (matching evaluateAutoColorLens and
+  // GHOST_COLOR, which also share per-group RGBA tuples across entities),
+  // skipping unreadableLegacy and empty match sets.
+  const activeRules: CompiledRule[] = [];
+  for (let i = 0; i < enabledRules.length; i++) {
+    const rule = enabledRules[i];
+    if (rule.unreadableLegacy) continue;
+    const matched = matchedByRule.get(rule.id);
+    if (!matched || matched.size === 0) continue;
+    const ids = ruleEntityIds.get(rule.id)!;
+    const hide = rule.action === 'hide';
+    const rgba =
+      rule.action === 'colorize'
+        ? hexToRgba(rule.color, 1)
+        : rule.action === 'transparent'
+          ? hexToRgba(rule.color, 0.3)
+          : null;
+    activeRules.push({ id: rule.id, matched, ids, rgba, hide });
+  }
 
-    // First matching rule wins
-    for (const rule of enabledRules) {
-      if (!rule.unreadableLegacy && matchedByRule.get(rule.id)?.has(globalId)) {
-        matched = true;
-        ruleCounts.set(rule.id, (ruleCounts.get(rule.id) ?? 0) + 1);
-        ruleEntityIds.get(rule.id)!.push(globalId);
-        applyRuleAction(rule, globalId, colorMap, hiddenIds);
-        break;
-      }
-    }
-
-    // Ghost unmatched entities for context
-    if (!matched) {
+  const activeCount = activeRules.length;
+  if (activeCount === 0) {
+    provider.forEachEntity((globalId) => {
+      if (scopedIds && !scopedIds.has(globalId)) return;
       colorMap.set(globalId, GHOST_COLOR);
+    });
+  } else {
+    provider.forEachEntity((globalId) => {
+      if (scopedIds && !scopedIds.has(globalId)) return;
+      let matched = false;
+
+      // First matching rule wins
+      for (let i = 0; i < activeCount; i++) {
+        const entry = activeRules[i];
+        if (entry.matched.has(globalId)) {
+          matched = true;
+          entry.ids.push(globalId);
+          if (entry.hide) {
+            hiddenIds.add(globalId);
+          } else if (entry.rgba !== null) {
+            colorMap.set(globalId, entry.rgba);
+          }
+          break;
+        }
+      }
+
+      // Ghost unmatched entities for context
+      if (!matched) {
+        colorMap.set(globalId, GHOST_COLOR);
+      }
+    });
+
+    for (let i = 0; i < activeCount; i++) {
+      const entry = activeRules[i];
+      ruleCounts.set(entry.id, entry.ids.length);
     }
-  });
+  }
 
   return {
     colorMap,
@@ -87,26 +133,6 @@ export function evaluateLens(
     ruleEntityIds,
     executionTime: performance.now() - startTime,
   };
-}
-
-/** Apply rule action to an entity */
-function applyRuleAction(
-  rule: LensRule,
-  globalId: number,
-  colorMap: Map<number, RGBAColor>,
-  hiddenIds: Set<number>,
-): void {
-  switch (rule.action) {
-    case 'colorize':
-      colorMap.set(globalId, hexToRgba(rule.color, 1));
-      break;
-    case 'transparent':
-      colorMap.set(globalId, hexToRgba(rule.color, 0.3));
-      break;
-    case 'hide':
-      hiddenIds.add(globalId);
-      break;
-  }
 }
 
 // ============================================================================
@@ -157,52 +183,15 @@ export function evaluateAutoColorLens(
   const scopedIds = resolveLensScope(provider, capturedScope);
   const startTime = performance.now();
 
-  // Phase 1: Extract values and group entities by distinct value
-  const valueGroups = new Map<string, number[]>();
-  // Grouping key -> legend label (first occurrence wins). Differs from the key
-  // only for classification, which shows the name alongside System: Code. (#1460)
-  const valueLabels = new Map<string, string>();
-  const ghostIds: number[] = [];
-
-  // Value-less entities, split by *why* they have no value — only populated
-  // when `includeUnclassified` opts in (classification source only; see
-  // AutoColorSpec.includeUnclassified). Left empty otherwise, so the ghosting
-  // behaviour below is byte-for-byte the pre-existing one when the flag is
-  // off or the source isn't classification.
-  const noClassificationIds: number[] = [];
-  const notInSystemIds: number[] = [];
-  const wantsAbsenceBuckets = autoColor.source === 'classification' && autoColor.includeUnclassified === true;
-
-  provider.forEachEntity((globalId) => {
-    if (scopedIds && !scopedIds.has(globalId)) return;
-    // Most sources yield a single value; `material` can yield several — an
-    // element built from a layer / constituent set belongs to EVERY one of its
-    // materials, so it may join multiple value groups (#1366).
-    const values = extractAutoColorValues(autoColor, globalId, provider);
-
-    if (values.length === 0) {
-      if (wantsAbsenceBuckets) {
-        if (classificationAbsenceReason(autoColor, globalId, provider) === 'not-in-system') {
-          notInSystemIds.push(globalId);
-        } else {
-          noClassificationIds.push(globalId);
-        }
-      } else {
-        ghostIds.push(globalId);
-      }
-      return;
-    }
-
-    for (const { key, label } of values) {
-      let group = valueGroups.get(key);
-      if (!group) {
-        group = [];
-        valueGroups.set(key, group);
-        valueLabels.set(key, label);
-      }
-      group.push(globalId);
-    }
-  });
+  // Phase 1: Single-pass zero-allocation extraction and grouping
+  const {
+    valueGroups,
+    valueLabels,
+    ghostIds,
+    noClassificationIds,
+    notInSystemIds,
+    hasMultiGroupEntity,
+  } = collectAutoColorGroups(autoColor, provider, scopedIds);
 
   // Phase 2: Sort distinct values by entity count (descending) for best color allocation
   const sortedEntries = Array.from(valueGroups.entries())
@@ -221,18 +210,25 @@ export function evaluateAutoColorLens(
     const ruleId = `auto-${i}`;
     const rgba = hexToRgba(color, 1);
 
-    for (const id of entityIds) {
-      // An element may belong to several value groups (e.g. multi-material).
-      // It renders in a single colour, so the first group wins — groups are
-      // sorted by count desc, so that is the element's largest material group.
-      if (!colorMap.has(id)) colorMap.set(id, rgba);
+    if (hasMultiGroupEntity) {
+      for (let j = 0; j < entityIds.length; j++) {
+        // An element may belong to several value groups (e.g. multi-material).
+        // It renders in a single colour, so the first group wins — groups are
+        // sorted by count desc, so that is the element's largest material group.
+        const id = entityIds[j];
+        if (!colorMap.has(id)) colorMap.set(id, rgba);
+      }
+    } else {
+      for (let j = 0; j < entityIds.length; j++) {
+        colorMap.set(entityIds[j], rgba);
+      }
     }
 
     ruleCounts.set(ruleId, entityIds.length);
     ruleEntityIds.set(ruleId, entityIds);
     const displayName = autoColor.source === 'model'
       ? (provider.getModelName?.(value) ?? value)
-      : (valueLabels.get(value) ?? value);
+      : (valueLabels?.get(value) ?? value);
     legend.push({ id: ruleId, name: displayName, color, count: entityIds.length });
   }
 

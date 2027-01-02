@@ -12,9 +12,12 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { SpatialHierarchy } from '@ifc-lite/data';
 import type { Drawing2D, ProfileEntry } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
+import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
+import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
 import type { TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
-import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
+import { roomDrawingContextKey, roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
+import { drawingRenderShift } from './drawingRenderShift.js';
 
 export interface DrawingSectionPlaneInput {
   axis: 'down' | 'front' | 'side';
@@ -144,12 +147,14 @@ export async function resolveCachedSymbolicLines(params: {
         const symbolic = await roomDrawingSymbolic(symbolicStore!, drawingRtcContext!);
         symbolicLines = symbolic.lines;
         entitiesWithSymbols = symbolic.entities;
-        symbolicCacheRef.current = {
-          lines: symbolicLines,
-          entities: entitiesWithSymbols,
-          sourceId: modelCacheKey,
-          useSymbolic,
-        };
+        if (symbolic.complete && roomDrawingContextKey(symbolicStore!, drawingRtcContext!) === modelCacheKey) {
+          symbolicCacheRef.current = {
+            lines: symbolicLines,
+            entities: entitiesWithSymbols,
+            sourceId: modelCacheKey,
+            useSymbolic,
+          };
+        }
       } catch (error) {
         console.warn('Symbolic parsing failed:', error);
         symbolicLines = [];
@@ -163,4 +168,54 @@ export async function resolveCachedSymbolicLines(params: {
   }
 
   return { symbolicLines, entitiesWithSymbols };
+}
+
+/**
+ * Extract or reuse cached extruded-solid profiles for plan-view construction
+ * projection (#979). Typed arrays are JS-heap copies with no WASM view (#2183).
+ */
+export async function resolveCachedProfiles(params: {
+  profileCacheRef: MutableRefObject<DrawingProfileCacheEntry | null>;
+  profilesNeeded: boolean;
+  projectionOn: boolean;
+  ifcDataStore: { source: IfcSourceBytes } | null;
+  modelCacheKey: string | null;
+  coordinateInfo: GeometryResult['coordinateInfo'];
+  isRegenerate: boolean;
+  setDrawingProgress: (p: number, phase: string) => void;
+}): Promise<ProfileEntry[]> {
+  const {
+    profileCacheRef,
+    profilesNeeded,
+    projectionOn,
+    ifcDataStore,
+    modelCacheKey,
+    coordinateInfo,
+    isRegenerate,
+    setDrawingProgress,
+  } = params;
+  if (profilesNeeded && ifcDataStore?.source && modelCacheKey !== null) {
+    // The symbolic parse key tracks RTC, but a change to originShift alone
+    // also moves the cached profiles relative to the cut.
+    const shift = drawingRenderShift(coordinateInfo);
+    const sourceId = JSON.stringify([modelCacheKey, shift.x, shift.y, shift.z]);
+    const pcache = profileCacheRef.current;
+    if (pcache && pcache.sourceId === sourceId) return pcache.profiles;
+    if (!isRegenerate) setDrawingProgress(10, 'Extracting profiles...');
+    try {
+      const flat = await parseProfilesFlat(getWholeSourceForWorker(ifcDataStore));
+      // Profiles arrive in absolute Y-up coordinates. Move them into the
+      // render frame once, including both RTC and the viewer's shift.
+      const profiles = buildProfileEntries(flat, shift, 0);
+      profileCacheRef.current = { profiles, sourceId };
+      warnAboutSkippedProfiles(flat); // #3691-class silent-drop signal, one layer over
+      return profiles;
+    } catch (error) {
+      // Degrade gracefully: the drawing still renders without projection.
+      console.warn('Profile extraction failed:', error);
+      return [];
+    }
+  }
+  if (!projectionOn && profileCacheRef.current) profileCacheRef.current = null;
+  return [];
 }

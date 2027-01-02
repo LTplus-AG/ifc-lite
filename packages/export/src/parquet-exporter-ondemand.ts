@@ -28,11 +28,13 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { PropertyValueType, type QuantityType } from '@ifc-lite/data';
+import { largeIntegerDigits, PropertyValueType, roundedPropertyValue, type QuantityType } from '@ifc-lite/data';
 import type { EffectiveEntityIndex } from './effective-index.js';
-import { columnsToParquet } from './columns-to-parquet.js';
+import { ParquetQuantityUnits } from './parquet-quantity-units.js';
+import { columnsToParquet, propertiesToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
+import { refuseBlindSetEdits } from './step-overlay-property-base.js';
 
 function effectiveOwnerIds(sourceIds: Iterable<number>, view: MutablePropertyView): Set<number> {
     const ids = new Set(sourceIds);
@@ -59,12 +61,14 @@ export async function writePropertiesOnDemand(
     // the REAL type tag. Only a scalar numeric value belongs in ValueReal;
     // writing 0 for the display-string form fabricates a measurement.
     const valueRealCol: (number | null)[] = [];
-    const valueIntCol: number[] = [];
+    const valueIntCol: (number | string)[] = [];
     const valueBoolCol: (boolean | null)[] = [];
 
     for (const id of view ? effectiveOwnerIds(sourceIds, view) : sourceIds) {
         if (effective?.isDeleted(id)) continue;
-        const psets = view ? view.getForEntity(id, getBase) : getBase(id);
+        const base = view?.hasPropertyBase?.() === false ? getBase(view.resolveBaseEntityId(id)) : undefined;
+        if (view) refuseBlindSetEdits(store, view, id, base);
+        const psets = view ? view.getForEntity(id, base ? () => base : getBase) : getBase(id);
         for (const pset of psets) {
             for (const prop of pset.properties) {
                 entityIdCol.push(id);
@@ -74,15 +78,22 @@ export async function writePropertiesOnDemand(
                 propTypeCol.push(prop.type);
                 const v = prop.value;
                 valueStringCol.push(typeof v === 'string' ? v : null);
-                valueRealCol.push(prop.type === PropertyValueType.Real && typeof v === 'number' ? v : null);
-                valueIntCol.push(prop.type === PropertyValueType.Integer && typeof v === 'number' ? v : 0);
+                // Match the stored double for exact IfcNumericMeasure digits. A lone
+                // bound can also look like an integer, but is still display text.
+                const real = prop.type === PropertyValueType.Real && prop.structure !== 'bounded'
+                    ? roundedPropertyValue(prop)
+                    : null;
+                valueRealCol.push(typeof real === 'number' ? real : null);
+                valueIntCol.push(prop.type === PropertyValueType.Integer
+                    ? (typeof v === 'number' ? v : largeIntegerDigits(v) ?? 0)
+                    : 0);
                 valueBoolCol.push(typeof v === 'boolean' ? v : null);
             }
         }
     }
 
     onCount?.(entityIdCol.length);
-    return columnsToParquet({
+    return propertiesToParquet({
         EntityId: entityIdCol,
         PsetName: psetNameCol,
         PsetGlobalId: psetGlobalIdCol,
@@ -92,14 +103,14 @@ export async function writePropertiesOnDemand(
         ValueReal: valueRealCol,
         ValueInt: valueIntCol,
         ValueBool: valueBoolCol,
-    }, new Set(['ValueReal']), PARQUET_UINT32_COLUMNS);
+    });
 }
 
 /**
- * `Formula` is always NULL here: the on-demand quantity reader
- * (`readQuantitySet` in `@ifc-lite/parser`) reports only
- * `{name, type, value}` per quantity, so there is no formula string to carry
- * — `ParquetExporter`'s bulk-table path is the only one that can populate it.
+ * Every row of `Quantities.parquet`, those of the bulk table too, so that each
+ * one gets its unit in the same way (#15582). `Formula` is only ever set by the
+ * bulk table: the on-demand quantity reader (`readQuantitySet` in
+ * `@ifc-lite/parser`) reports no formula.
  */
 export async function writeQuantitiesOnDemand(
     store: IfcDataStore,
@@ -113,7 +124,10 @@ export async function writeQuantitiesOnDemand(
     const quantityNameCol: string[] = [];
     const quantityTypeCol: QuantityType[] = [];
     const valueCol: number[] = [];
+    const unitCol: (string | null)[] = [];
+    const unitSiScaleCol: (number | null)[] = [];
     const formulaCol: (string | null)[] = [];
+    const units = new ParquetQuantityUnits(store, effective, view ?? null);
 
     for (const id of view ? effectiveOwnerIds(sourceIds, view) : sourceIds) {
         if (effective?.isDeleted(id)) continue;
@@ -125,6 +139,9 @@ export async function writeQuantitiesOnDemand(
                 quantityNameCol.push(q.name);
                 quantityTypeCol.push(q.type);
                 valueCol.push(q.value);
+                const { unit, siScale } = units.unitOf(id, qset.name, q);
+                unitCol.push(unit);
+                unitSiScaleCol.push(siScale);
                 formulaCol.push(q.formula ?? null);
             }
         }
@@ -136,6 +153,8 @@ export async function writeQuantitiesOnDemand(
         QuantityName: quantityNameCol,
         QuantityType: quantityTypeCol.map(t => quantityTypeToString(t)),
         Value: valueCol,
+        Unit: unitCol,
+        UnitSiScale: unitSiScaleCol,
         Formula: formulaCol,
-    }, new Set(['Value']), PARQUET_UINT32_COLUMNS);
+    }, new Set(['Value', 'UnitSiScale']), PARQUET_UINT32_COLUMNS);
 }

@@ -21,13 +21,16 @@ export function validateTypeMembers(editor: StoreEditor, association: SourceAsso
     if (!Array.isArray(live)) throw fail();
     return;
   }
-  // A parsed relationship has no overlay list yet. Never trust a nonempty
-  // caller list as evidence that all its existing members were collected.
+  // A parsed or room relationship has no overlay list yet. Never trust a
+  // caller list as evidence that all its existing members were collected:
+  // always check parsed source bytes first, and only read authoritative room
+  // records bound to the editor when no source entity exists.
   const data = editor.getSourceEntityData(id);
-  const entity = data ? new EntityExtractor(data.source).extractEntity(data.ref) : null;
+  const entity = data ? new EntityExtractor(data.source).extractEntity(data.ref)
+    : editor.hasEntity(id) ? null : editor.getSharedEntityRecord?.(id) ?? null;
   if (entity?.type.toUpperCase() !== 'IFCRELDEFINESBYTYPE' || !Array.isArray(entity.attributes[4])) throw fail();
   const expected = entity.attributes[4].map(value => typeof value === 'number' ? value
-    : typeof value === 'string' && /^#[1-9][0-9]*$/.test(value) ? Number(value.slice(1)) : null);
+    : typeof value === 'string' && /^#[1-9][0-9]*$/.test(value.trim()) ? Number(value.trim().slice(1)) : null);
   const supplied = new Set(association.relatedIds);
   if (expected.length !== association.relatedIds.length || supplied.size !== expected.length
     || expected.some(value => value === null || !Number.isInteger(value) || value <= 0 || !supplied.has(value))) throw fail();

@@ -33,9 +33,10 @@ import { buildSemanticNamespace } from './bridge-semantic.js';
 
 /** How to marshal the return value back to QuickJS */
 type ReturnType =
-  | 'void'       // No return value
-  | 'string'     // Return as vm.newString()
-  | 'value'      // Return as marshalValue() (generic)
+  | 'void'               // No return value
+  | 'string'             // Return as vm.newString()
+  | 'stringOrUint8Array' // Return as vm.newString() or genuine QuickJS Uint8Array
+  | 'value'              // Return as marshalValue() (generic)
 
 export type LlmTaskIntent =
   | 'create'

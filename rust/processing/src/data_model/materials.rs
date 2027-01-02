@@ -48,7 +48,7 @@ fn material_details_of(decoder: &mut EntityDecoder, material_id: u32) -> Option<
 /// `IfcMaterial`, `IfcMaterialLayerSet`, `IfcMaterialLayerSetUsage` (→ set),
 /// `IfcMaterialProfileSet`, `IfcMaterialProfileSetUsage` (→ set),
 /// lists, constituent sets, direct members and both taper endpoints. `unit_scale` converts
-/// layer thickness to metres.
+/// layer thickness to metres. Without a scale the layer survives with no thickness.
 ///
 /// Usages are followed iteratively, never by recursion (SERVER-5, #7673), and
 /// memoised across associations in `usages` (see [`UsageTerminals`]). This
@@ -62,7 +62,7 @@ pub(super) fn resolve_material(
     decoder: &mut EntityDecoder,
     usages: &UsageTerminals,
     id: u32,
-    unit_scale: f64,
+    unit_scale: Option<f64>,
 ) -> Vec<ResolvedLayer> {
     let Some(definition_id) = usages.terminal(decoder, id, usage_target) else {
         return Vec::new();
@@ -181,7 +181,7 @@ fn resolve_set(
     decoder: &mut EntityDecoder,
     set: &DecodedEntity,
     spec: &SetSpec,
-    unit_scale: f64,
+    unit_scale: Option<f64>,
 ) -> Vec<ResolvedLayer> {
     let set_name = spec.name.and_then(|i| set.get_string(i)).map(str::to_string);
     let Some(slots) = set.get_list(spec.members) else { return Vec::new() };
@@ -192,7 +192,7 @@ fn resolve_set(
 fn resolve_members(
     decoder: &mut EntityDecoder,
     spec: &SetSpec,
-    unit_scale: f64,
+    unit_scale: Option<f64>,
     set_name: Option<String>,
     member_count: u32,
     ids: impl Iterator<Item = Option<u32>>,
@@ -258,7 +258,7 @@ fn resolve_members(
                         fraction: (*fraction).and_then(|f| member.get_float(f)).filter(|v| (0.0..=1.0).contains(v)),
                         thickness: (*layer)
                             .and_then(|(t, _)| member.get_float(t))
-                            .map(|t| t * unit_scale),
+                            .zip(unit_scale).map(|(t, scale)| t * scale),
                         is_ventilated: (*layer).and_then(|(_, v)| member.get_bool(v)),
                         category: member.get_string(*category).map(str::to_string),
                     })
@@ -270,7 +270,7 @@ fn resolve_members(
 
 /// Each endpoint is a set, never another usage. Keep its own indices and name.
 /// A missing endpoint still consumes a slot so the surviving end is incomplete.
-fn resolve_taper(decoder: &mut EntityDecoder, usage: &DecodedEntity, scale: f64) -> Vec<ResolvedLayer> {
+fn resolve_taper(decoder: &mut EntityDecoder, usage: &DecodedEntity, scale: Option<f64>) -> Vec<ResolvedLayer> {
     let mut rows = Vec::new();
     let mut count = 0u32;
     for (slot, position) in [(0, "Start"), (3, "End")] {
@@ -297,7 +297,7 @@ fn resolve_definition(
     entity: &DecodedEntity,
     ty: &str,
     id: u32,
-    unit_scale: f64,
+    unit_scale: Option<f64>,
 ) -> Vec<ResolvedLayer> {
     let direct = |decoder: &mut EntityDecoder, spec: &SetSpec| {
         resolve_members(decoder, spec, unit_scale, None, 1, std::iter::once(Some(id)))

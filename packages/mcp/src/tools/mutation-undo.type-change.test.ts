@@ -560,6 +560,32 @@ describe('fail-closed raw replay of a history of an earlier version', () => {
     });
   });
 
+  it('restores exact wide Integer digits but refuses a label atomically in legacy undo (#14356)', async () => {
+    const digits = '100000000000000000001'; // Number would lose the last digit.
+    const store = await parseStep(SYNTHETIC_IFC.replace("IFCLABEL('W-01')", `IFCINTEGER(${digits})`));
+    const open = () => {
+      const view = new MutablePropertyView(store.properties, 'm');
+      view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
+      return view;
+    };
+    const view = open(), set = 'Pset_WallCommon';
+    view.setProperty(10, set, 'FireRating', 90, PropertyValueType.Integer);
+    view.setProperty(10, set, 'Reference', 2, PropertyValueType.Integer);
+    const source = { sourceContentHash: SNAPSHOT_HASH };
+    const restored = open();
+    restoreOverlay(restored, earlierVersion(snapshotOverlay(view, source)), source);
+
+    const before = restored.getMutations();
+    expect(() => undoPendingMutations(restored, 2)).toThrow(/FireRating/);
+    expect(restored.getMutations()).toEqual(before);
+    expect(restored.getPropertyValue(10, set, 'FireRating')).toBe(90);
+    expect(restored.getPropertyValue(10, set, 'Reference')).toBe(2);
+    expect(undoPendingMutations(restored, 1)).toBe(1);
+    expect(restored.getPropertyValue(10, set, 'Reference')).toBe(digits);
+    const step = new StepExporter(store, restored).export({ schema: 'IFC4', applyMutations: true });
+    expect(new TextDecoder().decode(step.content)).toContain(`IFCINTEGER(${digits})`);
+  });
+
   it('refuses restored ±1e21 Real->Integer raw undo atomically while allowing adjacent ±1e20 under Integer and ±1e21 under Real (#14356)', async () => {
     const bigRealIfc = `ISO-10303-21;
 HEADER;
@@ -620,8 +646,8 @@ END-ISO-10303-21;
     expect(undoPendingMutations(restored, 3)).toBe(3);
     expect(restored.getMutations()).toEqual(beforeMulti.slice(0, 3));
     expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'SameRealPos')).toBe(1e21);
-    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjPos')).toBe(1e20);
-    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjNeg')).toBe(-1e20);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjPos')).toBe('100000000000000000000');
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjNeg')).toBe('-100000000000000000000');
 
     const exported = new TextDecoder().decode(new StepExporter(restoredStore, restored).export({ schema: 'IFC4', applyMutations: true }).content);
     expect(exported).toContain("IFCPROPERTYSINGLEVALUE('AdjPos',$,IFCINTEGER(100000000000000000000),$)");

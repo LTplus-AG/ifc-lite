@@ -242,6 +242,11 @@ pub(crate) fn tri_edges(t: SubTri) -> [(Vid, Vid); 3] {
     [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]
 }
 
+/// A directed edge as one integer, in the order of the pair, to sort and search.
+pub(crate) fn pack_edge((u, v): (Vid, Vid)) -> u64 {
+    u64::from(u) << 32 | u64::from(v)
+}
+
 /// Is there a triangle with both `s` and `t` as vertices? (In a triangle any two
 /// vertices form an edge, so this is exactly "the segment s–t is already an edge".)
 pub(crate) fn edge_exists(mesh: &Mesh2d, s: Vid, t: Vid) -> bool {

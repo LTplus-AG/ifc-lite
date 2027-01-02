@@ -9,6 +9,7 @@
  * overlay, so a type or relationship authored earlier in the session counts.
  */
 
+import { recordSchemaOf } from '@ifc-lite/data';
 import { relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchorSchema } from './anchor.js';
@@ -23,7 +24,7 @@ import { conformsTo, schemaRegistry } from './schema-attributes.js';
 export function resolveAuthoringAnchor(store: IfcDataStore, view?: MutablePropertyView | null): AuthoringAnchor {
   const reader = new AnchorEntityReader(store, view);
   const ownerHistoryId = reader.ids('IFCOWNERHISTORY').next().value ?? null;
-  const schema = (store.schemaVersion ?? 'IFC4') as SpatialAnchorSchema;
+  const schema = (recordSchemaOf(store) ?? 'IFC4') as SpatialAnchorSchema;
   if (schema === 'IFC2X3' && ownerHistoryId === null) {
     throw new Error('resolveAuthoringAnchor: IFC2X3 requires IfcOwnerHistory, but the store has none');
   }
@@ -72,6 +73,6 @@ export function liveEntityConforms(
 ): boolean {
   const type = liveEntityType(store, id, view);
   if (type === null) return false;
-  const schema = (store.schemaVersion ?? 'IFC4') as SpatialAnchorSchema;
+  const schema = (recordSchemaOf(store) ?? 'IFC4') as SpatialAnchorSchema;
   return conformsTo(schemaRegistry(schema, 'liveEntityConforms'), type, expected);
 }

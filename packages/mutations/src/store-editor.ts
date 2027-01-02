@@ -69,6 +69,7 @@ export class StoreEditor {
   constructor(store: IfcDataStore, view: MutablePropertyView) {
     this.store = store;
     this.view = view;
+    this.view.setAttributeSource(store);
     this.maxExistingId = highestExistingExpressId(this.store);
     this.view.setExpressIdWatermark(this.maxExistingId);
   }
@@ -309,6 +310,9 @@ export class StoreEditor {
   getSourceEntityData(expressId: number): { source: Uint8Array; ref: EntityRef } | null {
     return sourceEntityData(this.store, expressId);
   }
+
+  /** One rebuilt room record for read-only integrity checks. */
+  getSharedEntityRecord(expressId: number): { readonly type: string; readonly attributes: readonly unknown[] } | null { return this.store.sharedFile?.records.get(expressId) ?? null; }
 
   isForStore(store: IfcDataStore): boolean {
     return this.store === store;

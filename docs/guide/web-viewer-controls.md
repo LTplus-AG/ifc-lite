@@ -1,8 +1,17 @@
-# Web viewer pointer controls
+# Web viewer workspace and controls
+
+<a id="web-viewer-pointer-controls"></a>
 
 These controls apply to the first-party web viewer, with one model or a federation of models.
 For [large local IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer),
 the read-only streaming banner explains which tools are unavailable, including measurement snapping.
+
+In a streamed IFC file, a missing `ObjectPlacement` leaves the object's
+position unknown until the viewer loads its geometry. A placement explicitly
+set to the origin stays there. Empty tiles cannot frame the camera. If eight
+consecutive searches for tiles with unknown positions bring nothing into view,
+move the camera to resume the search. The viewer rebuilds saved indexes from
+before this change on the next open.
 
 | Gesture | Action |
 | --- | --- |
@@ -38,6 +47,15 @@ type, 0 included, stays until you change it or move to another storey. Floor
 puts the plane on the floor and hands the height back: a roof drawn now lands
 there, and the next time Roof starts it raises the plane again.
 
+The Roof HUD offers Hip, Gable, Mono-pitch and Flat; a preset's pitched edges start
+at 30°. Numbered edges in the preview match the Edge selector. Set Edge slope to 0
+for a gable end, or enter an angle up to 85°. Each edge can have its own slope. Pitch applies one angle to all sloped edges,
+keeping gable ends at 0°. Overhang sets the eave extension in metres. Both update
+the preview without closing the footprint; finish drawing to commit it as one
+undo step. Changing the preset, switching the outline mode, or finishing a roof clears
+individual edge slopes; the next roof keeps the preset. The preview uses the same
+planes as the IFC builder.
+
 A plain click on a surface above or below the workplane lands on the point you
 see, so you can draw on top of a slab. Hold **Alt** (⌥ on a Mac), or turn
 snapping off with **S**, to ignore snaps and surfaces: the point lands where
@@ -72,7 +90,8 @@ this browser and applies to every loaded model.
 | Trackpad | The default pointer mapping | Two-finger scroll pans in both directions; pinch or Ctrl + wheel zooms |
 
 Right-button fly remains available in every preset when camera controls are
-enabled. Shift + left drag pans in every preset and tool.
+enabled. Shift + left drag pans in every preset and tool. For 3Dconnexion
+SpaceMouse devices, see [SpaceMouse via the 3Dconnexion driver](spacemouse-driver.md).
 
 ### Wheel zoom
 
@@ -118,59 +137,48 @@ unless the camera ends up over the building.
 
 Drag to look around.
 
-## Zone volume results
+<a id="zone-volume-results"></a>
+For zone volume reports, declared units, and writeback rules, see [Location Zones](location-zones.md#zone-volume-results).
 
-Each zone-set volume report states its cached processed entity outcomes and the native proved-split and refusal counts. Whole-set runs and incremental per-element cache updates have distinct coverage; cached counts describe the evaluated boundary-crossing entities. Missing geometry, unproved solids and volumes invalidated by federation alignment retain separate reasons. Captured model names and IFC `GlobalId` evidence stay with older rows through later updates and panel remounts; unknown cache history shows **Outcome unknown**, and older native revisions show **Stale**. Evidence samples show their displayed and total counts. The native split, authoring, writeback and export controls remain available in their existing locations.
-
-Declared volume totals use each quantity’s explicit native unit before project units, consistently in Properties, zone tables and CSV exports. A present unresolved or dimensionally incompatible unit leaves that physical basis unavailable; it does not inherit project cubic metres or promote a later inherited total. Independently resolved explicit units remain usable when project units are unavailable. Mesh volume stays in SI and is unchanged by declared quantity display units.
-
-Zone writeback requires a readable current project volume unit for physical quantity output. If that target unit is unavailable, readable explicitly unit-bearing totals remain available in cards, tables and CSV, but writeback records a refusal and zone labels without physical quantities. Rewriting also removes that zone set’s earlier owned physical quantities, so they cannot survive as stale unitless totals.
-
-## Alignment sections
-
-Open **Section → Alignment**, select the model and its `IfcAlignment`, then
-change **Horizontal distance from start** to move the cut along that axis.
-The cut follows the evaluated 3D tangent, including grade and curvature.
-Distance is geometric horizontal metres from the physical start; it is neither
-authored chainage nor 3D arc length. Approximate supported curves are labelled.
-Unresolvable units, invalid placements and unsupported curves report an error
-instead of substituting a straight line.
-
-The plane uses the selected model's frame and workspace placement. Moving that
-model updates the cut; pending IFC edits rebuild the selected evaluator. Removing
-the owner disables its bound cut. Closing the tool releases its worker and detaches the cut into an ordinary
-custom plane. Select the alignment again to resume station control.
-
-Dragging the plane handle makes it an ordinary custom cut and detaches it from
-the alignment. Choose **Alignment** and select the axis again to resume station
-control. Flip, cut visibility, cap style, cardinal cuts, face picks and section
-boxes retain their ordinary behavior.
-
-Acceptance was exercised in the production viewer with the original OIP 2017
-`844_terrain_and_alignment.ifc` fixture (`IfcAlignment` #39). The distance field
-moved its section through 0, 10 and 20 m; flipping the cut remained active at
-20 m. An independent circular-arc calculation using the authored radius and
-start heading matched the displayed horizontal station coordinates within
-0.000001 m. The viewer screenshot records the rotated cut and active controls;
-this check uses an original authoring-tool model, not a fabricated screenshot.
+<a id="alignment-sections"></a>
+For alignment cutting planes, see [Cutting Planes](section-planes.md#alignment-sections).
 
 ## Finding a panel
 
-The right-hand activity rail and **Analyze → Browse panels** in the ribbon use
+The right-hand activity rail and **Analyze → All panels** in the ribbon use
 the same task groups. A panel can be opened from either place. Customize mode
-can hide or reorder rail icons; Browse panels still lists every available panel.
+can hide or reorder rail icons; All panels still lists every available panel.
 
 | Group | Use it for |
 | --- | --- |
-| Coordinate | Model hierarchy, properties, Cloud storage, zones, placement, the Assistant, Linked records, Review, and the Collaboration room |
-| Check | Topics, validation, IDS Studio, lenses, clashes, changes, model comparison, the Layer stack, and the Load report |
-| Quantify | Measurements, lists, charts, costs, and schedules |
+| Coordinate | Model hierarchy, properties, Cloud storage, the Layer stack, the Assistant, Linked records, Review, and the Collaboration room |
+| Check | Topics, validation, IDS Studio, lenses, clashes, model comparison, and the Load report |
+| Quantify | Measurements, lists, charts, zones, costs, schedules, and Life cycle assessment |
+| Publish | Drawings, documents, presentations, Render, and appearance |
 | Automate | Scripts, flows, and extensions |
-| Site | Point clouds, appearance, environment, drawings, documents, presentations, and InfluxDB 2 time series |
-| Author | The Model inspector and change sets of the Model workspace |
+| Site | The Site panel, point clouds, environment, placement, and InfluxDB 2 time series |
+| Author | The Model inspector, changes, and change sets of the Model workspace |
 
 The Point Clouds panel remains available before a scan loads; it explains what
 to load. The Collaboration room panel appears only when collaboration is enabled.
+
+### The Site panel
+
+Open it with **View → Site**, from the **Site** group above, or with **Site** in the
+command palette. It has five tabs:
+
+| Tab | Use it for |
+| --- | --- |
+| Location | The model's coordinate system and map position. See [Georeferencing](georeferencing.md#place-a-model-in-the-viewer). |
+| Placement | Moving and rotating the model |
+| Layers | Terrain, buildings and a 2D site plan around the model, and the Swiss surface runoff check. See [Site Context](site-context.md#in-the-viewer). |
+| Base map | The map or 3D tiles drawn in the 3D World |
+| Environment | Sun, sky and shadows |
+
+With several models open, **Model** at the top selects the one the panel works on. In
+the ribbon, **Site context** and **Runoff** open the **Layers** tab at that section. A
+deployment can switch off tabs. Without the `privacy.third-party` feature, **Layers**
+and **Base map** are not available.
 
 ### Viewer terms
 
@@ -188,70 +196,17 @@ to load. The Collaboration room panel appears only when collaboration is enabled
 | Clash | A spatial conflict between model objects, with clearance settings when applicable. |
 | Placement | The model's position and orientation, including georeferencing. |
 
-### Georeferencing rotation and scale
-
-The model information panel's **Location** pin and **Origin Lat/Lon** show
-the declared georeference origin: `IfcMapConversion.Eastings` and
-`Northings` transformed from `IfcProjectedCRS` to WGS84. Picking or searching
-for a new origin writes that position back to Eastings/Northings. The origin
-does not depend on the geometry bounds, RTC rebasing, model rotation, or Scale.
-For files whose geometry is already in absolute map coordinates, editing a
-nearby origin can leave the footprint stationary under the existing
-double-georeference correction; relocate that geometry through source placements.
-
-If terrain elevation is available for a picked origin, applying it also sets
-the model base at that sampled elevation. This derives `OrthogonalHeight`
-using the geometry elevation; the sampled height is not copied directly to
-`OrthogonalHeight`. The elevation label explains this behavior.
-
-The footprint, 3D world and geometry exports also apply the element placements
-and map conversion. They can differ from the declared origin. A geometry
-centre at least 100 km from the origin raises a distance message; check the
-source model's placements before treating a correct origin pin as evidence
-that the geometry itself is correctly georeferenced.
-
-For a model with one usable `IfcSite`, a Location warning reports disagreement
-between `RefLatitude`/`RefLongitude` and that site's placement origin transformed
-through `IfcMapConversion`. It allows five metres plus the rounding uncertainty
-of the authored angles; whole-second angles therefore have a larger tolerance
-than angles with millionths of a second. Neutral map conversions, zero-coordinate
-placeholders, ambiguous sites and unresolved placements are skipped. Omitted
-optional directions use IFC defaults; explicit unreadable or invalid directions
-make the comparison unavailable. Check the source coordinates and datum when this warning appears.
-
-The georeferencing field **Model rotation in map coordinates** is the
-counterclockwise angle from map East to the model's local X-axis, viewed from
-above in IFC's Z-up coordinates. Positive values rotate counterclockwise;
-negative values rotate clockwise. It is derived as
-`atan2(XAxisOrdinate, XAxisAbscissa)`, converted to degrees.
-
-`IfcMapConversion.XAxisAbscissa` and `XAxisOrdinate` store a direction vector,
-rather than an angle. Its length need not be 1: `(2, 2)` and `(1, 1)` both mean
-`+45°`. IFC-Lite uses the direction without adding scale from the vector's
-length. Editing the angle writes `XAxisAbscissa = cos(angle)` and
-`XAxisOrdinate = sin(angle)`. An omitted `Scale` has an effective value of 1;
-**Default: 1** distinguishes that default from an explicitly authored value.
-[IFC map conversion definition](https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcMapConversion.htm).
-
-When comparing with Bonsai/IfcOpenShell, check which direction the angle
-describes. IfcOpenShell's grid-north convention describes the inverse rotation,
-from project north to grid north, so its sign is opposite. For example,
-`XAxisAbscissa = 0.995644` and `XAxisOrdinate = +0.093239` give approximately
-`+5.35°` model rotation here and `−5.35°` under the grid-north convention.
-[IfcOpenShell angle convention](https://docs.ifcopenshell.org/autoapi/ifcopenshell/util/geolocation/index.html#ifcopenshell.util.geolocation.xaxis2angle).
-
-To validate georeferencing, compare transformed model points with independently
-known survey coordinates, including units and the complete placement chain.
-Cancellation between a placement rotation and a map-conversion rotation is
-only expected when the model's original map alignment is known; it is not a
-general validity requirement.
+<a id="georeferencing-rotation-and-scale"></a>
+For location pins, map rotation angles, and scale conventions in the **Location** tab, see [Georeferencing](georeferencing.md#georeferencing-rotation-and-scale).
 
 ## API keys
 
 Open **Settings → API keys** to add, replace or remove a key. A check mark beside a provider means a key is saved. Saving a key does not test it or start a request. The key buttons in Render, Chat and Assistant open the corresponding provider directly.
 
 - **Gemini** is for IFCRender. Its key stays in memory in this tab until you remove it, reload or leave the page. Changing it resets consent for paid generation.
-- **Anthropic** and **OpenAI** keys stay in this browser's local storage. You can also manage an Anthropic workspace ID here.
+- **Anthropic** and **OpenAI** keys stay in this browser's local storage.
+  - For **Anthropic**, paste a key from the provider console. The viewer recognizes the `sk-ant-` prefix and requires no particular key version. A workspace-scoped personal or service-account key needs no other field. For an unscoped key, enter the **Workspace ID** from Claude Console **Settings → Workspaces**. Save stores both fields together. The provider checks expiry, permissions and workspace access when you send a message. See [Anthropic authentication](https://platform.claude.com/docs/en/manage-claude/authentication).
+  - **OpenAI** project and service-account keys need API billing and access to both the selected model and inference endpoint. ChatGPT sign-in and plan usage require a separate OAuth integration. See [OpenAI API authentication](https://developers.openai.com/api/reference/overview#authentication).
 
 ## IFCRender
 
@@ -271,6 +226,25 @@ For access errors, verify that the project allows the model and that the key is 
 See [privacy](./privacy.md) for what gets shared and stored.
 
 ## Storeys
+
+With multiple models loaded, **Building Storeys** groups floors by relative
+elevation rounded to the nearest half metre. The height beside a row can
+include a geographic offset. Two floors can therefore show the same height
+and name yet occupy separate rows.
+
+To see one kind of element on one floor, point at the floor in the hierarchy and
+click **Show only…** (the funnel), then **Walls**, **Doors** or another kind.
+**Whole storey** shows the floor with everything on it. The chips below the tree
+name what is filtered, and each can be removed by itself.
+
+While **Solo** shows one floor, a click on another floor in the hierarchy shows
+that one instead.
+
+To isolate floors manually, expand each building in **Models**. Choose
+**Solo storey** on the first floor, then **Add to Solo** on another floor.
+**Remove from Solo** drops one floor and **Stacked** clears the floor filter.
+You can also Ctrl-click (⌘-click on Mac) multiple floors and choose
+**Solo selected storeys** on a selected row before entering Solo.
 
 In the Model workspace, the storey chip and the plan's storey picker list the
 storeys of the model you are drawing in. Each list ends with **Add storey
@@ -352,13 +326,8 @@ mesh area remains visible when the model's quantity tables or volume proof are
 unavailable. Empty selection asks for elements; selected elements with no usable
 measurements report Partial. Finite zero-valued measurements remain results.
 
-## Autodesk cloud sources
-
-Open **Cloud storage** from the Coordinate group and select **Autodesk Forma / Data Exchange**. The viewer administrator configures either a public APS application ID for static sign-in or a same-origin hosted session service. Hosted mode keeps Autodesk tokens on the server. Static mode keeps tokens in memory and requires sign-in after a reload. A cancelled sign-in cannot complete the pending transaction.
-
-Browse account projects and choose **Forma Data Management files** or **Data Exchanges**. For Forma Site Design, paste a Forma site link in the project entry. IFC, IFCX/IFC5 and GLB files download through the normal loader, pinned to the listed revision. Unsupported resources show an explanation. **Cancel download** stops the active batch; completed models remain loaded.
-
-The hosted service includes a Rust Forma proposal importer and a Windows Autodesk SDK Data Exchange exporter. Enable them with absolute executable paths in the service configuration. The details panel offers file/proposal version selection; whole-exchange IFC export supports the current version only. Generated resources remain disabled when their native importer is not configured. Configuration, deployment limits, current capabilities and the live-account verification checklist are in [Autodesk source setup](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-autodesk/README.md) and [the session service guide](https://github.com/LTplus-AG/ifc-lite/blob/main/apps/autodesk-service/README.md).
+<a id="autodesk-cloud-sources"></a>
+For Autodesk Forma / Data Exchange, Dropbox, OneDrive, and hosted OCI sources in **Cloud storage**, see [Cloud Sources](cloud-sources.md#autodesk-cloud-sources).
 
 ## Deviation result sources and coverage
 
@@ -384,18 +353,9 @@ The native Script panel offers **Export saved script** and **Import script file*
 
 The reader accepts version 1 portable files and the original single native saved-script JSON record. It refuses unsupported versions, corrupt metadata, code over 100,000 characters and files over 1 MB. Unreadable, partially corrupt or future-version browser libraries are preserved rather than overwritten by import. Export your readable session scripts before repairing damaged storage. If the session library already differs from browser storage, export session scripts and reload before importing; import cannot overwrite another tab with a stale session. A storage refusal keeps the file available for explicit **Retry import into current library**. Changes to saved scripts or browser storage while the file is read revoke that import; retry intentionally appends to the current library without replacing an existing script. Pending reads are cancelled when the panel closes. Existing extension promotion, profile conversion and whole-library backup are separate routes.
 
-### Parametric definitions
-
-The Script panel also edits [ifcx-param](https://github.com/LTplus-AG/ifcx-param)
-definitions. Choose **Parametric definition** at the top of the panel, then open a
-JSON file, or use **Copy from model** to edit a copy of a definition that a loaded
-IFCX model embeds. Errors are underlined in the text, including inside `=`
-expressions, and listed below it; select a message to go to its place. Features
-the evaluator does not support yet are listed as notes.
-
-A definition opened from a file is checked on its own, so a pin to another
-definition is reported as unresolved. Definitions larger than 4 MiB are not
-opened. **Save as file** downloads the text. The loaded model is never changed.
+<a id="parametric-definitions"></a>
+<a id="parameters-of-an-object"></a>
+For parametric IFCX definitions and **Properties → Parameters** editing (including [changing the length of a handle](parametric-products.md#try-a-change-in-the-viewer)), see [Parametric products in IFCX](parametric-products.md#parameters-of-an-object).
 
 ## Presentation layers
 
@@ -414,7 +374,8 @@ Hiding a presentation layer also hides its curve-only IFC annotations. Annotatio
 overlays follow isolation and section clipping. Click an annotation curve, filled
 region or label in 3D to select its owning `IfcAnnotation`, including in large
 models. Thin curves have a four-pixel click tolerance; hidden and clipped portions
-do not select. Grid references remain a separate, unpickable overlay.
+do not select. Where an annotation is drawn over a building part, the first click
+selects the part and a second click on it selects the annotation. Grid references remain a separate, unpickable overlay.
 
 ### Orthophoto backgrounds
 
@@ -440,16 +401,6 @@ Backgrounds are resampled to at most 2048 pixels on the longest side. The
 existing raster reader accepts images up to 64 megapixels and 8-bit TIFF
 imagery. A change to the workspace coordinate system hides an old registration
 rather than silently moving it; load the image again after realignment.
-
-The Roof HUD offers Hip, Gable, Mono-pitch and Flat; a preset's pitched edges start
-at 30°. Numbered edges in the preview match the Edge selector. Set Edge slope to 0
-for a gable end, or enter an angle up to 85°. Each edge can have its own slope. Pitch applies one angle to all sloped edges,
-keeping gable ends at 0°. Overhang sets the eave extension in metres. Both update
-the preview without closing the footprint; finish drawing to commit it as one
-undo step.
-Changing the preset, switching the outline mode, or finishing a roof clears
-individual edge slopes; the next roof keeps the preset. The preview uses the same
-planes as the IFC builder.
 
 ## Large IFC load warnings
 

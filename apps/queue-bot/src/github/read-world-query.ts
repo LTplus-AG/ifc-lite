@@ -54,7 +54,7 @@ fragment QueuePr on PullRequest {
   headRefOid
   mergeable
   mergeStateStatus
-  reviewDecision
+  reviewDecision stack { id }
   author { login }
   labels(first: 50) { nodes { name } }
   timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
@@ -163,6 +163,7 @@ export interface RawPr {
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   mergeStateStatus: string;
   reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
+  stack?: { id: string } | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string } | null> }; // GitHub can null a node in these connections without an error (#13700)
   /** GitHub can return fewer than `last: 100` nodes; `label-provenance.ts` checks `filteredCount` (label events only). */
@@ -295,11 +296,7 @@ export function admissionLabels(pr: RawPr, queueLabels: readonly string[], maint
   );
 }
 
-/**
- * Maps one PR node. `forkWorkflowsApproved` and a truncated file list are
- * filled in by the reader. `headSeenAt` is when the reader first saw the
- * current head (see `headAtComment`); the default binds no approval.
- */
+/** Maps one PR node. `forkWorkflowsApproved` and a truncated file list are filled in by the reader; `headSeenAt` binds approval. */
 export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINITY): PrState {
   const checks = foldChecks(pr);
   const commit = pr.head.nodes[0]?.commit;
@@ -324,6 +321,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     ...(approvalUnread(pr.comments.nodes, isApproval) ? { approvalUnread: true } : {}),
     ...reviewState(pr.reviewThreads),
     ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
+    ...(pr.stack != null ? { inGitHubStack: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
     changesFiles: pr.files.nodes.flatMap((f) => (f ? [f.path] : [])),
     workflowApproval: workflowApproval(pr, headSeenAt),

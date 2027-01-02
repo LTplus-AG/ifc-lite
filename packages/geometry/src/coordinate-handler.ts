@@ -32,8 +32,10 @@ import {
     expandBoundsInPlace,
     hasValidBounds,
     offsetVec3,
+    registerCompactBoundsHandler,
     scanBounds,
     shiftBoundsBy,
+    shiftMeshInPlace,
     shiftPositionsInPlace,
     type BoundsScan,
 } from './coordinate-bounds.js';
@@ -68,25 +70,20 @@ export class CoordinateHandler {
     // batches of a producer that reports no frame. It chooses the box, not the shift.
     private localMeshLead: number = 0;
 
-    // World→render metadata supplied by the WASM pre-pass (issue #945). These
-    // are reported on CoordinateInfo so external viewers can map externally-
-    // resolved geometry (grids, survey points) into the render frame.
-    //
-    // `wasmRtcOffset` is the RTC offset (IFC Z-up, metres) the WASM mesh path
-    // actually subtracted — `null` when no shift was applied (model within
-    // Rust `LARGE_COORD_THRESHOLD_METERS`, 1km since #4934). Mirrors the value
-    // the viewer captures from the `rtcOffset` streaming event, but populated
-    // here without viewer-side patching. `lengthUnitScale` is the file-units→metres factor.
+    // World→render metadata supplied by the WASM pre-pass (#945): RTC offset actually subtracted
+    // (`null` when within 1 km threshold), exact frame, length-unit scale, and site origin.
     private appliedWasmRtcOffset: Vec3 | null = null;
     private wasmRtcFrame: RtcFrame | undefined = undefined;
     private lengthUnitScale: number | undefined = undefined;
     private siteOrigin: Vec3 | undefined = undefined;
 
-    /**
-     * Calculate the bounding box over every vertex of all meshes (filtering out corrupted values)
-     * @param meshes - Meshes to calculate bounds from
-     * @param maxCoord - Max coordinate threshold (default: MAX_REASONABLE_COORD)
-     */
+    constructor() {
+        registerCompactBoundsHandler(this, (scan, majority, inferLocal) =>
+            this.applyIncrementalBounds(scan, majority, inferLocal),
+        );
+    }
+
+    /** Calculate the bounding box over every vertex of all meshes (filtering corrupted values). */
     calculateBounds(meshes: MeshData[], maxCoord: number = this.MAX_REASONABLE_COORD): AABB {
         return scanBounds(meshes, maxCoord).bounds;
     }
@@ -168,10 +165,13 @@ export class CoordinateHandler {
         return local && hasValidBounds(this.localBounds) ? this.localBounds : this.allBounds;
     }
 
-    private shiftBatchPositions(meshes: MeshData[], shift: Vec3, threshold?: number): void {
-        for (const mesh of meshes) {
-            this.shiftPositions(mesh.positions, shift, threshold);
-        }
+    /** Move a mesh by `-shift`, in place: in its `origin` when it has one, else in its vertices. */
+    shiftMesh(mesh: MeshData, shift: Vec3): void {
+        shiftMeshInPlace(mesh, shift, (positions, by) => this.shiftPositions(positions, by));
+    }
+
+    private shiftBatch(meshes: MeshData[], shift: Vec3): void {
+        for (const mesh of meshes) this.shiftMesh(mesh, shift);
     }
 
     /**
@@ -197,14 +197,14 @@ export class CoordinateHandler {
         if (!this.needsShift(originalBounds)) {
             // No shift needed - still shift by 0 to clean up corrupted vertices in-place
             const zeroShift = { x: 0, y: 0, z: 0 };
-            this.shiftBatchPositions(meshes, zeroShift);
+            this.shiftBatch(meshes, zeroShift);
             return this.buildInfo(zeroShift, originalBounds, originalBounds, false);
         }
 
         // Calculate centroid as origin shift
         const centroid = this.calculateCentroid(originalBounds);
         this.originShift = centroid;
-        this.shiftBatchPositions(meshes, centroid);
+        this.shiftBatch(meshes, centroid);
         return this.buildInfo(centroid, originalBounds, this.shiftBounds(originalBounds, centroid), true);
     }
 
@@ -237,31 +237,31 @@ export class CoordinateHandler {
     /** Get current origin shift */
     getOriginShift(): Vec3 { return { ...this.originShift }; }
 
-    /**
-     * Process a batch using authoritative WASM metadata when available.
-     *
-     * Native buffer streaming and adaptive native processing have no pre-pass
-     * decision and retain the legacy first-vertex vote. WASM callers set their
-     * authoritative frame first through `setWasmMetadata`.
-     */
-    processMeshesIncremental(batch: MeshData[]): void {
-        const batchBounds = this.accumulate((limit) => scanBounds(batch, limit));
-        if (this.wasmRtcApplied === undefined) this.localMeshLead += localMeshMajority(batch, NORMAL_COORD_THRESHOLD_M);
-
-        // Decide the shift on the first batch that has usable flat geometry
+    private applyIncrementalBounds(
+        scan: (limit: number) => BoundsScan,
+        majority: (threshold: number) => number,
+        inferLocal: (threshold: number) => boolean,
+    ): boolean {
+        const batchBounds = this.accumulate(scan);
+        if (this.wasmRtcApplied === undefined) this.localMeshLead += majority(NORMAL_COORD_THRESHOLD_M);
         if (!this.shiftCalculated && hasValidBounds(batchBounds)) {
             const centroid = this.calculateCentroid(batchBounds);
-            const looksLocal = this.wasmRtcApplied === undefined
-                && inferWasmRtcApplied(batch, NORMAL_COORD_THRESHOLD_M);
-            // Shift only when far from the origin AND WASM didn't already apply RTC
-            if (!looksLocal && this.wasmRtcApplied !== true
-                && boundsRequireIncrementalShift(batchBounds, centroid)) {
+            const looksLocal = this.wasmRtcApplied === undefined && inferLocal(NORMAL_COORD_THRESHOLD_M);
+            if (!looksLocal && this.wasmRtcApplied !== true && boundsRequireIncrementalShift(batchBounds, centroid)) {
                 this.originShift = centroid;
             }
             this.shiftCalculated = true;
         }
+        return this.isShifted();
+    }
 
-        if (this.isShifted()) this.shiftBatchPositions(batch, this.originShift);
+    /** Process a batch using authoritative WASM metadata when available. */
+    processMeshesIncremental(batch: MeshData[]): void {
+        if (this.applyIncrementalBounds(
+            (limit) => scanBounds(batch, limit),
+            (threshold) => localMeshMajority(batch, threshold),
+            (threshold) => inferWasmRtcApplied(batch, threshold),
+        )) this.shiftBatch(batch, this.originShift);
     }
 
     private isShifted(): boolean {

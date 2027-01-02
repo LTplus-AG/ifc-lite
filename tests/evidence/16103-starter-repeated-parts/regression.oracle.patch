@@ -1,0 +1,13 @@
+diff --git b/packages/create-ifc-lite/src/templates/model-meshes.ts a/packages/create-ifc-lite/src/templates/model-meshes.ts
+index 9ba80dea2d3..acee3e10650 100644
+--- b/packages/create-ifc-lite/src/templates/model-meshes.ts
++++ a/packages/create-ifc-lite/src/templates/model-meshes.ts
+@@ -23,7 +23,7 @@ import {
+  * draw calls on models with many repeats.
+  */
+ export function createGeometryProcessor(): GeometryProcessor {
+-  return new GeometryProcessor();
++  return new GeometryProcessor({ enableInstancing: false });
+ }
+ 
+ /** Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors. */

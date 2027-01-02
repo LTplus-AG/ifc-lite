@@ -2,6 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { PropertySet } from '@ifc-lite/data';
+import { memberId } from './rename-member-visibility.js';
+import type { PropertyMutation } from './types.js';
+
 function isNonPlainBuiltin(value: object): boolean {
   return ArrayBuffer.isView(value)
     || Object.prototype.toString.call(value) !== '[object Object]';
@@ -97,4 +101,29 @@ export function snapshotAttributeValue<T>(value: T, seen?: Map<object, unknown>)
     }
   }
   return copy as T;
+}
+
+/**
+ * Give the caller its own copy of every list value in `sets`, which the caller already owns apart from their
+ * members. A list of the overlay would otherwise change without a new revision or a journal row (#15628).
+ */
+export function ownListValues<T extends PropertySet>(sets: T[]): T[] {
+  for (const set of sets as PropertySet[]) {
+    if (!set.properties.some(property => Array.isArray(property.value))) continue;
+    set.properties = set.properties.map(property => {
+      if (!Array.isArray(property.value)) return property;
+      const copy = { ...property, value: snapshotAttributeValue(property.value) };
+      const expressId = memberId(property); // Not enumerable, so the spread leaves it out.
+      if (expressId !== undefined) Object.defineProperty(copy, 'expressId', { value: expressId });
+      return copy;
+    });
+  }
+  return sets;
+}
+
+/** An overlay row for a caller: the row itself, or a copy when it holds a list the caller could change (#15628). */
+export function ownPropertyRow(row: Readonly<PropertyMutation>): Readonly<PropertyMutation> {
+  const origin = row.renamedFrom?.property;
+  const holdsList = Array.isArray(row.value) || Array.isArray(origin?.value) || Array.isArray(origin?.values);
+  return holdsList ? snapshotAttributeValue(row) : row;
 }

@@ -158,12 +158,19 @@ export function decodeAsciiPoints(
    */
   originOffset?: readonly [number, number, number],
 ): DecodedPointChunk {
+  return decodeAsciiSource(bytes, format, originOffset);
+}
+
+/** Internal entry for the streaming source. A worker re-reading the same scan already warned. */
+export function decodeAsciiSource(
+  bytes: Uint8Array, format: AsciiPointsFormat, originOffset?: readonly [number, number, number], reopening = false,
+): DecodedPointChunk {
   const layout = probeAsciiPointsLayout(bytes, format);
   if (!layout) {
     throw new Error(`${format.toUpperCase()}: file does not look like ASCII point data`);
   }
   const text = TEXT_DECODER.decode(bytes);
-  return decodeAsciiPointsFromText(text, layout, originOffset);
+  return decodeRows(text, layout, originOffset, reopening);
 }
 
 /** Same as `decodeAsciiPoints` but takes pre-decoded text. */
@@ -172,17 +179,25 @@ export function decodeAsciiPointsFromText(
   layout: AsciiPointsLayout,
   originOffset?: readonly [number, number, number],
 ): DecodedPointChunk {
+  return decodeRows(text, layout, originOffset, false);
+}
+
+function decodeRows(
+  text: string, layout: AsciiPointsLayout, originOffset: readonly [number, number, number] | undefined,
+  reopening: boolean,
+): DecodedPointChunk {
   const lines = text.split(/\r?\n/);
-  // Pre-pass: count valid data lines so we can allocate exactly.
-  // Cheap (no parsing) and saves the typed-array growth dance.
+  // Count data rows before allocating. A new scan count is possible only
+  // after the previous count's rows, including any that fail to decode.
+  // Blank the headers here so both passes skip exactly the same lines.
   let dataLineCount = 0;
-  let headerSkipped = !layout.hasHeaderCount;
-  for (const raw of lines) {
-    const trimmed = raw.trim();
-    if (trimmed.length === 0) continue;
-    if (trimmed.startsWith('#') || trimmed.startsWith('//')) continue;
-    if (!headerSkipped) {
-      headerSkipped = true;
+  let nextCount = layout.hasHeaderCount ? 0 : -1;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) continue;
+    if (dataLineCount === nextCount && /^\d+$/.test(trimmed)) {
+      nextCount = dataLineCount + Number(trimmed);
+      lines[i] = '';
       continue;
     }
     dataLineCount++;
@@ -211,21 +226,23 @@ export function decodeAsciiPointsFromText(
   const offY = originOffset?.[1] ?? 0;
   const offZ = originOffset?.[2] ?? 0;
 
-  headerSkipped = !layout.hasHeaderCount;
-  for (const raw of lines) {
-    const trimmed = raw.trim();
+  const examples: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
     if (trimmed.length === 0) continue;
     if (trimmed.startsWith('#') || trimmed.startsWith('//')) continue;
-    if (!headerSkipped) {
-      headerSkipped = true;
+    const tokens = trimmed.split(/\s+/);
+    if (tokens.length < layout.columns) {
+      if (examples.length < 5) examples.push(i + 1);
       continue;
     }
-    const tokens = trimmed.split(/\s+/);
-    if (tokens.length < layout.columns) continue;
     const xRaw = Number(tokens[xIdx]);
     const yRaw = Number(tokens[yIdx]);
     const zRaw = Number(tokens[zIdx]);
-    if (!Number.isFinite(xRaw) || !Number.isFinite(yRaw) || !Number.isFinite(zRaw)) continue;
+    if (!Number.isFinite(xRaw) || !Number.isFinite(yRaw) || !Number.isFinite(zRaw)) {
+      if (examples.length < 5) examples.push(i + 1);
+      continue;
+    }
     // f64 subtraction happens here, before the narrowing `positions[..] =`
     // assignment below casts to f32 — see the `originOffset` param doc.
     const x = xRaw - offX;
@@ -257,6 +274,13 @@ export function decodeAsciiPointsFromText(
       if (m > colorMax) colorMax = m;
     }
     written++;
+  }
+
+  const skipped = dataLineCount - written;
+  if (skipped && !reopening) {
+    const where = examples.length === 1 ? 'line' : 'lines';
+    const more = skipped > examples.length ? ', …' : '';
+    console.warn(`[pointcloud] Skipped ${skipped} invalid point ${skipped === 1 ? 'row' : 'rows'} at ${where} ${examples.join(', ')}${more}.`);
   }
 
   // Trim if some lines got rejected.

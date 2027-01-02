@@ -22,7 +22,7 @@ export const SECTION_CUT_SHADER = /* wgsl */ `
     axisU: u32,  // 0=x, 1=y, 2=z
     axisV: u32,
     flipU: f32,  // 1.0 or -1.0
-    _padding: f32,
+    triangleCount: u32,
   }
 
   struct Segment {
@@ -52,6 +52,23 @@ export const SECTION_CUT_SHADER = /* wgsl */ `
     return mix(v0, v1, t);
   }
 
+  fn sideTransitionPoint(
+    a: vec3<f32>,
+    b: vec3<f32>,
+    da: f32,
+    db: f32,
+    sa: bool,
+  ) -> vec3<f32> {
+    if (sa) {
+      if (abs(db) <= EPSILON) {
+        return b;
+      }
+    } else if (abs(da) <= EPSILON) {
+      return a;
+    }
+    return edgeIntersection(a, b, da, db);
+  }
+
   fn projectTo2D(p: vec3<f32>) -> vec2<f32> {
     var coords: array<f32, 3>;
     coords[0] = p.x;
@@ -66,7 +83,7 @@ export const SECTION_CUT_SHADER = /* wgsl */ `
   @compute @workgroup_size(64)
   fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let triIdx = id.x;
-    if (triIdx >= arrayLength(&triangles)) {
+    if (triIdx >= plane.triangleCount || triIdx >= arrayLength(&triangles)) {
       return;
     }
 
@@ -77,46 +94,40 @@ export const SECTION_CUT_SHADER = /* wgsl */ `
     let d1 = signedDistance(tri.v1);
     let d2 = signedDistance(tri.v2);
 
-    // Check for intersection
-    let pos = u32(d0 > EPSILON) + u32(d1 > EPSILON) + u32(d2 > EPSILON);
-    let neg = u32(d0 < -EPSILON) + u32(d1 < -EPSILON) + u32(d2 < -EPSILON);
+    // Match CPU plane-side.ts: classify each vertex against the viewed side
+    // (viewed = -plane.flipU: +1 when flipped, -1 when unflipped) so an
+    // on-plane vertex lands on the far side and exactly two edges transition
+    // regardless of cyclic vertex order.
+    let viewed = -plane.flipU;
+    let s0 = d0 * viewed > EPSILON;
+    let s1 = d1 * viewed > EPSILON;
+    let s2 = d2 * viewed > EPSILON;
 
-    // No intersection if all on same side
-    if (pos == 3u || neg == 3u || (pos == 0u && neg == 0u)) {
+    // No intersection if all vertices lie on the same side
+    if (s0 == s1 && s1 == s2) {
       return;
     }
 
-    // Find intersection points
+    // Find intersection points along the two edges that change side
     var points: array<vec3<f32>, 2>;
     var count: u32 = 0u;
 
     // Edge v0-v1
-    if ((d0 > EPSILON) != (d1 > EPSILON)) {
-      points[count] = edgeIntersection(tri.v0, tri.v1, d0, d1);
-      count = count + 1u;
-    } else if (abs(d0) < EPSILON) {
-      points[count] = tri.v0;
+    if (s0 != s1) {
+      points[count] = sideTransitionPoint(tri.v0, tri.v1, d0, d1, s0);
       count = count + 1u;
     }
 
     // Edge v1-v2
-    if ((d1 > EPSILON) != (d2 > EPSILON)) {
-      points[count] = edgeIntersection(tri.v1, tri.v2, d1, d2);
-      count = count + 1u;
-    } else if (abs(d1) < EPSILON && count < 2u) {
-      points[count] = tri.v1;
+    if (s1 != s2) {
+      points[count] = sideTransitionPoint(tri.v1, tri.v2, d1, d2, s1);
       count = count + 1u;
     }
 
     // Edge v2-v0
-    if (count < 2u) {
-      if ((d2 > EPSILON) != (d0 > EPSILON)) {
-        points[count] = edgeIntersection(tri.v2, tri.v0, d2, d0);
-        count = count + 1u;
-      } else if (abs(d2) < EPSILON && count < 2u) {
-        points[count] = tri.v2;
-        count = count + 1u;
-      }
+    if (s2 != s0) {
+      points[count] = sideTransitionPoint(tri.v2, tri.v0, d2, d0, s2);
+      count = count + 1u;
     }
 
     if (count >= 2u) {
@@ -126,7 +137,7 @@ export const SECTION_CUT_SHADER = /* wgsl */ `
 
       // Skip degenerate segments
       let diff = p1_2d - p0_2d;
-      if (dot(diff, diff) < EPSILON * EPSILON) {
+      if (!(dot(diff, diff) >= EPSILON * EPSILON)) {
         return;
       }
 

@@ -16,7 +16,7 @@ import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
-import { pathTail } from '@/lib/layers/stack';
+import { layerEntityId, pathTail } from '@/lib/layers/stack';
 import { Ghost } from 'lucide-react';
 import { ACTIVE_BORDERED_STATE_CLASS } from '@/components/ui/active-state';
 import { PlainButton } from '@/components/ui/plain-button';
@@ -90,7 +90,7 @@ export function LayerDiffView({ entry, diff }: { entry: LayerStackEntry; diff: S
       }
       const ids = new Set<number>();
       for (const path of [...diff.added, ...diff.modified.map((m) => m.path)]) {
-        const id = state.layerStackPathToId?.get(path);
+        const id = layerEntityId(state, path);
         if (id !== undefined) ids.add(id);
       }
       if (ids.size === 0) return false;
@@ -119,8 +119,8 @@ export function LayerDiffView({ entry, diff }: { entry: LayerStackEntry; diff: S
 
   const selectPath = useCallback((path: string) => {
     const state = useViewerStore.getState();
-    const expressId = state.layerStackPathToId?.get(path);
-    if (expressId !== undefined) state.setSelectedEntityIds([expressId]);
+    const entityId = layerEntityId(state, path);
+    if (entityId !== undefined) state.setSelectedEntityIds([entityId]);
   }, []);
 
   const counts: Array<{ kind: ChangeKind; count: number }> = [

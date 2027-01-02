@@ -3,11 +3,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Opt-in alignment samples: f64 absolute IFC Z-up metres, never renderer lines.
+use crate::alignment::station::StationCurve;
 use crate::{locate_axis_curve, AlignmentCurve, Error, GeometryRouter, Result};
 use ifc_lite_core::{
-    build_entity_index, extract_length_unit_scale, keyword_eq, slot, EntityDecoder,
-    EntityScanner, IfcType, ProjectUnits,
+    build_entity_index, keyword_eq, slot, EntityDecoder, EntityScanner, IfcType,
 };
+use crate::alignment_units::{AlignmentScales, AlignmentUnitsOf, NO_LENGTH_UNIT};
 use serde::Serialize;
 
 const MAX_OUTPUT_SAMPLES: usize = 1_000_000;
@@ -95,7 +96,8 @@ pub struct AlignmentAxis {
     pub GlobalId: Option<String>,
     pub Name: Option<String>,
     pub approximate: bool,
-    curve: AlignmentCurve,
+    bounded: StationCurve,
+    breaks: std::sync::OnceLock<Vec<f64>>,
     placement: [f64; 16],
     unit_scale: f64,
 }
@@ -106,13 +108,16 @@ impl AlignmentAxis {
     where
         T: AsRef<[u8]> + ?Sized,
     {
+        Self::from_content_by_project(content.as_ref(), express_id, &|_, _| None)
+    }
+    /// [`Self::from_content`] for a file whose projects can use different units
+    /// (#14634). Callers come here through `alignment_axis` in
+    /// `ifc_lite_processing`.
+    #[doc(hidden)]
+    pub fn from_content_by_project(content: &[u8], express_id: u32, units_of: AlignmentUnitsOf) -> Result<Self> {
         let mut decoder = EntityDecoder::with_index(content, build_entity_index(content)).with_strict_reals();
-        let project = decoder.project_id();
-        let scale = resolve_scale(&mut decoder, project).ok_or_else(|| {
-            Error::geometry(
-                "No declared, resolvable LENGTHUNIT matching the canonical geometry scale",
-            )
-        })?;
+        let scale = AlignmentScales::resolve(&[express_id], units_of, &mut decoder).of(0, &mut decoder)?;
+        let _budget = crate::curve_segment::budget::scope();
         Self::from_decoder(express_id, &mut decoder, scale)
     }
     fn from_decoder(id: u32, decoder: &mut EntityDecoder, unit_scale: f64) -> Result<Self> {
@@ -126,14 +131,15 @@ impl AlignmentAxis {
             directrix.ifc_type,
             IfcType::IfcGradientCurve | IfcType::IfcCompositeCurve
         );
-        let curve = AlignmentCurve::parse_for_sampling(&directrix, decoder)?
+        let bounded = AlignmentCurve::parse_for_sampling(&directrix, decoder)?
             .ok_or_else(|| Error::geometry("Unsupported or incomplete directrix"))?;
         crate::alignment_sampling_placement::validate_placement(&entity, decoder)?;
-        let approximate = approximate || curve.uses_approximation();
+        let approximate = approximate || bounded.curve.uses_approximation();
         let placement = GeometryRouter::with_scale(unit_scale)
             .resolve_scaled_placement_strict(&entity, decoder)?;
         let axis = Self {
-            curve,
+            bounded,
+            breaks: Default::default(),
             placement,
             unit_scale,
             express_id: id,
@@ -148,21 +154,42 @@ impl AlignmentAxis {
         }
         Ok(axis)
     }
+    fn file_boundaries(&self) -> &[f64] {
+        self.breaks.get_or_init(|| self.bounded.station_breaks())
+    }
+
+    // Converting a knot to metres and back can move it across a corner.
+    // Compare in the exported units, without an epsilon that merges close knots.
+    fn file_station(&self, distance_m: f64) -> f64 {
+        if self.unit_scale == 1.0 {
+            return distance_m;
+        }
+        let knots = self.file_boundaries();
+        let i = knots.partition_point(|s| s * self.unit_scale < distance_m);
+        if let Some(&knot) = knots.get(i) {
+            if knot * self.unit_scale == distance_m {
+                return knot;
+            }
+        }
+        let station = distance_m / self.unit_scale;
+        // The first representable distance beyond a knot can divide back
+        // onto it. Keep that distance on the outgoing edge.
+        if i > 0 && station <= knots[i - 1] {
+            return knots[i - 1].next_up();
+        }
+        station
+    }
+
     /// Primitive/profile breakpoints in physical horizontal metres. This uses
     /// the retained canonical curve, before renderer sampling or conversion.
     pub fn geometric_boundaries_m(&self) -> Vec<f64> {
-        self.curve.station_breaks().into_iter().map(|s| s * self.unit_scale).collect()
+        self.file_boundaries().iter().map(|s| s * self.unit_scale).collect()
     }
     pub fn length_m(&self) -> f64 {
-        self.curve.horizontal_length() * self.unit_scale
+        self.bounded.domain_length() * self.unit_scale
     }
     pub fn evaluate(&self, distance_m: f64) -> Result<AlignmentSample> {
-        if !distance_m.is_finite() || distance_m < 0.0 || distance_m > self.length_m() {
-            return Err(Error::geometry(
-                "Distance must be within the geometric horizontal length",
-            ));
-        }
-        let frame = self.curve.evaluate(distance_m / self.unit_scale);
+        let frame = self.bounded.evaluate_checked(self.file_station(distance_m))?;
         let p = frame.origin * self.unit_scale;
         let t = frame.tangent;
         let m = &self.placement;
@@ -194,20 +221,6 @@ impl AlignmentAxis {
     }
 }
 
-fn resolve_scale(decoder: &mut EntityDecoder, project: Option<u32>) -> Option<f64> {
-    let id = project?;
-    let declared = ProjectUnits::resolve(decoder, id)
-        .resolved_for_unit_type("LENGTHUNIT")?
-        .si_scale;
-    let geometry = extract_length_unit_scale(decoder, id).ok()?;
-    (declared.is_finite()
-        && declared > 0.0
-        && geometry.is_finite()
-        && geometry > 0.0
-        && (declared - geometry).abs() <= 1e-12 * declared.abs())
-    .then_some(geometry)
-}
-
 /// Sample every resolvable alignment in source order. Failed axes are reported;
 /// no identity-placement or implicit-metre fallback is permitted. When bounds
 /// coarsen spacing both endpoints remain; exhausted total budgets omit later
@@ -220,6 +233,18 @@ pub fn sample_alignment_axes<T>(
 where
     T: AsRef<[u8]> + ?Sized,
 {
+    sample_alignment_axes_by_project(content.as_ref(), options, &|_, _| None)
+}
+
+/// [`sample_alignment_axes`] for a file whose projects can use different units
+/// (#14634). `units_of` gets the alignments in file order. Callers come here
+/// through `sample_alignment_axes` in `ifc_lite_processing`.
+#[doc(hidden)]
+pub fn sample_alignment_axes_by_project(
+    content: &[u8],
+    options: AlignmentSamplingOptions,
+    units_of: AlignmentUnitsOf,
+) -> Result<AlignmentSamplingReport> {
     if !options.spacing_m.is_finite()
         || options.spacing_m <= 0.0
         || options.max_samples_per_axis < 2
@@ -247,18 +272,18 @@ where
         return Ok(report);
     }
     let mut decoder = EntityDecoder::with_index(content, build_entity_index(content)).with_strict_reals(); // #7678
-    let project = decoder.project_id();
-    let scale = resolve_scale(&mut decoder, project);
-    let Some(unit_scale) = scale else {
-        report.diagnostic(
-            None,
-            AlignmentSamplingDiagnosticCode::UnitResolution,
-            "No declared, resolvable LENGTHUNIT matching the canonical geometry scale",
-        );
+    let scales = AlignmentScales::resolve(&ids, units_of, &mut decoder);
+    if scales.none_readable() {
+        report.diagnostic(None, AlignmentSamplingDiagnosticCode::UnitResolution, NO_LENGTH_UNIT);
         return Ok(report);
-    };
+    }
+    let _budget = crate::curve_segment::budget::scope();
     let mut evaluated = 0;
-    for id in ids {
+    for (index, id) in ids.into_iter().enumerate() {
+        let Ok(unit_scale) = scales.of(index, &mut decoder) else {
+            report.diagnostic(Some(id), AlignmentSamplingDiagnosticCode::UnitResolution, NO_LENGTH_UNIT);
+            continue;
+        };
         let remaining = options.max_total_samples - evaluated;
         if remaining < 2 {
             report.diagnostic(

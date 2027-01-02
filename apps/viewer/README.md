@@ -1,5 +1,11 @@
 # IFC Lite viewer
 
+> **For maintainers and contributors** developing the main IFClite web viewer app. To put a viewer in your own page, choose:
+> - `@ifc-lite/embed-sdk` — small read-only embedded view
+> - `@ifc-lite/host-protocol` — host the whole viewer app
+> - `@ifc-lite/renderer` — build your own WebGPU viewer
+> - `@ifc-lite/viewer-core` — local viewer opened from the CLI
+
 The browser viewer lives in this workspace package. Run builds, typechecks and
 tests through the repository's root pnpm/Turbo commands so workspace
 prerequisites are built first; see the root `AGENTS.md` for commands.

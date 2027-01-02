@@ -279,6 +279,7 @@ async function* runPool(
     const replacement = makeGeometryWorker();
     workers[index] = replacement; // swap first — the stale-worker guard then drops anything the hung one flushes
     terminateWorkerQuietly(hung, `process worker (${reason})`);
+    dispatch.resetWorkerInFlight(index);
     installWorkerHandlers(replacement, index);
     setupLog.replayTo(replacement); // released setups only; held ones arrive with release() (#10264)
     if (dispatch.ended) replacement.postMessage({ type: 'stream-end' });
@@ -344,7 +345,7 @@ async function* runPool(
     let recoveringWorker = -1;
     stopHungJobMonitor = startHungJobMonitor({
       workers, ledger, makeWorker: makeGeometryWorker,
-      installHandlers: (w, idx) => { recoveringWorker = idx; dispatch.sparseQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
+      installHandlers: (w, idx) => { recoveringWorker = idx; dispatch.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
       replaySetup: (w) => setupLog.replayTo(w),
       postChunk: (idx, sub, maxBatchJobs) => dispatch.sparseQueue ? dispatch.sparseQueue.enqueueReplay(idx, sub, maxBatchJobs) : dispatch.postChunk(idx, sub, maxBatchJobs),
       streamEndSent: () => dispatch.ended && !(recoveringWorker >= 0 && dispatch.sparseQueue?.deferWorkerStreamEnd(recoveringWorker)),

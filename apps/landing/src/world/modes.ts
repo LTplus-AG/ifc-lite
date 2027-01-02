@@ -36,7 +36,8 @@ export class Modes {
   }
 
   /**
-   * `can` tells whether what is on screen can be drawn in a mode; null: it never can, and the choice is taken back.
+   * `can` tells whether what is on screen can be drawn in a mode; null: something there never can, and the choice is
+   * taken back.
    * `lacks` tells whether a level is missing on screen because it can never be drawn in the mode shown: then the
    * photograph comes back at once, for a wipe would begin without that level. What else was chosen meanwhile stays so.
    * `has` tells whether all levels on screen can be drawn in a mode now. Where the mode a wipe comes from has not, there

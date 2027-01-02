@@ -10,27 +10,7 @@
  */
 
 import { useCallback, useContext } from 'react';
-import {
-  ClassVisibility,
-  CollectionVisibility,
-  CopyGuid,
-  EntityActions,
-  FocusSelected,
-  HideSelected,
-  IsolateSelected,
-  Opacity,
-  ResetColors,
-  ResetTransparency,
-  Search,
-  Transparent,
-  DisplayAll,
-  Spatial,
-  Class,
-  Type,
-  Material,
-  Group,
-  Layer,
-} from '@/icons';
+import { Spatial, Class, Type, Material, Group, Layer } from '@/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -112,33 +92,28 @@ export function ElementsTab() {
       <RibbonGroup label={hasSelection ? t('ribbon.elements.selectionGroupCount', { count: selectionCount }) : t('ribbon.elements.selectionGroup')}>
         <RibbonCommandLargeButton
           commandId="vis:isolate"
-          icon={IsolateSelected}
           disabled={!hasSelection}
         />
         <RibbonCommandLargeButton
           commandId="vis:hide"
-          icon={HideSelected}
           disabled={!hasSelection}
         />
         <RibbonCommandLargeButton
           commandId="view:frame"
-          icon={FocusSelected}
           disabled={!hasSelection}
         />
         <RibbonCommandLargeButton
           commandId="vis:show"
-          icon={DisplayAll}
         />
         <RibbonCommandLargeButton
           commandId="vis:transparent"
-          icon={Transparent}
           disabled={!hasSelection}
         />
         <RibbonSmallStack>
           {visibleOpacityCommands.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <RibbonCommandSmallButton commandId="vis:opacity-menu" icon={Opacity} triggerOnly hasMenu disabled={!hasSelection} />
+                <RibbonCommandSmallButton commandId="vis:opacity-menu" triggerOnly hasMenu disabled={!hasSelection} />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {visibleOpacityCommands.map(({ percent, command }) => (
@@ -153,18 +128,16 @@ export function ElementsTab() {
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <RibbonCommandSmallButton commandId="vis:reset-transparency" icon={ResetTransparency} disabled={!hasTransparency} />
+          <RibbonCommandSmallButton commandId="vis:reset-transparency" disabled={!hasTransparency} />
         </RibbonSmallStack>
         <RibbonSmallStack>
           <RibbonCommandSmallButton
             commandId="context:copy-global-id"
-            icon={CopyGuid}
             disabled={selectedEntityId === null}
             commandContext={{ contextAction: handleCopyGuid }}
           />
           <RibbonCommandSmallButton
             commandId="elements:entity-actions"
-            icon={EntityActions}
             disabled={!hasEntityActionTarget}
             commandContext={(event) => ({
               contextAction: () => {
@@ -184,7 +157,6 @@ export function ElementsTab() {
             <RibbonCommandLargeButton
               commandId="elements:class-filter"
               triggerOnly
-              icon={ClassVisibility}
               hasMenu
               tooltip={mergeLayers
                 ? t('ribbon.elements.filterMergedTooltip', { count: visibleClassCount })
@@ -232,13 +204,11 @@ export function ElementsTab() {
         <RibbonSmallStack>
           <RibbonCommandSmallButton
             commandId="elements:search"
-            icon={Search}
           />
           {[toggleCollection, resetColors].map((command) => (
             <RibbonCommandSmallButton
               key={command.id}
               commandId={command.id}
-              icon={command.id === toggleCollection.id ? CollectionVisibility : ResetColors}
               tooltip={t(command.labelKey)}
               disabled={!command.enabled({ canEditInSession })}
               commandContext={{

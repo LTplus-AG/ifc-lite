@@ -463,6 +463,7 @@ function buildSpatialIndex(meshes: MeshData[]): SpatialIndex;
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 import { Renderer } from '@ifc-lite/renderer';
 
@@ -470,12 +471,17 @@ const geometry = new GeometryProcessor();
 await geometry.init();
 const result = await geometry.process(new Uint8Array(buffer));
 
-// Build spatial index for frustum culling
-const spatialIndex = buildSpatialIndex(result.meshes);
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(result.meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+
+// Build spatial index for frustum culling, from the same meshes the renderer gets
+const spatialIndex = buildSpatialIndex(model);
 
 const renderer = new Renderer(canvas);
 await renderer.init();
-renderer.loadGeometry(result);
+renderer.loadGeometry(model);
 
 // Render with frustum culling
 renderer.render({
@@ -566,7 +572,7 @@ carries a stable `reason`, including `cpu-geometry-released`,
 `scene-restore-failed`. Recovery preserves the renderer and camera rather than
 remounting the viewport.
 
-`PickResult` carries `expressId` (the product) plus the optional `modelIndex`, `worldXYZ` and `geometryItemId`. The last is the `IfcRepresentationItem` the clicked surface was built from, and the key is absent, never `0`, where the renderer has no item identity for that hit. See [Which representation item was picked](../guide/rendering.md#which-representation-item-was-picked).
+`PickResult` carries `expressId` (the product) plus the optional `modelIndex`, `worldXYZ` and `geometryItemId`. The last is the `IfcRepresentationItem` the clicked surface was built from, and the key is absent, never `0`, where the renderer has no item identity for that hit. `cpuRay` is set when a CPU raycast found `worldXYZ`: the point then lies on the exact pointer ray, while a GPU pick samples the centre of its texel. `cpuRay: 'partial'` means that the raycast could not test everything on screen, so a nearer surface may be missing. See [Which representation item was picked](../guide/rendering.md#which-representation-item-was-picked).
 
 Other exports: `Camera`, `Picker`, `Raycaster`, `SnapDetector`, `BVH`, `RaycastEngine`, `SectionPlaneRenderer`, `PointCloudRenderer`, `FederationRegistry` (multi-model id ranges), and the section-cap / plane-basis helpers.
 
@@ -854,6 +860,8 @@ creator.addIfcWall(storey, {
 const { content } = creator.toIfc();
 ```
 
+`IfcCreator` takes lengths and coordinates in the project's `LengthUnit`. Choose `METRE` (default), `MILLIMETRE` or `FOOT`. A wall of length 10 in a foot project measures 3.048 metres. The file keeps the value 10 and assigns a foot equal to 0.3048 metres. Area and volume units remain square and cubic metres. For metres you can also write `m`, `metres`, `meter` or `meters`, ignoring case and surrounding spaces. Use the exact spellings `MILLIMETRE` and `FOOT` for the other units. Unrecognised text keeps the metre default and produces one warning per project.
+
 **Coordinates are storey-relative.** Every `addIfc*(storeyId, …)` method chains the product's `IfcLocalPlacement` to that storey's placement, and the storey placement is where `Elevation` is applied — exactly once. An element standing on the floor of a storey at `Elevation: 3` is created with `Z = 0`, not `Z = 3`; adding the elevation yourself puts it at twice the height. (`addIfcWallDoor` and `addIfcWallWindow` are the exception: their `Position` is wall-local, and they inherit the storey datum through their host wall.)
 
 ```typescript
@@ -941,7 +949,7 @@ For editing an **already-parsed** `IfcDataStore`, the package exposes anchored b
 
 Hosted builders take a `HostAnchor` from `resolveHostAnchor(dataStore, hostExpressId, mutationView)` instead: `addOpeningToStore` (IfcOpeningElement + IfcRelVoidsElement in an IfcWall or IfcSlab), `addHostedDoorToStore` and `addHostedWindowToStore` (the opening plus an IfcDoor / IfcWindow filling it through IfcRelFillsElement).
 
-`addHostedElementInStore(dataStore, editor, hostExpressId, spec, options?)` is the atomic hosted command operation used by the viewer, SDK and MCP. A spec chooses `kind: 'opening' | 'door' | 'window'` and the corresponding builder `params`. It resolves the live anchor and refuses wall cuts outside the host, overlapping existing openings, or having unreadable geometry. `readHostOpeningExtents(dataStore, hostExpressId, mutationView)` returns host-frame native-unit bounds and reports unreadable openings.
+`addHostedElementInStore(dataStore, editor, hostExpressId, spec, options?)` is the atomic hosted command operation used by the viewer, SDK and MCP. A spec chooses `kind: 'opening' | 'door' | 'window'` and the corresponding builder `params`. It resolves the live anchor and refuses wall cuts outside the host, entirely in a gap between wall solids, overlapping existing openings, on a corner, leg or step of the wall, with another part of the same wall in line, or having unreadable geometry. `editHostedElementInStore` also refuses a slide that would leave the centre of the door or window outside the wall even when the cut spans the wall. `readHostOpeningExtents(dataStore, hostExpressId, mutationView)` returns host-frame native-unit bounds and reports unreadable openings.
 
 `bim.store.joinWalls(modelId, aExpressId, bExpressId, options?)` exposes the existing `joinWallsInStore` core through SDK, sandbox and MCP. It returns the new `IfcRelConnectsPathElements` reference. The core now atomically protects hosted cuts against both joined end faces and refuses unreadable cut geometry. `recordCompoundMutation` and `undoRecordedMutationOperations` in `@ifc-lite/mutations` record and restore complete compound overlay graphs, including forgotten earlier entities, as one operation.
 

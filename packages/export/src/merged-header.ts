@@ -10,6 +10,7 @@ import { EnumReconciliation } from './schema-converter-enums.js';
 import type { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 import type { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import type { ExportWarningDetail } from './export-warning-details.js';
 
 /**
  * Build the ifc-lite provenance header for a merged export. Merged files have
@@ -37,10 +38,11 @@ export function buildMergedHeader(
 /** Resolve document-wide conversions before collecting their diagnostics. */
 export function finishMergedConversion(
   lines: string[], slots: Ifc2x3SlotFill, required: Ifc4SlotCheck, enums: EnumReconciliation, claims: InverseClaims,
+  details: ExportWarningDetail[],
 ): string[] {
   enums.forms.durations.finish(lines, Number.MAX_SAFE_INTEGER);
   enums.forms.dates.finish(lines, Number.MAX_SAFE_INTEGER);
-  return [...slots.warnings(), ...required.warnings(), ...enums.legacyLossWarnings(), ...enums.warnings(), ...applyInverseFolds(lines, claims)];
+  return [...slots.warnings(details), ...required.warnings(details), ...enums.legacyLossWarnings(), ...enums.warnings(details), ...applyInverseFolds(lines, claims, details)];
 }
 
 export function mergedEnums(schema: IfcSchemaVersion): EnumReconciliation {

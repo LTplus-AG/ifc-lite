@@ -17,6 +17,7 @@ import { bcfDraftLibrary, saveDraftBatch, useBcfDraftLibrary } from '@/lib/bcf-d
 import { bcfOutboxLibrary, initializeBcfOutbox, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { writeContent } from '@/lib/storage/content-database';
 import { refuseContentWrites } from '@/test/content-fixture';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { BCFDraftsDialog } from './BCFDraftsDialog';
 
 afterEach(cleanup);
@@ -28,7 +29,7 @@ function button(label: RegExp): HTMLButtonElement {
   return found;
 }
 function topicRegion(title: string): HTMLElement {
-  const region = document.body.querySelector(`section[aria-label="Draft topic ${title}"]`);
+  const region = document.body.querySelector(`section[aria-label="Draft issue ${title}"]`);
   if (!(region instanceof HTMLElement)) throw new Error(`no topic ${title}`);
   return region;
 }
@@ -52,21 +53,21 @@ test('publish shows per-topic receipts, explains an unknown outcome and resolves
   assert.deepEqual([...assignee.options].map(option => option.value), ['', LOCAL_BCF_USER], 'assignees come only from the server user list');
 
   peer.state.loseNextWriteResponse = true;
-  click(button(/^Publish 2 topics$/));
+  click(button(/^Publish 2 issues$/));
   await waitFor(() => /Sent 3: 2 confirmed, 0 refused, 1 unknown, 2 waiting/.test(text()), 'dispatch report');
   assert.match(topicRegion('Riser through core walls').textContent ?? '', /Publication outcome unknown/);
-  assert.match(topicRegion('East wall penetration').textContent ?? '', /Published as server topic [0-9a-f-]{36}/);
+  assert.match(topicRegion('East wall penetration').textContent ?? '', /Published as server issue [0-9a-f-]{36}/);
   const guidance = [...document.body.querySelectorAll('[role="alert"]')].map(node => node.textContent).join(' ');
   assert.match(guidance, /never sent again automatically/);
   assert.equal(peer.state.topics.size, 2, 'the lost create was committed by the server');
 
-  click(button(/^Publish 2 topics$/));
+  click(button(/^Publish 2 issues$/));
   await waitFor(() => /Sent 0:/.test(text()), 'republish sends nothing while the outcome is unknown');
   assert.equal(peer.state.receivedWrites, 3);
 
   click(button(/^Check server$/));
-  await waitFor(() => /Published as server topic/.test(topicRegion('Riser through core walls').textContent ?? ''), 'check recorded the receipt');
-  click(button(/^Publish 2 topics$/));
+  await waitFor(() => /Published as server issue/.test(topicRegion('Riser through core walls').textContent ?? ''), 'check recorded the receipt');
+  click(button(/^Publish 2 issues$/));
   await waitFor(() => /Sent 2:/.test(text()) && /5 of 5 writes confirmed/.test(text()), 'dependents resumed');
   assert.equal(peer.state.topics.size, 2, 'no duplicate topic');
   assert.match(text(), /5 of 5 writes confirmed/);
@@ -84,7 +85,7 @@ test('reviewers split and merge topics in the dialog and every edit is saved dur
   const splitBoxes = [...riser.querySelectorAll('input[type="checkbox"]')].filter(box => /for splitting/.test(box.getAttribute('aria-label') ?? ''));
   assert.equal(splitBoxes.length, 3);
   click(splitBoxes[2]);
-  click(button(/^Split 1 finding into a new topic$/));
+  click(button(/^Split 1 finding into a new issue$/));
   await waitFor(() => useBcfDraftLibrary.getState().entries[0]?.topics.length === 3
     && useBcfDraftLibrary.getState().status.items[batch.id] === 'saved', 'split committed');
   assert.deepEqual(useBcfDraftLibrary.getState().entries[0].topics.map(topic => topic.members.length), [2, 1, 1]);
@@ -135,6 +136,65 @@ test('unreadable outbox storage shows an alert in BCFDraftsDialog', async () => 
   render(<BCFDraftsDialog open onOpenChange={() => undefined} />);
   const alerts = [...document.body.querySelectorAll('[data-content-storage] [role="alert"]')];
   assert.ok(alerts.length >= 1, 'dialog must show the outbox storage unavailability alert');
+  const disclosures = [...document.body.querySelectorAll('[data-content-storage] summary')];
+  assert.equal(disclosures.length, 1, 'dialog must render only one Storage and backup disclosure');
+});
+
+test('restoring drafts from the single storage notice leaves staged outbox records intact', async t => {
+  const stagedBatch = { ...(await reviewedBatch()), id: 'staged-draft-restored' };
+  t.after(async () => {
+    await bcfDraftLibrary.restore();
+    await bcfOutboxLibrary.restore();
+  });
+  await act(async () => {
+    await bcfDraftLibrary.initialize();
+    await initializeBcfOutbox();
+    bcfDraftLibrary.stage(stagedBatch.id, stagedBatch);
+    bcfOutboxLibrary.stage('staged-outbox-survives', {
+      version: 1,
+      id: 'staged-outbox-survives',
+      origin: 'flow',
+      target: { serverUrl: 'https://bcf.example.test/bcf', projectId: 'p1', userId: '' },
+      createdAt: '2026-12-26T00:00:00.000Z',
+      updatedAt: '2026-12-26T00:00:00.000Z',
+      entries: [{
+        id: 'e-staged-survives',
+        operation: 'createTopic',
+        topicGuid: '',
+        payload: { title: 'Staged outbox entry' },
+        digest: 'deadbeef',
+        state: 'uncertain',
+        attempts: 1,
+        queuedAt: '2026-12-26T00:00:00.000Z',
+      }],
+    });
+  });
+  assert.equal(useBcfDraftLibrary.getState().status.items[stagedBatch.id], 'unavailable');
+  assert.equal(useBcfOutbox.getState().status.items['staged-outbox-survives'], 'unavailable');
+
+  render(<><ConfirmDialogHost /><BCFDraftsDialog open onOpenChange={() => undefined} /></>);
+  assert.equal(document.body.querySelectorAll('[data-content-storage] summary').length, 1,
+    'dialog must render only one Storage and backup disclosure');
+
+  click(button(/^Reload saved versions$/));
+  await waitFor(
+    () => [...document.body.querySelectorAll('button')].some(node => /^Confirm$/.test(node.textContent ?? '')),
+    'restore confirmation dialog shown',
+  );
+  click(button(/^Confirm$/));
+  await waitFor(
+    () => useBcfDraftLibrary.getState().status.items[stagedBatch.id] === undefined,
+    'draft library restored from saved storage',
+  );
+
+  assert.equal(useBcfDraftLibrary.getState().entries.some(entry => entry.id === stagedBatch.id), false,
+    'unsaved staged draft batch must be discarded by confirming draft restore');
+  assert.equal(useBcfOutbox.getState().entries.some(entry => entry.id === 'staged-outbox-survives'), true,
+    'staged outbox record must survive restoring the displayed draft library');
+  assert.equal(useBcfOutbox.getState().status.items['staged-outbox-survives'], 'unavailable',
+    'staged outbox record must remain pending until explicitly handled');
+  assert.equal(document.body.querySelectorAll('[data-content-storage] summary').length, 1,
+    'dialog must still render only one Storage and backup disclosure after draft restore');
 });
 
 test('Check server shows an alert when storing the check result is refused', async t => {

@@ -36,9 +36,12 @@ it('checks the decoded character count of FILE_NAME.name at the 256-character bo
   }
 });
 
-it('reports duplicate DATA identifiers and keeps the first record (#11647)', async () => {
-  const report = await validateStepText(file('#1=IFCUNKNOWN();#1=IFCCARTESIANPOINT((0.,0.));'));
-  expect(report.findings.filter(f => f.instance === 1).map(f => f.rule)).toEqual(expect.arrayContaining(['duplicate-id','unknown-entity']));
+it('reports duplicate DATA identifiers and keeps the last record (#15456)', async () => {
+  const report = await validateStepText(file('#1=IFCCARTESIANPOINT((0.,0.));#1=IFCUNKNOWN();'));
+  expect(report.findings.filter(f => f.instance === 1).map(f => f.rule)).toEqual(expect.arrayContaining(['duplicate-id', 'unknown-entity']));
+
+  const validLast = await validateStepText(file('#1=IFCUNKNOWN();#1=IFCCARTESIANPOINT((0.,0.));'));
+  expect(validLast.findings.filter(f => f.instance === 1).map(f => f.rule)).toEqual(['duplicate-id']);
 });
 
 it('validates the actual columnar parser result (#11647)', async () => {
@@ -49,15 +52,38 @@ it('validates the actual columnar parser result (#11647)', async () => {
   expect(report.findings).toEqual((await validateStepText(text)).findings);
 });
 
-it('uses the first physical record for duplicate IDs through both entry points (#11647)', async () => {
-  const records = ['#7=IFCCARTESIANPOINT((0.,1.));', '#7=IFCCARTESIANPOINT(());'];
-  for (const body of [records.join(''), records.reverse().join('')]) {
+it('uses the last physical record for duplicate IDs through both entry points (#15456)', async () => {
+  const valid = '#7=IFCCARTESIANPOINT((0.,1.));';
+  const invalid = '#7=IFCCARTESIANPOINT(());';
+  for (const [body, expectInvalid] of [[valid + invalid, true], [invalid + valid, false]] as const) {
     const text = file(body);
     const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
     const direct = await validateStepText(text), parsed = await validateDataStore(store);
     expect(parsed.stats.instances).toBe(1);
     expect(parsed.findings).toEqual(direct.findings);
     expect(parsed.findings.filter(f => f.rule === 'duplicate-id').map(f => f.instance)).toEqual([7]);
+    expect(parsed.findings.some(f => f.instance === 7 && f.rule !== 'duplicate-id')).toBe(expectInvalid);
+  }
+});
+
+it('validates the last record when a repeated STEP id changes class and attribute validity (#15456)', async () => {
+  const firstBad = file(
+    "#50=IFCWALL('0000000000000000000050',$,42,$,$,$,$,$,$);"
+    + "#50=IFCSLAB('0000000000000000000051',$,'Last',$,$,$,$,$,$);",
+  );
+  const firstBadStore = await new IfcParser().parseColumnar(new TextEncoder().encode(firstBad).buffer, { disableWorkerScan: true });
+  for (const report of [await validateStepText(firstBad), await validateDataStore(firstBadStore)]) {
+    expect(report.findings.filter(f => f.instance === 50).map(f => f.rule)).toEqual(['duplicate-id']);
+  }
+
+  const lastBad = file(
+    "#50=IFCWALL('0000000000000000000050',$,'First',$,$,$,$,$,$);"
+    + "#50=IFCSLAB('0000000000000000000051',$,42,$,$,$,$,$,$);",
+  );
+  const lastBadStore = await new IfcParser().parseColumnar(new TextEncoder().encode(lastBad).buffer, { disableWorkerScan: true });
+  for (const report of [await validateStepText(lastBad), await validateDataStore(lastBadStore)]) {
+    expect(report.findings.filter(f => f.instance === 50 && f.rule === 'duplicate-id')).toHaveLength(1);
+    expect(report.findings.some(f => f.instance === 50 && f.attribute === 'IfcSlab.Name')).toBe(true);
   }
 });
 
@@ -125,7 +151,7 @@ it('validates records from every DATA section (#11647)', async () => {
 });
 
 it('reports unindexed DATA statements through both validation entry points (#11647)', async () => {
-  const body = "nonsense; /* ;nonsense; */ #1=; #1=IFCCARTESIANPOINT((0.,1.)); stray;";
+  const body = "nonsense; /* ;nonsense; */ #1=IFCCARTESIANPOINT((0.,1.)); #1=; stray;";
   // Split the comment opener across source chunks, with a semicolon inside it.
   const padding = (1 << 20) - 1 - file(body).indexOf('/* ;nonsense');
   const text = file(' '.repeat(padding) + body);

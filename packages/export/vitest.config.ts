@@ -26,6 +26,7 @@ export default defineConfig({
       // render-frame helpers the exporters restore through are a subpath.
       '@ifc-lite/geometry/world-frame': path.resolve(__dirname, '../geometry/src/world-frame.ts'),
       '@ifc-lite/geometry/geometry-class': path.resolve(__dirname, '../geometry/src/geometry-class.ts'),
+      '@ifc-lite/geometry/linear-map': path.resolve(__dirname, '../geometry/src/linear-map.ts'),
       '@ifc-lite/geometry': path.resolve(__dirname, '../geometry/src/index.ts'),
       '@ifc-lite/ifcx': path.resolve(__dirname, '../ifcx/src/index.ts'),
       // The parser's scan worker and worker-parser import it for message

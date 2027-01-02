@@ -1,0 +1,22 @@
+{
+  "source": "#24=IFCRELAGGREGATES('0Relation0000000000024',$,$,$,#1,(#2));",
+  "edits": [
+    {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":24,"attributeName":"@5","newValue":["#3"]},
+    {"type":"UPDATE_ATTRIBUTE","entityId":24,"attributeName":"RelatedObjects","newValue":"x"},
+    {"type":"UPDATE_ENTITY_TYPE","entityId":24,"entityType":"IfcRelAssignsToGroup"}
+  ],
+  "cases": [
+    {
+      "after": [],
+      "expected": "#24=IFCRELASSIGNSTOGROUP('0Relation0000000000024',$,$,$,(#3),$,$);"
+    },
+    {
+      "after": [{"type":"UPDATE_ENTITY_TYPE","entityId":24,"entityType":"IfcRelNests"}],
+      "expected": "#24=IFCRELNESTS('0Relation0000000000024',$,$,$,#1,(#3));"
+    },
+    {
+      "after": [{"type":"UPDATE_ENTITY_TYPE","entityId":24,"entityType":"IfcRelNests","undone":true}],
+      "expected": "#24=IFCRELASSIGNSTOGROUP('0Relation0000000000024',$,$,$,(#3),$,$);"
+    }
+  ]
+}

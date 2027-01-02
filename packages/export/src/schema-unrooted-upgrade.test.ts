@@ -65,6 +65,17 @@ it.each([
   const output = new TextDecoder().decode(content);
   expect(output).not.toMatch(/^#(?:1|4)=/m);
   expect(output).toMatch(/^#5=IFCTASK\(/m);
+  // #14777 Only the second order has an ActionID. Keep its name and the count in both merge paths.
+  const merged = new MergedExporter([{ id: 'm', name: 'M', dataStore: store }]);
+  const options = { schema: 'IFC4', projectStrategy: 'keep-first' } as const;
+  for (const { stats } of [merged.export(options), await merged.exportAsync(options)]) {
+    const line = stats.warnings.find(item => item.includes('IfcOrderAction'));
+    expect(line).toContain('action IDs');
+    expect(stats.warningDetails).toContainEqual(expect.objectContaining({
+      code: 'mergeTaskFields', message: line,
+      params: expect.objectContaining({ type: 'IFCORDERACTION', total: 1, attributes: 'ActionID' }),
+    }));
+  }
   expect(output).toMatch(/^#6=IFCTASK\(/m);
 });
 

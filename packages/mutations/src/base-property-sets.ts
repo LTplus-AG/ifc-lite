@@ -10,7 +10,12 @@ import type { MutablePropertyView } from './mutable-property-view.js';
 export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, occurrenceId?: number) => Array<{
   name: string;
   globalId?: string;
-  properties: Array<{ expressId?: number; name: string; type: number; value: unknown; values?: string[]; unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string; structure?: Property['structure'] }>;
+  properties: Array<{
+    expressId?: number; name: string; type: number; value: unknown; values?: string[];
+    unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string;
+    structure?: Property['structure']; members?: Property[];
+    valueDataTypes?: Array<string | undefined>; dataTypeMixed?: true;
+  }>;
   predefined?: true;
 }>;
 /**
@@ -43,6 +48,11 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
           type: prop.type as PropertyValueType,
           value: prop.value as PropertyValue,
           dataType: prop.dataType,
+          // The extractor already resolved the current child records, including edits.
+          // Keep that bounded tree alongside the complex property's display string.
+          ...(prop.members && { members: prop.members }),
+          ...(prop.valueDataTypes && { valueDataTypes: [...prop.valueDataTypes] }),
+          ...(prop.dataTypeMixed && { dataTypeMixed: true }),
         };
         if (prop.expressId !== undefined) Object.defineProperty(p, 'expressId', { value: prop.expressId });
         if (prop.values) p.values = [...prop.values];
@@ -57,6 +67,7 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
     };
     // A predefined set (door lining ...) is read-only; the view refuses edits to it.
     if ('expressId' in pset) Object.defineProperty(out, 'expressId', { value: pset.expressId });
+    if ('attachedBy' in pset) Object.defineProperty(out, 'attachedBy', { value: pset.attachedBy }); // for `later-sets.ts`
     if (pset.predefined) out.predefined = true;
     return out;
   });
@@ -109,6 +120,23 @@ export function predefinedSetRefusal(
   return owner?.predefined
     ? `Cannot ${action} "${psetName}": it is a predefined property set (its values are attributes of the IFC record), which is read-only.`
     : null;
+}
+
+/** Throw `predefinedSetRefusal` for an edit of `psetName`. The shown sets are read only when a predefined set has the name. */
+export function refusePredefinedEdit(
+  edit: { entityId: number; psetName: string; action: string; propName?: string; preferOrdinary?: boolean },
+  baseSets: readonly PropertySet[], predefined: readonly string[] | undefined, shown: () => readonly PropertySet[],
+  overlay: { newPsets: ReadonlyMap<number, ReadonlyMap<string, PropertySet>>; deletedPsets: ReadonlySet<string> },
+): void {
+  const { entityId, psetName } = edit;
+  if (!baseSets.some(set => set.predefined && set.name === psetName)
+    && !predefined?.includes(psetName)
+    && !overlay.newPsets.get(entityId)?.get(psetName)?.predefined) return;
+  const refusal = predefinedSetRefusal(
+    shown(), psetName, edit.action, edit.propName,
+    baseSets, name => overlay.deletedPsets.has(`${entityId}:${name}`), predefined, edit.preferOrdinary,
+  );
+  if (refusal) throw new Error(refusal);
 }
 
 /**

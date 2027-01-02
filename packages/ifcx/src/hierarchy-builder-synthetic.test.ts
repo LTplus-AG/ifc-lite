@@ -190,15 +190,68 @@ describe('buildHierarchy — synthetic (no fixture required)', () => {
     assert.deepStrictEqual(hierarchy.getPath(999), []);
   });
 
-  it('pushUnique de-duplicates an element two sibling spaces both contribute to the shared storey', () => {
+  it('indexes a wide space without rescanning earlier elements (#15259)', () => {
+    const project = node('project', 'IfcProject');
+    const site = node('site', 'IfcSite');
+    const building = node('building', 'IfcBuilding');
+    const storey = node('storey', 'IfcBuildingStorey');
+    const space = node('room', 'IfcSpace');
+    link(project, site);
+    link(site, building);
+    link(building, storey);
+    link(storey, space);
+
+    const parents = [project, site, building, storey, space];
+    const composed = new Map<string, ComposedNode>(parents.map(parent => [parent.path, parent]));
+    const pathToId = new Map<string, number>(parents.map((parent, i) => [parent.path, i + 1]));
+    const first = 1_000_000;
+    const ids = Array.from({ length: 512 }, (_, i) => first + i).reverse();
+    for (const id of ids) {
+      const wall = node(`wall-${id}`, 'IfcWall');
+      link(space, wall);
+      composed.set(wall.path, wall);
+      pathToId.set(wall.path, id);
+    }
+
+    // All wall IDs are distinct, so each includes miss examines the entire
+    // prefix. Count only wall membership work during the synchronous build.
+    const isWall = (v: unknown) => typeof v === 'number' && v >= first && v < first + ids.length;
+    const includes = Array.prototype.includes;
+    const add = Set.prototype.add;
+    let probes = 0;
+    let hierarchy: ReturnType<typeof buildHierarchy>;
+    try {
+      Array.prototype.includes = function (this: unknown[], value: unknown, from?: number) {
+        if (isWall(value)) probes += this.length;
+        return includes.call(this, value, from);
+      };
+      Set.prototype.add = function (this: Set<unknown>, value: unknown) {
+        if (isWall(value)) probes++;
+        return add.call(this, value);
+      };
+      hierarchy = buildHierarchy(composed, pathToId);
+    } finally {
+      Array.prototype.includes = includes;
+      Set.prototype.add = add;
+    }
+
+    assert.deepStrictEqual(hierarchy.bySpace.get(5), ids);
+    const room = hierarchy.project.children[0].children[0].children[0].children[0];
+    assert.notStrictEqual(hierarchy.bySpace.get(5), room.elements);
+    assert.deepStrictEqual(hierarchy.getStoreyElements(4), ids);
+    assert.deepStrictEqual(hierarchy.byBuilding.get(3), ids);
+    assert.deepStrictEqual(hierarchy.bySite.get(2), ids);
+    assert.ok(probes <= 8 * ids.length, `${probes} membership probes for ${ids.length} walls`);
+  });
+
+  it('counts a door shared by two spaces once in the storey', () => {
     // A door shared between two adjoining rooms shows up as a space-boundary
     // element of BOTH spaces. Each space's own `elements` Set only dedupes
     // within that one space, so the door legitimately appears once in each
-    // of bySpace(space1) and bySpace(space2). The interesting map is
-    // byStorey: populateMaps folds elements from both spaces into the SAME
-    // storey key, and pushUnique is what stops the door being counted twice
-    // there.
+    // of bySpace(space1) and bySpace(space2), and once at each ancestor.
     const project = node('project', 'IfcProject');
+    const site = node('site', 'IfcSite');
+    const building = node('building', 'IfcBuilding');
     const storey = node('storey', 'IfcBuildingStorey');
     const space1 = node('space1', 'IfcSpace');
     const space2 = node('space2', 'IfcSpace');
@@ -209,13 +262,17 @@ describe('buildHierarchy — synthetic (no fixture required)', () => {
       [ATTR.SPACE_BOUNDARY]: { relatedelement: { ref: 'door' } },
     });
 
-    link(project, storey);
+    link(project, site);
+    link(site, building);
+    link(building, storey);
     link(storey, space1, space2);
     link(space1, rel1);
     link(space2, rel2);
 
     const composed = new Map<string, ComposedNode>([
       ['project', project],
+      ['site', site],
+      ['building', building],
       ['storey', storey],
       ['space1', space1],
       ['space2', space2],
@@ -228,11 +285,15 @@ describe('buildHierarchy — synthetic (no fixture required)', () => {
       ['space1', 3],
       ['space2', 4],
       ['door', 5],
+      ['building', 6],
+      ['site', 7],
     ]);
 
     const hierarchy = buildHierarchy(composed, pathToId);
     assert.deepStrictEqual(hierarchy.bySpace.get(3), [5], 'door counted for space1');
     assert.deepStrictEqual(hierarchy.bySpace.get(4), [5], 'door counted for space2');
+    assert.deepStrictEqual(hierarchy.byBuilding.get(6), [5]);
+    assert.deepStrictEqual(hierarchy.bySite.get(7), [5]);
     assert.deepStrictEqual(
       hierarchy.byStorey.get(2),
       [5],

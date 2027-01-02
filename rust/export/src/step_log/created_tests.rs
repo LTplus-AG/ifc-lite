@@ -14,6 +14,7 @@ const SCHEMAS: [&str; 3] = ["IFC2X3", "IFC4", "IFC4X3"];
 const FIRST: usize = 100;
 
 /// A record to create: its class, its attributes, and the one set by name afterwards.
+#[derive(Clone)]
 struct Case {
     class: String,
     attributes: Vec<Value>,
@@ -94,12 +95,71 @@ fn reordered(schema: usize) -> Vec<Case> {
     cases
 }
 
+/// The shared EXPRESS fixture describes the declared lists independently of
+/// the writer's masks. Three slots in the IFC2X3 cross-schema names come from
+/// IFC4 classes missing from the IFC2X3 registry (#15337).
+fn list_cases(schema: &str, cases: &mut Vec<Case>) -> Vec<(Case, bool)> {
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        slots: Vec<(String, String, String, usize, usize, String)>,
+    }
+    let fixture: Fixture = serde_json::from_str(include_str!("../../tests/fixtures/step_log_aggregates.json")).unwrap();
+    let mut lists = std::collections::HashMap::new();
+    for (version, class, name, _, _, kind) in fixture.slots {
+        let fallback = schema == "IFC2X3" && version == "IFC4"
+            && matches!(class.as_str(), "IfcCartesianPointList2D" | "IfcCartesianPointList3D" | "IfcMaterialRelationship");
+        if version == schema || fallback {
+            lists.insert((class.to_uppercase(), name), kind == "reference");
+        }
+    }
+    let mut aggregates = Vec::new();
+    for case in std::mem::take(cases) {
+        if let Some(&refs) = lists.get(&(case.class.clone(), case.name.to_string())) {
+            aggregates.push((case, refs));
+        } else {
+            cases.push(case);
+        }
+    }
+    aggregates
+}
+
+fn check_list_edits(schema: &str, lists: &[(Case, bool)], merge: bool) {
+    let model = if merge { "Model \"a\": " } else { "" };
+    let mut expected = Vec::new();
+    let mut edits = Vec::new();
+    let mut records = Vec::new();
+    for (case, refs) in lists {
+        let id = FIRST + edits.len();
+        let reason = if *refs { "is not a valid STEP reference list" } else { "is not a STEP list; use a positional array" };
+        expected.push(format!("{model}entity #{id}: attribute {} not written - \"7\" {reason}. An earlier value may be missing if the edit history is incomplete.", case.name));
+        let mut args = vec!["$"; case.attributes.len()];
+        records.push(Some(args.join(",")));
+        edits.push(Case { value: "7".into(), ..case.clone() });
+        if *refs {
+            let place = schema_names(&case.class, schema).iter().position(|name| *name == case.name).unwrap();
+            args[place] = "(#1)";
+            records.push(Some(args.join(",")));
+            edits.push(Case { value: "#1".into(), ..case.clone() });
+        }
+    }
+    let (lines, warnings) = export(schema, &edits, merge);
+    assert_eq!(lines, records, "{schema}, merge: {merge}");
+    let mut refused: Vec<_> = warnings.into_iter().filter(|w| w.contains("not written")).collect();
+    refused.sort();
+    expected.sort();
+    assert_eq!(refused, expected, "{schema}, merge: {merge}");
+}
+
 #[test]
 fn a_named_edit_of_a_created_record_goes_to_that_attribute_15028() {
     for (schema, label) in SCHEMAS.iter().enumerate() {
-        let cases = reordered(schema);
+        let mut cases = reordered(schema);
+        let lists = list_cases(label, &mut cases);
+        let counts = (lists.len(), lists.iter().filter(|(_, refs)| *refs).count());
+        assert_eq!(counts, [(56, 41), (73, 53), (75, 53)][schema], "{label}");
         assert!(cases.len() > 100, "{label}: {} cases", cases.len());
         for merge in [false, true] {
+            check_list_edits(label, &lists, merge);
             let (lines, warnings) = export(label, &cases, merge);
             let wrong: Vec<String> = cases.iter().zip(&lines).filter_map(|(case, line)| {
                 let place = schema_names(&case.class, label).iter().position(|name| *name == case.name)?;

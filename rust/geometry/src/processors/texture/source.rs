@@ -38,7 +38,9 @@ fn decode_blob_texture(entity: &DecodedEntity) -> Option<MeshTexture> {
     })
 }
 
-/// Expand the binary pixels of an `IfcPixelTexture` to RGBA8.
+/// Expand the binary pixels of an `IfcPixelTexture` to RGBA8, top row first
+/// like a decoded PNG or JPEG. The file lists them "from left to right, bottom
+/// to top", so its rows are read from the last to the first.
 fn decode_pixel_texture(entity: &DecodedEntity) -> Option<MeshTexture> {
     // Validate the signed values BEFORE casting — a malformed `-1` would become
     // u32::MAX and try to reserve absurd memory. Bound the dimensions
@@ -67,7 +69,7 @@ fn decode_pixel_texture(entity: &DecodedEntity) -> Option<MeshTexture> {
         return None;
     }
     let mut rgba = Vec::with_capacity(expected * 4);
-    for px in pixels.iter() {
+    for px in pixels.chunks_exact(width as usize).rev().flatten() {
         let comp = texture_binary(px)?;
         if comp.len() < components {
             return None;

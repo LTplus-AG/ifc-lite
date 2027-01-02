@@ -11,6 +11,7 @@ import { MAX_SOURCE_STEP_ID, isStepValue, parseStepNumber, skipStepTrivia } from
 import type { StructuralDiagnostics } from './schema-converter-structural-diagnostics.js';
 import type { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 let rows: ReadonlyMap<string, (typeof IFC2X3_TYPED_PROPERTIES)[number]> | undefined;
 
@@ -135,8 +136,8 @@ export class TypedPropertyUpgrade {
     return true;
   }
 
-  warnings(): string[] {
-    return this.refused ? [`${this.refused} typed property record(s) could not be preserved because the target reference is missing or the export has run out of STEP ids (#10797).`] : [];
+  warnings(details: ExportWarningDetail[] = []): string[] {
+    return this.refused ? [codedLine(details, 'typedProperties', { count: this.refused })] : [];
   }
 
   finish(lines: string[], slots: Ifc4SlotCheck, firstAvailableId: number, structural: StructuralDiagnostics, maxReferenceId = MAX_SOURCE_STEP_ID): number {

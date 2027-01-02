@@ -19,6 +19,8 @@ import { Download, ImageDown, Play, RotateCcw, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { showsGoogleMaps } from '@/store/slices/cesiumSlice';
+import { googleBlocksImages, NO_IMAGES_WITH_GOOGLE } from '@/lib/geo/google-image-export';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { activeModelName, downloadDataUrl, downloadBlob, modelExportFilename } from '@/lib/export/download';
 import '@/i18n/catalogues/render-panel.register';
@@ -26,6 +28,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { IconButton } from '@/components/ui/icon-button';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { PanelHostHeaderContext } from '@/lib/panels/DeferredPanel';
+import { PanelFrameContext } from '@/components/ui/panel-frame';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { HdriPicker, NumberField, SettingSelect, SettingSwitch, Slider } from './render-panel-controls';
 import { RenderPanelIcon } from './render-panel-icon';
@@ -76,7 +79,9 @@ function useRenderState() {
 export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<RenderTab>('local');
-  const hostHasHeader = useContext(PanelHostHeaderContext);
+  const hosted = useContext(PanelHostHeaderContext);
+  // A docked side panel's title row brings a Close while this tab has no header of its own.
+  const hostHasHeader = useContext(PanelFrameContext) !== null || hosted;
   if (!isIfcRenderEnabled()) return <LocalRenderPanel onClose={onClose} />;
 
   return <Tabs value={tab} onValueChange={value => {
@@ -123,8 +128,11 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
   const settleAutoStart = useRenderAutoStart(available && liveStatus === 'unsupported');
   const [savingPng, setSavingPng] = useState(false);
   const showSavePng = isFeatureEnabled('export.files') && isFeatureEnabled('view.render');
-  const canSavePng = (live || (active && Boolean(stats?.presented))) && !savingPng;
+  // While Google Maps is shown the button stays usable, to say why no image is saved.
+  const googleShown = useViewerStore(showsGoogleMaps);
+  const canSavePng = googleShown || ((live || (active && Boolean(stats?.presented))) && !savingPng);
   const handleSavePng = useCallback(async () => {
+    if (googleBlocksImages()) { toast.error(t(NO_IMAGES_WITH_GOOGLE)); return; }
     setSavingPng(true);
     try {
       if (live) {

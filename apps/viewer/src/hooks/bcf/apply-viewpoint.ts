@@ -22,7 +22,7 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
   const { setSelectedEntityId, setSelectedEntityIds, setSelectedEntity, addEntitiesToSelection, clearEntitySelection, setHiddenEntities, setIsolatedEntities } = store;
   const getBounds = () => renderFrameBounds(models);
   const getWorldOffset = () => bcfWorldOffset(models, store.geometryResult);
-  const globalIdToExpressId = (guid: string) => lookup(guid, models, store.ifcDataStore);
+  const globalIdToExpressId = (guid: string) => lookup(guid, models, store.ifcDataStore, store.mutationViews);
   if (!renderer) {
     console.warn('[useBCF] Cannot apply viewpoint: no renderer');
     return;
@@ -72,16 +72,18 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
       if (!result) continue;
       // result.expressId is already the federation-offset global id.
       globalIds.push(result.expressId);
-      // Reverse the offset with the SAME store `models` map the forward
-      // mapping used, not the renderer singleton, so refs can never desync
-      // from globalIds if the registry lags the store.
-      const localRef = resolveEntityRef(result.expressId);
+      // Keep the resolved model binding so overlay-allocated ids remain
+      // scoped to their owning model even when model ranges overlap.
+      const localRef = result.modelId === 'legacy'
+        ? resolveEntityRef(result.expressId)
+        : (store.resolveGlobalIdInModel(result.modelId, result.expressId) ?? resolveEntityRef(result.expressId));
       if (localRef) refs.push(localRef);
     }
 
+    // Reset both channels before applying matches so an unresolvable
+    // viewpoint clears stale selection rather than retaining the previous one (#15586).
+    clearEntitySelection();
     if (globalIds.length > 0) {
-      // Reset both channels, then apply the full multi-model selection.
-      clearEntitySelection();
       setSelectedEntityIds(globalIds);
       if (refs.length > 0) addEntitiesToSelection(refs);
       // Pin the primary selection to the first element for consistent
@@ -142,7 +144,13 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
     }
 
     if (hiddenExpressIds.size > 0) {
-      setHiddenEntities(hiddenExpressIds);
+      // #15588: mirror isolation (#3338) — a hidden guid may name a geometry-less
+      // assembly whose rendered parts carry the mesh ids checked by the renderer.
+      const resolver = useViewerStore.getState().cameraCallbacks.resolveHighlightIds;
+      setHiddenEntities(new Set(resolvePresentationIds(resolver, [...hiddenExpressIds])));
+    } else {
+      // Clear stale visibility state when no hidden exception resolves in the loaded models.
+      setHiddenEntities(new Set());
     }
   } else {
     // Clear all visibility state if viewpoint has none

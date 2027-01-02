@@ -27,7 +27,7 @@ function reasonCounts(state: ViewerState) {
     manuallyHidden,
     isolated: state.isolatedEntities?.size ?? 0,
     ghost: state.ghostExceptEntities?.size ?? 0,
-    classFilter: state.classFilter?.ids.size ?? 0,
+    classFilter: state.classFilter?.label ?? '',
     storeys: state.selectedStoreys.size,
     explodedGap: state.explodedGap,
     hiddenModels,
@@ -80,7 +80,7 @@ export function VisibilityChips() {
       case 'hidden': return t('visibilityChips.hiddenCount', { count: counts.manuallyHidden });
       case 'isolation': return t('visibilityChips.isolationCount', { count: counts.isolated });
       case 'ghost': return t('visibilityChips.ghostCount', { count: counts.ghost });
-      case 'classFilter': return t('visibilityChips.classFilterCount', { count: counts.classFilter });
+      case 'classFilter': return t('visibilityChips.classFilterName', { name: counts.classFilter });
       case 'storey': {
         if (counts.levelDisplayMode !== 'solo') return t('visibilityChips.storeyCount', { count: counts.storeys });
         const count = Math.max(1, counts.storeys);

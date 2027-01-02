@@ -61,12 +61,12 @@ it('a new wall has every quantity the session shows for it', async () => {
   });
 });
 
-it('a file in millimetres that gives no unit for areas and volumes: what the session measured is not scaled again', async () => {
+it('a file in millimetres that gives no unit for areas and volumes: measured and typed values follow mm² and mm³ (#14995)', async () => {
   const { view, wall, written } = await session(ONLY_MILLIMETRES);
   const measured = { Length: { value: 8, unit: 'm' }, GrossSideArea: { value: 24, unit: 'm²' }, NetVolume: { value: 4.8, unit: 'm³' } };
   expect(written()).toMatchObject({ file: measured, leftOut: [] });
-  // A number typed over a measured one stands for the same unit; a set of the user's own is as in the file.
-  view.setQuantity(wall, 'Qto_WallBaseQuantities', 'GrossSideArea', 25, QuantityType.Area);
+  // Both measured and user-typed values are in the derived mm² unit and export to SI m² (#14995).
+  view.setQuantity(wall, 'Qto_WallBaseQuantities', 'GrossSideArea', 25_000_000, QuantityType.Area);
   expect(written()).toMatchObject({ file: { ...measured, GrossSideArea: { value: 25, unit: 'm²' } }, leftOut: [] });
 });
 
@@ -104,8 +104,8 @@ it('after an edit of the length unit its lengths follow, and its areas and volum
 it('a loaded wall measured again after an edit of its height, in millimetres without a unit for areas', async () => {
   const authored = await session(ONLY_MILLIMETRES);
   const step = new TextDecoder().decode(new StepExporter(authored.store, authored.view).export({ schema: 'IFC4', applyMutations: true }).content);
-  // The file already has the number that the higher wall will have: 8 m by 4 m.
-  const text = step.replace(/(IFCQUANTITYAREA\('GrossSideArea',\$,\$,)24\./, (_match, start: string) => `${start}32.`);
+  // The file already has the number that the higher wall will have: 8 m by 4 m in mm² (#14995).
+  const text = step.replace(/(IFCQUANTITYAREA\('GrossSideArea',\$,\$,)24000000\./, (_match, start: string) => `${start}32000000.`);
   expect(text).not.toBe(step);
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'm');
@@ -116,7 +116,7 @@ it('a loaded wall measured again after an edit of its height, in millimetres wit
   view.setQuantityBaseRevisions((current) => refreshedBaseQuantitySets(store, current));
   const { wall } = authored;
   expect(setElementSizeInStore({ dataStore: store, view, editor: new StoreEditor(store, view) }, wall, { kind: 'wall', height: 4 })).toMatchObject({ ok: true });
-  view.setQuantity(wall, 'Qto_WallBaseQuantities', 'NetSideArea', 25, QuantityType.Area);
+  view.setQuantity(wall, 'Qto_WallBaseQuantities', 'NetSideArea', 25_000_000, QuantityType.Area);
   const { content, stats } = new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false, onlyTreeEntities: false });
   const nodes = (JSON.parse(content) as { data: { attributes?: Record<string, unknown> }[] }).data;
   const attributes = nodes.find((node) => node.attributes?.['bsi::ifc::prop::Name'] === 'new wall')!.attributes!;

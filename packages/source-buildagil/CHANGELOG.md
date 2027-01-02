@@ -1,5 +1,13 @@
 # @ifc-lite/source-buildagil
 
+## 0.2.4
+
+### Patch Changes
+
+- [#15856](https://github.com/LTplus-AG/ifc-lite/pull/15856) [`e6aa082`](https://github.com/LTplus-AG/ifc-lite/commit/e6aa0823035ab0414f93679bd132fa9bcb826d14) Thanks [@louistrue](https://github.com/louistrue)! - Index included versions once per Autodesk folder page, reuse buildagil folder order within each project scan, and resolve Dropbox parent IDs only for search results that pass the file filters.
+- Updated dependencies [[`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31)]:
+  - @ifc-lite/plugin-api@0.7.2
+
 ## 0.2.3
 
 ### Patch Changes

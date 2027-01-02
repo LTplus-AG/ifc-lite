@@ -17,6 +17,7 @@
  */
 
 import type { RandomSource } from '@ifc-lite/encoding';
+import type { ExportWarningDetail } from './export-warning-details.js';
 
 /**
  * Which relationship kinds `collectRelatedEntities` expands from the seed
@@ -272,5 +273,7 @@ export interface AnonymizeResult {
      *  fully deliver. Same `string[]` shape as
      *  `StepExportResult.stats.warnings`. */
     warnings: string[];
+    /** Which warning a line of `warnings` is and the values in it, for those that have a code (#14777). */
+    warningDetails?: ExportWarningDetail[];
   };
 }

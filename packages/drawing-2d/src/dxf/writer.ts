@@ -68,6 +68,10 @@ import {
 export type { DxfLinetype, DxfTextHAlign, DxfTextVAlign } from './writer-sanitize.js';
 export { sanitizeDxfLayerName } from './writer-sanitize.js';
 
+interface WriterLayer extends DxfLayerRecord {
+  sourceColor?: string;
+}
+
 interface EntityWrite {
   (): string;
 }
@@ -91,7 +95,7 @@ export interface DxfWriterOptions {
  * nearest ACI) before adding entities to it, so their colour can be BYLAYER.
  */
 export class DxfWriter {
-  private readonly layers = new Map<string, DxfLayerRecord>(); // uppercase sanitized names
+  private readonly layers = new Map<string, WriterLayer>(); // uppercase sanitized names
   /** Raw (pre-sanitization) name → assigned safe name, for stable reuse + collision disambiguation. */
   private readonly layerNameBySource = new Map<string, string>();
   private readonly entities: EntityWrite[] = [];
@@ -144,15 +148,21 @@ export class DxfWriter {
       const suffix = `_${n}`;
       safe = base.slice(0, MAX_LAYER_NAME_LENGTH - suffix.length) + suffix;
     }
-    this.layers.set(safe.toUpperCase(), { name: safe, aci: cssToAci(cssColor), linetype });
+    // Keep short layer colours so ordinary BYLAYER entities need no palette search.
+    const record: WriterLayer = { name: safe, aci: cssToAci(cssColor), linetype };
+    if (cssColor.length <= 64) record.sourceColor = cssColor;
+    this.layers.set(safe.toUpperCase(), record);
     this.layerNameBySource.set(name, safe);
     return safe;
   }
 
   /** `62\n<aci>\n` when the entity's colour differs from its layer's; else '' so the entity is BYLAYER (#12667). */
   private colorOverrideGroup(layer: string, cssColor: string | undefined): string {
-    const aci = cssColor === undefined ? undefined : cssToAci(cssColor);
-    return aci === undefined || aci === this.layers.get(layer.toUpperCase())?.aci ? '' : '62\n' + aci + '\n';
+    if (cssColor === undefined) return '';
+    const record = this.layers.get(layer.toUpperCase());
+    if (cssColor === record?.sourceColor) return '';
+    const aci = cssToAci(cssColor);
+    return aci === record?.aci ? '' : '62\n' + aci + '\n';
   }
 
   /**

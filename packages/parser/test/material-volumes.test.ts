@@ -4792,6 +4792,31 @@ ${quantities('#22')}
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeCloseTo(8);
     });
 
+    it('reads a later project without a length unit in the units of the file, not in metres (#14634)', async () => {
+        for (const assignment of ['$', '#80']) {
+            const store = await parse(`${spatial.replace('#80=IFCUNITASSIGNMENT((#5,#6));', '#80=IFCUNITASSIGNMENT((#79));').replace('$,#1,(#10)', '$,#81,(#10)')}
+#79=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);
+#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,${assignment});`, '#3,#6');
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({ complete: true });
+            expect(extractMaterialVolumes(store, 10).elementVolume, assignment).toBeCloseTo(8);
+        }
+    });
+
+    it('does not read a later project without a length unit in metres once the first project is deleted (#14634)', async () => {
+        for (const assignment of ['$', '#78', '#80']) {
+            const store = await parse(`${spatial.replace('$,#1,(#10)', '$,#81,(#10)')}
+#78=IFCUNITASSIGNMENT((#79));
+#79=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);
+#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,${assignment});`, '#3,#6');
+            const view = new MutablePropertyView(null, 'm');
+            view.deleteEntity(1);
+            const { elementVolume, complete } = extractMaterialVolumes(store, 10, view);
+            // #80 has units of its own, cubic millimetres among them, and keeps them.
+            if (assignment === '#80') expect(elementVolume).toBeCloseTo(8);
+            else expect({ elementVolume, complete }, assignment).toEqual({ elementVolume: null, complete: false });
+        }
+    });
+
     // #13363 PRRT_kwDOQ3UF-87DdMIh
     it('refuses default units when a second project leaves ownership unresolved', async () => {
         const store = await parse(spatial);

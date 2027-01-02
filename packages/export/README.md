@@ -1,8 +1,17 @@
 # @ifc-lite/export
 
-Export formats for IFClite. Writes Apache Parquet (Arrow-based internally), IFC STEP (with mutations applied), IFC5 IFCX (JSON + USD geometry), phone-ready USDZ archives (`.usdz`), and lightweight LOD0/LOD1 envelopes — all from a single parsed `IfcDataStore`.
+Export formats for IFClite. Writes Apache Parquet (Arrow-based internally), IFC STEP (with mutations applied), IFC5 IFCX (JSON + USD geometry), phone-ready USDZ archives (`.usdz`), Radiance daylight simulation bundles (`.rad`, `sky.rad`, `.pts`, `.rif`), and lightweight LOD0/LOD1 envelopes — all from a single parsed `IfcDataStore`.
 
-> **glTF/GLB, CSV and JSON-LD moved to Rust.** They are now assembled by the `ifc-lite-export` crate and reached through `GeometryProcessor` in [`@ifc-lite/geometry`](../geometry); the standalone `GLTFExporter`/`CSVExporter`/`JSONLDExporter` classes were retired.
+> **glTF/GLB, CSV and JSON-LD moved to Rust.** They are now assembled by the `ifc-lite-export` crate and reached through `GeometryProcessor` in [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry); the standalone `GLTFExporter`/`CSVExporter`/`JSONLDExporter` classes were retired.
+
+## Which exporter should I use?
+
+| Context | Recommended way |
+|---|---|
+| Command line / CI | `ifc-lite export model.ifc --format csv` (or `ifc-lite schedule model.ifc --type IfcDoor --columns "Name=Name" --format md` for human-readable tables, `ifc-lite convert model.ifc --schema IFC5 --out model.ifcx` for STEP → IFC5) |
+| Scripts ([`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk)) | `bim.export.ifc()`. For tables, set `const refs = bim.query().byType('IfcWall').refs();` and call `bim.export.csv(refs, { columns: ['Name'] })` or `bim.export.json(refs, ['Name'])`. |
+| Your own pipeline (data store) | `@ifc-lite/export`: `new StepExporter(store, mutationView).export({ schema: 'IFC4', applyMutations: true })`, `ParquetExporter`, `Ifc5Exporter`, `exportIfcxToStep` |
+| Your own pipeline (WASM geometry) | [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry): `GeometryProcessor` instance methods `exportGlbFromMeshes` and `exportStepWithWarnings`; named exports `exportRhinoScene`, `exportCityJson`, `exportGeoParquet` |
 
 ## Installation
 
@@ -47,30 +56,29 @@ const hbjson = gp.exportHbjson(bytes, 'model');
 // Each returns Uint8Array | null (null until the processor is initialized)
 ```
 
-`GeometryProcessor` also exposes `exportObj`, `exportUsd`, `exportIfcx`, `exportDfjson`, `exportJson`, `exportStep`, `exportMerged`, `exportKmzFromMeshes` and `exportLandXmlTerrain` (see the [`@ifc-lite/geometry` README](../geometry/README.md)).
+`GeometryProcessor` also exposes `exportObj`, `exportUsd`, `exportIfcx`, `exportDfjson`, `exportJson`, `exportStep`, `exportMerged`, `exportKmzFromMeshes` and `exportLandXmlTerrain` (see the [`@ifc-lite/geometry` README](https://www.npmjs.com/package/@ifc-lite/geometry)).
 
 ## IFC STEP — with mutations
 
+Use the parsed `store` and its edited `MutablePropertyView`, named `mutationView` below. Make edits with `@ifc-lite/mutations`. This example targets IFC4 and wraps the exported bytes in a `Blob` for download (creating a `Blob` does not save it).
+
 ```typescript
-import { exportToStep, StepExporter } from '@ifc-lite/export';
+import { StepExporter } from '@ifc-lite/export';
 
-// The parsed model as it is (schema defaults to the source schema):
-const stepText = exportToStep(store, {
-  schema: 'IFC4',           // 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5'
-  visibleOnly: false,       // export only entities visible in the renderer
-});
-
-// With edits: give StepExporter the MutablePropertyView
 const result = new StepExporter(store, mutationView).export({
-  schema: 'IFC4',
+  schema: 'IFC4',           // 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5'
   applyMutations: true,     // default true when a view is supplied
 });
 
-// Save as .ifc
+// Wrap as a Blob for download or upload
 const blob = new Blob([new Uint8Array(result.content)], { type: 'application/x-step' });
 ```
 
-`StepExporter` with a `MutablePropertyView` is the round-trip path for property edits. Edit via `@ifc-lite/mutations`, export as above, ship the resulting `.ifc` to whatever consumes IFC. `exportToStep(store, options)` takes no view, so it writes the parsed model without overlay edits.
+### Other ways
+
+- **In scripts:** Use `bim.export.ifc()` from [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk).
+- **Without overlay edits:** Import `exportToStep` from `@ifc-lite/export`. `exportToStep(store)` returns text and defaults to the source schema. `visibleOnly` defaults to `false`. To restrict the output, pass `visibleOnly: true` and `hiddenEntityIds` with local EXPRESS IDs. `exportToStep` takes no mutation view, so it writes the parsed model without overlay edits.
+- **Large inputs below the wasm32 limit:** Initialize a `GeometryProcessor` from [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry), call `processor.exportStepWithWarnings(bytes)`, check for `null`, inspect `warnings` and dispose the processor in `finally`. Inputs must be smaller than 2³¹ bytes and can still exhaust memory.
 
 ## Anonymized isolated export — for bug reports
 
@@ -86,7 +94,7 @@ import { collectRelatedEntities, exportAnonymizedSubset } from '@ifc-lite/export
 
 const related = collectRelatedEntities(store, new Set([312])); // seed expressId(s)
 const result = exportAnonymizedSubset(store, related.all);
-await saveFile('anonymized.ifc', result.content);
+// result.content is a Uint8Array of anonymized STEP bytes
 ```
 
 Every `AnonymizeOptions` field defaults to the maximally-scrubbed direction
@@ -118,6 +126,8 @@ const bos = await exporter.exportBOS();
 // …or a single table on its own
 //   tableName ∈ entities|properties|quantities|relationships|strings|vertices|indices|meshes
 const entities = await exporter.exportTable('entities');
+
+// In the quantities table, Value * UnitSiScale is the size in SI units
 
 // Parquet is columnar and compressed, so tables are much smaller than JSON
 // Loadable directly from DuckDB, Polars, pandas, BigQuery, …
@@ -158,7 +168,7 @@ const result = exporter.export({
 // result.stats   → { nodeCount, propertyCount, meshCount, fileSize }
 ```
 
-Cross-schema conversion happens automatically — feed an IFC2X3 store, get IFC5 output.
+Cross-schema conversion happens automatically — feed an IFC2X3 store, get IFC5 output. On the command line, convert STEP with `ifc-lite convert model.ifc --schema IFC5 --out model.ifcx`. To convert IFC5 back to STEP, use `exportIfcxToStep` (exported from this package). Use `exportParametricIfcx` from [`@ifc-lite/create`](https://www.npmjs.com/package/@ifc-lite/create) to write evaluated products to STEP.
 
 ## LOD0 / LOD1 — lightweight previews
 
@@ -207,15 +217,15 @@ versioned IFClite appearance extension, with bounded shared RGBA pixels and
 optional `textureSources` containing original PNG/JPEG bytes. Unresolved images
 fail explicitly. This preserves IFClite roundtrips; third-party readers must
 implement the extension to recover textures. See
-[IFCX texture portability](../../docs/guide/exporting.md#ifcx-texture-portability).
+[IFCX texture portability](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/exporting.md#ifcx-texture-portability).
 
 `exportSectionedStep(bytes, { planes, mode: 'trim' })` crops a completed STEP
 export at one or more IFC-world half-spaces (`normal · world <= offset`, Z-up,
 metres). It preserves product type, GlobalId and semantic associations, replaces
 crossing representations, and omits outside elements. `mode: 'whole'` retains
 crossing elements in full. The operation requires the WASM runtime and leaves its
-input bytes untouched. See the [export guide](../../docs/guide/exporting.md).
+input bytes untouched. See the [export guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/exporting.md).
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

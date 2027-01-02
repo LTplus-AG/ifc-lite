@@ -29,6 +29,28 @@ fn test_schema_geometry_categories() {
     );
 }
 
+/// #15248: these profile types had no category, so elements with them got no mesh.
+#[test]
+fn ellipse_trapezium_centre_line_and_crane_rail_profiles_have_a_category_15248() {
+    let schema = IfcSchema::new();
+    for parametric in [
+        IfcType::IfcEllipseProfileDef,
+        IfcType::IfcTrapeziumProfileDef,
+        IfcType::IfcCraneRailAShapeProfileDef,
+        IfcType::IfcCraneRailFShapeProfileDef,
+    ] {
+        assert_eq!(
+            schema.profile_category(&parametric),
+            Some(ProfileCategory::Parametric),
+            "{parametric}"
+        );
+    }
+    assert_eq!(
+        schema.profile_category(&IfcType::IfcCenterLineProfileDef),
+        Some(ProfileCategory::Arbitrary)
+    );
+}
+
 #[test]
 fn test_parse_index_list_rejects_out_of_range() {
     // A face whose indices are out of the valid u32 vertex range: too large

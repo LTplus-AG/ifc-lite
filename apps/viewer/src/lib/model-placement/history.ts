@@ -3,10 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store';
+import { isOutOfMemory } from '@/services/opfs-cache/out-of-memory';
 import { toast } from '@/components/ui/toast-store';
 import { resolve } from '@/i18n/registry';
 import { mutationDenialKey, transientMutationDenialReason } from '@/store/mutation-permission';
 import { loadingPlacementRefusal } from './loading-refusal';
+import { gapOnTop, hasHistory } from '@/store/slices/mutation-history-gap';
 import { compareOperations } from './operation-order';
 
 /** Replay every model at the top of the same federated Bulk run. Each model's
@@ -15,13 +17,20 @@ function replayFederatedMutationRun(state: ViewerState, modelId: string, directi
   const stacks = state[direction === 'undo' ? 'undoStacks' : 'redoStacks'];
   const top = stacks.get(modelId)?.at(-1);
   const tag = top && state.mutationBatchTags.get(top.id);
-  if (!tag) {
+  // A step that is gone is told for this model alone.
+  if (!tag || gapOnTop(stacks.get(modelId))) {
     state[direction](modelId);
     return;
   }
   const modelIds = [...stacks].filter(([, stack]) =>
     stack.length > 0 && state.mutationBatchTags.get(stack[stack.length - 1].id) === tag,
   ).map(([id]) => id);
+  // Preflight every matching model so a lost step above any of them consumes its notice before moving any tagged step.
+  const blocked = modelIds.find((id) => gapOnTop(stacks.get(id)));
+  if (blocked !== undefined) {
+    state[direction](blocked);
+    return;
+  }
   for (const id of modelIds) state[direction](id);
 }
 
@@ -40,14 +49,21 @@ export function replayWorkspaceHistory(state: ViewerState, direction: 'undo' | '
   }
   const placement = state.modelPlacement[direction].at(-1);
   const modelId = state.activeModelId;
-  const mutation = modelId ? state[direction === 'undo' ? 'undoStacks' : 'redoStacks'].get(modelId)?.at(-1) : undefined;
+  const stack = modelId ? state[direction === 'undo' ? 'undoStacks' : 'redoStacks'].get(modelId) : undefined;
+  const mutation = gapOnTop(stack)?.command ?? stack?.at(-1);
   const reference = state[direction === 'undo' ? 'referenceUndo' : 'referenceRedo']?.at(-1);
   const candidates = [
     ...(placement ? [{ command: placement, replay: () => {
       const refusal = loadingPlacementRefusal(state.modelPlacement, placement.before.keys());
-      if (refusal) toast.info(refusal);
-      else if (direction === 'undo') state.undoModelTranslation();
-      else state.redoModelTranslation();
+      if (refusal) { toast.info(refusal); return; }
+      try {
+        if (direction === 'undo') state.undoModelTranslation();
+        else state.redoModelTranslation();
+      } catch (error) {
+        if (!isOutOfMemory(error)) throw error;
+        const model = [...placement.before.keys()].map(id => state.models.get(id)?.name ?? id).join(', ');
+        toast.error(resolve('modelLoad.storedTooLarge', { model }));
+      }
     } }] : []),
     ...(mutation && modelId ? [{ command: mutation, replay: () => replayFederatedMutationRun(state, modelId, direction) }] : []),
     ...(reference ? [{ command: reference, replay: () => state.replayAppearanceReference(direction) }] : []),
@@ -59,7 +75,7 @@ export function replayWorkspaceHistory(state: ViewerState, direction: 'undo' | '
 export function hasWorkspaceHistory(state: ViewerState, direction: 'undo' | 'redo'): boolean {
   return state.modelPlacement[direction].length > 0
     || (state[direction === 'undo' ? 'referenceUndo' : 'referenceRedo']?.length ?? 0) > 0
-    || (state.activeModelId !== null && (state[direction === 'undo' ? 'undoStacks' : 'redoStacks'].get(state.activeModelId)?.length ?? 0) > 0);
+    || (state.activeModelId !== null && hasHistory(state[direction === 'undo' ? 'undoStacks' : 'redoStacks'].get(state.activeModelId)));
 }
 
 /** The model an authoring dialog (Bulk editor, CSV import) targets when it

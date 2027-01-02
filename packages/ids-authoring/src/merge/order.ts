@@ -17,33 +17,94 @@ import type { Section, StudioDocument } from '../document/types.js';
 import type { Uuid } from '../uuid.js';
 import type { MergeDiagnostic } from './types.js';
 
+const EMPTY_UUID_SET: ReadonlySet<Uuid> = new Set();
+
 /** Common elements of `side`, in `side` order, differ from `base` order. */
-function reordered(base: readonly Uuid[], side: readonly Uuid[]): boolean {
-  const inSide = new Set(side);
-  const inBase = new Set(base);
-  const b = base.filter((x) => inSide.has(x));
-  const s = side.filter((x) => inBase.has(x));
-  return b.some((x, i) => s[i] !== x);
+function reordered(
+  base: readonly Uuid[],
+  side: readonly Uuid[],
+  inSide: ReadonlySet<Uuid>,
+  inBase: ReadonlySet<Uuid>,
+): boolean {
+  let bi = 0;
+  let si = 0;
+  while (bi < base.length && si < side.length) {
+    while (bi < base.length && !inSide.has(base[bi])) bi++;
+    while (si < side.length && !inBase.has(side[si])) si++;
+    if (bi >= base.length || si >= side.length) break;
+    if (base[bi] !== side[si]) return true;
+    bi++;
+    si++;
+  }
+  while (bi < base.length) {
+    if (inSide.has(base[bi])) return true;
+    bi++;
+  }
+  return false;
+}
+
+/** True when `ours` and `theirs` agree on the relative order of their shared `members`. */
+function sameCommonOrder(
+  ours: readonly Uuid[],
+  theirs: readonly Uuid[],
+  members: ReadonlySet<Uuid>,
+  inOurs: ReadonlySet<Uuid>,
+  inTheirs: ReadonlySet<Uuid>,
+): boolean {
+  let oi = 0;
+  let ti = 0;
+  for (;;) {
+    while (oi < ours.length && !(members.has(ours[oi]) && inTheirs.has(ours[oi]))) oi++;
+    while (ti < theirs.length && !(members.has(theirs[ti]) && inOurs.has(theirs[ti]))) ti++;
+    if (oi >= ours.length && ti >= theirs.length) return true;
+    if (oi >= ours.length || ti >= theirs.length || ours[oi] !== theirs[ti]) return false;
+    oi++;
+    ti++;
+  }
 }
 
 /** `primary` filtered to `members`, plus members only `secondary` holds, placed after their predecessor there. */
 function mergeList(primary: readonly Uuid[], secondary: readonly Uuid[], members: ReadonlySet<Uuid>): Uuid[] {
-  const out = primary.filter((x) => members.has(x));
-  const placed = new Set(out);
-  secondary.forEach((id, i) => {
-    if (!members.has(id) || placed.has(id)) return;
-    let at = 0;
-    for (let k = i - 1; k >= 0; k--) {
-      const pos = out.indexOf(secondary[k]);
-      if (pos >= 0) {
-        at = pos + 1;
-        break;
-      }
+  const values: Uuid[] = [];
+  const next: number[] = [];
+  const firstNode = new Map<Uuid, number>();
+  let head = -1;
+  let tail = -1;
+  for (const id of primary) {
+    if (!members.has(id)) continue;
+    const idx = values.length;
+    values.push(id);
+    next.push(-1);
+    if (tail === -1) head = idx;
+    else next[tail] = idx;
+    tail = idx;
+    if (!firstNode.has(id)) firstNode.set(id, idx);
+  }
+  let lastNode = -1;
+  for (const id of secondary) {
+    const existing = firstNode.get(id);
+    if (existing !== undefined) {
+      lastNode = existing;
+      continue;
     }
-    out.splice(at, 0, id);
-    placed.add(id);
-  });
-  for (const id of members) if (!placed.has(id)) out.push(id);
+    if (!members.has(id)) continue;
+    const idx = values.length;
+    values.push(id);
+    if (lastNode === -1) {
+      next.push(head);
+      head = idx;
+    } else {
+      next.push(next[lastNode]);
+      next[lastNode] = idx;
+    }
+    firstNode.set(id, idx);
+    lastNode = idx;
+  }
+  const out: Uuid[] = [];
+  for (let cur = head; cur !== -1; cur = next[cur]) out.push(values[cur]);
+  for (const id of members) {
+    if (!firstNode.has(id)) out.push(id);
+  }
   return out;
 }
 
@@ -54,11 +115,13 @@ function pickList(
   members: ReadonlySet<Uuid>,
   diagnose: () => void,
 ): Uuid[] {
-  const o = reordered(base, ours);
-  const t = reordered(base, theirs);
+  const inBase = new Set(base);
+  const inOurs = new Set(ours);
+  const inTheirs = new Set(theirs);
+  const o = reordered(base, ours, inOurs, inBase);
+  const t = reordered(base, theirs, inTheirs, inBase);
   if (o && t) {
-    const common = (l: readonly Uuid[]) => l.filter((x) => members.has(x) && ours.includes(x) && theirs.includes(x));
-    if (common(ours).join() !== common(theirs).join()) diagnose();
+    if (!sameCommonOrder(ours, theirs, members, inOurs, inTheirs)) diagnose();
     return mergeList(theirs, ours, members);
   }
   return o ? mergeList(ours, theirs, members) : mergeList(theirs, ours, members);
@@ -102,9 +165,17 @@ export function mergeOrder(base: StudioDocument, ours: DocumentDiff, theirs: Doc
     if (e.kind === 'facet.removed') places.delete(e.facetId);
   }
   for (const e of chosen) {
-    if (e.kind !== 'spec.removed') continue;
-    specs.delete(e.specId);
-    for (const [id, p] of places) if (p.specId === e.specId) places.delete(id);
+    if (e.kind === 'spec.removed') specs.delete(e.specId);
+  }
+  const membersBySpec = new Map<Uuid, { applicability: Set<Uuid>; requirements: Set<Uuid> }>();
+  for (const [id, p] of places) {
+    if (!specs.has(p.specId)) continue;
+    let bucket = membersBySpec.get(p.specId);
+    if (!bucket) {
+      bucket = { applicability: new Set(), requirements: new Set() };
+      membersBySpec.set(p.specId, bucket);
+    }
+    bucket[p.section].add(id);
   }
   const b = baseOrder(base);
   const order: DiffOrder = { specs: [], sections: {} };
@@ -113,8 +184,9 @@ export function mergeOrder(base: StudioDocument, ours: DocumentDiff, theirs: Doc
   );
   for (const specId of order.specs) {
     const lists = { applicability: [] as Uuid[], requirements: [] as Uuid[] };
+    const bucket = membersBySpec.get(specId);
     for (const section of SECTIONS) {
-      const members = new Set([...places].filter(([, p]) => p.specId === specId && p.section === section).map(([id]) => id));
+      const members = bucket ? bucket[section] : EMPTY_UUID_SET;
       lists[section] = pickList(
         b.sections[specId]?.[section] ?? [],
         ours.order.sections[specId]?.[section] ?? [],

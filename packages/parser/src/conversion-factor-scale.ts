@@ -80,18 +80,35 @@ export function enumAt(record: UnitRecord | undefined, index: number): string | 
 export const namedLengthFactor = (name: unknown): number | undefined =>
   typeof name === 'string' ? CONVERSION_BASED_UNIT_FACTORS[name.toUpperCase()] : undefined;
 
-/** The bare or typed (`IFCLENGTHMEASURE(0.3048)`) ValueComponent of a measure, or 0 when it is not a positive finite number. */
-function conversionValue(measure: UnitRecord | undefined): number {
-  let value = measure?.attributes[0];
+/** Require a complete numeric token. A reference, quoted number or missing value cannot establish a zero offset. */
+function numericValue(record: UnitRecord | undefined, index: number): number | undefined {
+  let value = record?.attributes[index];
   while (isDecodedTyped(value)) value = value[1];
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 && measure?.isNum(0) ? value : 0;
+  return typeof value === 'number' && Number.isFinite(value) && record?.isNum(index) ? value : undefined;
+}
+
+function conversionValue(measure: UnitRecord | undefined): number {
+  const value = numericValue(measure, 0);
+  return value !== undefined && value > 0 ? value : 0;
+}
+
+/** Classify before consulting even a familiar name. Only a ratio can scale geometry (#15457). */
+export function lengthConversion(unit: UnitRecord): 'ratio' | 'unsupported' | undefined {
+  if (enumAt(unit, 1) !== 'LENGTHUNIT') return undefined;
+  switch (unit.type) {
+    case 'IFCCONVERSIONBASEDUNIT': return 'ratio';
+    case 'IFCCONVERSIONBASEDUNITWITHOFFSET':
+      return numericValue(unit, 4) === 0 && referenceAt(unit, 3) !== undefined ? 'ratio' : 'unsupported';
+    case 'IFCCONTEXTDEPENDENTUNIT': return 'unsupported';
+    default: return undefined;
+  }
 }
 
 /**
  * The SI scale of a conversion factor's UnitComponent: an IfcSIUnit, or an IfcConversionBasedUnit of the same type (a
  * chain of 66 FOOT, a minute of 1/60 DEGREE), followed by its own factor. A length is read by its name first; angles
- * have no name table. `undefined` for anything else and for a chain past the cap; 0 when a unit of the chain has an
- * unusable factor ({@link conversionValue}).
+ * have no name table. `undefined` for a chain that ends anywhere else, loops or passes the cap; 0 when a unit of the
+ * chain has an unusable factor ({@link conversionValue}).
  */
 function componentScale(
   read: UnitRecordReader, measure: UnitRecord | undefined, unitType: GeometryUnitType, onUnknownPrefix: UnknownPrefixSink, depth = 0,
@@ -99,12 +116,18 @@ function componentScale(
   const isLength = unitType === 'LENGTHUNIT';
   const id = referenceAt(measure, 1);
   const unit = read(id);
-  const sameType = enumAt(unit, 1) === unitType;
   if (id !== undefined && unit?.type === 'IFCSIUNIT') {
-    // An angle in a prefixed SI unit of another kind keeps its value.
-    return isLength || sameType ? siPrefixScale(enumAt(unit, 2), prefix => onUnknownPrefix(prefix, id)) : undefined;
+    // An SI unit of another kind is not followed: refused for a length, ignored for an angle.
+    return enumAt(unit, 1) === unitType
+      ? siPrefixScale(enumAt(unit, 2), prefix => onUnknownPrefix(prefix, id)) : undefined;
   }
-  if (unit?.type !== 'IFCCONVERSIONBASEDUNIT' || depth >= MAX_COMPONENT_DEPTH || !sameType) return undefined;
+  if (!unit) return undefined;
+  if (isLength) {
+    const kind = lengthConversion(unit);
+    if (kind === 'unsupported') return 0;
+    if (kind !== 'ratio') return undefined;
+  } else if (unit.type !== 'IFCCONVERSIONBASEDUNIT' || enumAt(unit, 1) !== unitType) return undefined;
+  if (depth >= MAX_COMPONENT_DEPTH) return undefined;
   const known = isLength ? namedLengthFactor(unit.attributes[2]) : undefined;
   if (known !== undefined) return known;
   const own = read(referenceAt(unit, 3));
@@ -116,14 +139,18 @@ function componentScale(
 
 /**
  * The SI scale of the `IfcMeasureWithUnit` that `factorRef` names, or `undefined` when it is unusable: its own value or
- * that of a unit its chain names is not a positive finite number, or the product is not. A component that cannot be
- * followed is taken as the SI base unit. An SI prefix that IFC does not define is left out and goes to `onUnknownPrefix`.
+ * that of a unit its chain names is not a positive finite number, or the product is not. `'unfollowed'` when a length is
+ * given in a unit that cannot be followed to metres (#15458); such an angle is taken as in radians. An SI prefix that
+ * IFC does not define is left out and goes to `onUnknownPrefix`.
  */
 export function conversionFactorScale(
   read: UnitRecordReader, factorRef: number, unitType: GeometryUnitType, onUnknownPrefix: UnknownPrefixSink,
-): number | undefined {
+): number | 'unfollowed' | undefined {
   const measure = read(factorRef);
   const value = conversionValue(measure);
-  const scale = value === 0 ? 0 : value * (componentScale(read, measure, unitType, onUnknownPrefix) ?? 1.0);
+  if (value === 0) return undefined;
+  const component = componentScale(read, measure, unitType, onUnknownPrefix);
+  if (component === undefined && unitType === 'LENGTHUNIT') return 'unfollowed';
+  const scale = value * (component ?? 1.0);
   return Number.isFinite(scale) && scale > 0 ? scale : undefined;
 }

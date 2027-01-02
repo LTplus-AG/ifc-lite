@@ -18,6 +18,12 @@
 # ~30-60 s; warm cache adds essentially nothing.
 set -euo pipefail
 
+# Record which WASM installation path ran so scripts/vercel-build.sh can
+# distinguish the prebuilt-tag fast path from a from-source toolchain install
+# even when Vercel restores build cache files from an earlier deploy (#15978).
+WASM_MODE_FILE=".cache/vercel-wasm-mode"
+rm -f "${WASM_MODE_FILE}"
+
 # ── Prebuilt-WASM fast path ───────────────────────────────────────────────────
 #
 # The from-source bootstrap below re-clones emsdk and re-downloads ~270 MB of
@@ -115,7 +121,11 @@ if [ -n "${WASM_VERSION:-}" ] && command -v git >/dev/null 2>&1; then
     if bash scripts/context-wasm-prebuilt-eligible.sh "${WASM_REPO_URL}"; then
       echo "📦 Running pnpm install --frozen-lockfile..."
       pnpm install --frozen-lockfile
-      if node scripts/fetch-prebuilt-wasm.mjs; then exit 0; fi
+      if node scripts/fetch-prebuilt-wasm.mjs; then
+        mkdir -p "$(dirname "${WASM_MODE_FILE}")"
+        printf 'prebuilt\n' > "${WASM_MODE_FILE}"
+        exit 0
+      fi
     fi
     echo "⚠️  Prebuilt WASM not usable — falling back to from-source build."
   else
@@ -225,3 +235,5 @@ fi
 
 echo "📦 Running pnpm install --frozen-lockfile..."
 pnpm install --frozen-lockfile
+mkdir -p "$(dirname "${WASM_MODE_FILE}")"
+printf 'source\n' > "${WASM_MODE_FILE}"

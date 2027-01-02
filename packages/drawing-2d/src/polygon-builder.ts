@@ -21,7 +21,7 @@ import { polygonSignedArea } from './math.js';
 
 import { removeCollinearRingVertices } from './polygon-helpers.js';
 import { closeOpenBands, type PolygonLoop } from './polygon-open-bands.js';
-import { buildSingleLoop, classifyLoops, type Segment2D } from './polygon-loop-assembly.js';
+import { assembleSegmentChains, classifyLoops, type Segment2D } from './polygon-loop-assembly.js';
 
 export { simplifyPolygon, polygonBounds } from './polygon-helpers.js';
 
@@ -291,20 +291,17 @@ export class PolygonBuilder {
   private buildLoops(segments: Segment2D[], stitchOpen: boolean): PolygonLoop[] {
     const loops: PolygonLoop[] = [];
     const fragments: Point2D[][] = [];
+    const chains = assembleSegmentChains(segments, this.tolerance);
 
-    while (true) {
-      const startIdx = segments.findIndex((s) => !s.used);
-      if (startIdx === -1) break;
-
-      const chain = buildSingleLoop(segments, startIdx, this.tolerance);
-      if (!chain) continue;
-
+    for (let i = 0; i < chains.length; i++) {
+      const chain = chains[i];
+      const area = chain.points.length >= 3 ? polygonSignedArea(chain.points) : 0;
       const standalone =
         chain.points.length >= 3 &&
-        (chain.closed || Math.abs(polygonSignedArea(chain.points)) > 1e-9);
+        (chain.closed || Math.abs(area) > 1e-9);
 
       if (standalone) {
-        loops.push({ points: chain.points, area: polygonSignedArea(chain.points) });
+        loops.push({ points: chain.points, area });
       } else if (stitchOpen) {
         fragments.push(chain.points); // too short/degenerate to close alone — stitch it
       }

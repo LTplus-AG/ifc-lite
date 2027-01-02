@@ -135,6 +135,9 @@ pub(crate) use param_stats::publish_param_fire;
 mod host_box;
 use host_box::aligned_box;
 
+/// Upper bound for both the placement-frame pair scan and the cellular cut.
+pub(crate) const MAX_FAST_OPENINGS: usize = 128;
+
 /// Result of the cut: a watertight `Mesh`, or `None` to defer to the exact
 /// kernel. `openings` are world AABBs (min,max) of axis-aligned rectangular
 /// cutters. Handles WINDOWS, DOORS (flush to an edge), recesses, and overlapping
@@ -170,7 +173,6 @@ pub(crate) fn subtract_rect_openings_from_world(
     // so a crafted host with thousands of tiny openings is O(N^3) -> unbounded
     // hang. 128 is far above any real wall (1-20 openings); defer the pathological
     // case to the exact kernel (bounded per-element, #1121) rather than hang.
-    const MAX_FAST_OPENINGS: usize = 128;
     // cells x openings. Real hosts stay tiny: across the 120-file IFC corpus
     // the largest firing is 1860 (a 20-window wall is ~1e4). A 128-opening
     // staggered curtain host is ~1.7e7 cells (257^3) but ~2e9 cells x openings.
@@ -198,6 +200,14 @@ pub(crate) fn subtract_rect_openings_from_world(
     let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
     // At most two f32 steps at that magnitude: rounding alone moves a face this far.
     let rounding = world_rounding.max(mag * f64::from(f32::EPSILON));
+    // A single near-total cut needs the authored planes on every axis (#14988).
+    // Even if the strip spans several cells, snapping the other faces can move
+    // them by micrometres. Defer within the kernel band for the finer retry.
+    let cover_eps = if openings.len() == 1 {
+        near_eps.max(crate::kernel::near_band::NEAR_BAND_FLOOR)
+    } else {
+        near_eps
+    };
     // The faces the openings were made for decide whether one of them enters.
     let (umin, umax) = unwelded.bounds();
     let umin = [umin.x, umin.y, umin.z].map(f64::from);
@@ -232,11 +242,11 @@ pub(crate) fn subtract_rect_openings_from_world(
                 || omx[k] - umin[k] <= rounding
                 || umax[k] - omn[k] <= rounding;
             // Does the clamped opening reach the host edge-to-edge on this axis?
-            if cmn[k] > smin[k] + near_eps || cmx[k] < smax[k] - near_eps {
+            if cmn[k] > smin[k] + cover_eps || cmx[k] < smax[k] - cover_eps {
                 covers_full = false;
             }
         }
-        // An opening that CONTAINS the whole host on all three axes is a
+        // Defer near-total cuts as above. A box containing the entire host is a
         // degenerate / double-encoded redundant void: the void is already baked
         // into the wall profile and re-added as an opening element (#964). The
         // exact kernel treats it as a no-op (coplanar cutter faces → host left
@@ -325,7 +335,7 @@ fn dedup_axis(mut edges: Vec<f64>, near_eps: f64) -> Option<Vec<f64>> {
     if edges.iter().any(|v| !v.is_finite()) {
         return None;
     }
-    edges.sort_by(|a, b| a.total_cmp(b));
+    edges.sort_by(f64::total_cmp);
     let mut out: Vec<f64> = Vec::with_capacity(edges.len());
     for c in edges {
         match out.last() {

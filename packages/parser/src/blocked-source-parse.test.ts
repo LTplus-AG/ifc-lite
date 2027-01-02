@@ -7,10 +7,13 @@ import { EntityExtractor } from './entity-extractor.js';
 import { BlockStore } from './block-store.js';
 import { scanColumnarEntities } from './entity-scanner.js';
 import { extractPropertiesOnDemand } from './columnar-parser.js';
+import { scanAndBuildColumnarStore } from './columnar-store-builder.js';
+import { IfcInputError } from './ifc-input-error.js';
 import { IfcParser } from './ifc-parser.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
 import { contiguousSourceBytes, sourceBytesFromTransferable } from './source-bytes.js';
+import { inspectStepEnvelope } from './step-envelope.js';
 import { WorkerIndexPublisher } from './worker-index-publication.js';
 import { WorkerParser } from './worker-parser.js';
 
@@ -220,6 +223,26 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     expect(diagnostics.some((d) => /3/.test(d))).toBe(true);
   });
 
+  it('reads only quoted Description slots in both source layouts (#14993)', async () => {
+    const text = SAMPLE_IFC.replace('#200=IFCPRODUCTDEFINITIONSHAPE', `#300=IFCWALL('0000000000000000000300',$,'A, B',/* , 'wrong' */'O''Brien \\X2\\00FC\\X0\\',$,$,$,$,$);
+#301=IFCWALL(/* comment */'0000000000000000000301',$,'Other','#12',$,$,$,$,$);
+#302=IFCMATERIAL('Steel','Grade','Category');
+#303=IFCWALL('0000000000000000000303',$,'Empty',$,'Wrong',$,$,$,$);
+#304=IFCBUILDINGSTOREY('0000000000000000000304',$,'Storey','Floor',$,$,$,$,.ELEMENT.,0.);
+#200=IFCPRODUCTDEFINITIONSHAPE`);
+    const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+    const source = sourceBytesFromTransferable({
+      kind: 'blocked', ...packLz4Blocks(raw, 128), blockSize: 128, totalLength: raw.length, contentKey: 'description',
+    });
+    const materialize = vi.spyOn(source, 'materialize');
+    for (const input of [raw.buffer.slice(0), source]) {
+      const { entities } = await new IfcParser().parseColumnar(input, { disableWorkerScan: true, preScannedEntityIndex });
+      expect([300, 301, 302, 303, 304].map(id => entities.getDescription(id)))
+        .toEqual(["O'Brien ü", '#12', 'Grade', '', 'Floor']);
+    }
+    expect(materialize).not.toHaveBeenCalled();
+  });
+
   it('keeps contiguous precedence when a duplicate id needs the comment fallback (#13008)', async () => {
     const text = SAMPLE_IFC.replace('#200=IFCPRODUCTDEFINITIONSHAPE', "#300=IFCWALL(/*c*/'0000000000000000000300',$,'First',$,$,$,$,$);\n#300=IFCWALL('0000000000000000000301',$,'Second',$,$,$,$,$);\n#200=IFCPRODUCTDEFINITIONSHAPE");
     const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
@@ -228,7 +251,7 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     const parser = new IfcParser();
     const contiguous = await parser.parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true, preScannedEntityIndex });
     const blocked = await parser.parseColumnar(blockedSource, { disableWorkerScan: true, preScannedEntityIndex });
-    expect(contiguous.entities.getName(300)).toBe('First');
+    expect(contiguous.entities.getName(300)).toBe('Second');
     expect(blocked.entities.getName(300)).toBe(contiguous.entities.getName(300));
     expect(blocked.entities.getGlobalId(300)).toBe(contiguous.entities.getGlobalId(300));
   });
@@ -399,4 +422,533 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       (globalThis as { Worker?: unknown }).Worker = origWorker;
     }
   });
+
+  it('diagnoses empty blocked-source parses with bounded reads instead of materializing (#16104)', async () => {
+    const enc = new TextEncoder();
+    const emptyPreScan = {
+      ids: new Uint32Array(0),
+      starts: new Uint32Array(0),
+      lengths: new Uint32Array(0),
+      oversizedIdCount: 0,
+      malformedRecordCount: 0,
+    };
+    const makeBlocked = (raw: Uint8Array, contentKey: string, blockSize = 4096) =>
+      sourceBytesFromTransferable({
+        kind: 'blocked',
+        ...packLz4Blocks(raw, blockSize),
+        blockSize,
+        totalLength: raw.length,
+        contentKey,
+      });
+
+    const parser = new IfcParser();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // 1. Non-STEP bytes with both damage counters zero must warn without materializing.
+      const htmlSource = makeBlocked(enc.encode('<html>not an IFC file</html>'), 'blocked-non-step', 16);
+      const htmlMat = vi.spyOn(htmlSource, 'materialize');
+      const htmlStore = await parser.parseColumnar(htmlSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(htmlStore.entityCount).toBe(0);
+      expect(htmlMat).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/not an IFC\/STEP file/i)]);
+
+      // 2. ZIP archive bytes warn about ZIP without materializing.
+      warn.mockClear();
+      const zipSource = makeBlocked(Uint8Array.of(0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00), 'blocked-zip', 4);
+      const zipMat = vi.spyOn(zipSource, 'materialize');
+      await parser.parseColumnar(zipSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(zipMat).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/ZIP archive/i)]);
+
+      // 3. Valid empty DATA with comments (small and >64 KiB spanning chunk boundaries) stays quiet.
+      warn.mockClear();
+      const validSmall = makeBlocked(
+        enc.encode('ISO-10303-21;\nHEADER;\nFILE_SCHEMA((\'IFC4\'));\nENDSEC;\nDATA;\n/* no entities */\nENDSEC;\nEND-ISO-10303-21;\n'),
+        'blocked-valid-empty-small',
+        32,
+      );
+      const validSmallMat = vi.spyOn(validSmall, 'materialize');
+      await parser.parseColumnar(validSmall, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(validSmallMat).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+
+      // Split DATA, a multi-chunk comment, ENDSEC; and END-ISO-10303-21; across 64 KiB chunk boundaries.
+      const MAX_SLICE_BYTES = 64 * 1024;
+      const HEADER_DECODE_MAX = 256 * 1024;
+      const OVER_115_MIB = Math.ceil(1.15 * 1024 * 1024);
+      const watchBounded = (source: ReturnType<typeof makeBlocked>) => {
+        const mat = vi.spyOn(source, 'materialize');
+        const slice = vi.spyOn(source, 'slice');
+        const assertBounded = (allowBuildHeaderSlice = false) => {
+          expect(mat).not.toHaveBeenCalled();
+          expect(slice).toHaveBeenCalled();
+          const calls = slice.mock.calls;
+          if (allowBuildHeaderSlice) {
+            // `buildColumnarStore` intentionally reads a single up-to-256 KiB schema-header prefix
+            // (matching Rust `MAX_HEADER_BYTES` in `source-header.ts`) after empty-source inspection;
+            // explicitly verify both that final header slice and every prior `<= 64 KiB` inspection read.
+            expect(calls.length).toBeGreaterThan(1);
+            const buildHeaderSlice = calls[calls.length - 1];
+            const expectedHeaderEnd = Math.min(source.byteLength, HEADER_DECODE_MAX);
+            expect(buildHeaderSlice[0]).toBe(0);
+            expect(buildHeaderSlice[1]).toBe(expectedHeaderEnd);
+            expect(buildHeaderSlice[1] - buildHeaderSlice[0]).toBeLessThanOrEqual(HEADER_DECODE_MAX);
+            for (const [start, end] of calls.slice(0, -1)) {
+              expect(end - start).toBeLessThanOrEqual(MAX_SLICE_BYTES);
+            }
+          } else {
+            for (const [start, end] of calls) {
+              expect(end - start).toBeLessThanOrEqual(MAX_SLICE_BYTES);
+            }
+          }
+          slice.mockClear();
+        };
+        return { mat, slice, assertBounded };
+      };
+
+      const assertSourceEnvelopeParity = async (
+        text: string,
+        key: string,
+        expectedEnv: { data: boolean; footer: boolean; dataContent: boolean },
+        blockSize = 4096,
+      ) => {
+        const bytes = enc.encode(text);
+        expect(bytes.length, `${key}: must exceed 64 KiB to exercise bounded streaming`).toBeGreaterThan(MAX_SLICE_BYTES);
+        expect(inspectStepEnvelope(bytes), `${key}: oracle`).toEqual(expectedEnv);
+        const source = makeBlocked(bytes, key, blockSize);
+        const watch = watchBounded(source);
+        if (!expectedEnv.footer) {
+          await expect(
+            scanAndBuildColumnarStore(source, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan }, undefined, `${key}.ifc`),
+            `${key}: scanAndBuildColumnarStore`,
+          ).rejects.toMatchObject({ name: 'IfcInputError', code: 'TRUNCATED_STEP' } satisfies Partial<IfcInputError>);
+          watch.assertBounded(false);
+        } else if (!expectedEnv.data) {
+          await expect(
+            scanAndBuildColumnarStore(source, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan }, undefined, `${key}.ifc`),
+            `${key}: scanAndBuildColumnarStore`,
+          ).rejects.toMatchObject({
+            name: 'IfcInputError',
+            code: 'MISSING_DATA',
+            message: expect.stringMatching(/has no DATA section/i),
+          });
+          watch.assertBounded(false);
+        } else if (expectedEnv.dataContent) {
+          await expect(
+            scanAndBuildColumnarStore(source, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan }, undefined, `${key}.ifc`),
+            `${key}: scanAndBuildColumnarStore`,
+          ).rejects.toMatchObject({
+            name: 'IfcInputError',
+            code: 'MISSING_DATA',
+            message: expect.stringMatching(/no record the parser can read/i),
+          });
+          watch.assertBounded(false);
+        } else {
+          const store = await scanAndBuildColumnarStore(
+            source,
+            { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan },
+            undefined,
+            `${key}.ifc`,
+          );
+          expect(store.entityCount).toBe(0);
+          watch.assertBounded(true);
+        }
+        return { source, watch };
+      };
+
+      const header = "ISO-10303-21;\nHEADER;\nFILE_NAME('Bob''s.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\n";
+      const padToSplitData = ' '.repeat(Math.max(0, 65534 - header.length));
+      const bigComment = '/*' + 'x'.repeat(70000) + '*/';
+      const beforeEndsec = `${header}${padToSplitData}DATA;\n${bigComment}`;
+      const padToSplitFooter = ' '.repeat(Math.max(0, 196600 - beforeEndsec.length));
+      const largeValidText = `${beforeEndsec}${padToSplitFooter}ENDSEC;\nEND-ISO-10303-21;/* trailing\ncomment */\n`;
+      const { source: largeValidSource, watch: largeValidWatch } = await assertSourceEnvelopeParity(
+        largeValidText,
+        'blocked-valid-empty-large',
+        { data: true, footer: true, dataContent: false },
+      );
+      await parser.parseColumnar(largeValidSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      largeValidWatch.assertBounded(true);
+      expect(warn).not.toHaveBeenCalled();
+
+      // 4. Large (>64 KiB) split envelope with unreadable DATA content warns and rejects under validationLabel.
+      warn.mockClear();
+      const largeGarbageText = `${beforeEndsec}\n#1=garbage;\n${padToSplitFooter}ENDSEC;\nEND-ISO-10303-21;\n`;
+      const { source: largeGarbageSource, watch: largeGarbageWatch } = await assertSourceEnvelopeParity(
+        largeGarbageText,
+        'blocked-garbage-large',
+        { data: true, footer: true, dataContent: true },
+      );
+      await parser.parseColumnar(largeGarbageSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      largeGarbageWatch.assertBounded(true);
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/no record the parser can read/i)]);
+
+      // 5. Large (>64 KiB) truncated envelope warns and throws TRUNCATED_STEP without materializing.
+      warn.mockClear();
+      const largeTruncatedText = `${beforeEndsec}\nENDSEC;\n`;
+      const { source: largeTruncatedSource, watch: largeTruncatedWatch } = await assertSourceEnvelopeParity(
+        largeTruncatedText,
+        'blocked-truncated-large',
+        { data: true, footer: false, dataContent: false },
+      );
+      await parser.parseColumnar(largeTruncatedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      largeTruncatedWatch.assertBounded(true);
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/truncated/i)]);
+
+      // 6. Leading whitespace spanning >64 KiB before non-STEP bytes still warns as INVALID_STEP.
+      warn.mockClear();
+      const paddedGarbageSource = makeBlocked(enc.encode(' '.repeat(70000) + '{"not":"step"}'), 'blocked-padded-non-step');
+      const paddedGarbageWatch = watchBounded(paddedGarbageSource);
+      await parser.parseColumnar(paddedGarbageSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      paddedGarbageWatch.assertBounded(true);
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/not an IFC\/STEP file/i)]);
+
+      // 7. Damaged header quote in a >64 KiB blocked source still diagnoses DATA without materializing or >64 KiB slices.
+      warn.mockClear();
+      const damagedHeader = "ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's.ifc','',(''),(''),'','','');\nENDSEC;\nDATA;\n";
+      const damagedValidText = `${damagedHeader}${bigComment}\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const { source: damagedValidSource, watch: damagedValidWatch } = await assertSourceEnvelopeParity(
+        damagedValidText,
+        'blocked-damaged-header-valid',
+        { data: true, footer: true, dataContent: false },
+      );
+      await parser.parseColumnar(damagedValidSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      damagedValidWatch.assertBounded(true);
+      expect(warn).not.toHaveBeenCalled();
+
+      // 8. Valid >1.15 MiB quoted HEADER string followed by valid empty DATA; ENDSEC; emits no false truncation warning.
+      warn.mockClear();
+      const longHeaderPayload = `${'a'.repeat(610_000)}''\nENDSEC;\nDATA;\n${'b'.repeat(610_000)}`;
+      const longQuotedHeaderText = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('${longHeaderPayload}'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n/* no entities */\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const longQuotedHeaderSource = makeBlocked(enc.encode(longQuotedHeaderText), 'blocked-valid-over-115mib-header', 16384);
+      expect(longQuotedHeaderSource.byteLength).toBeGreaterThan(OVER_115_MIB);
+      const longQuotedHeaderWatch = watchBounded(longQuotedHeaderSource);
+      // Bounded streaming validates the >1.15 MiB clean header without `readHeader`'s 1 MiB cap,
+      // so the quoted `\nENDSEC;\nDATA;\n` stays string text and never false-truncates.
+      await parser.parseColumnar(longQuotedHeaderSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      longQuotedHeaderWatch.assertBounded(true);
+      expect(warn).not.toHaveBeenCalled();
+      const validatedLongStore = await scanAndBuildColumnarStore(
+        longQuotedHeaderSource,
+        { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan },
+        undefined,
+        'long-header.ifc',
+      );
+      expect(validatedLongStore.entityCount).toBe(0);
+      longQuotedHeaderWatch.assertBounded(true);
+
+      // 9. Truly truncated >1.15 MiB quoted HEADER (unclosed string, no DATA/footer) still warns and rejects with bounded reads.
+      warn.mockClear();
+      const truncatedLongHeaderText = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('${'a'.repeat(1_220_000)}`;
+      expect(truncatedLongHeaderText.length).toBeGreaterThan(OVER_115_MIB);
+      const { source: truncatedLongHeaderSource, watch: truncatedLongHeaderWatch } = await assertSourceEnvelopeParity(
+        truncatedLongHeaderText,
+        'blocked-truncated-over-115mib-header',
+        { data: false, footer: false, dataContent: false },
+        16384,
+      );
+      await parser.parseColumnar(truncatedLongHeaderSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      truncatedLongHeaderWatch.assertBounded(true);
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/truncated/i)]);
+
+      // 10. Unclosed damaged header string ending at ENDSEC; /* it's */ DATA; across chunks stays quiet with bounded reads.
+      warn.mockClear();
+      const unclosedDamagedText = `ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's${'z'.repeat(70_000)}.ifc);\nENDSEC;\n/* it's 'data', */\nDATA;\n${bigComment}\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const { source: unclosedDamagedSource, watch: unclosedDamagedWatch } = await assertSourceEnvelopeParity(
+        unclosedDamagedText,
+        'blocked-unclosed-damaged-header',
+        { data: true, footer: true, dataContent: false },
+      );
+      await parser.parseColumnar(unclosedDamagedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      unclosedDamagedWatch.assertBounded(true);
+      expect(warn).not.toHaveBeenCalled();
+
+      // 11. Damaged header recovery: cleanly closed second parameter containing `;/* separator */ENDSEC;DATA;`
+      // must NOT commit to recovery early (matches `step-header-quotes.ts:100-145`), whereas a truly unclosed
+      // parameter recovers at `;/* separator */ENDSEC;DATA;` even when the comment straddles byte 65536.
+      warn.mockClear();
+      const closedSecondParamLead = `ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's`;
+      const closedSecondParamMid = `.ifc',';`;
+      const closedSecondParamMarker = `/* sep${' '.repeat(12)}arator */`;
+      const closedSecondParamPad = 'z'.repeat(Math.max(0, MAX_SLICE_BYTES - 6 - closedSecondParamLead.length - closedSecondParamMid.length));
+      const closedSecondParamHeader = `${closedSecondParamLead}${closedSecondParamPad}${closedSecondParamMid}${closedSecondParamMarker}ENDSEC;DATA;');\nENDSEC;\nDATA;\n`;
+      const closedSepStart = closedSecondParamHeader.indexOf(closedSecondParamMarker);
+      const closedSepEnd = closedSepStart + closedSecondParamMarker.length;
+      expect(closedSepStart).toBeLessThan(MAX_SLICE_BYTES);
+      expect(closedSepEnd).toBeGreaterThan(MAX_SLICE_BYTES);
+
+      const closedSecondParamValidText = `${closedSecondParamHeader}/* no entities */\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const { source: closedSecondParamValidSource, watch: closedSecondParamValidWatch } = await assertSourceEnvelopeParity(
+        closedSecondParamValidText,
+        'blocked-damaged-closed-second-param-valid',
+        { data: true, footer: true, dataContent: false },
+      );
+      await parser.parseColumnar(closedSecondParamValidSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      closedSecondParamValidWatch.assertBounded(true);
+      expect(warn).not.toHaveBeenCalled();
+
+      warn.mockClear();
+      const closedSecondParamTruncatedText = `${closedSecondParamHeader}/* truncated before footer */\nENDSEC;\n`;
+      const { source: closedSecondParamTruncatedSource, watch: closedSecondParamTruncatedWatch } = await assertSourceEnvelopeParity(
+        closedSecondParamTruncatedText,
+        'blocked-damaged-closed-second-param-truncated',
+        { data: true, footer: false, dataContent: false },
+      );
+      await parser.parseColumnar(closedSecondParamTruncatedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      closedSecondParamTruncatedWatch.assertBounded(true);
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/truncated/i)]);
+
+      // Truly unclosed damaged header string with `;/* separator */ENDSEC;DATA;` straddling byte 65536.
+      warn.mockClear();
+      const commentLead = `ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's`;
+      const commentMid = `.ifc);`;
+      const commentMarker = `/* sep${' '.repeat(12)}arator */`;
+      const padToSplitComment = 'z'.repeat(Math.max(0, MAX_SLICE_BYTES - 6 - commentLead.length - commentMid.length));
+      const commentBeforeEndsecText = `${commentLead}${padToSplitComment}${commentMid}${commentMarker}ENDSEC;DATA;\n${bigComment}\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const sepStart = commentBeforeEndsecText.indexOf(commentMarker);
+      const sepEnd = sepStart + commentMarker.length;
+      expect(sepStart).toBeLessThan(MAX_SLICE_BYTES);
+      expect(sepEnd).toBeGreaterThan(MAX_SLICE_BYTES);
+      const { source: commentBeforeEndsecSource, watch: commentBeforeEndsecWatch } = await assertSourceEnvelopeParity(
+        commentBeforeEndsecText,
+        'blocked-damaged-comment-before-endsec',
+        { data: true, footer: true, dataContent: false },
+      );
+      await parser.parseColumnar(commentBeforeEndsecSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      commentBeforeEndsecWatch.assertBounded(true);
+      expect(warn).not.toHaveBeenCalled();
+
+      // Parity across >64 KiB blocked sources with critical markers straddling the 64 KiB boundary:
+      // unclosed header strings (with and without stray quotes), `;/* ... */ENDSEC;DATA;`, comments with `;`,
+      // unclosed `/*` inside a valid parameter, `\n`-only comments, parameterized `DATA(`, lowercase `endsec;data;`,
+      // and damaged `ANCHOR;` after `HEADER;`.
+      const padToBoundary = (prefix: string, suffix: string, beforeMarkerOffset = 6): string => {
+        const padLen = Math.max(0, MAX_SLICE_BYTES - beforeMarkerOffset - prefix.length);
+        return `${prefix}${'z'.repeat(padLen)}${suffix}`;
+      };
+      const parityCases: Array<[string, string, { data: boolean; footer: boolean; dataContent: boolean }]> = [
+        [
+          'unclosed-no-stray-semi-comment-before-endsec',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob", ".ifc;/* separator */ENDSEC;DATA;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: true, footer: true, dataContent: false },
+        ],
+        [
+          'unclosed-comment-opener-inside-valid-param',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc',';/* unclosed comment','next');\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: true, footer: true, dataContent: false },
+        ],
+        [
+          'semi-nl-comment-before-endsec',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc);\n/* separator */ENDSEC;DATA;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: true, footer: true, dataContent: false },
+        ],
+        [
+          'nl-only-comment-before-endsec',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc)\n/* separator */ENDSEC;DATA;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: false, footer: false, dataContent: false },
+        ],
+        [
+          'semi-inside-comment-before-endsec',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc);/* sep;arator */ENDSEC;DATA;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: false, footer: false, dataContent: false },
+        ],
+        [
+          'semi-inside-comment-between-endsec-and-data-no-nl',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc);ENDSEC;/* ; */DATA;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: false, footer: false, dataContent: false },
+        ],
+        [
+          'semi-inside-comment-between-endsec-and-data-after-nl',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc);\nENDSEC;/* ; */DATA;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: true, footer: true, dataContent: false },
+        ],
+        [
+          'parameterized-data-after-damaged-header',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc);\nENDSEC;\nDATA('it',('IFC4'));\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: false, footer: true, dataContent: false },
+        ],
+        [
+          'lowercase-endsec-data-after-damaged-header',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc);\nendsec;data;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: false, footer: true, dataContent: false },
+        ],
+        [
+          'damaged-anchor-after-valid-header',
+          padToBoundary("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nANCHOR;\n<a>='x's", ";\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"),
+          { data: true, footer: true, dataContent: false },
+        ],
+      ];
+      for (const [label, text, expectedEnv] of parityCases) {
+        await assertSourceEnvelopeParity(text, `blocked-parity-${label}`, expectedEnv);
+      }
+
+      // 12. Headerless >64 KiB damaged source containing `'unclosed;\nENDSEC;DATA;ENDSEC;END-ISO-10303-21;`
+      // (and headerless without quote) must never silently pass validation; both match `inspectStepEnvelope` (MISSING_DATA).
+      warn.mockClear();
+      const headerlessDamagedText = `ISO-10303-21;\n'unclosed;${' '.repeat(70_000)}\nENDSEC;DATA;ENDSEC;END-ISO-10303-21;\n`;
+      const { source: headerlessDamagedSource, watch: headerlessDamagedWatch } = await assertSourceEnvelopeParity(
+        headerlessDamagedText,
+        'blocked-headerless-damaged-large',
+        { data: false, footer: true, dataContent: false },
+      );
+      await parser.parseColumnar(headerlessDamagedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      headerlessDamagedWatch.assertBounded(true);
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/has no DATA section/i)]);
+
+      warn.mockClear();
+      const headerlessPlainText = `ISO-10303-21;\n${' '.repeat(70_000)}\nENDSEC;DATA;ENDSEC;END-ISO-10303-21;\n`;
+      const { source: headerlessPlainSource, watch: headerlessPlainWatch } = await assertSourceEnvelopeParity(
+        headerlessPlainText,
+        'blocked-headerless-plain-large',
+        { data: false, footer: true, dataContent: false },
+      );
+      await parser.parseColumnar(headerlessPlainSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      headerlessPlainWatch.assertBounded(true);
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/has no DATA section/i)]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+it('distinguishes missing and explicitly empty GlobalId in diagnostics only (#16153)', async () => {
+  const text = SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', `#801=IFCWALL($,$,'Missing',$,$,$,$,$,$);
+#802=IFCWALL(/* id */'',$,'Empty',$,$,$,$,$,$);
+#803=IFCBUILDINGSTOREY($,$,'Storey',$,$,$,$,$,.ELEMENT.,3.);
+#804=IFCMATERIAL('',$,$);
+ENDSEC;\nEND-ISO`);
+  const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+  const blocked = sourceBytesFromTransferable({
+    kind: 'blocked', ...packLz4Blocks(raw, 128), blockSize: 128, totalLength: raw.length, contentKey: 'missing-id',
+  });
+  for (const input of [raw.buffer.slice(0), blocked]) {
+    const diagnostics: string[] = [];
+    const { entities } = await new IfcParser().parseColumnar(input, {
+      disableWorkerScan: true, preScannedEntityIndex, onDiagnostic: (message) => diagnostics.push(message),
+    });
+    expect([801, 802, 803].map((key) => entities.getGlobalId(key))).toEqual(['', '', '']);
+    const notes = diagnostics.filter((line) => line.includes('GlobalId') && line.includes('#'));
+    expect(notes).toContainEqual(expect.stringMatching(/missing GlobalId.*#801/i));
+    expect(notes).toContainEqual(expect.stringMatching(/empty GlobalId.*#802/i));
+    expect(notes).toContainEqual(expect.stringMatching(/missing GlobalId.*#803/i));
+    expect(notes.join(' ')).not.toContain('#804');
+  }
+});
+
+it('counts every missing GlobalId but limits the diagnostic to ten examples (#16153)', async () => {
+  const walls = Array.from({ length: 12 }, (_, i) => `#${900 + i}=IFCWALL($,$,'Wall',$,$,$,$,$,$);`);
+  const input = new TextEncoder().encode(SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', walls.join('\n') + '\nENDSEC;\nEND-ISO'));
+  const notes: string[] = [];
+  await new IfcParser().parseColumnar(input.buffer, {
+    disableWorkerScan: true, onDiagnostic: message => notes.push(message),
+  });
+  const warning = notes.find(line => line.includes('missing GlobalId'));
+  expect(warning).toMatch(/12 record.*…/);
+  expect(warning?.match(/#\d+/g)).toHaveLength(10);
+});
+
+it('reports NominalValue references across source blocks per load in both read orders (#16153)', async () => {
+  const bad = Array.from({ length: 12 }, (_, i) =>
+    `#${700 + i}=IFCPROPERTYSINGLEVALUE('BlockedRef${i}',$,/* across blocks */#999,$);`);
+  const text = SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', [
+    ...bad,
+    `#720=IFCPROPERTYSET('0000000000000000000720',$,'Pset_Blocked',$,(${bad.map((_, i) => '#' + (700 + i)).join(',')}));`,
+    `#721=IFCRELDEFINESBYPROPERTIES('0000000000000000000721',$,$,$,(#100),#720);`,
+    'ENDSEC;\nEND-ISO',
+  ].join('\n'));
+  const blockSize = 32;
+  const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+  const idx700 = preScannedEntityIndex.ids.indexOf(700);
+  const start700 = preScannedEntityIndex.starts[idx700];
+  const end700 = start700 + preScannedEntityIndex.lengths[idx700] - 1;
+  expect(Math.floor(start700 / blockSize)).toBeLessThan(Math.floor(end700 / blockSize));
+  const blocked = sourceBytesFromTransferable({
+    kind: 'blocked', ...packLz4Blocks(raw, blockSize), blockSize, totalLength: raw.length, contentKey: 'blocked-nominal',
+  });
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    for (const readSecondFirst of [false, true]) {
+      const notesA: string[] = [];
+      const notesB: string[] = [];
+      const storeA = await new IfcParser().parseColumnar(blocked, {
+        disableWorkerScan: true, preScannedEntityIndex, onDiagnostic: (message) => notesA.push(message),
+      });
+      const storeB = await new IfcParser().parseColumnar(blocked, {
+        disableWorkerScan: true, preScannedEntityIndex, onDiagnostic: (message) => notesB.push(message),
+      });
+      const [first, second] = readSecondFirst
+        ? [[storeB, notesB], [storeA, notesA]] as const
+        : [[storeA, notesA], [storeB, notesB]] as const;
+
+      const firstPset = first[0].getProperties(100).find((p) => p.name === 'Pset_Blocked');
+      expect(firstPset?.properties.map((p) => p.value)).toEqual(bad.map(() => null));
+      expect(first[1].filter((line) => line.includes('NominalValue'))).toHaveLength(11);
+      expect(second[1].filter((line) => line.includes('NominalValue'))).toHaveLength(0);
+
+      const secondPset = second[0].getProperties(100).find((p) => p.name === 'Pset_Blocked');
+      expect(secondPset?.properties.map((p) => p.value)).toEqual(bad.map(() => null));
+      const secondLines = second[1].filter((line) => line.includes('NominalValue'));
+      expect(secondLines).toHaveLength(11);
+      expect(secondLines[0]).toMatch(/#700.*BlockedRef0.*#999/);
+      expect(secondLines.at(-1)).toMatch(/further.*suppressed/i);
+
+      first[0].getProperties(100);
+      expect(first[1].filter((line) => line.includes('NominalValue'))).toHaveLength(11);
+    }
+  } finally {
+    warnings.mockRestore();
+  }
+});
+
+it('shares one NominalValue report between early and final stores in both read orders (#16153)', async () => {
+  const firstBatch = Array.from({ length: 6 }, (_, i) =>
+    `#${751 + i}=IFCPROPERTYSINGLEVALUE('EarlyA${i}',$,#999,$);`);
+  const secondBatch = Array.from({ length: 6 }, (_, i) =>
+    `#${761 + i}=IFCPROPERTYSINGLEVALUE('EarlyB${i}',$,#999,$);`);
+  const text = SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', [
+    ...firstBatch,
+    ...secondBatch,
+    `#770=IFCPROPERTYSET('0000000000000000000770',$,'Pset_EarlyA',$,(${firstBatch.map((_, i) => '#' + (751 + i)).join(',')}));`,
+    `#771=IFCPROPERTYSET('0000000000000000000771',$,'Pset_EarlyB',$,(${secondBatch.map((_, i) => '#' + (761 + i)).join(',')}));`,
+    `#750=IFCWALLTYPE('0000000000000000000750',$,'WallTypeA',$,$,(#770),$,$,$,.STANDARD.);`,
+    `#760=IFCWALLTYPE('0000000000000000000760',$,'WallTypeB',$,$,(#771),$,$,$,.STANDARD.);`,
+    'ENDSEC;\nEND-ISO',
+  ].join('\n'));
+  const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+  const blocked = sourceBytesFromTransferable({
+    kind: 'blocked', ...packLz4Blocks(raw, 64), blockSize: 64, totalLength: raw.length, contentKey: 'early-final-nominal',
+  });
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    for (const readFinalFirst of [false, true]) {
+      const notes: string[] = [];
+      let early: Awaited<ReturnType<IfcParser['parseColumnar']>> | undefined;
+      const final = await new IfcParser().parseColumnar(blocked, {
+        disableWorkerScan: true,
+        preScannedEntityIndex,
+        onDiagnostic: (message) => notes.push(message),
+        onSpatialReady: (partial) => { early = partial; },
+      });
+      expect(early).toBeDefined();
+      expect(early).not.toBe(final);
+      const firstStore = readFinalFirst ? final : early!;
+      const secondStore = readFinalFirst ? early! : final;
+
+      expect(extractPropertiesOnDemand(firstStore, 750)[0].properties.map((p) => p.value)).toEqual(firstBatch.map(() => null));
+      expect(notes.filter((line) => line.includes('NominalValue'))).toHaveLength(6);
+
+      expect(extractPropertiesOnDemand(secondStore, 750)[0].properties.map((p) => p.value)).toEqual(firstBatch.map(() => null));
+      expect(notes.filter((line) => line.includes('NominalValue'))).toHaveLength(6);
+
+      expect(extractPropertiesOnDemand(secondStore, 760)[0].properties.map((p) => p.value)).toEqual(secondBatch.map(() => null));
+      const lines = notes.filter((line) => line.includes('NominalValue'));
+      expect(lines).toHaveLength(11);
+      expect(lines.at(-1)).toMatch(/further.*suppressed/i);
+
+      expect(extractPropertiesOnDemand(firstStore, 760)[0].properties.map((p) => p.value)).toEqual(secondBatch.map(() => null));
+      expect(notes.filter((line) => line.includes('NominalValue'))).toHaveLength(11);
+    }
+  } finally {
+    warnings.mockRestore();
+  }
 });

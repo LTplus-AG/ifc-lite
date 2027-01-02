@@ -15,8 +15,8 @@ import type { CellValue, ElementFieldBinding, NormalizedElementFieldValue } from
 import { normalizeElementFieldValue } from '@ifc-lite/charts';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { getAttributeNamesForSchema, getRawNamedAttributes, normalizeIfcTypeName, resolveEffectiveEntityRecord } from '@ifc-lite/parser';
-import { PropertyValueType, RelationshipType, roundedPropertyValue, type Property, type PropertySet } from '@ifc-lite/data';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { PropertyValueType, RelationshipType, recordSchemaOf, roundedPropertyValue, type Property, type PropertySet } from '@ifc-lite/data';
+import { namedEditsAfterClassChange, type MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets, legacyQuantitySetName } from '@ifc-lite/query';
 import { MAX_NAMED_SET_READ_NAMES } from '@ifc-lite/lists';
 import { isTypeObjectClass } from '@ifc-lite/rules';
@@ -54,6 +54,9 @@ export interface ElementFieldReader {
   readResolved(expressId: number, binding: ElementFieldBinding): ResolvedElementFieldValue;
   /** Call for the fields of one dataset row in order, marking its final field. */
   readRowField(expressId: number, binding: ElementFieldBinding, last: boolean): ResolvedElementFieldValue;
+  /** Resolve and convert a live chart row in one synchronous read. */
+  readRow<T>(expressId: number, bindings: readonly ElementFieldBinding[],
+    convert: (value: ResolvedElementFieldValue, binding: ElementFieldBinding) => T): T[];
   /** The value shapes these elements expose, mergeable across chunks and models. */
   observe(expressIds: readonly number[]): ElementFieldObservations;
   /** `catalogFromObservations(observe(ids))` — one model's catalog. */
@@ -81,7 +84,7 @@ export function createElementFieldReader(
   // native source provider, before numeric overlays discard that metadata (#7210).
   const sourceProvider = mutationView ? createListDataProvider(store) : provider;
   const schema = createElementAttributeSchema(store);
-  const named = mutationView ? undefined : createNamedSourceSetReader(store);
+  const named = createNamedSourceSetReader(store, mutationView);
   const propertyNames = new Set<string>();
   const quantityNames = new Set<string>();
   for (const field of fields) {
@@ -89,11 +92,11 @@ export function createElementFieldReader(
     if (field.kind === 'quantity') quantityNames.add(field.qsetName);
   }
   const readProperties = named && limitNamedReads(
-    (id, name) => (isTypeObjectClass(typeFor(id)) ? undefined : named.propertySets?.(id, name)),
+    (id, name) => isTypeObjectClass(typeFor(id)) || (mutationView && name.startsWith('/')) ? undefined : named.propertySets?.(id, name),
     propertyNames,
   );
   const quantityQueries = new Map<string, string | ((setName: string) => boolean)>();
-  const readQuantities = named && limitNamedReads((id, name) => {
+  const readQuantities = !mutationView && named ? limitNamedReads((id, name) => {
     if (isTypeObjectClass(typeFor(id))) return undefined;
     let query = quantityQueries.get(name);
     if (query === undefined) {
@@ -102,13 +105,13 @@ export function createElementFieldReader(
       quantityQueries.set(name, query);
     }
     return named.quantitySets?.(id, query);
-  }, quantityNames);
+  }, quantityNames) : undefined;
   const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView, readQuantities);
   const attributes = new Map<number, Map<string, unknown>>();
   const occurrenceSets = new Map<number, PropertySet[]>();
   const typeSets = new Map<number, PropertySet[]>();
   const typeIds = new Map<number, number>();
-  const registeredVersion = store.schemaVersion === 'IFC5' ? undefined : store.schemaVersion;
+  const recordSchema = recordSchemaOf(store), registeredVersion = recordSchema === 'IFC5' ? undefined : recordSchema;
 
   const isScalar = (typeName: string, attributeName: string): boolean =>
     (TABLE_ATTRIBUTES as readonly string[]).includes(attributeName) || schema.isScalarAttribute(typeName, attributeName);
@@ -134,9 +137,10 @@ export function createElementFieldReader(
     if (created) {
       const record = resolveEffectiveEntityRecord(created, {
         retype: mutationView?.getEntityTypeMutation(id)?.newType,
+        predefinedType: mutationView?.getEntityTypeMutation(id)?.predefinedType,
         named: (mutationView?.getAttributeMutationsForEntity(id) ?? []).map(({ name, value }) => [name, value] as const),
         positional: mutationView?.getPositionalMutationsForEntity(id) ?? [],
-      }, store.schemaVersion);
+      }, recordSchema);
       for (let index = 0; index < record.names.length; index++) cached.set(record.names[index], record.attributes[index]);
     } else {
       const entity = store.getEntity(id);
@@ -145,8 +149,11 @@ export function createElementFieldReader(
         const value = tableAttributeValue(store, id, name);
         if (value !== undefined && value !== '') cached.set(name, value);
       }
-      for (const { name, value } of mutationView?.getAttributeMutationsForEntity(id) ?? []) cached.set(name, value);
-      const names = getAttributeNamesForSchema(typeFor(id), store.schemaVersion);
+      if (mutationView) {
+        const named = namedEditsAfterClassChange(mutationView.getAttributeMutationsForEntity(id), mutationView.getEntityTypeMutation?.(id), recordSchema);
+        for (const { name, value } of named) cached.set(name, value);
+      }
+      const names = getAttributeNamesForSchema(typeFor(id), recordSchema);
       for (const [index, value] of mutationView?.getPositionalMutationsForEntity(id) ?? []) {
         const name = names[index];
         if (name) cached.set(name, value);
@@ -164,6 +171,7 @@ export function createElementFieldReader(
     const tableValue = tableAttributeValue(store, id, name);
     if (tableValue !== undefined && tableValue !== '' && typeof store.getEntity === 'function'
       && !mutationView?.getNewEntity(id)
+      && !mutationView?.getEntityTypeMutation?.(id)?.predefinedType
       && !mutationView?.getAttributeMutationsForEntity(id).length
       && !mutationView?.getPositionalMutationsForEntity(id)?.size) return tableValue;
     return attrsFor(id).get(name);
@@ -200,12 +208,12 @@ export function createElementFieldReader(
     return cached;
   };
 
-  const propertyFor = (id: number, psetName: string, propertyName: string): Property | undefined => {
+  const propertyFor = (id: number, psetName: string, propertyName: string, readNamed = readProperties): Property | undefined => {
     const mutation = mutationView?.getPropertyMutation(id, psetName, propertyName);
     if (mutation?.operation === 'DELETE') {
       return { name: propertyName, type: PropertyValueType.String, value: null };
     }
-    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? readProperties?.(id, psetName) ?? setsFor(id), psetName, propertyName);
+    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? readNamed?.(id, psetName) ?? setsFor(id), psetName, propertyName);
     // A present null/empty occurrence is authoritative and suppresses type fallback.
     if (occurrence) return occurrence;
     const typeId = definingTypeId(id);
@@ -214,7 +222,7 @@ export function createElementFieldReader(
     return findPropertyInSets(typeSetsFor(id), psetName, propertyName);
   };
 
-  const readResolved = (id: number, binding: ElementFieldBinding): ResolvedElementFieldValue => {
+  const readResolved = (id: number, binding: ElementFieldBinding, readNamed = readProperties): ResolvedElementFieldValue => {
     if (binding.kind === 'attribute') {
       const typeName = typeFor(id);
       const raw = attributeFor(id, binding.attributeName);
@@ -224,7 +232,7 @@ export function createElementFieldReader(
       return { ...normalizeElementFieldValue(raw, binding.valueKind), ...(dataType ? { dataType } : {}) };
     }
     if (binding.kind !== 'property') return families.read(id, binding);
-    const property = propertyFor(id, binding.psetName, binding.propertyName);
+    const property = propertyFor(id, binding.psetName, binding.propertyName, readNamed);
     const provenance = {
       ...(property?.unit ? { unit: property.unit } : {}),
       ...(property?.unitSiScale !== undefined ? { unitSiScale: property.unitSiScale } : {}),
@@ -298,6 +306,16 @@ export function createElementFieldReader(
       } finally {
         if (last) named?.forElement();
       }
+    },
+    readRow: (id, bindings, convert) => {
+      // Share occurrence sets inside this synchronous call. The live view can
+      // change its backing records before the next row or standalone read.
+      const sets = new Map<string, ReturnType<NonNullable<typeof readProperties>>>();
+      const readOnce = (expressId: number, name: string) => {
+        if (!sets.has(name)) sets.set(name, readProperties?.(expressId, name));
+        return sets.get(name);
+      };
+      return bindings.map(binding => convert(readResolved(id, binding, readOnce), binding));
     },
     observe,
     discover: (expressIds) => catalogFromObservations(observe(expressIds)),

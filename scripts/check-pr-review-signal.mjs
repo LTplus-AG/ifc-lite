@@ -78,7 +78,7 @@
  *
  *     CHICKEN AND EGG. This job lives in a different workflow file from the one
  *     it derives names from, so it can never require itself. Asserted in
- *     scripts/check-pr-review-signal.test.mjs rather than merely intended.
+ *     scripts/pr-review-signal-workflow.test.mjs rather than merely intended.
  *
  *     FORKS. A fork PR legitimately publishes a handful of checks, so the lane
  *     half is ADVISORY there (`forkLanesAreAdvisory`) and prints what is missing
@@ -172,6 +172,8 @@ import {
   expandJobNames,
   matrixSkipAliases,
   pollForLanes,
+  upstreamLanes,
+  workflowName,
 } from './lib/pr-review-signal.mjs';
 import { readConfig } from './lib/review-signal-config.mjs';
 import { evaluate } from './lib/review-signal-evaluate.mjs';
@@ -324,9 +326,11 @@ function main() {
   // Self-exclusion is structural: the required set is derived from test.yml and
   // this job lives in a different workflow file, so it never waits on itself.
   const readState = () => fetchPrState({ pr: args.pr, repo, selfName: args.selfName });
-  const { state, timedOut } = pollForLanes({
+  const { state, timedOut, behind } = pollForLanes({
     required,
     aliases,
+    upstream: upstreamLanes(workflowText, { exclude: cfg.excludeJobKeys ?? [] }),
+    workflow: workflowName(workflowText),
     initialState: readState(),
     fetchState: readState,
     deadline: Date.now() + args.timeoutSeconds * 1000,
@@ -372,6 +376,7 @@ function main() {
     baseRefName: state.baseRefName,
     cfg,
     timedOut,
+    behind,
   });
   for (const l of lines) console.log(l);
   process.exit(ok ? 0 : 1);

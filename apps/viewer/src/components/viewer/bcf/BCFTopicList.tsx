@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * BCFTopicList - Topic list with filtering and sorting for the BCF panel.
+ * BCFTopicList - Topic list with search, filtering and sorting for the BCF panel.
  */
 
 import { useCallback, useState, useMemo, useId } from 'react';
@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Camera,
   Filter,
+  Search,
   Edit2,
   User,
   Calendar,
@@ -33,8 +34,11 @@ import {
 } from '@/components/ui/select';
 import { PlainButton } from '@/components/ui/plain-button';
 import type { BCFTopic } from '@ifc-lite/bcf';
+import { PublishAllBar, TopicSyncMark } from './BCFTopicSync';
+import type { BcfPanelSync } from './useBcfPanelSync';
 import { useTranslation } from '@/i18n';
-import { StatusBadge, PriorityBadge, formatDate, TOPIC_STATUSES } from './bcfHelpers';
+import { compareBcfTopics, matchesBcfTopicSearch } from '@/lib/bcf-topic-number';
+import { StatusBadge, PriorityBadge, TopicNumber, formatDate, TOPIC_STATUSES } from './bcfHelpers';
 
 // ============================================================================
 // Types
@@ -42,11 +46,16 @@ import { StatusBadge, PriorityBadge, formatDate, TOPIC_STATUSES } from './bcfHel
 
 export interface BCFTopicListProps {
   projectName?: string;
+  /** Only for a project loaded from a live BCF server. */
+  sync?: BcfPanelSync | null;
   topics: BCFTopic[];
   onSelectTopic: (topicId: string) => void;
   onCreateTopic: () => void;
   statusFilter: string;
   onStatusFilterChange: (status: string) => void;
+  /** Text to find: an issue number (`42` or `#42`), or part of a title or description. */
+  search: string;
+  onSearchChange: (search: string) => void;
   author: string;
   onSetAuthor: (author: string) => void;
 }
@@ -57,11 +66,14 @@ export interface BCFTopicListProps {
 
 export function BCFTopicList({
   projectName,
+  sync,
   topics,
   onSelectTopic,
   onCreateTopic,
   statusFilter,
   onStatusFilterChange,
+  search,
+  onSearchChange,
   author,
   onSetAuthor,
 }: BCFTopicListProps) {
@@ -79,20 +91,16 @@ export function BCFTopicList({
     }
   }, [emailInput, onSetAuthor]);
   const filteredTopics = useMemo(() => {
-    if (!statusFilter || statusFilter === 'all') return topics;
+    const status = statusFilter && statusFilter !== 'all' ? statusFilter.toLowerCase() : null;
     return topics.filter(
-      (t) => t.topicStatus?.toLowerCase() === statusFilter.toLowerCase()
+      (t) => (status === null || t.topicStatus?.toLowerCase() === status) && matchesBcfTopicSearch(t, search)
     );
-  }, [topics, statusFilter]);
+  }, [topics, statusFilter, search]);
 
   // Sort by creation date (newest first); a topic read back from a
   // non-conformant source that omitted CreationDate has it undefined
   // (see @ifc-lite/bcf's reader.ts) and sorts as oldest, never fabricated.
-  const sortedTopics = useMemo(() => {
-    const time = (t: (typeof filteredTopics)[number]) =>
-      t.creationDate ? new Date(t.creationDate).getTime() : 0;
-    return [...filteredTopics].sort((a, b) => time(b) - time(a));
-  }, [filteredTopics]);
+  const sortedTopics = useMemo(() => [...filteredTopics].sort(compareBcfTopics), [filteredTopics]);
 
   return (
     <ResultView
@@ -103,8 +111,22 @@ export function BCFTopicList({
       // An empty workspace has no outcome to qualify: the empty state below says what to do instead.
       coverage={topics.length > 0 && <ResultCoverage status="uncertain" counts={t('bcf.resultChrome.shown', { count: sortedTopics.length })}
         incomplete={[t('bcf.resultChrome.coverageUnknown')]} />}
+      actions={sync && topics.length > 0 && <PublishAllBar sync={sync} />}
       filters={(
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border">
+        {topics.length > 0 && (
+          <div className="min-w-0 basis-full">
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              aria-label={t('bcf.topicList.searchLabel')}
+              placeholder={t('bcf.topicList.searchPlaceholder')}
+              leftIcon={<Search className="h-4 w-4" />}
+              className="h-8"
+            />
+          </div>
+        )}
         <Filter className="h-4 w-4 text-muted-foreground @max-3xs/panel:hidden" />
         <Select value={statusFilter} onValueChange={onStatusFilterChange}>
           <SelectTrigger className="h-8 min-w-16 flex-1 @max-3xs/panel:basis-24">
@@ -137,9 +159,11 @@ export function BCFTopicList({
             className="p-3 hover:bg-accent/50"
           >
             <div className="flex items-start justify-between gap-2 mb-1">
+              <TopicNumber topic={topic} />
               <h4 className="font-medium text-sm line-clamp-1 flex-1">
                 {topic.title}
               </h4>
+              <TopicSyncMark status={sync?.statuses.get(topic.guid)} />
               <StatusBadge status={topic.topicStatus} />
             </div>
             {topic.description && (
@@ -180,7 +204,7 @@ export function BCFTopicList({
         {sortedTopics.length === 0 && (
           <div className="flex flex-col items-center px-4 pb-6">
             {topics.length > 0 ? (
-              <ResultState kind="filtered" title={t('bcf.resultChrome.filtered')} />
+              <ResultState kind="filtered" title={t(search.trim() ? 'bcf.topicList.noMatches' : 'bcf.resultChrome.filtered')} />
             ) : (
               <EmptyState
                 align="start"

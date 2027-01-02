@@ -3,16 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
-import { Globe, Layers3, Map as MapIcon, Move3d, Sun, X } from 'lucide-react';
+import { Globe, Layers3, Map as MapIcon, Move3d, Sun } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
 import type { TranslationKey } from '@/i18n';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
-import { IconButton } from '@/components/ui/icon-button';
 import { PlainButton } from '@/components/ui/plain-button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
-import { getIfcLengthUnitScale, mergeProjectedCRS, supportsStandardGeoreferencing } from '@/lib/geo/effective-georef';
+import { getGeoreferenceLengthUnitScale, mergeProjectedCRS, supportsStandardGeoreferencing } from '@/lib/geo/effective-georef';
 import { isReadOnlyCoordinateOperation } from '@/components/viewer/properties/georef-notices';
 import { declareVerticalDatum, isVerticalDatumTarget } from '@/components/viewer/properties/georef-authoring';
 import { useSiteWorkspaceRequest, type SiteWorkspaceTab } from '@/lib/site-workspace/navigation';
@@ -91,7 +91,7 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
     return dataStore ? extractGeoreferencingOnDemand(dataStore) : null;
   }, [hostModel?.ifcDataStore]);
   const mergedCRS = useMemo(() => {
-    const lengthUnitScale = hostModel?.ifcDataStore ? getIfcLengthUnitScale(hostModel.ifcDataStore) : 1;
+    const lengthUnitScale = hostModel?.ifcDataStore ? getGeoreferenceLengthUnitScale(hostModel.ifcDataStore) : 1;
     return mergeProjectedCRS(hostGeoref?.projectedCRS, hostModelId ? georefMutations.get(hostModelId)?.projectedCRS : undefined, lengthUnitScale);
   }, [georefMutations, hostGeoref, hostModel?.ifcDataStore, hostModelId]);
   const georefEditable = placementAvailable && modelEditEnabled
@@ -100,8 +100,8 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
     && isVerticalDatumTarget(hostModelId, siteContextModels);
   const handleConfirmVerticalDatum = useCallback((verticalCrs: string) => {
     if (!hostModelId || !georefEditable || !mergedCRS) return;
-    declareVerticalDatum(hostModelId, t, verticalCrs, mergedCRS.verticalDatum);
-  }, [georefEditable, hostModelId, mergedCRS, t]);
+    declareVerticalDatum(hostModelId, t, verticalCrs, hostGeoref?.projectedCRS?.verticalDatum);
+  }, [georefEditable, hostGeoref?.projectedCRS?.verticalDatum, hostModelId, mergedCRS, t]);
 
   const selectHost = (modelId: string) => {
     const state = useViewerStore.getState();
@@ -127,13 +127,7 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={t('ribbon.view.siteGroup')}>
-      <header className="flex items-center gap-2 border-b px-3 py-2">
-        <Globe className="h-4 w-4 text-muted-foreground" />
-        <span className="flex-1 text-sm font-medium">{t('ribbon.view.siteGroup')}</span>
-        <IconButton label={t('siteContext.workspace.close')} className="h-6 w-6" onClick={onClose}>
-          <X className="h-3.5 w-3.5" />
-        </IconButton>
-      </header>
+      <PanelHeader icon={<Globe />} title={t('ribbon.view.siteGroup')} onClose={onClose} />
 
       <div className="border-b px-2 @max-3xs/panel:px-1 pt-2">
         {hostModelId && (
@@ -149,6 +143,9 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
               </Select>
             ) : <span className="truncate font-medium text-foreground">{models.get(hostModelId)?.name}</span>}
           </div>
+        )}
+        {!thirdPartyEnabled && (
+          <p className="mb-2 px-1 text-xs text-muted-foreground">{t('siteContext.workspace.offline')}</p>
         )}
         <div role="tablist" aria-label={t('ribbon.view.siteGroup')} className="flex flex-wrap gap-1 pb-2">
           {TABS.map(({ id, labelKey, Icon }) => {

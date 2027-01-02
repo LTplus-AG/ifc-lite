@@ -22,7 +22,7 @@ import { useTranslation } from '@/i18n';
 import type { ResultStatus } from '../result/StatusChip';
 import { statusLabelKey } from '../result/status-label';
 import { useActivityJournal } from '@/lib/activity/activity-journal';
-import { useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
+import { useBcfOutboxRunningCount } from '@/lib/bcf-publication/outbox-running-count';
 import { JOB_STATUS } from './activity-status';
 
 const ActivityTrayList = lazyChunk(() => import('./ActivityTrayList').then(module => ({ default: module.ActivityTrayList })));
@@ -66,7 +66,7 @@ export function ActivityTrayButton() {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const runningJobs = useActivityJournal(state => state.jobs.filter(job => job.outcome === 'running').length);
-  const runningPublications = useBcfOutbox(state => state.entries.filter(record => record.entries.some(entry => entry.state === 'sending')).length);
+  const runningPublications = useBcfOutboxRunningCount();
   const running = runningJobs + runningPublications;
   return (
     <>

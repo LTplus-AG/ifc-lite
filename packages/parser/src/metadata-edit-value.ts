@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getAttributeXsdTypes } from '@ifc-lite/data';
 import { getReference } from './attribute-helpers.js';
 import { getAttributeTypeForSchema } from './ifc-schema.js';
-import { getSchemaRegistryForVersion, type SchemaRegistry } from './generated/schema-registry-by-version.js';
+import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
+import { isNumberSlot } from './real-attribute-slots.js';
 
 /** Native edit values as the STEP reader observes them after serialization (#7195). */
 export function positionalMetadataValue(value: unknown): unknown {
@@ -27,16 +27,6 @@ export function positionalMetadataValue(value: unknown): unknown {
   return /^#\d+$/.test(token) ? getReference(token) ?? value : value;
 }
 
-/** Whether `registry` declares `type` as a REAL, such as `IfcPositiveLengthMeasure`. */
-function isRealType(type: string | undefined, registry: SchemaRegistry): boolean {
-  const seen = new Set<string>();
-  for (let cursor = type; cursor !== undefined && !seen.has(cursor); cursor = Object.hasOwn(registry.types, cursor) ? registry.types[cursor] : undefined) {
-    if (cursor.trim().toUpperCase() === 'REAL') return true;
-    seen.add(cursor);
-  }
-  return false;
-}
-
 export function namedMetadataValue(value: string, type: string, name: string, schema: string | undefined): unknown {
   const version = schema === 'IFC2X3' ? 'IFC2X3' : schema?.startsWith('IFC4X3') ? 'IFC4X3' : 'IFC4';
   const declared = getAttributeTypeForSchema(type, name, schema);
@@ -47,9 +37,7 @@ export function namedMetadataValue(value: string, type: string, name: string, sc
     if (token === '*') return '*';
     return `.${token.replace(/^\.|\.$/g, '').toUpperCase()}.`;
   }
-  const xsd = getAttributeXsdTypes(version, type, name);
-  // The XSD table also lists `xs:integer` for some lengths, such as the Width of an L profile (#14996).
-  if (xsd?.includes('xs:double') && (!xsd.includes('xs:integer') || isRealType(declared, registry))) {
+  if (isNumberSlot(version, type, name)) {
     const token = value.trim();
     if (token === '') return null;
     const number = Number(token);

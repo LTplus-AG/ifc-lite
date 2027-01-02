@@ -260,7 +260,10 @@ for (const confirmed of [true, false]) test(`Push to names a value the pushed fi
   }
   await waitFor(() => ui.textContent?.includes('Open saved version') === true, 'the push still completes');
   assert.equal(kept.mock.callCount(), 1);
-  assert.match(String(kept.mock.calls[0].arguments[0]), /^1 warning: The unit "furlong" could not be written for Pset_New\.A of IfcWall/);
+  const warning = String(kept.mock.calls[0].arguments[0]);
+  assert.match(warning, /^1 warning: The unit "furlong" could not be written/);
+  assert.match(warning, /The project unit will apply/);
+  assert.match(warning, /Pset_New\.A .*IfcWall/);
 });
 
 test('browsing reauthorizes after the saved file store changes while Cloud Sources is closed (#9638)', async () => {

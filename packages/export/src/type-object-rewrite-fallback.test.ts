@@ -107,6 +107,10 @@ describe('a type object whose HasPropertySets cannot be repointed keeps its line
     // partial success is what made this defect class hard to see in the first
     // place. The warning has to name the entity and say the pset went nowhere.
     expect(result.stats.warnings.filter((w) => SLOT_WARNING.test(w))).toHaveLength(1);
+    // #14777 The viewer can identify the type without inspecting the English text.
+    expect(result.stats.warningDetails).toContainEqual({
+      code: 'typeSetNoSlot', params: { id: WALL_TYPE_ID, slot: 5 }, message: result.stats.warnings[0],
+    });
     expect(result.stats.warnings[0]).toContain('property-set change was not applied');
   });
 

@@ -147,7 +147,8 @@ fn a_one_member_property_set_definition_set_is_unwrapped_10847() {
     let (out, dropped, warnings) = convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET(()));", "IFC4", "IFC2X3");
     assert_eq!((out.as_str(), dropped, warnings.len()), ("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),$);", 1, 1));
     let (out, dropped, warnings) = convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET((#9,#10)));", "IFC4X3", "IFC2X3");
-    // Each property set the set linked is lost.
+    // The line converter alone cannot give each set a relation of its own, so it drops them. The plain and
+    // merged writers cut the list to its first set before they convert (`relation_set_split`, #14665).
     assert_eq!((out.as_str(), dropped), ("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),$);", 2));
     assert_eq!(warnings, ["2 value(s) of a type the target slot does not accept left a slot the target requires as $, so the file is not valid against its header: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition (#10847)."]);
 }

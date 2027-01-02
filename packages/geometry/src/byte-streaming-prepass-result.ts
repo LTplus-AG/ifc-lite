@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { ProjectUnitColumns } from './project-unit-batches.js';
+
 export interface ByteStreamingPrePassResult {
   jobs: Uint32Array;
   totalJobs: number;
@@ -25,15 +27,23 @@ export interface ByteStreamingPrePassResult {
   styleFinishes?: Float32Array;
   /** Prepass-resolved plane-angle→radians scale (additive wire field). */
   planeAngleToRadians?: number;
+  /** Only from a file whose projects use different units (#14634). */
+  projectUnits?: ProjectUnitColumns;
   /** #407/#913 §2.3 per-element material colour lists (flat encoding). */
   materialElementIds?: Uint32Array;
   materialColorCounts?: Uint32Array;
   materialColors?: Uint8Array;
+  /** True when the single entity scan encountered any `IfcBlobTexture` record. */
+  hasBlobTexture?: boolean;
 }
 
 /**
- * Streamed once, right after `rtcOffset`, when the model's length-unit factor
- * is unusable (#7678): every element is refused, so the stream carries no
- * geometry. The data model is unaffected.
+ * Streamed once when an unusable length unit affects scheduled products.
+ * Full streams and worker pools also report a whole-file refusal with no jobs.
+ * Geometry from other projects with usable units can still follow.
  */
-export interface UnitRefusedEvent { type: 'unitRefused' }
+export interface UnitRefusedEvent {
+  type: 'unitRefused';
+  /** Other projects have usable length units. */
+  partial?: boolean;
+}

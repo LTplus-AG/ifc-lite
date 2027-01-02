@@ -24,6 +24,22 @@ const DECODER_SOURCE = `(() => {
   const functionSource = Function.prototype.call.bind(Function.prototype.toString);
   const isError = Error.isError;
   const isArray = Array.isArray;
+  const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
+  const typedArrayTagDesc = typedArrayProto
+    ? Object.getOwnPropertyDescriptor(typedArrayProto, Symbol.toStringTag)
+    : undefined;
+  const typedArrayTagGetter = typedArrayTagDesc && typedArrayTagDesc.get;
+  const typedArrayLengthDesc = typedArrayProto
+    ? Object.getOwnPropertyDescriptor(typedArrayProto, 'length')
+    : undefined;
+  const typedArrayLengthGetter = typedArrayLengthDesc && typedArrayLengthDesc.get;
+  const isUint8Array = (value) => {
+    try {
+      return typeof typedArrayTagGetter === 'function' && apply(typedArrayTagGetter, value, []) === 'Uint8Array';
+    } catch (_error) {
+      return false;
+    }
+  };
   const keys = Object.keys;
   const emptyRecord = Object.create;
   const setPrototype = Object.setPrototypeOf;
@@ -77,7 +93,8 @@ const DECODER_SOURCE = `(() => {
         ? input.toJSON : undefined;
       let projected = typeof hook === 'function' ? apply(hook, input, [key]) : input;
       const array = projected !== null && typeof projected === 'object' && isArray(projected);
-      if (!array && projected !== null && typeof projected === 'object') projected = unbox(projected);
+      const uint8 = !array && projected !== null && typeof projected === 'object' && isUint8Array(projected);
+      if (!array && !uint8 && projected !== null && typeof projected === 'object') projected = unbox(projected);
       if (typeof projected === 'bigint') {
         if (consoleMode) return '[BigInt]';
         throw new TypeError('Sandbox value contains a BigInt');
@@ -88,12 +105,22 @@ const DECODER_SOURCE = `(() => {
       if (has(ancestors, projected)) throw cycle;
       add(ancestors, projected);
       try {
-        if (array) {
-          const length = trunc(+projected.length);
+        if (array || uint8) {
+          const length = uint8 && typeof typedArrayLengthGetter === 'function'
+            ? apply(typedArrayLengthGetter, projected, [])
+            : trunc(+projected.length);
           if (length > maxNodes - count) throw new RangeError('Sandbox value exceeds decoding size');
           const result = setPrototype([], null);
-          for (let i = 0; i < length; i++) {
-            result[i] = snapshot(projected[i], toString(i), depth + 1);
+          if (uint8) {
+            if (length > 0 && depth + 1 > maxDepth) throw new RangeError('Sandbox value exceeds decoding depth');
+            count += length;
+            for (let i = 0; i < length; i++) {
+              result[i] = projected[i];
+            }
+          } else {
+            for (let i = 0; i < length; i++) {
+              result[i] = snapshot(projected[i], toString(i), depth + 1);
+            }
           }
           return result;
         }

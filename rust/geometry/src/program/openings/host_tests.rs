@@ -189,3 +189,43 @@ fn an_opening_standard_case_takes_both_opening_fast_paths() {
         assert_eq!(calls.get(), 0, "{ifc_type:?}: no block callback for an all-extrusion host");
     }
 }
+
+fn run_far_openings(count: u32) -> (Mesh, usize, usize) {
+    use std::fmt::Write;
+
+    let mut far = SOURCE.replace(
+        "#30=IFCCARTESIANPOINT((3.,-0.2,-1.));",
+        "#30=IFCCARTESIANPOINT((50.,-0.2,-1.));",
+    );
+    let ids: Vec<u32> = (100..100 + count).collect();
+    for id in &ids {
+        write!(far, "\n#{id}=IFCOPENINGELEMENT('block',$,$,$,$,$,#34,$);").unwrap();
+    }
+    let (router, calls) = router(usize::MAX);
+    let mut decoder = EntityDecoder::new(&far);
+    let host = decoder.decode_by_id(10).unwrap();
+    let voids = [(10, ids)].into_iter().collect();
+    let cut = router.process_element_with_voids(&host, &mut decoder, &voids).unwrap();
+    (cut, calls.get(), classified(&router))
+}
+
+/// A slab split into parts gives every part all of the slab's openings
+/// (#14136). Above 32, the first miss still appears in diagnostics (#10510)
+/// and later misses skip the probes after their bodies are meshed.
+#[test]
+fn only_the_first_opening_outside_the_host_is_classified_14136() {
+    let (single, single_cost, _) = run_far_openings(1);
+    let (cut, cost, count) = run_far_openings(33);
+
+    assert_eq!(count, 1);
+    assert_eq!(cost, single_cost + 32, "only the body of each further miss");
+    assert_eq!(cut.triangle_count(), 12, "nothing is cut from the box");
+    assert_eq!((cut.positions, cut.indices), (single.positions, single.indices));
+}
+
+/// Keep every opening in ordinary hosts, even when its bounds miss the wall.
+#[test]
+fn all_openings_are_classified_at_the_limit_14136() {
+    let (_, _, count) = run_far_openings(32);
+    assert_eq!(count, 32);
+}

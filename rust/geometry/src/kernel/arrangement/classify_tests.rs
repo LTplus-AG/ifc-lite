@@ -362,3 +362,56 @@ fn parity_is_exact_on_every_segment_of_a_small_integer_grid() {
     assert!(asked > 500_000, "the grid shrank to {asked} segments");
     assert_eq!(wrong, 0, "of {asked} segments");
 }
+
+/// Signed volume of a closed outward-wound triangle mesh via the divergence theorem.
+fn mesh_volume(tris: &[Tri]) -> f64 {
+    tris.iter()
+        .map(|t| super::dot3(t[0], super::cross3(t[1], t[2])))
+        .sum::<f64>()
+        / 6.0
+}
+
+/// Subtracting two disjoint through-cutters removes both cavities from the host.
+#[test]
+fn disjoint_cutters_remove_both_cavities() {
+    let host = box_mesh([0.0, 0.0, 0.0], [10.0, 4.0, 2.0]);
+    let cut_a = box_mesh([1.0, 1.0, -1.0], [3.0, 3.0, 3.0]);
+    let cut_b = box_mesh([6.0, 1.0, -1.0], [9.0, 3.0, 3.0]);
+    let comps: [&[Tri]; 2] = [&cut_a, &cut_b];
+    let (result, changed) =
+        crate::kernel::arrangement::difference_all(&host, &comps).expect("conforming difference");
+    assert!(changed, "disjoint through-cutters must modify the host");
+    // Host volume = 10 * 4 * 2 = 80; cavities = 2 * 2 * 2 + 3 * 2 * 2 = 20; remaining = 60.
+    let vol = mesh_volume(&result);
+    assert!(
+        (vol - 60.0).abs() < 1e-6,
+        "expected remaining volume 60.0 after two disjoint cuts, got {vol}"
+    );
+}
+
+/// Intersecting two overlapping boxes keeps only their shared volume within the host bounds.
+#[test]
+fn box_intersection_keeps_only_overlap_volume() {
+    let a = box_mesh([0.0, 0.0, 0.0], [4.0, 4.0, 4.0]);
+    let b = box_mesh([2.0, 1.0, 1.0], [6.0, 3.0, 3.0]);
+    let result = crate::kernel::arrangement::boolean(
+        &a,
+        &b,
+        crate::kernel::arrangement::BoolOp::Intersection,
+    );
+    // Overlap is [2, 4] x [1, 3] x [1, 3] -> volume = 2 * 2 * 2 = 8.
+    let vol = mesh_volume(&result);
+    assert!(
+        (vol - 8.0).abs() < 1e-6,
+        "expected overlap volume 8.0, got {vol}"
+    );
+    let max_x = result
+        .iter()
+        .flatten()
+        .map(|p| p[0])
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        max_x <= 4.0 + 1e-6,
+        "intersection triangle escaped host x <= 4.0 bound: max_x = {max_x}"
+    );
+}

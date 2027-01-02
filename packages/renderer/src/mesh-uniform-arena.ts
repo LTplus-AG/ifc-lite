@@ -205,14 +205,31 @@ export class MeshUniformArena {
       this.free.push(slot);
     }
     this.retired = [];
-    // Return wholly unused pages to the driver (a cleared model must not pin
-    // its peak uniform footprint), keeping one so the next load starts warm.
+    // Choose pages in retirement order. If all emptied, keep the last one
+    // warm, even when it was not the last page allocated.
+    let remaining = this.pages.length;
     for (const page of emptied) {
-      if (page.live !== 0 || this.pages.length <= 1) continue;
-      this.pages.splice(this.pages.indexOf(page), 1);
+      if (page.live !== 0 || remaining <= 1) {
+        emptied.delete(page);
+        continue;
+      }
       this.emptiedBuffers.push(page.buffer);
-      for (let i = this.free.length - 1; i >= 0; i--) if (this.free[i]!.page === page) this.free.splice(i, 1);
+      remaining--;
     }
+    if (emptied.size === 0) return;
+
+    // Compact once per flush. Preserve draw upload order and the free
+    // stack's pop order, including slots returned in earlier frames.
+    let kept = 0;
+    for (const page of this.pages) {
+      if (!emptied.has(page)) this.pages[kept++] = page;
+    }
+    this.pages.length = kept;
+    kept = 0;
+    for (const slot of this.free) {
+      if (!emptied.has(slot.page)) this.free[kept++] = slot;
+    }
+    this.free.length = kept;
   }
 }
 

@@ -1,0 +1,7 @@
+diff --git a/apps/viewer/src/lib/param-draft/actions.ts b/apps/viewer/src/lib/param-draft/actions.ts
+--- a/apps/viewer/src/lib/param-draft/actions.ts
++++ b/apps/viewer/src/lib/param-draft/actions.ts
+@@ -99,2 +99,3 @@
+       stop();
++      if (!isCurrent()) throw changed();
+       const paths = [...new Set([...content.paths, ...result.applied.map(({ path }) => path)])];

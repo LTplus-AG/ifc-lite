@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use super::plan::{self, ModelIndex};
 use super::spatial::SpatialLookup;
+use super::units::{self, UnitReconciliation};
 use super::MergedModel;
 
 /// The first model's project, shared infrastructure and spatial containers,
@@ -20,7 +21,7 @@ pub(super) struct FirstModelFacts {
 }
 
 impl FirstModelFacts {
-    pub(super) fn build(first_model: &MergedModel, primary_scale: f64) -> Self {
+    pub(super) fn build(first_model: &MergedModel, primary_scale: f64, reconciliation: UnitReconciliation) -> Self {
         // `None`: the emit loop re-resolves model 0 at i == 0 and is the scan
         // that gets reported (CodeRabbit, PR #3766).
         let first = ModelIndex::build(first_model.content);
@@ -32,7 +33,8 @@ impl FirstModelFacts {
             .filter(|(_, id)| first_included.contains(id))
             .map(|(&ty, &id)| (ty, id))
             .collect();
-        let spatial_lookup = SpatialLookup::build(&first, |id| first_included.contains(&id), primary_scale);
+        let foreign = units::in_other_units(first_model.content, primary_scale, reconciliation);
+        let spatial_lookup = SpatialLookup::build_without(&first, |id| first_included.contains(&id), foreign, primary_scale);
         Self { canonical_project, first_infra, spatial_lookup }
     }
 }

@@ -106,20 +106,30 @@ export function packExtraClip(
  */
 export const extraClipWgsl = extraClipWgslFor(MAX_EXTRA_CLIP_PLANES);
 
-/** The same WGSL for a block of `capacity` planes ({@link MAX_CAP_CLIP_PLANES} in the cap shaders). */
+/**
+ * The same WGSL for a block of `capacity` planes ({@link MAX_CAP_CLIP_PLANES} in the cap shaders).
+ *
+ * One test per slot, with a constant index, instead of a loop: with more than 8 planes, Apple GPUs
+ * (Metal, seen on an M5 Pro in Chrome 152 and 159) read nothing through a loop index from a struct passed by
+ * value, so no plane clipped the overlay lines and cap outlines. Copying the struct first does not
+ * help. It still stops at the first slot past the count.
+ */
 export function extraClipWgslFor(capacity: number): string {
+  const slots = Array.from({ length: capacity }, (_, i) => `
+          if (clip.planeInfo.x <= ${i}u) { return false; }
+          if (beyondExtraPlane(clip.planes[${i}], (clip.planeInfo.y & ${1 << i}u) != 0u, p)) { return true; }`);
   return `
         struct ExtraClip {
           planeInfo: vec4<u32>,            // x = plane count, y = flipped bit mask
           planes: array<vec4<f32>, ${capacity}>, // xyz = normal, w = distance
         }
 
+        fn beyondExtraPlane(plane: vec4<f32>, flipped: bool, p: vec3<f32>) -> bool {
+          return (dot(p, plane.xyz) - plane.w) * select(1.0, -1.0, flipped) > 0.0;
+        }
+
         // True when p is on the removed side of ANY extra plane.
-        fn extraClipClipped(clip: ExtraClip, p: vec3<f32>) -> bool {
-          for (var i = 0u; i < clip.planeInfo.x; i = i + 1u) {
-            let side = select(1.0, -1.0, ((clip.planeInfo.y >> i) & 1u) == 1u);
-            if ((dot(p, clip.planes[i].xyz) - clip.planes[i].w) * side > 0.0) { return true; }
-          }
+        fn extraClipClipped(clip: ExtraClip, p: vec3<f32>) -> bool {${slots.join('')}
           return false;
         }
 `;

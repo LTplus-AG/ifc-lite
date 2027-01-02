@@ -143,10 +143,7 @@ export async function runSelectiveClippingWitness(): Promise<SelectiveClippingRe
           stage = `CPU raycast id=${id} y=${y}`;
           const cpu = renderer.raycastScene(screen.x, screen.y, visibility)?.intersection.expressId ?? null;
           row.checked++;
-          // The existing pick transport stores 30-bit IDs. Its clipping lookup
-          // must still use the full ID, independently of the encoded sample.
-          const pickId = family === 'wide-instanced' ? id & 0x3FFFFFFF : id;
-          if (color !== expected || gpu !== (expected ? pickId : null) || cpu !== (expected ? id : null)) row.mismatches.push({ id, x, y, expected, color, gpu, cpu });
+          if (color !== expected || gpu !== (expected ? id : null) || cpu !== (expected ? id : null)) row.mismatches.push({ id, x, y, expected, color, gpu, cpu });
         }
         // Visibility partitioning is tested through Renderer above. The depth oracle
         // tests the production ShadowPass clipping itself on the real scene buffers.

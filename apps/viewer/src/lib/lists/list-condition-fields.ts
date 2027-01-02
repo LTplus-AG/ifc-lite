@@ -5,7 +5,14 @@
 /** The field vocabulary of a Lists value predicate (#6190), the one place the
  * List-value editor reads which levels, zone modes, axes and operators exist.
  * Stored spellings are the Lists engine's; changing one changes saved lists. */
-import { listConditionValueKind, type ConditionOperator, type PropertyCondition } from '@ifc-lite/lists';
+import {
+  listConditionValueKind,
+  ZONE_MODE_BREAKDOWN,
+  ZONE_MODE_VOLUME,
+  type ConditionOperator,
+  type ListDefinition,
+  type PropertyCondition,
+} from '@ifc-lite/lists';
 import type { ZoneSet } from '@/lib/zones';
 
 export type ConditionSource = PropertyCondition['source'];
@@ -25,6 +32,20 @@ export const ZONE_MODE_BREAKDOWN_LABEL = 'Volume breakdown (mesh)';
 export const ZONE_MODES = [ZONE_MODE_NAME, ZONE_MODE_STRADDLES, ZONE_MODE_VOLUME_LABEL, ZONE_MODE_BREAKDOWN_LABEL] as const;
 
 export const GEOMETRY_AXES = ['X', 'Y', 'Z', 'TriangleCount'] as const;
+
+const isZoneVolumeField = (source: string | undefined, propertyName: string | undefined): boolean => {
+  if (source !== 'zone') return false;
+  const mode = (propertyName ?? '').toLowerCase();
+  return mode === ZONE_MODE_VOLUME || mode === ZONE_MODE_BREAKDOWN;
+};
+
+/** `true` when a list reads zone apportionment volumes, which invalidate on pending/completed scene drains. */
+export function listReadsZoneVolumes(list: ListDefinition): boolean {
+  return list.columns.some((c) => isZoneVolumeField(c.source, c.propertyName))
+    || list.groups.some((group) => group.rules.some((rule) =>
+      rule.kind === 'listCondition' && isZoneVolumeField(rule.source, rule.propertyName)))
+    || (list.legacyConditions?.some((c) => isZoneVolumeField(c.source, c.propertyName)) ?? false);
+}
 
 /** The operators that can match the value the Lists engine reads for this
  *  source and mode (`listConditionValueKind`): a zone volume offers

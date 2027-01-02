@@ -51,10 +51,11 @@ export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteAppl
     handlers.onRejectedWrite(collabNotice.entityDeleted(entityId));
     return true;
   };
-  const { onPsetDelete } = handlers;
+  const { onPsetDelete, onQuantity, onQuantityDelete, onQsetDelete } = handlers;
   return {
     isLocallyDeleted: (modelId, entityId) => handlers.isLocallyDeleted(modelId, entityId),
     onRejectedWrite: (reason) => handlers.onRejectedWrite(reason),
+    viewForModel: handlers.viewForModel?.bind(handlers),
     onProperty: (modelId, entityId, ...rest) => {
       if (!refused(modelId, entityId)) handlers.onProperty(modelId, entityId, ...rest);
     },
@@ -64,8 +65,17 @@ export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteAppl
     onAttribute: (modelId, entityId, ...rest) => {
       if (!refused(modelId, entityId)) handlers.onAttribute(modelId, entityId, ...rest);
     },
-    onPsetDelete: onPsetDelete && ((modelId, entityId, pset) => {
-      if (!refused(modelId, entityId)) onPsetDelete.call(handlers, modelId, entityId, pset);
+    onPsetDelete: onPsetDelete && ((modelId, entityId, ...rest) => {
+      if (!refused(modelId, entityId)) onPsetDelete.call(handlers, modelId, entityId, ...rest);
+    }),
+    onQuantity: onQuantity && ((modelId, entityId, ...rest) => {
+      if (!refused(modelId, entityId)) onQuantity.call(handlers, modelId, entityId, ...rest);
+    }),
+    onQuantityDelete: onQuantityDelete && ((modelId, entityId, ...rest) => {
+      if (!refused(modelId, entityId)) onQuantityDelete.call(handlers, modelId, entityId, ...rest);
+    }),
+    onQsetDelete: onQsetDelete && ((modelId, entityId, ...rest) => {
+      if (!refused(modelId, entityId)) onQsetDelete.call(handlers, modelId, entityId, ...rest);
     }),
     onPlacement: handlers.onPlacement?.bind(handlers),
     onEntityDelete: handlers.onEntityDelete?.bind(handlers),

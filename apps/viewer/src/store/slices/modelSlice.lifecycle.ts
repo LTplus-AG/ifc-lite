@@ -191,6 +191,11 @@ export function removeModelFromState(get: () => ViewerState, set: ModelSliceSet,
   // model's global ids and leave every survivor's alone.
   federationRegistry.unregisterModel(modelId);
 
+  // Cancel any in-progress measurement gesture against a model that is leaving
+  // the federation; completed rows are retained and marked stale by
+  // `modelPlacementTeardown` below.
+  cross.resetMeasureGesture?.();
+
   // One composed patch, built by the slices that own the fields
   // (`store/teardown-registry.ts`) — including `dataSlice`'s scoped purge of
   // the mesh-colour backup, which used to be computed here.
@@ -216,6 +221,11 @@ export function clearAllModelsFromState(get: () => ViewerState, set: ModelSliceS
   const crossClear: Partial<ViewerState> = get();
   crossClear.clearIdsValidationReport?.();
   crossClear.clearSourceTags?.();
+  // Full federation teardown (multi-file refresh, realignment, clear) drops
+  // every model and empties `placementStaleMeasurements`, so clear all
+  // measurement rows and active gestures through the slice action, matching
+  // `resetViewerState`.
+  crossClear.resetAllMeasurementState?.();
   // Same staleness as `removeModel` above, for the full-teardown path.
   if (crossClear.pointCloudDeviationComputed) {
     crossClear.setPointCloudDeviationComputed?.(false);

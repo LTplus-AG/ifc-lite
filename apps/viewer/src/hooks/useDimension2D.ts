@@ -126,22 +126,15 @@ export function useDimension2D(p: UseDimension2DParams) {
     lastPlaneKey.current = planeKey;
     useViewerStore.getState().cancelDimension2D();
   }, [planeKey]);
-  // Shift pressed or released without moving the pointer: the preview follows,
-  // so it shows the orientation the next click commits.
   useEffect(() => {
     if (!toolActive) return;
+    // Shift changes the preview even when the pointer stays still.
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Shift') setLockAxis(e.type === 'keydown'); };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('keyup', onKey);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey); };
-  }, [toolActive]);
-  // Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z and Ctrl+Y redo, only while this tool is active. Capture phase
-  // on window, so the dimension history is replayed instead of the global workspace history (whose
-  // dispatcher also listens on window) and never both. Text fields and panels with their own history
-  // (`data-own-history`: Gantt, IDS Studio) keep their keys, and so does the workspace history whenever
-  // the dimension stack in that direction is empty.
-  useEffect(() => {
-    if (!toolActive) return;
+    // Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z and Ctrl+Y redo, only while this tool is active. Capture phase
+    // on window, so the dimension history is replayed instead of the global workspace history (whose
+    // dispatcher also listens on window) and never both. Text fields and panels with their own history
+    // (`data-own-history`: Gantt, IDS Studio) keep their keys, and so does the workspace history whenever
+    // the dimension stack in that direction is empty.
     const onHistoryKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return;
       const target = e.target;
@@ -156,8 +149,14 @@ export function useDimension2D(p: UseDimension2DParams) {
       e.stopPropagation();
       if (redo) state.redoDimension2D(); else state.undoDimension2D();
     };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKey);
     window.addEventListener('keydown', onHistoryKey, true);
-    return () => window.removeEventListener('keydown', onHistoryKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('keydown', onHistoryKey, true);
+    };
   }, [toolActive]);
   // Any model switch ends a drag for good (even A→B→A before the next move), so a drag
   // never moves or records against markup it did not start on.

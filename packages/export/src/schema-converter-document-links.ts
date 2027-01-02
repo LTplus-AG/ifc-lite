@@ -24,6 +24,7 @@ import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, type SourceRecords } from './schema-converter-structural-source.js';
 import { readStepSlots } from './step-argument-parser.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 const DOC = 'IFCDOCUMENTINFORMATION';
 const REF = 'IFCDOCUMENTREFERENCE';
@@ -115,17 +116,11 @@ export class DocumentLinks {
     return `${record.prefix}${slots.join(',')}${record.suffix}`;
   }
 
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
     return [
-      ...(this.listedAgain > 0
-        ? [`${this.listedAgain} IfcDocumentReference listing(s) past a reference's first IfcDocumentInformation were dropped: IFC4 ReferencedDocument names one document (#10846).`]
-        : []),
-      ...(this.unnamed.size > 0
-        ? [`${this.unnamed.size} IfcDocumentReference Name(s) were dropped (the source breaks IFC2X3 WR1 too): IFC4 WR1 gives a reference a Name only when it has no ReferencedDocument, whose Name stands (#10846).`]
-        : []),
-      ...(this.nameOnly.size > 0
-        ? [`${this.nameOnly.size} IfcDocumentReference(s) identified only by Name keep it and lose their IfcDocumentInformation link (the source breaks IFC2X3 WR1): IFC4 WR1 forbids Name beside ReferencedDocument, and IfcExternalReference.WR1 needs Location, Identification or Name (#10846).`]
-        : []),
+      ...(this.listedAgain > 0 ? [codedLine(details, 'documentListings', { count: this.listedAgain })] : []),
+      ...(this.unnamed.size > 0 ? [codedLine(details, 'documentNames', { count: this.unnamed.size })] : []),
+      ...(this.nameOnly.size > 0 ? [codedLine(details, 'documentLinks', { count: this.nameOnly.size })] : []),
     ];
   }
 }

@@ -280,10 +280,19 @@ export abstract class RendererState {
     // cloud upload, mesh load, overlay upload, and the public setModelBounds —
     // share one owner instead of a private field. Camera notification stays at
     // the call sites: they do not all push under the same policy.
-    /* @internal */ protected readonly modelBoundsTracker = new ModelBoundsTracker({
+    private readonly trackedBounds = new ModelBoundsTracker({
         meshBounds: () => this.computeMeshBounds(),
         pointCloudBounds: () => this.pointCloudRenderer?.getBounds() ?? null,
     });
+    private boundsEpoch = 0;
+    /* @internal */ protected get modelBoundsTracker(): ModelBoundsTracker {
+        // Refresh once on first use after a full clear when no extent-defining overlay survived.
+        if (this.boundsEpoch !== this.scene.clearEpoch) {
+            if (!this.overlays.hasExtentOverlays()) this.trackedBounds.recompute();
+            this.boundsEpoch = this.scene.clearEpoch;
+        }
+        return this.trackedBounds;
+    }
 
     /** Read-only view of the tracked scene AABB (live reference, not a copy). */
     /* @internal */ protected get modelBounds(): ModelBoundsBox | null {
@@ -370,6 +379,7 @@ export abstract class RendererState {
         this.scene = new Scene(() => this.requestRender(), (withInstanced) => this.picker?.canPickLanes(withInstanced) === true, (error) => this.reportUploadLoss(error));
         this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
         this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.parkedPipeline ? null : this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
+        this.pickingManager.setPickSourceRevision(() => this.pickSources.identityRevision());
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
         this.raycastEngine.viewStampExtra = () => String(this._pickClipRevision.revision); // a section change exposes other surfaces
         this._recoveryHost = this.createRecoveryHost();

@@ -17,7 +17,7 @@
 
 import type { DecodedPointChunk } from '../types.js';
 import {
-  decodeAsciiPoints,
+  decodeAsciiSource,
   type AsciiPointsFormat,
 } from '../formats/ascii-points.js';
 import type {
@@ -25,6 +25,15 @@ import type {
   PointSourceInfo,
   StreamingPointSource,
 } from './types.js';
+
+// The worker rebuilds the source on reopen. Only that new instance is a
+// repeat, even if a different opening happens to read the same Blob.
+const reopens = new WeakSet<AsciiPointsStreamingSource>();
+
+/** Internal to the decode worker. */
+export function markAsciiReopen(source: AsciiPointsStreamingSource): void {
+  reopens.add(source);
+}
 
 export class AsciiPointsStreamingSource implements StreamingPointSource {
   private blob: Blob;
@@ -58,7 +67,7 @@ export class AsciiPointsStreamingSource implements StreamingPointSource {
     const buf = await this.blob.arrayBuffer();
     abortIfAborted(signal);
     const bytes = new Uint8Array(buf);
-    const fullChunk = decodeAsciiPoints(bytes, this.format, this.originOffset);
+    const fullChunk = decodeAsciiSource(bytes, this.format, this.originOffset, reopens.has(this));
     this.chunk = applyStride(fullChunk, this.downsample.stride);
     return {
       totalPointCount: this.chunk.pointCount,

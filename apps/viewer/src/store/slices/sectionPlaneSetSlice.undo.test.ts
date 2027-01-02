@@ -8,6 +8,9 @@
  */
 
 import '@/test/setup-dom.js';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { useViewerStore } from '../index.js';
@@ -82,5 +85,50 @@ describe('Undo after Clear all (#7545)', () => {
     state().undoSectionChange();
     assert.equal(set().length, 4, 'the three cleared planes and the one added since');
     assert.equal(new Set(names().map((n) => n.toLowerCase())).size, 4);
+  });
+});
+
+describe('Alignment bridge invalidation on active plane switch', () => {
+  it('activateSectionPlane cancels a pending first-load chooseAlignmentModeLazy()', async () => {
+    const bridgePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../lib/section/alignment-bridge.ts');
+    assert.equal(existsSync(bridgePath), true, 'Expected boot-light alignment-bridge.ts module');
+    const bridge = await import('../../lib/section/alignment-bridge.js');
+
+    state().addSectionPlane('down');
+    const savedId = state().sectionPlane.id;
+    useViewerStore.setState((s) => ({
+      sectionPlane: {
+        ...s.sectionPlane,
+        custom: {
+          normal: [0, 1, 0],
+          distance: 0,
+          pickedAt: [0, 0, 0],
+          tangent: [1, 0, 0],
+          bitangent: [0, 0, 1],
+          alignment: {
+            modelId: 'model-1',
+            expressId: 42,
+            geometricHorizontalDistanceMeters: 10,
+            geometricHorizontalLengthMeters: 100,
+          },
+        },
+      },
+    }));
+    assert.equal(state().prepareNewSectionPlane(), true);
+    assert.notEqual(state().sectionPlane.id, savedId);
+
+    bridge.chooseAlignmentModeLazy();
+    state().activateSectionPlane(savedId);
+
+    const controllerMod = await import('../../lib/section/alignment-controller.js');
+    try {
+      await new Promise<void>((resolveTimer) => { setTimeout(resolveTimer, 0); });
+      assert.equal(state().sectionPlane.id, savedId);
+      assert.equal(controllerMod.useAlignmentToolState.getState().choosing, false);
+      assert.equal(state().sectionPlane.custom?.alignment?.expressId, 42);
+    } finally {
+      controllerMod.useAlignmentToolState.setState({ choosing: false, busy: false, error: undefined });
+      state().resetViewerState();
+    }
   });
 });

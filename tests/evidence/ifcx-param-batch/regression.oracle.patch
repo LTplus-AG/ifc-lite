@@ -1,0 +1,7 @@
+diff --git a/packages/cli/src/param-batch/batch.ts b/packages/cli/src/param-batch/batch.ts
+--- a/packages/cli/src/param-batch/batch.ts
++++ b/packages/cli/src/param-batch/batch.ts
+@@ -88,2 +88,3 @@
+   if (meshed.status !== 'ok') return { problems: [{ code: meshed.status === 'pending' ? 'pending' : meshed.code ?? 'geometry', path: meshed.path, message: plain(meshed.message) }] };
++  if (meshed.sourceHash !== result.sourceHash) throw new InputError(`row ${row}: the evaluator and the kernel read different values. ${VERSIONS}`);
+   if (!meshed.children.some((child) => !child.invisible && child.mesh.indices.length > 0)) return { problems: [{ code: 'geometry', message: 'the row has no visible body' }] };

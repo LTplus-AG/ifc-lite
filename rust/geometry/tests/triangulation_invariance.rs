@@ -53,7 +53,8 @@
 //!
 //! [`MAX_FIXTURE_BYTES`] filters `discover_models()` BEFORE any file is opened,
 //! so an oversized fixture is not merely un-pinned in the golden above — the
-//! sweep never reads it at all. Two `ara3d` fixtures are excluded that way:
+//! sweep never reads it at all. [`OVER_THE_SIZE_LIMIT`] names every model that
+//! is excluded that way. This lane covers two of them:
 //! `ISSUE_053_20181220Holter_Tower_10.ifc` (169 MB) and
 //! `ISSUE_068_ARK_NUS_skolebygg.ifc` (54 MB). AGENTS.md's perf section already
 //! names this exact class as the one where "every shipped regression has
@@ -138,7 +139,7 @@ use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// The gated corpus: every `.ifc` in `tests/models/manifest.json` up to
+/// The gated corpus: every IFC model in `tests/models/manifest.json` up to
 /// `MAX_FIXTURE_BYTES`, resolved on disk.
 ///
 /// Driven by the MANIFEST, not by walking the filesystem. No fixture is tracked in
@@ -180,34 +181,35 @@ fn crate_dir() -> PathBuf {
 /// repeat across the manifest under different vendor directories, and keying on
 /// them would let one model's hosts answer for another's.
 fn discover_models() -> Vec<(String, PathBuf)> {
-    let models = crate_dir().join("..").join("..").join("tests/models");
-    let Ok(raw) = std::fs::read_to_string(models.join("manifest.json")) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, PathBuf)> = json["files"]
-        .as_array()
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|f| f["path"].as_str())
-                .filter(|p| p.ends_with(".ifc"))
-                .map(|rel| (rel.to_string(), models.join(rel)))
-                // Size checked against the file ON DISK, not the manifest's recorded
-                // `size`: a stale manifest or a replaced fetch would otherwise let an
-                // oversized fixture through and silently change the swept population.
-                .filter(|(_, p)| {
-                    std::fs::metadata(p)
-                        .map(|m| m.is_file() && m.len() <= MAX_FIXTURE_BYTES)
-                        .unwrap_or(false)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    out
+    ifc_lite_testkit::catalogued_ifc_models()
+        .into_iter()
+        // Size checked against the file ON DISK, not the manifest's recorded
+        // `size`: a stale manifest or a replaced fetch would otherwise let an
+        // oversized fixture through and silently change the swept population.
+        .filter(|m| std::fs::metadata(&m.path).is_ok_and(|f| f.is_file() && f.len() <= MAX_FIXTURE_BYTES))
+        .map(|m| (m.rel, m.path))
+        .collect()
+}
+
+/// The models the default sweep leaves out for their size. The first two have
+/// the heavy lane below; nothing sweeps the other two.
+const OVER_THE_SIZE_LIMIT: [&str; 4] = [
+    ISSUE_053_MODEL,
+    ISSUE_068_MODEL,
+    "ara3d/ISSUE_098_R8_F1_MAB_AR_M3_XX_XXX_MO_7000.IFC",
+    "various/O-S1-BWK-BIM architectural - BIM bouwkundig.ifc",
+];
+
+/// A model over the limit drops out of the sweep without failing anything, so
+/// each one has to be named above. Needs only the manifest, no fixture.
+#[test]
+fn every_model_over_the_size_limit_is_named() {
+    let over: Vec<String> = ifc_lite_testkit::catalogued_ifc_models()
+        .into_iter()
+        .filter(|m| m.size > MAX_FIXTURE_BYTES)
+        .map(|m| m.rel)
+        .collect();
+    assert_eq!(over, OVER_THE_SIZE_LIMIT, "the models the default sweep leaves out changed");
 }
 
 /// Corpus floor. Every other check here is an upper bound or a per-host
@@ -1619,16 +1621,24 @@ fn issue_4627_candidate_failures_preserve_prior_analytic_cuts() {
                 // IfcOpenShell 0.8.2 reads 0.019690 m3 and 3.3908 m2).
                 // 148 -> 20 unbisected, 3.3907 m2 still.
                 (11690, 0, 0, 20, 0),
-                (31156, 0, 0, 68, 0),
+                // #14136: the openings of #31156, #25914 and #10191 repeat holes
+                // their own shapes already have. They are no longer cut again, so
+                // each host now has the triangles it has without its openings
+                // (68 -> 72, 100 -> 84 with strict 22 -> 6, 44 -> 48). Closed as
+                // before; the volume of #31156 moves by +0.04%.
+                (31156, 0, 0, 72, 0),
                 (17553, 0, 0, 12, 0),
                 (17615, 0, 0, 12, 0),
-                (25914, 0, 22, 100, 0),
+                (25914, 0, 6, 84, 0),
+                // #14136: closed with both triangulators. The alternate drops the
+                // corners that lie on a straight edge; the seam step puts them back.
+                (7834, 0, 57, 188, 0),
                 (26610, 0, 0, 20, 0),
                 // rvt01 wall hosts the #3977 local-frame selector must leave
                 // closed (pinned after 0e8a42175 tore #10191 open via a -Z cutter depth).
                 // #7292: preserve the ordinary exactly closed boundary; the
                 // stronger exact fixture below checks both triangulators.
-                (10191, 0, 0, 44, 0),
+                (10191, 0, 0, 48, 0),
                 // #8047: retain the supported convex thin patches instead of
                 // dropping their finite faces. DEFAULT now closes; the exact
                 // boundary is checked separately below, beyond this 1mm pin.
@@ -2600,6 +2610,32 @@ fn issue_8047_rvt26681_supported_thin_patches_preserve_exact_closure() {
         "retained finite patches must pair at the actual represented coordinates");
     assert_eq!(edge_stats(&mesh).open, 0,
         "the public millimetre boundary must remain closed too");
+}
+
+#[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
+#[test]
+fn issue_15940_plaster_with_its_notch_keeps_the_authored_shape() {
+    let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _reset = AltTriangulatorReset;
+    set_alt(false);
+    let Some(content) = ifc_lite_testkit::fixture_text("various/rvt01.ifc") else {
+        eprintln!("Skipping #15940 plaster regression: run pnpm fixtures");
+        return;
+    };
+    let frame = ModelFrame::new(&content);
+    let voids = void_index(&content);
+    assert!(voids[&17919].contains(&17932));
+    let mesh = process(&frame, 17919, &voids).expect("plaster covering must mesh");
+    for stats in [edge_stats(&mesh), edge_stats_exact(&mesh)] {
+        assert_eq!((stats.open, stats.strict), (0, 0));
+    }
+    // The file (#17913) puts corners 0.71 mm beside the notch. Its triangles
+    // there collapse on the census's 1 mm grid, but not in the mesh.
+    assert_eq!(edge_stats_exact(&mesh).degenerate, 0);
+    // The authored face set holds 11,140.0 cm³. Cutting it again took 7 cm³ off.
+    let authored = (0.262 * 3.65 - 0.012712210172852571 * 2.2) * 0.012;
+    let volume = mesh_volume(&mesh);
+    assert!((volume - authored).abs() <= 3.0e-6, "{volume} m³, authored {authored}");
 }
 
 #[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]

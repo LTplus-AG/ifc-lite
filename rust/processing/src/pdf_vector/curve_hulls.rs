@@ -32,8 +32,9 @@ pub(super) fn convex(controls: &[[f64; 2]], remaining: &mut u64) -> Result<(), S
         }
     }
     if winding == Sign::Zero {
-        let a = controls[0];
-        let b = controls[controls.len() - 1];
+        let [a, .., b] = controls else {
+            return Err("PDF Bezier control polygon has too few points".into());
+        };
         let axis = usize::from((b[1] - a[1]).abs() > (b[0] - a[0]).abs());
         let ordered = a != b
             && controls.windows(2).all(|p| {
@@ -145,16 +146,17 @@ fn shared_endpoint_only(a: &Ring2D, b: &Ring2D, p: [f64; 2]) -> bool {
 // Two pieces may bound a lens (or a curve and its closing chord). Bernstein
 // weights are positive inside (0,1): one strictly sided control and no control
 // across the chord proves the curve interior cannot touch that chord.
-fn shared_chord(a: &Ring2D, b: &Ring2D) -> bool {
-    if a.first() != b.last() || a.last() != b.first() || a.first() == a.last() {
+fn shared_chord(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
+    let ([p, a_mid @ .., q], [r, b_mid @ .., s]) = (a, b) else {
+        return false;
+    };
+    if p != s || q != r || p == q {
         return false;
     }
-    let p = a[0];
-    let q = *a.last().unwrap();
-    let side = |h: &Ring2D| {
+    let side = |interior: &[[f64; 2]]| {
         let mut result = Sign::Zero;
-        for x in &h[1..h.len() - 1] {
-            let s = sign(p, q, *x);
+        for x in interior {
+            let s = sign(*p, *q, *x);
             if s == Sign::Zero {
                 continue;
             }
@@ -165,7 +167,7 @@ fn shared_chord(a: &Ring2D, b: &Ring2D) -> bool {
         }
         Some(result)
     };
-    match (side(a), side(b)) {
+    match (side(a_mid), side(b_mid)) {
         (Some(x), Some(y)) => x != y,
         _ => false,
     }

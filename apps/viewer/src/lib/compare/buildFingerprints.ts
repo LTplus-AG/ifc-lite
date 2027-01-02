@@ -56,8 +56,9 @@ import {
   type EntityFingerprint,
   type DataFingerprintInput,
 } from '@ifc-lite/diff';
-import { extractProjectUnits, spatialContainerPath, type IfcDataStore } from '@ifc-lite/parser';
+import { spatialContainerPath, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityWorldAabb, MeshData } from '@ifc-lite/geometry';
+import { projectUnitsByEntity } from '../units/entity-owner-units.js';
 import { AABBUtils } from '@ifc-lite/spatial';
 import type { AnalysisEvidence } from '@/services/opfs-cache/opfs-analysis-evidence';
 import { authoredKeyOwnerIds, comparableObjectIds, isProductClass } from './compareScope.js';
@@ -199,7 +200,7 @@ export async function buildEntityFingerprints(
   // alignment is a caller whose model was never re-baked, and defaulting to
   // "believe them" keeps the flag a statement about the one case that needs it.
   const volumesTrusted = model.geometryVolumesTrusted !== false;
-  const units = extractProjectUnits(store.source, store.entityIndex); // for quantitySiScale/scaledPropertyValue
+  const unitsOf = projectUnitsByEntity(store); // for quantitySiScale/scaledPropertyValue
 
   // local express id → first geometry hash seen for it (may be undefined when
   // hashing was disabled or the WASM build predates it — data diff still works)
@@ -346,7 +347,7 @@ export async function buildEntityFingerprints(
     // the 64-bit data hash cannot. Both are computed from the SAME input
     // object - a sub-hash over a different projection would stop being a
     // collision guard and start rejecting genuine re-export matches.
-    const dataInput = buildDataInput(store, localId, ifcType, units, propertySetsById.get(localId));
+    const dataInput = buildDataInput(store, localId, ifcType, unitsOf(localId), propertySetsById.get(localId));
 
     // The box goes on ONLY when the pass produced one: the engine's contract is
     // that a missing box is `undefined`, and a NaN-bearing object would pass

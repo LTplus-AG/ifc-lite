@@ -30,6 +30,49 @@ impl EntityDecoder<'_> {
         id
     }
 
+    /// Every live `IFCPROJECT` express id in source order, confirmed against
+    /// the index's exact record start offset so string decoys (even naming a
+    /// real project id elsewhere in the file) and mixed trivia/comments cannot
+    /// drop or reorder projects.
+    pub fn project_ids(&mut self) -> Vec<u32> {
+        if self.entity_index.is_none() {
+            self.build_index();
+        }
+        let mut ids = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        if let Some(candidates) = crate::project_locator::fast_project_record_spans(self.content) {
+            let mut all_matched = true;
+            for (id, start) in candidates {
+                if self.indexed_span_start(id) == Some(start) && self.record_is(id, "IFCPROJECT") {
+                    if seen.insert(id) {
+                        ids.push(id);
+                    }
+                } else {
+                    all_matched = false;
+                    break;
+                }
+            }
+            if all_matched {
+                return ids;
+            }
+            ids.clear();
+            seen.clear();
+        }
+        for (id, start) in crate::project_locator::scan_for_project_spans(self.content) {
+            if self.indexed_span_start(id) == Some(start)
+                && self.record_is(id, "IFCPROJECT")
+                && seen.insert(id)
+            {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    fn indexed_span_start(&self, id: u32) -> Option<usize> {
+        self.entity_index.as_ref()?.lookup(id).map(|(start, _)| start)
+    }
+
     /// Whether `placement_id` is the `ObjectPlacement` of an `IfcSite`. The
     /// sites come from the project locator's byte search, each confirmed as
     /// an `IFCSITE` record before its placement counts; when it confirms none,

@@ -12,6 +12,7 @@ use super::material_units::MaterialUnitContext;
 use super::material_usages::UsageTerminals;
 use super::materials::{resolve_material, ResolvedLayer};
 use super::types::{EntityJob, MaterialAssociation};
+use crate::project_units::ProjectUnitPlan;
 use ifc_lite_core::EntityDecoder;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -89,11 +90,11 @@ fn association_rows(
     let Some(material_id) = rel.get_ref(ifc_lite_core::slot::IfcRelAssociatesMaterial::RELATING_MATERIAL.index()) else {
         return Ok(Vec::new());
     };
-    let mut resolved_by_scale: HashMap<u64, (Vec<ResolvedLayer>, usize)> = HashMap::new();
+    let mut resolved_by_scale: HashMap<Option<u64>, (Vec<ResolvedLayer>, usize)> = HashMap::new();
     let mut rows = Vec::new();
     for element_id in related {
         let scale = units.scale_for(element_id);
-        let (layers, bytes) = resolved_by_scale.entry(scale.to_bits()).or_insert_with(|| {
+        let (layers, bytes) = resolved_by_scale.entry(scale.map(f64::to_bits)).or_insert_with(|| {
             let layers = resolve_material(decoder, usages, material_id, scale);
             let bytes = layers.iter().map(row_bytes).sum();
             (layers, bytes)
@@ -162,16 +163,17 @@ pub(super) fn extract_materials(
 /// [`extract_materials`] for the native pass (`Features::model_structure`):
 /// the `IfcRelAssociatesMaterial` spans its scan already stashed, resolved on
 /// `decoder` (which must hold the index of the same `content_len`-byte file),
-/// with every element at one `length_unit_scale`. The rows are the data
-/// model's; only a federated file whose projects declare different length
-/// units can differ, since the data model resolves a scale per project.
+/// each element in the length unit of its own project, as the pass draws it.
+/// The rows are the data model's, except for a type whose occurrences belong to
+/// projects with different length units: the data model leaves it out, and here
+/// it has the thickness in the unit of the project that owns the type.
 pub(crate) fn extract_materials_from_spans(
     spans: &[(u32, usize, usize)],
     content_len: usize,
     decoder: &mut EntityDecoder,
-    length_unit_scale: f64,
+    units: &ProjectUnitPlan,
 ) -> Result<Vec<MaterialAssociation>, String> {
-    let units = MaterialUnitContext::uniform(length_unit_scale);
+    let units = MaterialUnitContext::from_plan(units);
     let usages = UsageTerminals::default();
     let budget = Budget::new(content_len);
     let mut rows = Vec::new();

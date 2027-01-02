@@ -19,16 +19,19 @@ import { useViewerStore } from '@/store';
 import { cardTitle } from '@/lib/review/bcf-draft';
 import { facetOptions, filterCards, type ReviewFilter } from '@/lib/review/facets';
 import { currentReviewWorkspace, decisionFor, useReviewWorkspaces } from '@/lib/review/workspace';
+import { useAssistantAction } from '../assistant/AssistantAction';
 import { AnalysisPanel } from '../analysis/AnalysisPanel';
 import { ResultCoverage, ResultSource, ResultView } from '../result/ResultView';
 import { ResultState } from '../result/ResultState';
 import { ReviewActions, useCardActions } from './ReviewActions';
 import { ReviewCard } from './ReviewCard';
 import { ReviewFilters } from './ReviewFilters';
+import { ReviewStart } from './ReviewStart';
 import { gapText } from './review-labels';
 import { useReviewSnapshot } from './useReviewSnapshot';
 
 export function ReviewPanel({ onClose }: { onClose?: () => void }) {
+  const assistant = useAssistantAction();
   const { t } = useTranslation();
   const { snapshot, refresh } = useReviewSnapshot();
   const workspace = currentReviewWorkspace(useReviewWorkspaces(s => s.entries));
@@ -55,7 +58,7 @@ export function ReviewPanel({ onClose }: { onClose?: () => void }) {
   const toggle = (key: string, on: boolean) => setSelected(prev => { const next = new Set(prev); if (on) next.add(key); else next.delete(key); return next; });
 
   return (
-    <AnalysisPanel icon={<ListChecks />} title={t('reviewWorkspace.title')} onClose={onClose}
+    <AnalysisPanel assistant={assistant} icon={<ListChecks />} title={t('reviewWorkspace.title')} onClose={onClose}
       actions={[{ id: 'review-refresh', label: t('reviewWorkspace.refresh'), icon: <RefreshCw className="h-4 w-4" />, onSelect: refresh }]}>
       <div className="min-h-0 flex-1 overflow-y-auto" data-review-panel>
         <ResultView source={t('reviewWorkspace.title')}
@@ -70,7 +73,8 @@ export function ReviewPanel({ onClose }: { onClose?: () => void }) {
             onSelectAll={() => setSelected(new Set(shown.map(card => card.key)))} onClearSelection={() => setSelected(new Set())} /> : undefined}
           rows={empty
             ? <ResultState kind="no-population" title={t('reviewWorkspace.empty.title')}
-              details={[t(models.size === 0 ? 'reviewWorkspace.empty.noModels' : 'reviewWorkspace.empty.noResults')]} />
+              details={[t(models.size === 0 ? 'reviewWorkspace.empty.noModels' : 'reviewWorkspace.empty.noResults')]}
+              action={models.size > 0 ? <ReviewStart /> : undefined} />
             : shown.length === 0
               ? <ResultState kind="filtered" details={[t('reviewWorkspace.filtered.detail')]} />
               : <section aria-label={t('reviewWorkspace.cards')}>

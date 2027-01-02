@@ -62,6 +62,8 @@ function clockLine(f) {
  *   `main`, workflow fired for nobody, and pushing an empty commit or
  *   reopening genuinely helps). Optional and defaults to the retarget message
  *   when the caller has not fetched it (`--state-file` offline mode).
+ * @param {Map<string, string>} [behind] - missing lane -> the unfinished job
+ *   it waits for, when the poll ended early on that (`lanesBehindUnfinishedJobs`).
  * @returns {{ ok: boolean, lines: string[] }}
  */
 export function evaluate({
@@ -75,6 +77,7 @@ export function evaluate({
   isFork,
   cfg,
   timedOut,
+  behind,
   baseRefName,
 }) {
   // NOT DEFAULTED -- see the same refusal in pr-review-signal's `pollForLanes`.
@@ -114,6 +117,15 @@ export function evaluate({
         'normal for a fork and is reported without failing:',
     );
     for (const n of missing) lines.push(`      - ${n}`);
+  } else if (timedOut && behind) {
+    lines.push(
+      `⚠️  LANES_NOT_PUBLISHED_YET: ${missing.length} of ${required.length} required job(s) had not ` +
+        'appeared yet when this check ended. Each waits for another job of the same run that is ' +
+        'still queued or running, and GitHub shows it only after that one. This check has NOT ' +
+        'seen these jobs run:',
+    );
+    for (const n of missing) lines.push(`      - ${n} (waits for ${behind.get(n)})`);
+    lines.push('   The independent silent-PR scan will fail on jobs that never appear.');
   } else if (timedOut) {
     // A moving rollup at the deadline is UNKNOWN, not MISSING. Five live runs
     // in #3810 crossed the 2400 s budget while Build packages + WASM was still

@@ -141,8 +141,14 @@ export class ViewerBenchmarkPage {
    * global and no `VIEWER_BENCHMARK_*` override is applied in that mode, so a
    * global can never shadow the literal query (flags read a global first).
    * The upload mode and worker count are read back from the query itself.
+   *
+   * `until` says when `setup` returns. `quiet-network` is what the benchmarks have always measured
+   * from. The network never went idle in the CI trace of run 51894160221 (the model-tabs SharedWorker
+   * script stayed open), so the wait took its full 30 s and went on. `file-input` returns as soon as a
+   * file can be opened, like a user who does not wait. It must not wait for the 3D view: opening a file
+   * before the renderer is up is covered by tests, and after a device loss only a file brings it back.
    */
-  async setup(options: { query?: string } = {}) {
+  async setup(options: { query?: string; until?: 'quiet-network' | 'file-input' } = {}) {
     // Capture all console logs
     this.page.on('console', (msg: ConsoleMessage) => {
       const text = msg.text();
@@ -331,7 +337,7 @@ export class ViewerBenchmarkPage {
     await this.page.waitForSelector('input[type="file"]', { state: 'attached', timeout: 30000 });
     
     // Also wait for the app to be interactive
-    await this.page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {
+    if (options.until !== 'file-input') await this.page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {
       // Ignore if networkidle times out, app might still be loading
     });
 

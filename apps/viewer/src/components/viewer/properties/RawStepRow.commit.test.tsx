@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, click, render } from '@/test/render.js';
+import { stepString } from '@ifc-lite/data';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
@@ -114,6 +115,16 @@ describe('Raw STEP row commits only real changes (#5872)', () => {
     key(input, 'Enter');
     blur(input);
     assert.equal(undo().length, 1);
+  });
+
+  it('editing a quoted token-like string writes { literal } so it stays a string on export (#14568)', () => {
+    const input = openEditor(2, 'Name', "'#12'");
+    assert.equal(input.value, "'#12'");
+    type(input, "'#99'");
+    key(input, 'Enter');
+    blur(input);
+    const view = useViewerStore.getState().mutationViews.get('m')!;
+    assert.deepEqual(view.getPositionalMutationsForEntity(1)?.get(2), stepString('#99'));
   });
 
   it('a GlobalId written through the raw row gets the attribute editor\'s rule (invalid and duplicate)', () => {

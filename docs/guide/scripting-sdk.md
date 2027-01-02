@@ -30,6 +30,47 @@ axis-aligned world bounds in IFC Z-up metres. The reference identifies the
 owning model and local EXPRESS ID. The method returns `null` when no
 bounds are available.
 
+`bim.model.units(modelId?)` returns the project's `length`, `area`, and `volume`
+units (`{ symbol, siScale }` or `{ unresolved: true }` when the file's
+declaration cannot be read or multiple projects in one file disagree),
+defaulting to the active model and returning `null` when no matching model is
+loaded. A later project that declares no length unit has the units of the file's
+first project. Per-quantity `IfcPhysicalSimpleQuantity.Unit` overrides, IFCX stated
+units, and owning-project units in multi-project files travel on each entry
+returned by `bim.query.quantities(entity)` / `bim.quantities(ref)` as
+`explicitUnit`, `explicitUnitSiScale`, and `explicitUnitUnresolved`.
+`bim.export.csv(entities, { columns, targetUnits, quantityColumns, filename })`
+requires an options object with a `columns` array of strings. Use `columns: []`
+for planned quantity columns alone. The sandbox throws an error if you omit
+the options or supply invalid columns.
+The method accepts optional host-side `targetUnits` (`length`, `area`, `volume`) and
+`quantityColumns` (`nameIncludes`, `maxColumns`, `includeOpeningDimensions`) so
+quantity columns (and door/window `OverallWidth`/`OverallHeight` fallbacks) are
+planned and converted on the host over all exported entities, readable zeros
+stay `0`, colliding unit symbols with different scales get disambiguated
+headers (for example `GrossWeight (ton, 907.18474 kg)`), and unreadable,
+mixed-unit, or `maxColumns`-truncated columns are reported without changing
+existing `bim.export.csv()` callers. In the host SDK you can pass an
+`onWarnings` callback to receive those warnings; inside the script sandbox,
+callbacks cannot cross the sandbox boundary so CSV warnings are emitted
+automatically to the script log (`warn`) and to the host's `onExportWarnings`
+callback:
+
+```ts
+const units = bim.model.units();
+if (!units || units.length.unresolved === true || units.area.unresolved === true || units.volume.unresolved === true) {
+  console.warn('Cannot export converted CSV: one or more project units could not be read.');
+} else {
+  const walls = bim.query().byType('IfcWall').toArray().map((e) => e.ref);
+  bim.export.csv(walls, {
+    columns: ['Name', 'Type', 'GlobalId'],
+    targetUnits: { length: units.length, area: units.area, volume: units.volume },
+    quantityColumns: { includeOpeningDimensions: true },
+    onWarnings: (warnings) => warnings.forEach((w) => console.warn(w)),
+  });
+}
+```
+
 On top of the namespaces, `BimContext` exposes direct helpers for the hot paths, so you rarely reach into internals: `bim.query()`, `bim.entity(ref)`, `bim.properties(ref)`, `bim.quantities(ref)`, `bim.materials(ref)`, `bim.classifications(ref)`, `bim.storeys()`, `bim.contains(ref)`, `bim.containedIn(ref)`, `bim.storey(ref)`, `bim.path(ref)`, and more.
 
 ```js
@@ -100,6 +141,36 @@ if (wall) {
 ```
 
 The declaration survives the effective property overlay, collaboration mirror/peer application, and IFC export/reimport. Without `dataType`, the existing string/boolean/integer/real inference remains unchanged. This optional argument belongs to the direct SDK and CLI `eval`/`run` API; the sandbox script bridge retains its existing four-argument contract.
+
+## Renaming a property set with pending edits
+
+A property set is renamed by writing its `Name`: `bim.store.setPositionalAttribute(set, 2, name)` (`Name` is index 2 on `IfcPropertySet` and `IfcElementQuantity`) or `bim.mutate.setAttribute(set, 'Name', name)`. Pending edits to the members of the set follow it to the new name.
+
+Since `@ifc-lite/sdk` 15.0.0 both calls throw `SetRenameConflictError` if a pending edit or deletion would land in another set. That is the case when the element already has a set with the new name and that set holds the same member. The call throws before it writes, so the set keeps its name and the pending edits stay as they were. A rename with no pending edit to a member of the set, and a rename to a name that no other set of the element uses, are not affected.
+
+Catch the error and choose another name, or undo the edit to the member it names and rename again:
+
+```typescript
+import { SetRenameConflictError } from '@ifc-lite/mutations';
+import type { EntityRef } from '@ifc-lite/sdk';
+
+/** Rename a property set and return the name it ended up with. */
+function renameSet(set: EntityRef, name: string, fallback: string): string {
+  try {
+    bim.store.setPositionalAttribute(set, 2, name);
+    return name;
+  } catch (error) {
+    if (!(error instanceof SetRenameConflictError)) throw error;
+    console.warn(`#${error.entityId} already has "${error.memberName}" in another "${error.newName}" set`);
+    bim.store.setPositionalAttribute(set, 2, fallback);
+    return fallback;
+  }
+}
+```
+
+The error names the element (`entityId`), the set (`setId`), `memberName`, `oldName`, `newName` and `kind` (`'property'` or `'quantity'`). It is exported from `@ifc-lite/mutations`; [Changing a set record's Name](mutations.md#changing-a-set-records-name) describes the rule. A context connected through a transport (`createBimContext({ transport })`) receives a plain `Error` with the same message, which begins with `Cannot rename property set` or `Cannot rename quantity set`. Test the message there: the class and its fields do not cross the transport.
+
+Upgrading from 14.x: a script that edits or deletes properties and then renames their set needs the `try`/`catch` above. Nothing else changes.
 
 ## Native Review normalization
 
@@ -174,10 +245,8 @@ const walls = bim.query().byType('IfcWall').toArray();
 console.log(`Found ${walls.length} walls`);
 
 for (const wall of walls) {
-  const psets = bim.properties(wall.ref);
-  const common = psets.find(p => p.name === 'Pset_WallCommon');
-  const isExternal = common?.properties.find(p => p.name === 'IsExternal');
-  console.log(`  ${wall.name}: external=${isExternal?.value ?? 'unknown'}`);
+  const isExternal = bim.property(wall.ref, 'Pset_WallCommon', 'IsExternal');
+  console.log(`  ${wall.name}: external=${isExternal ?? 'unknown'}`);
 }
 ```
 
@@ -277,24 +346,18 @@ Use the direct path for your own scripts; use the sandbox when the code comes fr
 
 Import `openModel` from `@ifc-lite/sdk/headless` to use STEP or IFCZIP bytes without importing MCP or constructing a backend. In Node, pass a Buffer from `readFile`; in a browser, pass fetched bytes. The factory performs no file/network I/O and initializes no renderer or geometry runtime.
 
-```typescript
-import { readFile, writeFile } from 'node:fs/promises';
-import { openModel } from '@ifc-lite/sdk/headless';
-
-const model = await openModel(await readFile('model.ifc'), { modelId: 'architecture', modelName: 'model.ifc' });
-try {
-  if (model.report.completeness !== 'complete') throw new Error('Record coverage is incomplete or unknown');
-  const walls = model.bim.query().byType('IfcWall').toArray();
-  const wall = walls[0];
-  if (!wall) throw new Error('The input has no IfcWall occurrences');
-  model.bim.mutate.setProperty(wall.ref, 'Pset_WallCommon', 'FireRating', 'REI 120');
-  await writeFile('edited.ifc', model.bim.export.ifc());
-} finally {
-  model.close();
-}
-```
+Start with the [wall reader](https://github.com/LTplus-AG/ifc-lite#parse-an-ifc-file)
+or [Edit a copy and verify it](developer-workflows.md#edit-a-copy-and-verify-it) for complete scripts.
+Pass optional `{ modelId, modelName }` to `openModel` to name the session.
+`bim.properties(ref)` and `bim.quantities(ref)` read the occurrence.
+Check `bim.typeProperties(ref)?.properties` and `.quantities` for inherited entries.
+Search every matching occurrence set before consulting the type.
 
 The returned `store` is the parsed source snapshot; use `bim` for reads that include pending edits. References carry the session's `modelId` and a model-local `expressId`; IFC `GlobalId` values have a different identity role. Backend reads, edits and explicit query scopes reject a different model ID, even when two sessions contain the same EXPRESS IDs. [`parseModel`](parsing.md#load-step-data-without-a-viewer) documents the scan report: complete record scanning is not schema or geometry validation.
+
+!!! note "Web pages: what Vite needs"
+    - **Vite 8:** also run `npm install @ifc-lite/sandbox`. Releases up to SDK 16.0.0 refer to that package without declaring it, so without it the development server and `vite build` stop with `failed to resolve import "@ifc-lite/sandbox"`. This applies to `@ifc-lite/sdk` and `@ifc-lite/sdk/headless`.
+    - **Vite 7:** use the `vite.config.ts` from the [quick start](quickstart.md#2-or-add-to-existing-project). Without `worker: { format: 'es' }`, `vite build` stops with `Invalid value "iife" for option "worker.format"`.
 
 Use `model.capability('store.roomCommand')` before offering a backend operation. `supported` describes an implemented/configured method, not guaranteed success for every input or environment. Unavailable calls through this session throw `UnsupportedOperationError` with code `UNSUPPORTED_OPERATION`, operation and reason. Data-only sessions do not silently accept viewer commands. Advanced hosts can supply Room/Align geometry providers through `options.backend`; MCP supplies its existing native providers to the shared `HeadlessBackend`.
 
@@ -306,12 +369,18 @@ The CLI and MCP compose the shared `@ifc-lite/sdk/headless` implementation. Quer
 
 `bim.georef` reads and writes a model's georeferencing on headless contexts (`openModel`, the CLI, MCP). IFC4 and IFC4X3 get `IfcProjectedCRS` + `IfcMapConversion` (IFC4X3 with `FactorX/Y/Z`: `IfcMapConversionScaled`); IFC2X3 gets the `ePSet_MapConversion` / `ePSet_ProjectedCRS` property sets on IfcSite (updates preserve an existing host). A write is held in the session and lands in the file with the next `bim.export.ifc()`.
 
+This example requires a model whose declared project length unit is **metres** and **real survey values** for your site (for a model in another unit such as millimetres, set `Scale` to the project-to-map unit ratio multiplied by the survey scale factor):
+
 ```typescript
 import { readFile, writeFile } from 'node:fs/promises';
 import { openModel } from '@ifc-lite/sdk/headless';
 
 const model = await openModel(await readFile('model.ifc'));
 try {
+  if (model.report.completeness !== 'complete') throw new Error('Incomplete or unknown scan');
+  if (model.store.lengthUnitSource !== 'declared' || model.store.lengthUnitScale !== 1) {
+    throw new Error('This example requires declared metre project units');
+  }
   const result = model.bim.georef.set({
     ProjectedCRS: { Name: 'EPSG:2056', GeodeticDatum: 'CH1903+', VerticalDatum: 'LN02', MapUnit: 'METRE' },
     MapConversion: { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400, Scale: 1 },
@@ -320,7 +389,7 @@ try {
   console.log(result.mapUnit, result.notes);
   model.bim.georef.update({ MapConversion: { OrthogonalHeight: 401 } });
   console.log(model.bim.georef.get().MapConversion);
-  await writeFile('georeferenced.ifc', model.bim.export.ifc());
+  await writeFile('georeferenced.ifc', model.bim.export.ifc(), { flag: 'wx' });
 } finally {
   model.close();
 }
@@ -328,7 +397,7 @@ try {
 
 Writes fail closed and throw a `GeoreferencingError` whose `code` says why and whose `missing` names the inputs that would let it proceed:
 
-- No CRS, map unit, scale or factor is assumed. `ProjectedCRS.MapUnit` must be given, or come from an IfcProjectedCRS of the same `Name` being replaced or updated whose unit the reader resolved (`result.mapUnit.source` says which); the writer supports metres with any SI prefix, `FOOT` and `US SURVEY FOOT`.
+- No CRS, map unit, scale or factor is assumed. `ProjectedCRS.MapUnit` must be given, or come from an IfcProjectedCRS of the same `Name` being replaced or updated whose unit the reader resolved (`result.mapUnit.source` says which); the writer supports metres with any SI prefix, `INCH`, `FOOT`, `YARD`, `MILE`, `US SURVEY FOOT` and the survey units of the EPSG dataset by name (such as `Clarke's link`).
 - A model without an `IfcGeometricRepresentationContext` (the map conversion's `SourceCRS`) is refused; for IFC2X3, a model without exactly one IfcSite.
 - `set` on a georeferenced model is refused unless `replace: true`, which removes the existing map conversions, CRSs and their `IfcWellKnownText` and writes one map conversion (for the 3D `Model` context); `result.notes` names any other context that loses its conversion.
 - Contradictions are refused: an angle and an `XAxisAbscissa`/`XAxisOrdinate` vector that disagree, half a vector, factors outside FILE_SCHEMA `IFC4X3` / `IFC4X3_ADD2`, unknown keys, factors on a plain `IfcMapConversion` (use `set` with `replace`), or an `update` that renames the CRS while keeping the old datum or unit.

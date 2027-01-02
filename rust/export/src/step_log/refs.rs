@@ -17,6 +17,7 @@ pub(crate) fn authored_refs(value: &Value) -> Vec<u32> {
 }
 
 /// A slot of an effective record: the extractor's value, or an authored one.
+#[allow(dead_code)] // Used by `step_log::georef` once merged with main (#15224).
 #[derive(Debug, Clone)]
 pub(crate) enum Slot {
     Source(JsVal),
@@ -24,6 +25,7 @@ pub(crate) enum Slot {
 }
 
 /// `recordRefs`: extractor numbers are references, authored values use `#N`.
+#[allow(dead_code)] // Used by `step_log::georef` once merged with main (#15224).
 pub(crate) fn record_refs(slot: &Slot) -> Vec<u32> {
     fn source(v: &JsVal) -> Vec<u32> {
         match v {

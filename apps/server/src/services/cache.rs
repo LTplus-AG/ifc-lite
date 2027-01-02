@@ -174,6 +174,17 @@ impl DiskCache {
 
     /// Set raw bytes in cache.
     pub async fn set_bytes(&self, key: &str, data: &[u8]) -> Result<(), ApiError> {
+        self.set_byte_segments(key, data.len(), std::iter::once(data)).await
+    }
+
+    /// Publish one entry from ordered byte slices. The keyed writer checks
+    /// the declared size at commit and records it in the index for readers.
+    pub(crate) async fn set_byte_segments<'a>(
+        &self,
+        key: &str,
+        size: usize,
+        segments: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Result<(), ApiError> {
         // Excludes `remove_by_key_prefix`'s GC pass, not other concurrent
         // writers -- see `write_gc_lock`'s docstring.
         let _guard = self.write_gc_lock.read().await;
@@ -185,13 +196,16 @@ impl DiskCache {
         // would not: two writes can land in one.
         use futures::io::AsyncWriteExt;
         let mut writer = cacache::WriteOpts::new()
-            .size(data.len())
+            .size(size)
             .time(self.next_write_time())
             .open(&self.cache_dir, key)
             .await?;
-        writer.write_all(data).await.map_err(|e| cacache::Error::IoError(e, "writing cache entry".into()))?;
+        for segment in segments {
+            writer.write_all(segment).await
+                .map_err(|e| cacache::Error::IoError(e, "writing cache entry".into()))?;
+        }
         writer.commit().await?;
-        tracing::debug!(key = %key, size = data.len(), "Cached raw bytes");
+        tracing::debug!(key = %key, size, "Cached raw bytes");
         Ok(())
     }
 
@@ -249,3 +263,43 @@ pub struct CacheStats {
 #[cfg(test)]
 #[path = "cache_tests.rs"]
 mod cache_tests;
+
+#[cfg(test)]
+mod segmented_write_tests {
+    /// #15259: a short stream must leave the current index row readable.
+    /// A subsequent complete stream records its actual size and a new time.
+    #[tokio::test]
+    async fn a_short_segmented_write_does_not_replace_the_entry() {
+        let state = crate::parity_tests::test_state("short-cache-segment").await;
+        let cache = &state.cache;
+        let key = "geometry";
+        cache.set_bytes(key, b"old").await.unwrap();
+        let before = cacache::metadata(&cache.cache_dir, key).await.unwrap().unwrap();
+
+        let segments = [b"new".as_slice(), b" entry"];
+        assert!(cache.set_byte_segments(key, 10, segments).await.is_err());
+        let unchanged = cacache::metadata(&cache.cache_dir, key).await.unwrap().unwrap();
+        assert_eq!(unchanged.time, before.time);
+        assert_eq!(cache.read_usable(key).await.unwrap().unwrap(), b"old");
+
+        cache.set_byte_segments(key, 9, segments).await.unwrap();
+        let after = cacache::metadata(&cache.cache_dir, key).await.unwrap().unwrap();
+        assert!(after.time > before.time);
+        assert_eq!(after.size, 9);
+        assert_eq!(cache.read_usable(key).await.unwrap().unwrap(), b"new entry");
+    }
+
+    /// #15259: cancellation while GC excludes writers leaves no index row.
+    #[tokio::test]
+    async fn cancelling_a_segmented_write_waiting_for_gc_leaves_no_entry() {
+        let state = crate::parity_tests::test_state("cancel-cache-segment").await;
+        let cache = &state.cache;
+        let gc = cache.pause_writes_for_tests().await;
+        let key = "geometry";
+        let mut write = Box::pin(cache.set_byte_segments(key, 4, [b"ab".as_slice(), b"cd"]));
+        assert!(futures::poll!(&mut write).is_pending());
+        drop(write);
+        drop(gc);
+        assert!(cache.lookup(key).await.unwrap().is_none());
+    }
+}

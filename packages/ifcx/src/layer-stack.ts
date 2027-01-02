@@ -267,13 +267,7 @@ export class LayerStack {
    * Get all unique paths across all enabled layers.
    */
   getAllPaths(): Set<string> {
-    const paths = new Set<string>();
-    for (const layer of this.getEnabledLayers()) {
-      for (const path of layer.nodesByPath.keys()) {
-        paths.add(path);
-      }
-    }
-    return paths;
+    return layerPaths(this.getEnabledLayers());
   }
 
   /**
@@ -347,4 +341,15 @@ export class LayerStack {
  */
 export function createLayerStack(): LayerStack {
   return new LayerStack();
+}
+
+/** Enumerate only the layers selected for this composition. */
+export function layerPaths(layers: readonly IfcxLayer[]): Set<string> {
+  const paths = new Set<string>();
+  for (const layer of layers) {
+    for (const path of layer.nodesByPath.keys()) {
+      paths.add(path);
+    }
+  }
+  return paths;
 }

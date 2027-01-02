@@ -124,6 +124,18 @@ describe('commands that emit machine-readable stdout redirect console diagnostic
     expectConsoleRoutedToStderr('extract-entities');
   }, CASE_TIMEOUT_MS);
 
+  it('diff --by-content --geometry --json', async () => {
+    const { diffCommand } = await import('./commands/diff.js');
+    await diffCommand([SAMPLE_IFC, SAMPLE_IFC, '--by-content', '--geometry', '--json']);
+    expectConsoleRoutedToStderr('diff');
+  }, CASE_TIMEOUT_MS);
+
+  it('git-diff --json', async () => {
+    const { gitDiffCommand } = await import('./commands/git-diff.js');
+    await gitDiffCommand([SAMPLE_IFC, SAMPLE_IFC, '--json']);
+    expectConsoleRoutedToStderr('git-diff');
+  }, CASE_TIMEOUT_MS);
+
   it('gym, whose whole protocol is NDJSON on stdout', async () => {
     const { gymCommand } = await import('./commands/gym.js');
     const emitted: string[] = [];

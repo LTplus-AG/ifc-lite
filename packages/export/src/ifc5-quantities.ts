@@ -18,7 +18,9 @@
 import { QuantityType, type Quantity } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { QUANTITY_TYPE_NAMES, V5A_ATTR_PREFIX, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { QUANTITY_TYPE_NAMES, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { setMemberKey } from './ifc5-export-helpers.js';
+import { isIfcxStore } from './ifc5-ifcx-compose.js';
 import { Ifc5QuantityReader, type QuantityOrigin } from './ifc5-quantity-read.js';
 import { Ifc5QuantityUnits, SI_UNITS } from './ifc5-quantity-units.js';
 
@@ -27,6 +29,8 @@ export interface Ifc5LeftOutQuantity {
   entityId: number;
   setName: string;
   quantityName: string;
+  /** A rejected edit can leave the original quantity in the file (#14820). */
+  warning?: string;
   /**
    * `no-official-name`: only names of the official IFC5 schema were asked for, and it has none for this one,
    * or the name stands for something else there, such as an area called `Length`.
@@ -65,8 +69,10 @@ export class Ifc5QuantityWriter {
 
   /** `parentOf` is the tree of the export: it says which project, and so which units, an element belongs to. */
   constructor(store: IfcDataStore, view: MutablePropertyView | null, private readonly onlyKnown: boolean, parentOf: ReadonlyMap<number, number>) {
-    this.reader = new Ifc5QuantityReader(store, view);
-    this.units = store.schemaVersion === 'IFC5' ? null : new Ifc5QuantityUnits(store, view, parentOf);
+    this.reader = new Ifc5QuantityReader(store, view, (entityId, setName, quantityName, warning) => {
+      this.leftOut.push({ entityId, setName, quantityName, reason: 'not-writable', warning });
+    });
+    this.units = isIfcxStore(store) ? null : new Ifc5QuantityUnits(store, view, parentOf);
     this.sourcelessTabular = !store.source?.length && store.sourceKind === 'tabular';
   }
 
@@ -98,7 +104,7 @@ export class Ifc5QuantityWriter {
 
   private writeOne(attributes: Record<string, unknown>, entityId: number, setName: string, quantity: Quantity, origins: readonly QuantityOrigin[]): Ifc5LeftOutQuantity['reason'] | null {
     const { name, type } = quantity;
-    const key = `${V5A_ATTR_PREFIX}${setName}::${name}`;
+    const key = setMemberKey(setName, name);
     const parsed = parseV5aKey(key);
     if (!Number.isFinite(quantity.value) || parsed?.setName !== setName || parsed.name !== name) return 'not-writable';
     const converted = this.converted(entityId, quantity, origins);

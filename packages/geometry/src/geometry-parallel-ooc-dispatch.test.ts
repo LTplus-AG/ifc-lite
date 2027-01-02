@@ -166,6 +166,84 @@ describe('createSparseLocalityQueue', () => {
     expect(errors).toHaveLength(1);
     expect((errors[0] as Error).message).toBe('worker gone');
   });
+
+  it('routes <=1024-job chunks into shared work-stealing slices when sliceJobs is provided', () => {
+    const sent: Array<{ worker: number; firstId: number; count: number }> = [];
+    const delivered: number[] = [];
+    let drained = 0;
+    const queue = createSparseLocalityQueue(
+      2,
+      (worker, sub) => {
+        sent.push({ worker, firstId: sub[0], count: sub.length / 3 });
+        for (let i = 0; i < sub.length; i += 3) delivered.push(sub[i]);
+      },
+      () => { drained++; },
+    );
+
+    // 800 <= 1024 jobs with explicit sliceJobs=128 -> 7 shared slices (6x128 + 32), not pinned into workerPending[i].
+    queue.enqueue(makeJobs(800, 1), 128);
+    expect(sent).toEqual([
+      { worker: 0, firstId: 1, count: 128 },
+      { worker: 1, firstId: 129, count: 128 },
+      { worker: 0, firstId: 257, count: 128 },
+      { worker: 1, firstId: 385, count: 128 },
+    ]);
+    expect(queue.deferStreamEnd()).toBe(true);
+    expect(drained).toBe(0);
+
+    // Worker 0 stays stalled; worker 1 steals all 3 remaining slices from shared pending.
+    queue.onSliceDone(1);
+    expect(sent.at(-1)).toEqual({ worker: 1, firstId: 513, count: 128 });
+    queue.onSliceDone(1);
+    expect(sent.at(-1)).toEqual({ worker: 1, firstId: 641, count: 128 });
+    expect(drained).toBe(0);
+    queue.onSliceDone(1);
+    expect(sent.at(-1)).toEqual({ worker: 1, firstId: 769, count: 32 });
+    expect(drained).toBe(1);
+
+    const w0Count = sent.filter((s) => s.worker === 0).reduce((sum, s) => sum + s.count, 0);
+    const w1Count = sent.filter((s) => s.worker === 1).reduce((sum, s) => sum + s.count, 0);
+    expect(w0Count).toBe(256);
+    expect(w1Count).toBe(544);
+    expect(delivered).toHaveLength(800);
+    expect(new Set(delivered).size).toBe(800);
+  });
+
+  it('routes <=1024-job chunks into shared pending slices when the queue already has dispatched or pending work', () => {
+    const sent: Array<{ worker: number; firstId: number; count: number }> = [];
+    let drained = 0;
+    const queue = createSparseLocalityQueue(
+      2,
+      (worker, sub) => {
+        sent.push({ worker, firstId: sub[0], count: sub.length / 3 });
+      },
+      () => { drained++; },
+    );
+
+    // Saturate worker 0 with 1,200 sticky jobs (2 in flight, 1 queued in workerPending[0]).
+    queue.enqueueForWorker(0, makeJobs(1200, 1));
+    expect(sent).toEqual([
+      { worker: 0, firstId: 1, count: 512 },
+      { worker: 0, firstId: 513, count: 512 },
+    ]);
+
+    // Enqueue 600 (<= 1024) unique jobs without sliceJobs: idle worker 1 pulls both shared slices immediately.
+    queue.enqueue(makeJobs(600, 2001));
+    expect(sent).toEqual([
+      { worker: 0, firstId: 1, count: 512 },
+      { worker: 0, firstId: 513, count: 512 },
+      { worker: 1, firstId: 2001, count: 512 },
+      { worker: 1, firstId: 2513, count: 88 },
+    ]);
+    expect(queue.deferStreamEnd()).toBe(true);
+    expect(drained).toBe(0);
+
+    // Worker 0 drains only its own sticky tail; no >=2001 unique jobs were pinned to worker 0.
+    queue.onSliceDone(0);
+    expect(sent.at(-1)).toEqual({ worker: 0, firstId: 1025, count: 176 });
+    expect(sent.some((s) => s.worker === 0 && s.firstId >= 2001)).toBe(false);
+    expect(drained).toBe(1);
+  });
 });
 
 describe('unpackShardResultMessage and runWithMaterializedSab', () => {

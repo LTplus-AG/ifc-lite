@@ -47,8 +47,9 @@
 
 import { localModelPath } from '../model-input.js';
 import { createReadContext } from '../type-inherited-values.js';
-import { getFlag, fatal, printJson, positionals } from '../output.js';
+import { getFlag, fatal, printJson, positionals, splitInlineValues } from '../output.js';
 import { normalizeTypeName, parseWhereFilter, applyWhereFilter } from './query.js';
+import { SCHEDULE_VALUE_FLAGS, resolveWhereFlag } from './where-parse.js';
 import { resolveColumnValue } from './export.js';
 import { parseColumnSpec, type ScheduleColumn } from './schedule-columns.js';
 import {
@@ -165,19 +166,15 @@ export function buildScheduleRows(entities: readonly CliEntityLike[], columns: S
   return entities.map(e => columns.map(col => resolveScheduleValue(e, col.path, cached)));
 }
 
-/** Flags that take a value: the value is never the model path (`--type IfcWall m.ifc`). */
-const SCHEDULE_VALUE_FLAGS = new Set([
-  '--columns', '--format', '--group-by', '--preset', '--save', '--sort',
-  '--spec', '--subtotals', '--type', '--where',
-]);
-
-export async function scheduleCommand(args: string[]): Promise<void> {
-  if (args[0] === 'tasks') {
+export async function scheduleCommand(rawArgs: string[]): Promise<void> {
+  if (rawArgs[0] === 'tasks') {
     const { scheduleTasksCommand } = await import('./schedule-tasks.js');
-    await scheduleTasksCommand(args.slice(1));
+    await scheduleTasksCommand(rawArgs.slice(1));
     return;
   }
 
+  const args = splitInlineValues(rawArgs, [...SCHEDULE_VALUE_FLAGS]);
+  const cliWhere = resolveWhereFlag(args, SCHEDULE_VALUE_FLAGS);
   const [filePath] = positionals(args, SCHEDULE_VALUE_FLAGS);
   if (!filePath) {
     fatal(
@@ -212,7 +209,8 @@ export async function scheduleCommand(args: string[]): Promise<void> {
     fatal(`Unknown --format "${format}". Expected ${FORMATS.join(', ')}.`);
   }
 
-  const whereFilter = getFlag(args, '--where') ?? spec?.where;
+  const whereFilter = cliWhere ?? spec?.where;
+  const parsedWhere = whereFilter !== undefined ? parseWhereFilter(whereFilter) : undefined;
 
   // --sort / --group-by / --subtotals name declared column HEADERS; an unknown
   // header is a fatal(...) with the valid headers listed (raised during parse).
@@ -234,9 +232,8 @@ export async function scheduleCommand(args: string[]): Promise<void> {
   let entities = bim.query().byType(...type.split(',')).toArray();
 
   // --where reuses the exact query filter (property sets + quantity fallback).
-  if (whereFilter) {
-    const parsed = parseWhereFilter(whereFilter);
-    entities = applyWhereFilter(entities, parsed, bim);
+  if (parsedWhere) {
+    entities = applyWhereFilter(entities, parsedWhere, bim);
   }
 
   // One row per entity, in entity order — the stable tiebreaker for ordering.

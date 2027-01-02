@@ -1,0 +1,47 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# https://certify-api.ifclite.dev on Fly.io. See ../DEPLOY.md.
+# CERTIFY_SIGNING_KEY_PEM is a Fly secret and never belongs in this file.
+
+# App names are unique across all of Fly.io. The public address is the custom domain, not this name.
+app = "ifclite-certify-api"
+primary_region = "fra"
+kill_signal = "SIGTERM"
+# The service finishes running checks for up to 25 s.
+kill_timeout = "30s"
+
+[build]
+  image = "ghcr.io/ltplus-ag/ifc-lite-certify-service:v0.1.0"
+
+[env]
+  PORT = "3006"
+  CERTIFY_ISSUER = "https://certify.ifclite.dev"
+  ALLOWED_ORIGINS = "https://certify.ifclite.dev,https://certify.ifclite.com"
+  # Fly appends the client address and then the address of the app, so the client is second from the right.
+  TRUST_PROXY_HOPS = "2"
+
+[http_service]
+  internal_port = 3006
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  # The service admits 8 checks and answers more with 503. Fly prefers another machine from here on.
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 8
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 2
+  memory = "1024mb"

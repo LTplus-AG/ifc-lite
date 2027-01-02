@@ -209,7 +209,20 @@ pub(super) fn share_frame(host: &Matrix3<f64>, boxes: Vec<RectParam>) -> Option<
     let rt = host.transpose();
     boxes
         .iter()
-        .all(|op| signed_permutation_map(&(rt * op.r), 1.0e-3).is_some())
+        .all(|op| {
+            let turn = rt * op.r;
+            let Some(map) = signed_permutation_map(&turn, 1.0e-3) else { return false };
+            // #14855: the cut keeps the centre but snaps each axis. For a
+            // given host coordinate the maximum shift over all eight corners
+            // is the sum of the absolute projections of the lost half-axes.
+            map.iter().enumerate().all(|(i, &(axis, sign))| {
+                let shift = (0..3).map(|j| {
+                    let snapped = if j == axis { sign } else { 0.0 };
+                    (turn[(i, j)] - snapped).abs() * op.half[j]
+                }).sum::<f64>();
+                shift <= 0.5 * crate::kernel::mesh_bridge::SNAP_GRID
+            })
+        })
         .then_some(boxes)
 }
 
@@ -233,3 +246,7 @@ pub(super) fn reconcile(boxes: Vec<RectParam>, meshes: &[Mesh]) -> Option<Vec<Re
     let ratio = box_vol / mesh_vol;
     (0.97..1.03).contains(&ratio).then_some(boxes)
 }
+
+#[cfg(test)]
+#[path = "rectangular_tests.rs"]
+mod tests;

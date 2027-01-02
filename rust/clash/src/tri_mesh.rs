@@ -22,6 +22,7 @@ use crate::mesh_geom::{
     DopSlabs, MeshBvh, MeshGeom,
 };
 use crate::obb::{detect_obb, MeshLike, Obb};
+use crate::shells::ShellCache;
 use crate::tri_bvh::TriBvh;
 use crate::triangle::closest_pt_point_triangle;
 use crate::vec3::{cross, dist_sq, dot, sub, Vec3};
@@ -43,6 +44,7 @@ pub struct TriMesh {
     probe_seed: f64,
     dop: DopSlabs,
     obb_cache: RefCell<Option<Option<Obb>>>,
+    pub(crate) shells: ShellCache,
 }
 
 /// The side of the edge `a→b` on which the ray from the origin along [`RAY_DIR`]
@@ -110,6 +112,7 @@ impl TriMesh {
             probe_seed: compute_probe_seed(lo, hi, count),
             dop: DopSlabs::empty(),
             obb_cache: RefCell::new(None),
+            shells: ShellCache::default(),
         }
     }
 
@@ -151,7 +154,7 @@ impl TriMesh {
         let bvh = MeshBvh::Compact(TriBvh::build_with_scratch(&scratch.tri_boxes, &mut scratch.bvh_indices));
         Self {
             geom: MeshGeom::FlatF32 { positions, pos_off, vertex_count, indices, idx_off, clean_indices },
-            count, bvh, probe_seed, dop, obb_cache: RefCell::new(None),
+            count, bvh, probe_seed, dop, obb_cache: RefCell::new(None), shells: ShellCache::default(),
         }
     }
 
@@ -175,7 +178,7 @@ impl TriMesh {
                 indices: Rc::new(Vec::new()), idx_off: 0, clean_indices: None,
             },
             count: 0, bvh: MeshBvh::Compact(TriBvh::empty()),
-            probe_seed: 1.0, dop: DopSlabs::empty(), obb_cache: RefCell::new(None),
+            probe_seed: 1.0, dop: DopSlabs::empty(), obb_cache: RefCell::new(None), shells: ShellCache::default(),
         }
     }
 

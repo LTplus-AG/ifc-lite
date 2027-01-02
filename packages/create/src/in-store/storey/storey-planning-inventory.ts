@@ -64,8 +64,10 @@ export class StoreyPlanningInventory {
       let product = productTypes.get(row.type);
       if (product === undefined) productTypes.set(row.type, product = getInheritanceChainAcrossSchemas(row.type).includes('IfcProduct'));
       if (!product) continue;
+      const entity = inventory.reader.entity(row.expressId);
+      if (!entity) continue;
       this.types.set(row.expressId, row.type.toUpperCase());
-      const placement = refId(inventory.reader.entity(row.expressId)?.attributes[5]);
+      const placement = refId(entity.attributes[5]);
       if (placement !== null) {
         this.append(this.owners, placement, row.expressId);
         if (row.type.toUpperCase() === 'IFCGRID') for (const bound of gridPlacementsOn(inventory.reader, referencers, row.expressId)) {
@@ -128,7 +130,7 @@ export class StoreyPlanningInventory {
     const rows: Array<readonly [number, PlannerProduct]> = [];
     const affected = new Set<number>();
     for (const id of ids) { affected.add(id); for (const copy of this.aliases.get(id) ?? []) affected.add(copy); }
-    for (const id of affected) if (this.types.has(id)) rows.push([id, this.row(inventory, id)]);
+    for (const id of affected) if (this.types.has(id) && inventory.reader.entity(id)) rows.push([id, this.row(inventory, id)]);
     this.index.apply(this.revision, ++this.revision, rows);
     this.inventoryProducts = rows.length;
   }

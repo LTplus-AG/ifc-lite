@@ -39,6 +39,16 @@ export function propertyRows(value: readonly unknown[], setName: string): Proper
   });
 }
 
+/** Keep the last row of each name, matching how earlier created-set writes settled overlay rows. */
+export function lastPropertyRows(value: readonly unknown[], setName: string): PropertyRow[] {
+  const byName = new Map<string, PropertyRow>();
+  for (const row of propertyRows(value, setName)) {
+    byName.delete(row.name);
+    byName.set(row.name, row);
+  }
+  return [...byName.values()];
+}
+
 /** The quantity rows of a recorded set. A malformed row is left out with a warning. */
 export function quantityRows(value: readonly unknown[], setName: string): QuantityRow[] {
   return readRows(value, setName, (row, name) => {

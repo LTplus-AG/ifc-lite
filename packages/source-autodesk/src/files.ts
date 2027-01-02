@@ -64,9 +64,21 @@ export async function listFiles(api: Api, project: Address, containerId: string,
   const base = contentsPath(project.project, text(folder.id));
   const value = record(await api.get(pagePath(base, options), project.region, options?.signal));
   const included = value.included === undefined ? [] : rows(value.included);
-  const files = rows(value.data).filter((row) => row.type === 'items').map((item) => {
+  const items = rows(value.data).filter((row) => row.type === 'items');
+  let versionsById: Map<unknown, Record<string, unknown>> | undefined;
+  if (items.length > 1 && included.length) {
+    versionsById = new Map();
+    for (const row of included) {
+      if (row.type !== 'versions') continue;
+      const id = row.id;
+      // The first version row wins when the response repeats an id.
+      if (!versionsById.has(id)) versionsById.set(id, row);
+    }
+  }
+  const files = items.map((item) => {
     const tip = relation(item, 'tip');
-    return fileFromVersion(item, included.find((row) => row.type === 'versions' && row.id === tip), containerId, imports);
+    const version = versionsById ? versionsById.get(tip) : included.find((row) => row.type === 'versions' && row.id === tip);
+    return fileFromVersion(item, version, containerId, imports);
   });
   return { items: files.filter((file) => (folder.view !== 'exchanges' || file.kind === 'exchange') &&
       (!filter?.namePatterns?.length || filter.namePatterns.some((p) => matchesGlob(file.name, p)))), cursor: nextLink(value, base) };

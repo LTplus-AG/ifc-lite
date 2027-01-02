@@ -194,7 +194,11 @@ impl ReadyVoids {
     ) -> (Mesh, bool) {
         let clipper = ClippingProcessor::with_unit_scale(length_unit_scale);
         let refs: Vec<&Mesh> = self.meshes.iter().collect();
-        match clipper.subtract_mesh_many(&outer, &refs) {
+        let group = clipper.subtract_mesh_many(&outer, &refs);
+        if !matches!(group, GroupCut::Rejected(GroupReject::NoOverlap)) {
+            recorder.doubt();
+        }
+        match group {
             // No void reaches the Outer solid: the cutter IS its Outer shell.
             GroupCut::Rejected(GroupReject::NoOverlap | GroupReject::Unchanged) => (outer, false),
             GroupCut::Cut(hollow) | GroupCut::Retessellated(hollow) if !hollow.is_empty() => {

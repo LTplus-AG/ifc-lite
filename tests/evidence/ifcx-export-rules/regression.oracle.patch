@@ -1,0 +1,8 @@
+diff --git a/packages/create/src/ifcx-export/standard-sets.ts b/packages/create/src/ifcx-export/standard-sets.ts
+--- a/packages/create/src/ifcx-export/standard-sets.ts
++++ b/packages/create/src/ifcx-export/standard-sets.ts
+@@ -50,3 +50,3 @@
+     if (!applies) return `the set is not for ${className}${predefinedType ? ` with the predefined type ${predefinedType.slice(1, -1)}` : ''}`;
+-    if (correction?.only && correction.only === member) return `the set is not for ${member === 'type' ? 'a type' : 'an occurrence'}`;
++    if (correction?.only && correction.only !== member) return `the set is not for ${member === 'type' ? 'a type' : 'an occurrence'}`;
+     if (rule?.[0] === 'enumeration') {

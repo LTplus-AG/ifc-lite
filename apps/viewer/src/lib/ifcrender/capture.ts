@@ -158,7 +158,6 @@ async function capture(signal: AbortSignal, options: CaptureOptions): Promise<Sh
     if (!owners) throw new CaptureError('Could not check visibility for the selection guide. Retake the shot or disable the guide.');
     if (!selected.some(id => owners.has(id))) throw new CaptureError('Bring the selection into view for the finish guide.');
   }
-  const materials = owners ? materialSuggestions(renderer, owners, view) : [];
   const guide = selection ? await raster(renderer, true, signal, verify, framing) : undefined;
   verify();
   if (guide && (guide.width !== source.width || guide.height !== source.height || guide.camera.key !== source.camera.key)) {
@@ -166,8 +165,11 @@ async function capture(signal: AbortSignal, options: CaptureOptions): Promise<Sh
   }
   const { camera, image, width, height } = source;
   const light = describeLight(camera, view, trace ? getPhotorealSettings() : undefined);
+  // Last, because it may read a stored copy: a view that changes meanwhile shows in shotStatus and costs no retake.
+  const cues = owners && await materialSuggestions(renderer, owners, view, signal);
+  signal.throwIfAborted();
   return { id: crypto.randomUUID(), ...frame, camera, originalCameraKey: frame.camera.key,
-    image, width, height, trace, light, materials, materialPickFailed: owners === null, guide: guide?.image };
+    image, width, height, trace, light, materials: cues?.materials ?? [], materialPickFailed: !cues || cues.incomplete, guide: guide?.image };
 }
 
 export async function captureShot(signal: AbortSignal, options: CaptureOptions): Promise<Shot> {

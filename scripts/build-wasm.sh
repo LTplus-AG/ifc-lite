@@ -93,6 +93,7 @@ requires_fresh_build() {
     [ "${BUILD_CORE:-}" = "1" ] ||
     [ "${BUILD_THREADED:-}" = "1" ] ||
     [ "${BUILD_RETAINED:-}" = "1" ] ||
+    [ "${SKIP_WASM_PAYLOADS:-}" = "1" ] ||
     [ "${DEBUG_GEOMETRY:-}" = "1" ]
 }
 
@@ -172,6 +173,40 @@ if [ -n "$WASM_PACK_VER" ]; then
       ;;
   esac
 fi
+
+build_retained_bundle() {
+  local retained_out="../../packages/wasm/pkg-retained"
+  local retained_rel="packages/wasm/pkg-retained"
+  local retained_features="retained-browser"
+  if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then retained_features="$retained_features,debug_geometry"; fi
+  # Clear any previous retained runtime outputs before compiling so a failed
+  # or incomplete build can never leave stale pkg-retained binaries on disk.
+  rm -f "$retained_rel/ifc-lite_bg.wasm" "$retained_rel/ifc-lite.js" "$retained_rel/ifc-lite_bg.wasm.d.ts"
+  echo ""
+  echo "🧱 Building retained browser bundle → $retained_out (--features $retained_features)"
+  rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
+    --target web \
+    --out-dir "$retained_out" \
+    --out-name ifc-lite \
+    --release \
+    --features "$retained_features"
+  # wasm-pack overwrites .gitignore; retain the tracked declaration baseline.
+  printf '%s\n' '*' '# The committed declarations are the drift baseline CI diffs against.' \
+    '!.gitignore' '!ifc-lite.d.ts' > "$retained_rel/.gitignore"
+  printf '\n' > "$retained_rel/.npmignore"
+  cp LICENSE "$retained_rel/IFC_LITE_LICENSE.txt"
+  cp licenses/retained/THIRD_PARTY_NOTICES.txt "$retained_rel/THIRD_PARTY_NOTICES.txt"
+  local retained_dts="$retained_rel/ifc-lite.d.ts"
+  if [ -f "$retained_dts" ]; then
+    grep -v '__wasm_bindgen_func_elem_' "$retained_dts" > "$retained_dts.tmp" && mv "$retained_dts.tmp" "$retained_dts"
+  fi
+  if [ ! -f "$retained_dts" ] || ! grep -q 'class RetainedBrowserExecutor' "$retained_dts"; then
+    rm -f "$retained_rel/ifc-lite_bg.wasm" "$retained_rel/ifc-lite.js" "$retained_rel/ifc-lite_bg.wasm.d.ts"
+    echo "🧱 ❌ retained bundle lacks RetainedBrowserExecutor — feature not applied; refusing to ship"
+    exit 1
+  fi
+  ls -lh "$retained_rel/ifc-lite_bg.wasm" | awk '{print "   Retained WASM: " $5 " (no budget — not the default bundle)"}'
+}
 
 # Check if debug_geometry feature should be enabled
 SHARED_FEATURES="console_error_panic_hook"
@@ -453,33 +488,12 @@ fi
 # `@ifc-lite/wasm/retained` (`loadRetainedEngine`); the default `pkg` bundle
 # above never contains it, so ordinary loads pay nothing for it.
 if [ "${BUILD_RETAINED:-}" = "1" ]; then
-  RETAINED_OUT="../../packages/wasm/pkg-retained"
-  RETAINED_FEATURES="retained-browser"
-  if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then RETAINED_FEATURES="$RETAINED_FEATURES,debug_geometry"; fi
-  echo ""
-  echo "🧱 Building retained browser bundle → $RETAINED_OUT (--features retained-browser)"
-  rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
-    --target web \
-    --out-dir "$RETAINED_OUT" \
-    --out-name ifc-lite \
-    --release \
-    --features "$RETAINED_FEATURES"
-  RETAINED_REL="$(echo "$RETAINED_OUT" | sed 's|^../../||')"
-  # wasm-pack overwrites .gitignore; retain the tracked declaration baseline.
-  printf '%s\n' '*' '# The committed declarations are the drift baseline CI diffs against.' \
-    '!.gitignore' '!ifc-lite.d.ts' > "$RETAINED_REL/.gitignore"
-  printf '\n' > "$RETAINED_REL/.npmignore"
-  cp LICENSE "$RETAINED_REL/IFC_LITE_LICENSE.txt"
-  cp licenses/retained/THIRD_PARTY_NOTICES.txt "$RETAINED_REL/THIRD_PARTY_NOTICES.txt"
-  RETAINED_DTS="$RETAINED_REL/ifc-lite.d.ts"
-  if [ -f "$RETAINED_DTS" ]; then
-    grep -v '__wasm_bindgen_func_elem_' "$RETAINED_DTS" > "$RETAINED_DTS.tmp" && mv "$RETAINED_DTS.tmp" "$RETAINED_DTS"
-  fi
-  if ! grep -q 'class RetainedBrowserExecutor' "$RETAINED_DTS"; then
-    echo "🧱 ❌ retained bundle lacks RetainedBrowserExecutor — feature not applied; refusing to ship"
-    exit 1
-  fi
-  ls -lh "$RETAINED_REL/ifc-lite_bg.wasm" | awk '{print "   Retained WASM: " $5 " (no budget — not the default bundle)"}'
+  build_retained_bundle
+fi
+
+if [ "${SKIP_WASM_PAYLOADS:-}" = "1" ]; then
+  echo "✨ Build complete! (independent payloads skipped via SKIP_WASM_PAYLOADS=1)"
+  exit 0
 fi
 
 echo ""

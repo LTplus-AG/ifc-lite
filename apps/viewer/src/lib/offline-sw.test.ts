@@ -118,6 +118,10 @@ describe('offlineServiceWorker Vite plugin', () => {
         type: 'chunk' as const, code: 'export {}', facadeModuleId: '/repo/apps/viewer/src/hooks/opfsReopen.ts',
         imports: ['assets/C4x0QGBD.js'],
       },
+      'assets/OpfsSec1.js': {
+        type: 'chunk' as const, code: 'export {}', facadeModuleId: '/repo/apps/viewer/src/hooks/opfsReopenSections.ts',
+        imports: [],
+      },
       'assets/source-identity.worker-abc12345.js': { type: 'asset' as const, source: 'export {}' },
       'assets/dpl_release1/opfs-io.worker-abc12345.js': { type: 'asset' as const, source: 'export {}' },
       'assets/C4x0QGBD.js': { type: 'chunk' as const, code: 'export {}', imports: [] },
@@ -146,7 +150,7 @@ describe('offlineServiceWorker Vite plugin', () => {
       'features.json': { type: 'asset' as const, source: '{"version":1}' },
     };
     const urls = collectPrecacheUrls(bundle);
-    for (const expected of ['/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/BwnvW1DM.js', '/assets/C4x0QGBD.js', '/assets/source-identity.worker-abc12345.js', '/assets/dpl_release1/opfs-io.worker-abc12345.js', '/assets/8sfBXqdg.js']) {
+    for (const expected of ['/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/BwnvW1DM.js', '/assets/OpfsSec1.js', '/assets/C4x0QGBD.js', '/assets/source-identity.worker-abc12345.js', '/assets/dpl_release1/opfs-io.worker-abc12345.js', '/assets/8sfBXqdg.js']) {
       assert.ok(urls.includes(expected), expected);
     }
     assert.ok(urls.includes('/assets/K83nD2wf.js'), '#13687 offline reopen needs the lazy viewport');

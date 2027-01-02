@@ -109,7 +109,9 @@ function histogramKeyer(rows: readonly ChartDatasetRow[], column: number, bins: 
   // negative indices and `-Infinity` labels, so clamp to at least one bin.
   const count = Math.max(1, Math.floor(bins ?? sturgesBins(n)));
   const width = n === 0 || max === min ? 1 : (max - min) / count;
-  const format = (x: number): string => (Number.isInteger(x) ? String(x) : x.toFixed(2));
+  // Keep adjacent sub-centimetre bins distinct in labels and the colour palette.
+  const digits = width > 0 && width < 0.01 ? Math.min(100, Math.ceil(-Math.log10(width))) : 2;
+  const format = (x: number): string => (Number.isInteger(x) ? String(x) : x.toFixed(digits));
   return (value) => {
     if (typeof value !== 'number' || !Number.isFinite(value)) return null;
     // The max value lands in the last bin, not one past it.

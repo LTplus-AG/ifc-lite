@@ -19,6 +19,7 @@ use super::ptri::PTri;
 
 /// Möller–Trumbore crossing parity of `point` against the triangle list (with
 /// precomputed AABBs). Odd ⇒ inside the solid.
+#[inline(never)]
 pub(super) fn point_inside(tris: &[PTri], aabbs: &[(V3, V3)], point: V3) -> bool {
     let ray = ParityRay::new(point, RAY_DIR, 1.0e-12);
     let mut crossings = 0usize;
@@ -43,6 +44,17 @@ pub(super) fn point_inside(tris: &[PTri], aabbs: &[(V3, V3)], point: V3) -> bool
 /// a genuine blind-recess bottom (host material beyond the cap) keeps its
 /// authored plane.
 pub(super) fn extend_prism_caps(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[(V3, V3)]) -> ExistingFloors {
+    extend_prism_caps_mode(pf, tris, aabbs, false, &mut false)
+}
+
+#[inline(never)]
+pub(super) fn extend_prism_caps_mode(
+    pf: &mut PrismFrame,
+    tris: &[PTri],
+    aabbs: &[(V3, V3)],
+    extended: bool,
+    used_ext: &mut bool,
+) -> ExistingFloors {
     let span = pf.d1() - pf.d0();
     let delta = (span * 0.1).clamp(0.005, 0.5);
     let mag = pf.corner_mag();
@@ -83,6 +95,9 @@ pub(super) fn extend_prism_caps(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[(V3
             pf.planes[0] -= delta;
         }
     }
+    if extended && super::coplanar::extend_interior_step_caps(pf, tris, aabbs, band, pad) {
+        *used_ext = true;
+    }
     super::paired_cap::adjust_paired_cap(pf, tris)
 }
 
@@ -98,7 +113,9 @@ pub(super) fn extend_prism_caps(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[(V3
 /// re-derived corner is COLLINEAR with the authored corner it replaces (both
 /// lie on the shared neighbour-edge line), so the authored corner sits exactly
 /// on `cand`'s boundary — a strict interior test would wrongly reject it.
-pub(super) fn point_in_or_on(p: V2, poly: &[V2], eps: f64) -> bool {
+/// Whether `p` lies within `eps` of any edge of `poly`.
+#[inline(never)]
+pub(super) fn point_on_ring_boundary(p: V2, poly: &[V2], eps: f64) -> bool {
     let n = poly.len();
     let eps2 = eps * eps;
     for i in 0..n {
@@ -108,20 +125,25 @@ pub(super) fn point_in_or_on(p: V2, poly: &[V2], eps: f64) -> bool {
         let ap = [p[0] - a[0], p[1] - a[1]];
         let len2 = ab[0] * ab[0] + ab[1] * ab[1];
         if len2 < 1.0e-20 {
-            if ap[0] * ap[0] + ap[1] * ap[1] < eps2 {
+            if ap[0] * ap[0] + ap[1] * ap[1] <= eps2 {
                 return true;
             }
             continue;
         }
         let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0);
-        let proj = [a[0] + ab[0] * t, a[1] + ab[1] * t];
-        let dx = p[0] - proj[0];
-        let dy = p[1] - proj[1];
-        if dx * dx + dy * dy < eps2 {
+        let dx = p[0] - (a[0] + ab[0] * t);
+        let dy = p[1] - (a[1] + ab[1] * t);
+        if dx * dx + dy * dy <= eps2 {
             return true;
         }
     }
-    pip(p, poly)
+    false
+}
+
+/// Point-in-or-on-polygon: inside by ray parity OR within `eps` of any edge.
+#[inline(never)]
+pub(super) fn point_in_or_on(p: V2, poly: &[V2], eps: f64) -> bool {
+    point_on_ring_boundary(p, poly, eps) || pip(p, poly)
 }
 
 /// Whether `outer` contains every vertex of `inner` (boundary-inclusive).
@@ -153,7 +175,18 @@ pub(super) fn ring_is_simple(ring: &[V2]) -> bool {
     true
 }
 
+#[cfg(test)]
 pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[(V3, V3)]) {
+    extend_profile_edges_mode(pf, tris, aabbs, false, &mut false);
+}
+#[inline(never)]
+pub(super) fn extend_profile_edges_mode(
+    pf: &mut PrismFrame,
+    tris: &[PTri],
+    aabbs: &[(V3, V3)],
+    extended: bool,
+    used_ext: &mut bool,
+) {
     let mag = pf.corner_mag();
     let band = 2.0e-4_f64.max(mag * 4.0e-7);
     for k in 0..pf.profiles.len() {
@@ -186,19 +219,39 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
             let cr_next = ed[0] * d_next[1] - ed[1] * d_next[0];
             let lp = (d_prev[0] * d_prev[0] + d_prev[1] * d_prev[1]).sqrt();
             let ln = (d_next[0] * d_next[0] + d_next[1] * d_next[1]).sqrt();
-            if lp < 1.0e-9 || ln < 1.0e-9 || cr_prev.abs() / lp < 0.1 || cr_next.abs() / ln < 0.1
-            {
+            if lp < 1.0e-9 || ln < 1.0e-9 {
                 i += 1;
                 continue;
             }
-            // Emptiness of the swept band (band..delta beyond the edge, this
-            // slab's depth interval), then an outside-host probe.
-            let quad = [
-                [a[0] + n2[0] * band, a[1] + n2[1] * band],
-                [b[0] + n2[0] * band, b[1] + n2[1] * band],
-                [b[0] + n2[0] * delta, b[1] + n2[1] * delta],
-                [a[0] + n2[0] * delta, a[1] + n2[1] * delta],
-            ];
+            let min_sin = (cr_prev.abs() / lp).min(cr_next.abs() / ln);
+            if min_sin < if extended { 0.01 } else { 0.1 } {
+                i += 1;
+                continue;
+            }
+            let (quad, probe2, precomputed) = if min_sin < 0.1 {
+                let shallow_band = flush_band_at(mag);
+                let shallow_delta = (0.25 * min_sin).min(delta).max(shallow_band * 4.0);
+                let Some((q, pr, na, nb)) = super::coplanar::shallow_edge_sweep(
+                    a, b, ed, n2, ap, d_prev, lp, d_next, ln, shallow_band, shallow_delta,
+                ) else {
+                    i += 1;
+                    continue;
+                };
+                (q, pr, Some((na, nb)))
+            } else {
+                let q = [
+                    [a[0] + n2[0] * band, a[1] + n2[1] * band],
+                    [b[0] + n2[0] * band, b[1] + n2[1] * band],
+                    [b[0] + n2[0] * delta, b[1] + n2[1] * delta],
+                    [a[0] + n2[0] * delta, a[1] + n2[1] * delta],
+                ];
+                let mid_off = (band + delta) * 0.5;
+                let pr = [
+                    (a[0] + b[0]) * 0.5 + n2[0] * mid_off,
+                    (a[1] + b[1]) * 0.5 + n2[1] * mid_off,
+                ];
+                (q, pr, None)
+            };
             let pad = 1.0e-6 * (1.0 + mag);
             let occupied = tris
                 .iter()
@@ -207,73 +260,44 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
                 i += 1;
                 continue;
             }
-            let mid_off = (band + delta) * 0.5;
-            let probe2 = [
-                (a[0] + b[0]) * 0.5 + n2[0] * mid_off,
-                (a[1] + b[1]) * 0.5 + n2[1] * mid_off,
-            ];
             let probe = pf.lift(probe2[0], probe2[1], (w_a + w_b) * 0.5);
             if point_inside(tris, aabbs, probe) {
                 i += 1;
                 continue;
             }
-            // Translate the edge line by delta and re-derive its two corners
-            // as intersections with the neighbour edge lines.
-            let line_pt = [a[0] + n2[0] * delta, a[1] + n2[1] * delta];
-            let isect = |p0: V2, dir0: V2| -> Option<V2> {
-                // line_pt + t·ed  ==  p0 + s·dir0
-                let den = ed[0] * dir0[1] - ed[1] * dir0[0];
-                if den.abs() < 1.0e-12 {
-                    return None;
-                }
-                let dx = [p0[0] - line_pt[0], p0[1] - line_pt[1]];
-                let t = (dx[0] * dir0[1] - dx[1] * dir0[0]) / den;
-                Some([line_pt[0] + ed[0] * t, line_pt[1] + ed[1] * t])
+            let (na, nb) = if let Some(pair) = precomputed {
+                pair
+            } else {
+                let (Some(na), Some(nb)) = (
+                    super::coplanar::offset_line_isect(a, ed, n2, delta, ap, [d_prev[0] / lp, d_prev[1] / lp]),
+                    super::coplanar::offset_line_isect(a, ed, n2, delta, b, [d_next[0] / ln, d_next[1] / ln]),
+                ) else {
+                    i += 1;
+                    continue;
+                };
+                (na, nb)
             };
-            let (Some(na), Some(nb)) = (
-                isect(ap, [d_prev[0] / lp, d_prev[1] / lp]),
-                isect(b, [d_next[0] / ln, d_next[1] / ln]),
-            ) else {
-                i += 1;
-                continue;
-            };
-            // Commit the extension only if the resulting ring stays SIMPLE and
-            // still contains the authored profile. `ccw_area` accepts a
-            // self-intersecting ring (positive signed area), so the downstream
-            // volume self-check cannot catch an over/under-cut from a folded
-            // non-convex ring — validate here and keep the un-extended edge
-            // otherwise.
             let mut cand = pf.profiles[k].clone();
             cand[i] = na;
             cand[(i + 1) % n] = nb;
-            // Boundary-tolerant containment: the authored corners are collinear
-            // with (and on the boundary of) `cand`, so a strict interior test
-            // is unusable — `contain_eps` (≫ the collinearity float error, ≪
-            // any real shrink) accepts a genuine outward growth and rejects a
-            // reflex corner that pulled the profile inward.
             let contain_eps = 1.0e-6 * (1.0 + mag);
             if ring_is_simple(&cand) && ring_contains_ring(&cand, &authored, contain_eps) {
                 pf.profiles[k] = cand;
+                if min_sin < 0.1 { *used_ext = true; }
             }
             i += 1;
         }
-        // Refresh the slab area (the interior point stays valid — the profile
-        // only grew).
         let mut ring = pf.profiles[k].clone();
         if let Some(area) = ccw_area(&mut ring) {
             pf.profiles[k] = ring;
             pf.slab_area[k] = area;
         }
     }
-    // Refresh the overall bbox.
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
     for prof in &pf.profiles {
         for p in prof {
-            for k in 0..2 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
-            }
+            for k in 0..2 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); }
         }
     }
     pf.bb = (lo, hi);
@@ -283,6 +307,7 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
 /// `{depth ∈ [slab_lo, slab_hi]} ∩ {(u,v) within the (pad-inflated) profile}`.
 /// Conservative in the safe direction: any doubt reports "occupied" (⇒ no cap
 /// extension ⇒ at worst a later self-check fallback, never an over-cut).
+#[inline(never)]
 pub(super) fn tri_touches_slab_footprint(
     t: &PTri,
     pf: &PrismFrame,

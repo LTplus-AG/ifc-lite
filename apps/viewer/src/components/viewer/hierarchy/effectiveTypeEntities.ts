@@ -72,13 +72,22 @@ export function effectiveTypeInstanceIds(
   typeId: number,
   view: MutablePropertyView | null | undefined,
   assignments: TypeAssignments,
+  owns: (id: number) => boolean = entityOwnership(store, view),
 ): number[] {
+  const ids = new Set<number>();
+  const edges = store.relationships.forward.getEdges(typeId, RelationshipType.DefinesByType);
+  if (!view) {
+    for (let i = 0; i < edges.length; i++) {
+      const target = edges[i].target;
+      if (owns(target)) ids.add(target);
+    }
+    return [...ids];
+  }
   const survives = (relationId: number): boolean =>
     !assignments.rewrittenRelationIds.has(relationId)
     && effectiveTreeType(view, relationId, 'IfcRelDefinesByType') === 'IfcRelDefinesByType';
-  const ids = new Set<number>();
-  const owns = entityOwnership(store, view);
-  for (const edge of store.relationships.forward.getEdges(typeId, RelationshipType.DefinesByType)) {
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
     if (edgeSurvives(edge, (id) => !survives(id)) && owns(edge.target)) ids.add(edge.target);
   }
   for (const id of assignments.byType.get(typeId) ?? []) {

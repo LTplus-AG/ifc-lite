@@ -19,7 +19,7 @@ test('exports.changedModels delivers the file with its georeferencing warnings a
   seed([model('A', await parseOther(), { schemaVersion: 'IFC4' })]);
   useViewerStore.getState().getMutationView('A')!.setAttribute(50, 'Name', 'Renamed');
   useViewerStore.setState({ mutationVersion: 1, georefMutations: new Map([['A', {
-    projectedCRS: { name: 'EPSG:2056', mapUnit: 'YARD' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 },
+    projectedCRS: { name: 'EPSG:2056', mapUnit: 'VENDOR UNIT' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 },
   }]]) });
   setLocale('de');
   // The dispatcher checks the answer against the output schema of the operation.
@@ -28,7 +28,7 @@ test('exports.changedModels delivers the file with its georeferencing warnings a
   const { artifact, files } = (structured as { result: { artifact: { bytes: number }; files: { warnings: unknown[] }[] } }).result;
   assert.ok(artifact.bytes > 0);
   assert.deepEqual(files.map(({ warnings }) => warnings), [[
-    'Cannot express map unit "YARD" as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.',
+    'Cannot express map unit "VENDOR UNIT" as an IfcNamedUnit: only metres (with any SI prefix), INCH, FOOT, YARD, MILE, US SURVEY FOOT and the survey units EPSG names (such as CLARKE\'S LINK) are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.',
   ]]);
 });
 

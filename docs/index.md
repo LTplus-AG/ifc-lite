@@ -112,16 +112,17 @@ flowchart TD
     cd my-viewer && npm ci && npm run dev
     ```
 
-    Or set it up manually:
+    Or set it up manually (on Vite 7, add the [worker and WASM config](guide/quickstart.md#2-or-add-to-existing-project)):
 
     ```typescript
     import { IfcParser } from '@ifc-lite/parser';
     import { GeometryProcessor } from '@ifc-lite/geometry';
+    import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
     import { Renderer } from '@ifc-lite/renderer';
 
     const renderer = new Renderer(canvas);
     await renderer.init();
-    const geometry = new GeometryProcessor();
+    const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
     await geometry.init();
 
     const parser = new IfcParser();
@@ -131,7 +132,12 @@ flowchart TD
       if (event.type === 'batch') meshes.push(...event.meshes);
     }
 
-    renderer.loadGeometry(meshes);
+    // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+    const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+    // Without type geometry. In a file that holds only types, selectModelMeshes keeps the unused ones.
+    const model = selectModelMeshes(meshes)
+      .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+    renderer.loadGeometry(model);
     renderer.fitToView();
     renderer.render();
     ```
@@ -156,6 +162,7 @@ flowchart TD
     ```
 
     ```typescript
+    import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
     import { IfcServerClient, type MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
     const client = new IfcServerClient({ baseUrl: 'https://your-server.com' });
@@ -164,7 +171,7 @@ flowchart TD
     const result = await client.parseParquet(file);
 
     // Server meshes use snake_case fields; map them to the renderer's MeshData.
-    // Keep `origin`: positions are relative to it (world = origin + position).
+    // Keep `origin`: positions are relative to it (position in the mesh frame = origin + position).
     const toRendererMesh = (m: ServerMeshData) => ({
       expressId: m.express_id,
       ifcType: m.ifc_type,
@@ -179,12 +186,23 @@ flowchart TD
       material: { metallic: m.metallic, roughness: m.roughness },
     });
 
-    // Or stream geometry for large files
+    // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+    const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+    // Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+    const isBuilt = (m: ServerMeshData) =>
+      isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
+
+    renderer.addMeshes(result.meshes.filter(isBuilt).map(toRendererMesh));
+    ```
+
+    For large files, draw the parts while the server works. This replaces the
+    `parseParquet()` call and the last line above. Both together would draw the
+    building twice.
+
+    ```typescript
     for await (const event of client.parseStream(file)) {
       if (event.type === 'batch') {
-        // Class 2 is an instanced type template, not drawn in the model view
-        const meshes = event.meshes.filter((m) => (m.geometry_class ?? 0) !== 2);
-        renderer.addMeshes(meshes.map(toRendererMesh));
+        renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));
       }
     }
     ```
@@ -202,7 +220,7 @@ You don't need all packages. Here's what to grab for common tasks:
 | Validate against IDS rules | + `@ifc-lite/ids` |
 | Generate 2D drawings | + `@ifc-lite/drawing-2d` |
 | Export to glTF / IFC / Parquet | + `@ifc-lite/export` |
-| Connect to a server backend | + `@ifc-lite/server-client` |
+| Connect to a server backend | + `@ifc-lite/server-client` (+ `parquet-wasm` + `apache-arrow` for Parquet) |
 
 > More: [TypeScript API Reference](api/typescript.md) · [Rust API Reference](api/rust.md) · [CLI Toolkit](guide/cli.md)
 

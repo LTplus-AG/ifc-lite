@@ -4,6 +4,7 @@
 import { useViewerStore } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { getBrowserLayerStore } from '@/lib/layers/browser-store';
+import { layerEntityId } from '@/lib/layers/stack';
 import { coordinationComposition } from '@/services/coordination-loader';
 import { coordination, idSchema, withLayerRegistry } from './coordination-common';
 import { emptySchema } from './contract';
@@ -93,7 +94,7 @@ export const coordinationLayerWorkflowOperations = [
     const client = LayerRegistryClient.fromCollabConfig(useViewerStore.getState().collabSelfToken ?? undefined);
     if (!client || client.authorizationDenied) throw unavailable('Native layer registry is unavailable.');
     return c.commit(() => {
-      if (i.action === 'comment') { const entity = useViewerStore.getState().layerStackPathToId?.get(i.entity); if (entity === undefined || !i.title.trim()) throw invalidInput('invalid-value', 'A loaded native composition path and nonempty comment title are required.'); // Both selection channels, as focusLoadReportEntity sets them, so Properties and the highlight agree.
+      if (i.action === 'comment') { const entity = layerEntityId(useViewerStore.getState(), i.entity); if (entity === undefined || !i.title.trim()) throw invalidInput('invalid-value', 'A loaded native composition path and nonempty comment title are required.'); // Both selection channels, as focusLoadReportEntity sets them, so Properties and the highlight agree.
         const state = useViewerStore.getState(); state.setSelectedEntityIds([]); state.setSelectedEntityId(entity); state.setSelectedEntity(resolveEntityRef(entity)); }
       const candidate = { id: crypto.randomUUID(), candidateId: i.candidate_id, refName: i.ref_name, action: i.action, entity: i.entity, title: i.title, description: i.description, withViewpoint: i.with_viewpoint }; useLayerAutomationReview.setState({ candidate }); useViewerStore.getState().openWorkspacePanel('layers'); return { state: 'waiting-for-approval', candidate };
     });

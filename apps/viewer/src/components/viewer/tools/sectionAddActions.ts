@@ -4,25 +4,56 @@
 
 import { useCallback } from 'react';
 import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import { sectionBoxFromBounds } from '@/lib/section/section-box';
-import { chooseAlignmentMode, leaveAlignmentMode } from '@/lib/section/alignment-controller';
+import { chooseAlignmentModeLazy, leaveAlignmentModeIfLoaded } from '@/lib/section/alignment-bridge';
 import type { SectionPlaneAxis } from '@/store/types';
+import { sectionAxisRange, startStorey, type SectionStorey } from '@/lib/section/section-distance';
 import { useSectionDistance } from './useSectionDistance';
 
 // Shared by the command palette and the lazy toolbar. Keep menu markup in the toolbar.
 export type AddKind = SectionPlaneAxis | 'face' | 'box' | 'alignment';
+
+/** How many doors each storey holds, from its own model's spatial tree; every model is read once. */
+function storeyDoorCounter(): (storey: SectionStorey) => number {
+  const { models, ifcDataStore } = useViewerStore.getState();
+  const byModel = new Map<string, Map<number, number>>();
+  return ({ modelId, expressId }) => {
+    let counts = byModel.get(modelId);
+    if (!counts) {
+      byModel.set(modelId, (counts = new Map()));
+      const data = models.get(modelId)?.ifcDataStore ?? ifcDataStore;
+      for (const type of ['IFCDOOR', 'IFCDOORSTANDARDCASE']) {
+        // @raw-entity-enumeration-ok the file's own doors only suggest which storey a new cut starts on
+        for (const door of data?.entityIndex.byType.get(type) ?? []) {
+          // @raw-entity-enumeration-ok the file's own doors only suggest which storey a new cut starts on
+          const storey = data?.spatialHierarchy?.elementToStorey?.get(door);
+          if (storey !== undefined) counts.set(storey, (counts.get(storey) ?? 0) + 1);
+        }
+      }
+    }
+    return counts.get(expressId) ?? 0;
+  };
+}
 
 /** Add a plane of `kind`; false when the set is full. One place, so the menu and the empty state cannot differ. */
 export function useAddSectionPlane(): (kind: AddKind) => boolean {
   const distance = useSectionDistance();
   return useCallback((kind) => {
     const store = useViewerStore.getState();
-    leaveAlignmentMode();
-    if (kind === 'down' || kind === 'front' || kind === 'side') return store.addSectionPlane(kind) !== null;
+    leaveAlignmentModeIfLoaded();
+    if (kind === 'down' || kind === 'front' || kind === 'side') {
+      if (store.addSectionPlane(kind) === null) return false;
+      const range = kind === 'down' ? sectionAxisRange(distance.bounds, 'down') : null;
+      const storey = range && startStorey(distance.storeys, range,
+        (s) => store.selectedStoreys.has(toGlobalIdFromModels(store.models, s.modelId, s.expressId)), storeyDoorCounter());
+      if (storey) distance.cutAtStorey(storey);
+      return true;
+    }
     if (kind === 'face') return store.armSectionFacePickForNewPlane();
     if (kind === 'alignment') {
       if (!store.prepareNewSectionPlane()) return false;
-      chooseAlignmentMode();
+      chooseAlignmentModeLazy();
       return true;
     }
     // A box fits the selection when there is one (the bounds Frame uses), else the model;
@@ -32,7 +63,7 @@ export function useAddSectionPlane(): (kind: AddKind) => boolean {
     if (!box || !store.prepareNewSectionPlane()) return false;
     useViewerStore.getState().setSectionBox(box);
     return true;
-  }, [distance.bounds]);
+  }, [distance]);
 }
 
 type AddLabelKey = 'sectionPlanes.addDown' | 'sectionPlanes.addFront' | 'sectionPlanes.addSide' | 'sectionPlanes.addFace' | 'sectionPlanes.addBox' | 'sectionPlanes.addAlignment';

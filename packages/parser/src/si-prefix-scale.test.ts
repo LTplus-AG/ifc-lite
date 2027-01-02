@@ -165,9 +165,12 @@ describe('SI prefix scales resolve to their BIPM values', () => {
     const units = extractProjectUnits(source, entityIndex);
     expect(units.unitForMeasure('IfcLengthMeasure')).toBeNull();
     expect(units.isUnreadable('LENGTHUNIT')).toBe(true);
-    // Not declared at all is something else: the SI default holds.
+    // Omitted area follows the declared-but-unreadable length unit (#14995);
+    // an unrelated undeclared kind still keeps its SI default.
     expect(units.isUnreadable('AREAUNIT')).toBe(false);
-    expect(units.unitForMeasure('IfcAreaMeasure')?.symbol).toBe('m²');
+    expect(units.unitForMeasure('IfcAreaMeasure')).toBeNull();
+    expect(units.isUnreadable('MASSUNIT')).toBe(false);
+    expect(units.unitForMeasure('IfcMassMeasure')?.symbol).toBe('kg');
   });
 
   it('no prefix is the base unit', () => {

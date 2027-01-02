@@ -14,6 +14,7 @@
  * hydration.
  */
 
+import { hostedRecordMeta } from '@/lib/collab/room-hosted';
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -83,6 +84,7 @@ export function runMirrorEntityCreate(params: {
   point?: Vec3 | null;
   initialAttributes?: Record<string, unknown>;
   sourceExpressId?: number;
+  host?: import('@/lib/collab/room-hosted').WallDependency;
 }): void {
   const {
     session, store, attempt, apis, getRuntime, setGeometryNotice,
@@ -103,7 +105,9 @@ export function runMirrorEntityCreate(params: {
     session.transact(() => api.createEntity(session.doc, path, {
       ifcClass,
       attributes: { 'bsi::ifc::class': { code: ifcClass }, ...initialAttributes },
-      ...(sourceExpressId === undefined ? {} : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
+      ...(sourceExpressId === undefined
+        ? store.sharedFile ? { meta: { 'ifc-lite::stepRecord': 1, ...hostedRecordMeta(params.host, path) } } : {}
+        : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
     }));
   } catch (error) {
     if (generatedPath) unregisterEntityPath(store, entityId);

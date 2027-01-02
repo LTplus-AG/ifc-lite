@@ -5,6 +5,7 @@
 mod i_section;
 
 use super::outline::rounded_rectangle_outline;
+use super::steel_shapes::require_positive;
 use super::ProfileProcessor;
 use crate::profile::Profile2D;
 use crate::{Error, Point2, Result};
@@ -88,6 +89,65 @@ impl ProfileProcessor {
         }
 
         Ok(Profile2D::new(points))
+    }
+
+    /// Process ellipse profile
+    /// IfcEllipseProfileDef: ProfileType, ProfileName, Position, SemiAxis1, SemiAxis2
+    pub(super) fn process_ellipse(&self, profile: &DecodedEntity) -> Result<Profile2D> {
+        let semi_x = profile
+            .real_at(slot::IfcEllipseProfileDef::SEMI_AXIS1)
+            .ok_or_else(|| Error::geometry("Ellipse missing SemiAxis1".to_string()))?;
+        let semi_y = profile
+            .real_at(slot::IfcEllipseProfileDef::SEMI_AXIS2)
+            .ok_or_else(|| Error::geometry("Ellipse missing SemiAxis2".to_string()))?;
+        require_positive(semi_x, "Ellipse SemiAxis1")?;
+        require_positive(semi_y, "Ellipse SemiAxis2")?;
+
+        // Sampled like a circle, so equal semi axes give the circle's outline.
+        let segments = self.quality().circle_profile_segments(36);
+        let points = (0..segments)
+            .map(|i| {
+                let angle = (i as f64) * 2.0 * PI / (segments as f64);
+                Point2::new(semi_x * angle.cos(), semi_y * angle.sin())
+            })
+            .collect();
+        Ok(Profile2D::new(points))
+    }
+
+    /// Process trapezium profile
+    /// IfcTrapeziumProfileDef: ProfileType, ProfileName, Position, BottomXDim, TopXDim, YDim, TopXOffset
+    ///
+    /// `TopXOffset` runs from the start of the bottom edge to the start of the
+    /// top edge and may be negative. The caller centres the bounding box, which
+    /// is the origin the schema names, not the middle of the bottom edge.
+    pub(super) fn process_trapezium(&self, profile: &DecodedEntity) -> Result<Profile2D> {
+        let bottom = profile
+            .real_at(slot::IfcTrapeziumProfileDef::BOTTOM_X_DIM)
+            .ok_or_else(|| Error::geometry("Trapezium missing BottomXDim".to_string()))?;
+        let top = profile
+            .real_at(slot::IfcTrapeziumProfileDef::TOP_X_DIM)
+            .ok_or_else(|| Error::geometry("Trapezium missing TopXDim".to_string()))?;
+        let height = profile
+            .real_at(slot::IfcTrapeziumProfileDef::Y_DIM)
+            .ok_or_else(|| Error::geometry("Trapezium missing YDim".to_string()))?;
+        let offset = profile
+            .real_at(slot::IfcTrapeziumProfileDef::TOP_X_OFFSET)
+            .ok_or_else(|| Error::geometry("Trapezium missing TopXOffset".to_string()))?;
+        require_positive(bottom, "Trapezium BottomXDim")?;
+        require_positive(top, "Trapezium TopXDim")?;
+        require_positive(height, "Trapezium YDim")?;
+        if !offset.is_finite() {
+            return Err(Error::geometry(format!(
+                "Trapezium TopXOffset must be a finite length, got {offset}"
+            )));
+        }
+
+        Ok(Profile2D::new(vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(bottom, 0.0),
+            Point2::new(offset + top, height),
+            Point2::new(offset, height),
+        ]))
     }
 
     /// Process circle hollow profile (tube/pipe)

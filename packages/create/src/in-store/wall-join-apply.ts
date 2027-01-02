@@ -25,7 +25,7 @@
 
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { SpatialAnchor } from './anchor.js';
-import { relConnectsPathElementsAttributes } from './rel-connects-path.js';
+import { connectableType, relConnectsPathElementsAttributes, type RelConnectsAnchor } from './rel-connects-path.js';
 import { schemaRegistry } from './schema-attributes.js';
 import { emitWallAxisRepresentation, emitWallBodyProfile, wallJoinWallFromParams, type WallBuildResult, type WallInStoreParams } from './wall.js';
 import { computeWallJoin, type PlanPoint, type WallJoin, type WallJoinOptions, type WallJoinWall } from './wall-join.js';
@@ -63,9 +63,24 @@ export interface WallJoinApplyOptions extends WallJoinOptions {
   priorities?: { a?: readonly number[]; b?: readonly number[] };
   /** Name for the IfcRelConnectsPathElements. */
   Name?: string;
+  /**
+   * For a model rebuilt from a shared room: whether the join may change this
+   * record of a wall's shape (its product shape, solid or Axis). A join that
+   * has to change any other is refused with {@link UnownedWallError}.
+   */
+  ownsRecord?: (id: number) => boolean;
 }
 
-export type JoinAnchor = Pick<SpatialAnchor, 'ownerHistoryId' | 'axisContextId' | 'schema' | 'lengthUnitScale' | 'guidRandom'>;
+/** A join that would change a wall whose shape someone else owns. Nothing was written. */
+export class UnownedWallError extends Error {
+  constructor(readonly wallId: number) {
+    super(`joinWallsInStore: the shape of wall #${wallId} belongs to the shared file`);
+    this.name = 'UnownedWallError';
+  }
+}
+
+export type JoinAnchor = Pick<SpatialAnchor, 'ownerHistoryId' | 'axisContextId' | 'schema' | 'lengthUnitScale' | 'guidRandom'>
+  & Pick<RelConnectsAnchor, 'sharedType'>;
 
 /** The join target for a wall `addWallToStore` just built from `params`. */
 export function wallJoinTargetFromBuild(build: WallBuildResult, params: WallInStoreParams): WallJoinTarget {
@@ -93,14 +108,21 @@ export function applyWallJoinToStore(
   b: WallJoinTarget,
   options: WallJoinApplyOptions = {},
 ): WallJoinApplyResult {
+  return prepareWallJoin(editor, anchor, a, b, options).apply();
+}
+
+/** Check both walls before changing either one or removing a previous relationship. */
+export function prepareWallJoin(
+  editor: StoreEditor, anchor: JoinAnchor, a: WallJoinTarget, b: WallJoinTarget, options: WallJoinApplyOptions,
+): { join: WallJoin; apply: () => WallJoinApplyResult } {
   const op = 'applyWallJoinToStore';
   schemaRegistry(anchor.schema, op);
   if (a.wallId === b.wallId) throw new Error(`${op}: a wall cannot join itself`);
   for (const target of [a, b]) {
     for (const id of [target.wallId, target.solidId, target.profileId, target.productShapeId]) {
-      if (!editor.hasEntity(id)) throw new Error(`${op}: #${id} of wall #${target.wallId} is not a live entity`);
+      if (!editor.hasEntity(id) && !connectableType(editor, id, anchor.sharedType)) throw new Error(`${op}: #${id} of wall #${target.wallId} is not a live entity`);
     }
-    if (editor.getEntityType(target.solidId)?.toUpperCase() !== 'IFCEXTRUDEDAREASOLID') {
+    if (connectableType(editor, target.solidId, anchor.sharedType)?.toUpperCase() !== 'IFCEXTRUDEDAREASOLID') {
       throw new Error(`${op}: wall #${target.wallId} body #${target.solidId} is not an IfcExtrudedAreaSolid`);
     }
   }
@@ -108,6 +130,12 @@ export function applyWallJoinToStore(
   // Everything that can refuse runs before the first write: the geometry, then
   // the relationship's attributes (schema layout, element classes, OwnerHistory).
   const join = computeWallJoin(a.wall, b.wall, options);
+  const { ownsRecord } = options;
+  if (ownsRecord) for (const [wall, { connection }] of [[a, join.a], [b, join.b]] as const) {
+    // The wall a T ends on keeps its body, and its shape too when it has an Axis (`ensureAxis`).
+    const changed = connection !== 'ATPATH' ? [wall.productShapeId, wall.solidId] : wall.axisRepId === null ? [wall.productShapeId] : [];
+    if (!changed.every(ownsRecord)) throw new UnownedWallError(wall.wallId);
+  }
   const relatingIsA = join.relating === 'a';
   const [relating, related] = relatingIsA ? [join.a, join.b] : [join.b, join.a];
   const relAttributes = relConnectsPathElementsAttributes(editor, anchor, {
@@ -120,12 +148,15 @@ export function applyWallJoinToStore(
     Name: options.Name,
   }, op);
 
-  // The through wall of a T keeps its body; it only gains an Axis if it has none,
-  // so every joined wall carries one.
-  const nextA = join.a.connection === 'ATPATH' ? ensureAxis(editor, anchor, a) : rewriteWall(editor, anchor, a, join.a.wall);
-  const nextB = join.b.connection === 'ATPATH' ? ensureAxis(editor, anchor, b) : rewriteWall(editor, anchor, b, join.b.wall);
-  const relId = editor.addEntity('IfcRelConnectsPathElements', relAttributes as Parameters<StoreEditor['addEntity']>[1]).expressId;
-  return { join, relId, a: nextA, b: nextB };
+  const apply = () => {
+    // The through wall of a T keeps its body; it only gains an Axis if it has none,
+    // so every joined wall carries one.
+    const nextA = join.a.connection === 'ATPATH' ? ensureAxis(editor, anchor, a) : rewriteWall(editor, anchor, a, join.a.wall);
+    const nextB = join.b.connection === 'ATPATH' ? ensureAxis(editor, anchor, b) : rewriteWall(editor, anchor, b, join.b.wall);
+    const relId = editor.addEntity('IfcRelConnectsPathElements', relAttributes as Parameters<StoreEditor['addEntity']>[1]).expressId;
+    return { join, relId, a: nextA, b: nextB };
+  };
+  return { join, apply };
 }
 
 /** Where plan point `p` sits along the wall frame's X, metres from the placement origin. */

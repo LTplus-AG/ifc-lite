@@ -115,19 +115,36 @@ pub(super) fn projected_support_on_nondegenerate_plane(
         && projected_finite_support(point, plane, faces)
 }
 
+#[cfg(test)]
 pub(super) fn select<'a>(
     point: [f64; 3],
     faces: &'a [Face],
     band: &NearBand,
     host_vertices: &HashSet<[u64; 3], impl std::hash::BuildHasher>,
 ) -> Option<(f64, &'a Face)> {
+    select_noting_contacts(point, faces, band, host_vertices, None)
+}
+
+/// The face to weld `point` onto. `on` takes the index of every face whose plane
+/// holds the point exactly, in order: the search meets them anyway, and the
+/// separate-surface guard needs them (#15111).
+pub(super) fn select_noting_contacts<'a>(
+    point: [f64; 3],
+    faces: &'a [Face],
+    band: &NearBand,
+    host_vertices: &HashSet<[u64; 3], impl std::hash::BuildHasher>,
+    mut on: Option<&mut Vec<usize>>,
+) -> Option<(f64, &'a Face)> {
     if !point.iter().all(|c| c.is_finite()) {
         return None;
     }
     let mut nearest: Option<(f64, f64, &Face)> = None;
-    for face in faces {
-        let Some((distance2, d)) = face.weld_distance(point) else { continue };
-        if nearest.is_none_or(|(old, ..)| distance2 < old) {
+    for (index, face) in faces.iter().enumerate() {
+        let (distance2, d) = face.distance(point);
+        if d == 0.0 {
+            // Exact coplanarity needs no weld.
+            if let Some(on) = on.as_mut() { on.push(index); }
+        } else if distance2 <= face.band2 && nearest.is_none_or(|(old, ..)| distance2 < old) {
             nearest = Some((distance2, d, face));
         }
     }
@@ -167,3 +184,27 @@ pub(super) fn select<'a>(
 #[cfg(test)]
 #[path = "selection_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod contact_tests {
+    use super::*;
+
+    /// #15111: the guard relies on these being all exact contacts, in face order.
+    #[test]
+    fn the_search_notes_every_exact_contact_in_order_15111() {
+        let host = crate::kernel::arrangement::box_mesh([0., 0., 0.], [4., 4., 1.]);
+        let mut band = NearBand::default();
+        band.observe_tris(&host);
+        let faces: Vec<_> = host.iter().filter_map(|t| Face::new(*t, &band)).collect();
+        let g = 1. / 65_536.;
+        for (point, planes) in [
+            ([1., 1., 0.5], 0), ([1., 1., 1.], 1), ([9., 0., 1.], 2), ([0., 4., 1.], 3), ([4., 1., 1. + g], 1), ([-0., 9., 9.], 1),
+        ] {
+            let mut on = Vec::new();
+            select_noting_contacts(point, &faces, &band, &HashSet::new(), Some(&mut on));
+            let asked: Vec<_> = (0..faces.len()).filter(|&i| faces[i].raw_offset(&point) == 0.0).collect();
+            assert_eq!(on, asked, "{point:?}");
+            assert_eq!(on.len(), 2 * planes, "{point:?}: two triangles a side");
+        }
+    }
+}

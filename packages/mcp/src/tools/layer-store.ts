@@ -22,6 +22,7 @@ import {
   deleteAttribute,
   deleteEntity,
   hasEntity,
+  metaMap,
   removeChild,
   removeInherit,
   setAttribute,
@@ -29,7 +30,7 @@ import {
   setInherit,
 } from '@ifc-lite/collab';
 import type { ScopeClaim } from '@ifc-lite/extensions';
-import { IFCLITE_ATTR, ATTR, computeStackHash } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, ATTR, computeStackHash, readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile, ProvenanceBase } from '@ifc-lite/ifcx';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 
@@ -137,6 +138,11 @@ export function getLayerWorkspace(sessionId?: string): LayerWorkspace {
   return { drafts, layers: shared.layers, refs: shared.refs, reviews: shared.reviews };
 }
 
+/** A source read may outlive the transport session that requested it. */
+export function isCurrentWorkspace(ws: LayerWorkspace, sessionId?: string): boolean {
+  return draftSpaces.get(sessionId ?? LOCAL_WORKSPACE_KEY) === ws.drafts;
+}
+
 /** Unpublished drafts a transport session holds; unlike `getLayerWorkspace`, never creates a draft space. */
 export function draftCount(sessionId: string): number {
   return draftSpaces.get(sessionId)?.size ?? 0;
@@ -171,7 +177,7 @@ export function resetLayerWorkspace(): LayerWorkspace {
 }
 
 /** Files for a ref, erroring on dangling layer ids (corrupt workspace). */
-export function refLayerFiles(ws: LayerWorkspace, name: string): IfcxFile[] {
+export function refLayerFiles(ws: LayerWorkspace, name: string, end?: number): IfcxFile[] {
   const ids = ws.refs.get(name);
   if (!ids) {
     throw new ToolExecutionError({
@@ -180,7 +186,7 @@ export function refLayerFiles(ws: LayerWorkspace, name: string): IfcxFile[] {
       details: { refs: Array.from(ws.refs.keys()) },
     });
   }
-  return ids.map((id) => {
+  return ids.slice(0, end).map((id) => {
     const file = ws.layers.get(id);
     if (!file) {
       throw new ToolExecutionError({
@@ -198,9 +204,9 @@ export interface ResolvedBase {
 }
 
 /** Resolve a base spec (ref name or layer id; absent → no base). */
-export function resolveBase(ws: LayerWorkspace, ref?: string): ResolvedBase {
+export function resolveBase(ws: LayerWorkspace, ref?: string, layerOnly = false): ResolvedBase {
   if (ref === undefined) return { base: null, files: [] };
-  if (ws.refs.has(ref)) {
+  if (!layerOnly && ws.refs.has(ref)) {
     const ids = ws.refs.get(ref) ?? [];
     const files = refLayerFiles(ws, ref);
     return {
@@ -210,12 +216,16 @@ export function resolveBase(ws: LayerWorkspace, ref?: string): ResolvedBase {
   }
   const layer = ws.layers.get(ref);
   if (layer) {
-    // Seed from the full ancestor stack when the layer sits inside a ref
-    // history — a lone delta would lose all earlier state and put drafts
-    // on the wrong baseline for previews and merge planning.
+    // A manifest records the immutable base. Only older layers without a manifest
+    // need a ref prefix to tell us which layers preceded them.
     const base: ProvenanceBase = { kind: 'layer', id: ref };
-    const files = resolveAncestorFilesAnyRef(ws, base);
-    return { base, files: files.length > 0 ? files : [layer] };
+    if (!readProvenance(layer)) {
+      for (const [name, ids] of ws.refs) {
+        const end = ids.indexOf(ref);
+        if (end >= 0) return { base, files: refLayerFiles(ws, name, end + 1) };
+      }
+    }
+    return { base, files: [layer] };
   }
   throw new ToolExecutionError({
     code: ToolErrorCode.ENTITY_NOT_FOUND,
@@ -293,20 +303,27 @@ export function seedDraftDoc(doc: Y.Doc, files: readonly IfcxFile[]): void {
     // deletion cannot run per-layer: base → delete → resurrect must seed
     // the entity with its base state, exactly as composition reveals it.
     const tombstoned = new Map<string, boolean>();
+    const schemas = new Map<string, IfcxFile['schemas'][string]>();
+    const imports = new Map<string, IfcxFile['imports'][number]>();
     for (const file of files) {
+      for (const [key, schema] of Object.entries(file.schemas ?? {})) schemas.set(key, schema);
+      for (const item of file.imports ?? []) imports.set(item.uri, item);
       for (const node of file.data) {
         const opinion = node.attributes?.[IFCLITE_ATTR.DELETED];
         if (typeof opinion === 'boolean') tombstoned.set(node.path, opinion);
-        applyNode(doc, node);
+        applyLayerNode(doc, node);
       }
     }
+    // The strongest declaration for each key or URI also belongs to the draft snapshot.
+    if (schemas.size) metaMap(doc).set('schemas', Object.fromEntries(schemas));
+    if (imports.size) metaMap(doc).set('imports', [...imports.values()]);
     for (const [path, deleted] of tombstoned) {
       if (deleted) deleteEntity(doc, path);
     }
   });
 }
 
-function applyNode(doc: Y.Doc, node: IfcxNodeLike): void {
+export function applyLayerNode(doc: Y.Doc, node: IfcxNodeLike): void {
   if (!hasEntity(doc, node.path)) {
     const ifcClass = ifcClassOfAttributes(node.attributes);
     const inherits: Record<string, string> = {};

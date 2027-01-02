@@ -64,6 +64,14 @@ function readVec3(reader: BufferReader): [number, number, number] {
   return [reader.readFloat32(), reader.readFloat32(), reader.readFloat32()];
 }
 
+function assertFiniteValues(values: readonly number[], field: string, expressId: number): void {
+  for (let i = 0; i < values.length; i++) {
+    if (!Number.isFinite(values[i])) {
+      throw new Error(`Invalid cache: mesh ${expressId} has non-finite ${field}[${i}]`);
+    }
+  }
+}
+
 export function readMeshMetadata(reader: BufferReader, mesh: MeshData, version: number): void {
   const flags = reader.readUint8();
   const knownFlags = version >= 30 ? V25_FLAGS | APPEARANCE_STYLE : V25_FLAGS;
@@ -71,15 +79,21 @@ export function readMeshMetadata(reader: BufferReader, mesh: MeshData, version: 
     throw new Error(`Invalid cache: mesh ${mesh.expressId} has unknown metadata flags 0x${flags.toString(16)}; rebuild this cache.`);
   }
   if (flags & SHADING_COLOR) {
-    mesh.shadingColor = [reader.readFloat32(), reader.readFloat32(), reader.readFloat32(), reader.readFloat32()];
+    const shadingColor: [number, number, number, number] = [reader.readFloat32(), reader.readFloat32(), reader.readFloat32(), reader.readFloat32()];
+    assertFiniteValues(shadingColor, 'shadingColor', mesh.expressId);
+    mesh.shadingColor = shadingColor;
   }
   if (flags & LOCAL_BOUNDS) {
     const min = readVec3(reader);
-    mesh.localBounds = { min, max: readVec3(reader) };
+    const max = readVec3(reader);
+    assertFiniteValues(min, 'localBounds.min', mesh.expressId);
+    assertFiniteValues(max, 'localBounds.max', mesh.expressId);
+    mesh.localBounds = { min, max };
   }
   if (flags & LOCAL_TO_WORLD) {
     const matrix = new Array<number>(16);
     for (let i = 0; i < 16; i++) matrix[i] = reader.readFloat64();
+    assertFiniteValues(matrix, 'localToWorld', mesh.expressId);
     mesh.localToWorld = matrix;
   }
   if (flags & APPEARANCE_STYLE) mesh.appearanceStyleId = reader.readUint32();

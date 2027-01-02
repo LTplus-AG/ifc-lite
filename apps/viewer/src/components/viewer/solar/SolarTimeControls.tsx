@@ -8,13 +8,13 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RangeInput } from '@/components/ui/range-input';
+import { Field } from '@/components/ui/field';
+import { CompactSelect } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { MS_PER_MIN, studyClock } from '@/lib/solar-time';
 import { useViewerStore } from '@/store';
 
-const fieldClass = 'min-w-0 rounded border bg-background px-2 py-1.5';
-/** `Input` brings a fixed height, a larger type size and a shadow; the panel's compact field keeps none of them. */
-const inputClass = `${fieldClass} h-auto text-xs shadow-none`;
+const inputClass = 'h-auto min-w-0 rounded border bg-background px-2 py-1.5 text-xs shadow-none';
 
 const seasonalDates = [
   { date: '03-20', label: 'viewportLighting.sunStudyControls.marchEquinox' },
@@ -75,22 +75,18 @@ export function SolarTimeControls() {
 
   return (
     <div className="flex flex-col gap-2">
-      <label className="flex flex-col gap-1">
-        {t('viewportLighting.sunStudyControls.clock')}
-        <select className={fieldClass} value={state.solarClockMode} onChange={(event) => {
-          const mode = event.currentTarget.value;
-          if (mode === 'site' || mode === 'solar' || mode === 'utc') {
-            const store = useViewerStore.getState();
-            store.setSolarPlaying(false);
-            store.setSolarClockMode(mode);
-            setInvalidTime(false);
-          }
-        }}>
-          <option value="site">{t('viewportLighting.sunStudyControls.siteTime')}</option>
-          <option value="solar">{t('viewportLighting.sunStudyControls.solarTime')}</option>
-          <option value="utc">{t('viewportLighting.sunSkyPanel.sunStudy.timezone.utc')}</option>
-        </select>
-      </label>
+      <Field label={t('viewportLighting.sunStudyControls.clock')} labelClassName="text-xs font-normal">
+        <CompactSelect<typeof state.solarClockMode> value={state.solarClockMode} onValueChange={mode => {
+          const store = useViewerStore.getState();
+          store.setSolarPlaying(false);
+          store.setSolarClockMode(mode);
+          setInvalidTime(false);
+        }} options={[
+          { value: 'site', label: t('viewportLighting.sunStudyControls.siteTime') },
+          { value: 'solar', label: t('viewportLighting.sunStudyControls.solarTime') },
+          { value: 'utc', label: t('viewportLighting.sunSkyPanel.sunStudy.timezone.utc') },
+        ]} />
+      </Field>
       {state.solarClockMode === 'site' && <TimeZoneOverride override={state.solarTimeZoneOverride} />}
       <div className="grid grid-cols-2 gap-2">
         <label className="flex min-w-0 flex-col gap-1">
@@ -124,13 +120,12 @@ export function SolarTimeControls() {
         <Button type="button" variant="outline" size="segment" className="min-h-7" onClick={() => changeInstant(Date.now())}>
           {t('viewportLighting.sunStudyControls.now')}
         </Button>
-        <select className="min-h-7 max-w-full rounded border bg-background px-1 py-1" value=""
-          aria-label={t('viewportLighting.sunStudyControls.seasonalDates')} onChange={(event) => {
-            if (event.currentTarget.value) changeInstant(clock.compose(`${date.slice(0, -6)}-${event.currentTarget.value}`, time));
-          }}>
-          <option value="" disabled>{t('viewportLighting.sunStudyControls.seasonalDates')}</option>
-          {seasonalDates.map((item) => <option key={item.date} value={item.date}>{t(item.label)}</option>)}
-        </select>
+        <CompactSelect className="w-auto max-w-full px-1" value={undefined}
+          aria-label={t('viewportLighting.sunStudyControls.seasonalDates')}
+          placeholder={t('viewportLighting.sunStudyControls.seasonalDates')}
+          onValueChange={day => changeInstant(clock.compose(`${date.slice(0, -6)}-${day}`, time))}
+          options={seasonalDates.map(item => ({ value: item.date, label: t(item.label) }))}
+        />
       </div>
       <fieldset aria-label={t('viewportLighting.sunStudyControls.sunEvents')} className="grid grid-cols-3 gap-1">
         {solarEvents.map(({ value, label }) => {

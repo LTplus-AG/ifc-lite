@@ -116,4 +116,16 @@ describe('resolveAuthoredKeys (#5005 review)', () => {
 
     assert.equal(keys.get(72), 'prop:REI60');
   });
+
+  it('a wall keeps its key when its type lists the same property set (#15360)', async () => {
+    const model = DUPLICATE_PSET_MODEL.replace('ENDSEC;\nEND-ISO',
+      "#90=IFCWALLTYPE('0000000000000000000090',$,'Type',$,$,(#83),$,'T',$,.STANDARD.);\nENDSEC;\nEND-ISO");
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(model).buffer);
+    const duplicates = new Map<string, number[]>();
+
+    const keys = await authoredKeys.resolveAuthoredKeys(store, [72, 90], 'Pset_WallCommon.FireRating', duplicates);
+
+    assert.deepEqual([...keys], [[72, 'prop:REI60']]);
+    assert.equal(duplicates.size, 0);
+  });
 });

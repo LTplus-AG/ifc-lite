@@ -35,7 +35,7 @@ test('#11247 an export-enabled sandbox can export synchronously in its first scr
   try {
     const result = await sandbox.eval(`
       const content = bim.export.ifc(undefined, { schema: 'IFC4' });
-      typeof content === 'string' ? content : content.map(byte => String.fromCharCode(byte)).join('');
+      typeof content === 'string' ? content : Array.from(content, byte => String.fromCharCode(byte)).join('');
     `, { typescript: false });
     assert.equal(typeof result.value, 'string');
     assert.match(String(result.value), /FILE_SCHEMA\(\('IFC4'\)\)/);

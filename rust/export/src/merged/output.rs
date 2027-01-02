@@ -105,6 +105,36 @@ impl<'a> Body<'a> {
         self.models[model].changes.insert(row, text);
     }
 
+    /// Splice per-row replacements `(model -> (row -> lines))` in place so each
+    /// emitted record keeps its own row for later passes (`placements`, `omissions`,
+    /// `Selection`) while preserving exact emission order (#14665).
+    pub(super) fn apply_row_replacements(
+        &mut self,
+        by_model: HashMap<usize, HashMap<usize, Vec<String>>>,
+    ) {
+        for (model, mut edits) in by_model {
+            let section = &mut self.models[model];
+            let old_len = section.records.len();
+            let mut new_records: Vec<&'a [u8]> = Vec::with_capacity(old_len);
+            let mut new_changes = HashMap::new();
+            for row in 0..old_len {
+                if let Some(lines) = edits.remove(&row) {
+                    for line in lines {
+                        new_changes.insert(new_records.len(), line);
+                        new_records.push(&[]);
+                    }
+                } else {
+                    if let Some(changed) = section.changes.remove(&row) {
+                        new_changes.insert(new_records.len(), changed);
+                    }
+                    new_records.push(section.records[row]);
+                }
+            }
+            section.records = new_records;
+            section.changes = new_changes;
+        }
+    }
+
     pub(super) fn rows(&self) -> impl Iterator<Item = ((usize, usize), Cow<'_, str>)> {
         self.models
             .iter()

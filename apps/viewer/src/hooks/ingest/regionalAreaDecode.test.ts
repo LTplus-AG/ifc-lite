@@ -4,18 +4,19 @@
 
 /**
  * The official area sources behind the worldwide panel, one layer per request: IGN (France),
- * Berlin buildings and ground, Helsinki ground and England ground. Only the network is replaced; the source
- * readers and the WASM decoder are the real ones, and the French and Finnish answers are
- * recorded ones.
+ * Berlin buildings and ground, and the ground of Helsinki, England, the Netherlands and Austria. Only the
+ * network is replaced; the source readers and the WASM decoder are the real ones, and the French, Finnish
+ * and Dutch answers are recorded ones.
  */
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, gunzipSync } from 'node:zlib';
 import { encodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
+import { assertIssuesTranslated } from '@/test/translated-issues';
 import { decodeRegionalArea } from './regionalAreaDecode';
 import { REGIONAL_AREA_PROVIDERS, type RegionalAreaProvider, type RegionalAreaRequest } from './regionalContextClient';
 
@@ -77,6 +78,7 @@ test('IGN buildings load at their Lambert-93 positions, and say which ones have 
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['ign-buildings-missing-height', 4]]);
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 0, 'this source needs no WASM decoder');
   await assertEncodes(snapshot);
 });
@@ -110,6 +112,7 @@ test('IGN ground leaves out the cells next to a missing sample', async t => {
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['ign-terrain-nodata', 1]]);
+  assertIssuesTranslated(layer.issues);
   await assertEncodes(snapshot);
 });
 
@@ -160,6 +163,7 @@ test('Berlin ground outside the city raster is a gap, not a height of zero', { s
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.ok(layer.issues.some(issue => issue.code === 'native-terrain-gap' && /1 missing samples/.test(issue.message)));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
   await assertEncodes(snapshot);
 });
@@ -228,6 +232,7 @@ test('a Berlin tile the decoder cannot read is reported, and the decoder handle 
   assert.equal(layer.coverage.status, 'partial');
   assert.match(layer.coverage.reasons.join(' '), /unreadable tile/);
   assert.ok(layer.issues.some(issue => issue.code === 'berlin-lod2-gap' && /unreadable tile/.test(issue.message)));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
 });
 
@@ -308,6 +313,7 @@ test('Helsinki samples without a height leave a gap in the ground', { skip }, as
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.ok(layer.issues.some(issue => issue.code === 'native-terrain-gap' && issue.message === 'WCS returned missing terrain samples.'));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
   await assertEncodes(snapshot);
 });
@@ -345,8 +351,198 @@ test('England ground is drawn from the published grid, up to the tile that is mi
   await assertEncodes(snapshot);
 });
 
+// ---- Netherlands -----------------------------------------------------------
+
+const DELFT: Bounds = [84_560, 447_560, 84_590, 447_590];
+
+test('Dutch ground is drawn at its NAP heights, closed under buildings, and says so', async t => {
+  const { requested, freed } = serve(t, () => new Response(recorded('ahn-delft.tif'), { headers: { 'Content-Type': 'image/tiff' } }));
+  const snapshot = await decodeRegionalArea({ provider: 'pdok-ahn', layer: 'terrain', bounds: DELFT });
+
+  assert.deepEqual(requested.map(url => url.host), ['service.pdok.nl']);
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:28992', 'EPSG:5709']);
+  const [layer] = snapshot.layers;
+  assert.equal(triangles(layer), 30 * 30 * 2);
+  const points = drawnPoints(layer);
+  assert.deepEqual([range(points, 0), range(points, 1)], [[DELFT[0], DELFT[2]], [DELFT[1], DELFT[3]]]);
+  const [low, high] = range(points, 2);
+  assert.ok(low > -0.5 && high < 1, `${low} to ${high} m has no spike`);
+  assert.equal(layer.complete, true);
+  assert.deepEqual(layer.issues.map(issue => issue.code), ['ahn-ground-interpolated']);
+  assert.equal(freed.callCount(), 0, 'this source needs no WASM decoder');
+  await assertEncodes(snapshot);
+});
+
+// ---- Austria ---------------------------------------------------------------
+
+const VIENNA: Bounds = [4_794_126, 2_808_668, 4_794_326, 2_808_868];
+
+/** The BEV's files, and a Höhen-Grid of -0.463 m everywhere, the value of the worked example in EPSG:9275. */
+function serveBevFiles(t: TestContext) {
+  const file = Uint8Array.from(gunzipSync(recorded('bev-dtm-file.tif.gz')));
+  const hosts = new Set<string>();
+  t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    hosts.add(url.host);
+    if (url.pathname === '/download/Hoehen_Grid/Hoehen_Grid_GeoTIFF.zip') return new Response(recorded('bev-height-grid.zip'));
+    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+    if (!range) return new Response(null, { headers: { etag: '"file"', 'content-length': String(file.length) } });
+    const body = file.slice(Number(range[1]), Number(range[2]) + 1);
+    return new Response(body, { status: 206, headers: {
+      etag: '"file"', 'content-length': String(body.length), 'content-range': `bytes ${range[1]}-${range[2]}/${file.length}`,
+    } });
+  });
+  return hosts;
+}
+
+test('Austrian ground is drawn at its published heights, and what is missing stays open and is named', async t => {
+  const hosts = serveBevFiles(t);
+  const whole = (await decodeRegionalArea({ provider: 'bev-als', layer: 'terrain', bounds: VIENNA })).layers[0];
+  assert.deepEqual([...hosts], ['data.bev.gv.at']);
+  assert.equal(triangles(whole), 200 * 200 * 2);
+  assert.equal(whole.complete, true);
+
+  // The file repeats its one block, in which the sample at row 20 and column 110 is missing.
+  const [e, n] = [4_750_000 + 90 * 512 + 110, 2_850_000 - 82 * 512 - 20];
+  const snapshot = await decodeRegionalArea({ provider: 'bev-als', layer: 'terrain', bounds: [e - 50, n - 50, e + 50, n + 50] });
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:3035', 'EPSG:9274']);
+  const [layer] = snapshot.layers;
+  assert.ok(!drawnPoints(layer).some(point => point[0] === e && point[1] === n), 'nothing is drawn at the missing sample');
+  assert.ok(range(drawnPoints(layer), 2)[0] >= 150);
+  assert.deepEqual([layer.complete, layer.coverage.status], [false, 'partial']);
+  assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['bev-ground-missing', 1]]);
+  await assertEncodes(snapshot);
+});
+
+test('Austrian ground comes in the heights of the project, and says so', async t => {
+  const hosts = serveBevFiles(t);
+  const published = await decodeRegionalArea({ provider: 'bev-als', layer: 'terrain', bounds: VIENNA });
+  for (const [provider, verticalCrs, up] of [['bev-als-trieste', 'EPSG:5778', 0.463], ['bev-als-vienna', 'EPSG:8881', 0.463 - 156.68]] as const) {
+    const snapshot = await decodeRegionalArea({ provider, layer: 'terrain', bounds: VIENNA });
+    assert.equal(snapshot.frame.verticalCrs, verticalCrs);
+    assert.ok(Math.abs((snapshot.originHeight?.terrainHeight ?? NaN) - (published.originHeight?.terrainHeight ?? NaN) - up) < 1e-3, provider);
+    const [layer] = snapshot.layers;
+    assert.equal(layer.complete, true);
+    assert.deepEqual(layer.issues.map(issue => issue.code), ['bev-heights-converted']);
+    await assertEncodes(snapshot);
+  }
+  assert.deepEqual([...hosts], ['data.bev.gv.at']);
+});
+
+test('what goes wrong with the Austrian terrain is named in one sentence', async t => {
+  const reasons: string[] = [];
+  const load = async (bounds: Bounds, reply: (url: URL) => Response) => {
+    const { requested } = serve(t, reply);
+    await assert.rejects(decodeRegionalArea({ provider: 'bev-als', layer: 'terrain', bounds }), (error: Error) => reasons.push(error.message) > 0);
+    t.mock.restoreAll();
+    return requested.length;
+  };
+  // Beyond the last file nothing is asked for.
+  assert.equal(await load([4_920_000, 2_810_000, 4_920_200, 2_810_200], () => new Response(null)), 0);
+  await load(VIENNA, () => new Response(null));
+  await load(VIENNA, () => { throw new TypeError('Failed to fetch'); });
+  assert.deepEqual(reasons, [
+    'The Austrian terrain model (BEV) does not cover this area.',
+    'The Austrian terrain (BEV) was not loaded: The BEV sent a raster that cannot be used (no file length or version).',
+    'The Austrian terrain (BEV) was not loaded: The BEV could not be reached (Failed to fetch).',
+  ]);
+});
+
+// ---- USGS 3DEP, Midtown Manhattan ------------------------------------------
+
+// Data available from U.S. Geological Survey, National Geospatial Program.
+// 2026-12-30, 3DEPElevation/ImageServer/query and /exportImage for the 100 m
+// privacy box. Unmodified responses (the TIFF is gzipped for this fixture).
+const MIDTOWN: Bounds = [585502, 4511177, 585805, 4511490];
+const nycRequest = (bounds = MIDTOWN) => decodeRegionalArea({ provider: 'nyc-3dep', layer: 'terrain', bounds });
+const nycCatalog = readFileSync(new URL('./fixtures/nyc-3dep.json', import.meta.url), 'utf8');
+const nycGrid = () => gunzipSync(readFileSync(new URL('./fixtures/nyc-3dep.tif.gz', import.meta.url)));
+const asCatalog = (json = nycCatalog) => new Response(json, { headers: { 'Content-Type': 'application/json;charset=UTF-8' } });
+const asGrid = (body: Uint8Array) => new Response(Uint8Array.from(body), { headers: { 'Content-Type': 'image/tiff' } });
+
+test('NYC ground locks the exact NAVD88 primaries and places the real Float32 pixels at their centres', { skip }, async t => {
+  const calls: URL[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const request = new URL(url);
+    calls.push(request);
+    assert.equal(request.origin, 'https://elevation.nationalmap.gov');
+    assert.deepEqual([init.credentials, init.referrerPolicy, init.redirect, init.cache], ['omit', 'no-referrer', 'error', 'no-store']);
+    return request.pathname.endsWith('/query') ? asCatalog() : asGrid(nycGrid());
+  });
+  const snapshot = await nycRequest();
+  assert.equal(calls.length, 2);
+  const [query, image] = calls.map(url => url.searchParams);
+  assert.equal(query.get('geometry'), '585501,4511175,585807,4511491');
+  assert.equal(query.get('inSR'), '32618');
+  assert.equal(image.get('bbox'), query.get('geometry'));
+  assert.deepEqual(['bboxSR', 'imageSR', 'size', 'pixelType', 'format'].map(k => image.get(k)), ['32618', '32618', '153,158', 'F32', 'tiff']);
+  assert.deepEqual(JSON.parse(image.get('renderingRule')!), { rasterFunction: 'None' });
+  assert.deepEqual(JSON.parse(image.get('mosaicRule')!), {
+    mosaicMethod: 'esriMosaicLockRaster', lockRasterIds: [100519, 21911, 90810], mosaicOperation: 'MT_FIRST',
+  });
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:32618', 'EPSG:5703']);
+  const provider = snapshot.sources[0].provenance.provider;
+  assert.ok(provider && typeof provider === 'object' && !Array.isArray(provider));
+  assert.deepEqual(provider.lockRasterIds, [100519, 21911, 90810]);
+  const [layer] = snapshot.layers;
+  assert.equal(layer.complete, true);
+  assert.ok(layer.attribution[0].text.includes('U.S. Geological Survey, National Geospatial Program'));
+  assert.equal(triangles(layer), 152 * 157 * 2);
+  const points = drawnPoints(layer);
+  assert.deepEqual([range(points, 0), range(points, 1)], [[585502, 585806], [4511176, 4511490]]);
+  // GDAL gdallocationinfo at column,row 0,0 and 152,157 plus 65,81 near the Empire State Building.
+  for (const [x, y, z] of [[585502, 4511490, 14.84265], [585806, 4511176, 12.32980], [585632, 4511328, 15.19004]]) {
+    assert.ok(points.some(([e, n, h]) => e === x && n === y && Math.abs(h - z) < 0.001));
+  }
+  await assertEncodes(snapshot);
+});
+
+test('NYC refuses other municipalities, oversized or shifted descriptors before sending coordinates', async t => {
+  const { requested } = serve(t, () => asCatalog());
+  for (const box of [[580500, 4507750, 580803, 4508063], [585502, 4511177, 587000, 4511490],
+    [585503, 4511177, 585806, 4511490], [585502.1, 4511177, 585805, 4511490]] satisfies Bounds[]) {
+    await assert.rejects(nycRequest(box), /coverage|extent/);
+  }
+  assert.equal(requested.length, 0);
+});
+
+test('NYC never exports an unlocked raster after a missing datum, overview or incomplete catalogue', async t => {
+  const replies = [
+    nycCatalog.replace('North American Vertical Datum of 1988 (NAVD 88)', 'Unknown'),
+    nycCatalog.replace('"Category":1', '"Category":2'),
+    nycCatalog.replace('"OBJECTID":21911', '"OBJECTID":90810'),
+    nycCatalog.replace('{', '{"exceededTransferLimit":true,'),
+    nycCatalog.padEnd(32_769),
+  ];
+  let next = 0;
+  const { requested } = serve(t, () => asCatalog(replies[next++]));
+  for (let i = 0; i < replies.length; i++) await assert.rejects(nycRequest(), /verified NAVD88/);
+  assert.equal(requested.length, replies.length);
+  assert.ok(requested.every(url => url.pathname.endsWith('/query')));
+});
+
+test('NYC rejects wrong projection, shifted origin, missing samples, masks and truncated terrain', async t => {
+  const mutations = [
+    (b: Buffer) => b.writeUInt16LE(32617, 456 + (4 + 13 * 4 + 3) * 2), // ProjectedCSTypeGeoKey
+    (b: Buffer) => b.writeDoubleLE(585502, 408 + 3 * 8), // ModelTiepoint
+    (b: Buffer) => b.writeFloatLE(NaN, 1152), // first sample
+    (b: Buffer) => b.writeUInt32LE(1152, 8 + 2 + 18 * 12), // second image directory
+  ];
+  let body = nycGrid();
+  const { requested } = serve(t, url => url.pathname.endsWith('/query') ? asCatalog() : asGrid(body));
+  for (const mutate of mutations) {
+    body = nycGrid();
+    mutate(body);
+    await assert.rejects(nycRequest(), /verified NAVD88/);
+  }
+  body = nycGrid().subarray(0, 4096);
+  await assert.rejects(nycRequest(), /verified NAVD88/);
+  assert.equal(requested.length, (mutations.length + 1) * 2);
+});
+
 // ---- A service that does not answer ----------------------------------------
 
+const BEV_DOWN = [{ layer: 'terrain' as const, bounds: VIENNA, says: /The Austrian terrain \(BEV\) was not loaded: The BEV answered with HTTP 503/ }];
 /** Areas no other test loads: IGN keeps complete answers for the session. */
 const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 'provider'> & { says: RegExp }>> = {
   'ign-france': [
@@ -355,7 +551,14 @@ const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 
   ],
   'berlin-lod2': [{ layer: 'buildings', bounds: BERLIN, says: /Berlin LoD2 catalogue unavailable: .*503/ }],
   'berlin-dgm1': [{ layer: 'terrain', bounds: BERLIN, says: /Berlin DGM fallback unavailable: .*503/ }],
+  'montreal-lod2': [{ layer: 'buildings', bounds: [295_620, 5_041_520, 295_645, 5_041_540], says: /Montréal LoD2 archive outremont-01-03 omitted: .*503/ }],
+  'montreal-mnt': [{ layer: 'terrain', bounds: [295_620, 5_041_520, 295_640, 5_041_540], says: /Montréal MNT archive mnt-2015-outremont omitted: .*503/ }],
   'england-cog': [{ layer: 'terrain', bounds: [530_900, 179_900, 531_100, 180_100], says: /503/ }],
+  'nyc-3dep': [{ layer: 'terrain', bounds: MIDTOWN, says: /USGS 3DEP/ }],
+  'pdok-ahn': [{ layer: 'terrain', bounds: DELFT, says: /The Dutch terrain \(AHN\) was not loaded: PDOK answered with HTTP 503/ }],
+  'bev-als': BEV_DOWN, 'bev-als-trieste': BEV_DOWN, 'bev-als-vienna': BEV_DOWN,
+  'vienna-blocks': [{ layer: 'buildings', bounds: [1700, 340_700, 1800, 340_800], says: /Vienna's block model is not available/ }],
+  'vienna-blocks-trieste': [{ layer: 'buildings', bounds: [1700, 340_700, 1800, 340_800], says: /Vienna's block model is not available/ }],
   helsinki: [{ layer: 'terrain', bounds: HELSINKI, says: /Helsinki elevation unavailable: source-unavailable/ }],
 };
 
@@ -373,8 +576,82 @@ for (const provider of REGIONAL_AREA_PROVIDERS) {
       assert.ok(requested.length > 0);
       assert.equal(outcome.features, 0);
       assert.match(outcome.reason, says);
-      // Berlin buildings start their decoder next to the download; the others never reach it.
-      assert.equal(freed.callCount(), provider === 'berlin-lod2' ? 1 : 0);
+      // Berlin and Montréal buildings start their decoder next to the download; the others never reach it.
+      assert.equal(freed.callCount(), provider === 'berlin-lod2' || provider === 'montreal-lod2' ? 1 : 0);
     });
   }
 }
+
+// ---- Montréal --------------------------------------------------------------
+
+const MONTREAL_LOD2: Bounds = [295_620, 5_041_520, 295_645, 5_041_540];
+const MONTREAL_MNT: Bounds = [295_620, 5_041_520, 295_640, 5_041_540];
+
+test('Montréal Outremont LoD2 buildings keep pitched roof geometry in EPSG:2950 / CGVD28', { skip }, async t => {
+  const archive = recorded('montreal-outremont-lod2.zip');
+  t.mock.method(globalThis, 'fetch', async (_input: string | URL, init?: RequestInit) => {
+    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(archive.length) } });
+    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+    if (range) {
+      const start = Number(range[1]);
+      const end = Math.min(Number(range[2]), archive.length - 1);
+      const body = archive.subarray(start, end + 1);
+      return new Response(body, { status: 206, headers: { 'Content-Length': String(body.length), 'Content-Range': `bytes ${start}-${end}/${archive.length}` } });
+    }
+    return new Response(archive, { headers: { 'Content-Length': String(archive.length) } });
+  });
+  const freed = t.mock.method(IfcAPI.prototype, 'free').mock;
+  const snapshot = await decodeRegionalArea({ provider: 'montreal-lod2', layer: 'buildings', bounds: MONTREAL_LOD2 });
+
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:2950', 'EPSG:5713']);
+  const [layer] = snapshot.layers;
+  assert.equal(layer.complete, true);
+  assert.deepEqual(layer.features.map(feature => feature.id), ['1352993']);
+  assert.ok(layer.features[0]?.mesh?.parts?.some(part => part.name === 'roof'));
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+});
+
+test('Montréal Outremont 2015 MNT TIN decodes to a CGVD28 terrain mesh and translates missing-sample issues', { skip }, async t => {
+  const tin = recorded('montreal-outremont-mnt.zip');
+  const { freed } = serve(t, () => new Response(tin, { status: 200 }));
+  const snapshot = await decodeRegionalArea({ provider: 'montreal-mnt', layer: 'terrain', bounds: MONTREAL_MNT });
+
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:2950', 'EPSG:5713']);
+  const [layer] = snapshot.layers;
+  assert.equal(layer.complete, true);
+  const [low, high] = range(drawnPoints(layer), 2);
+  assert.ok(low > 85 && high < 102, `${low} to ${high} m CGVD28`);
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+
+  const partial = await decodeRegionalArea({ provider: 'montreal-mnt', layer: 'terrain', bounds: [295_620, 5_041_520, 295_660, 5_041_560] });
+  assert.equal(partial.layers[0].complete, false);
+  assertIssuesTranslated(partial.layers[0].issues);
+});
+
+const VIENNA_CITY: Bounds = [1700, 340_700, 1800, 340_800];
+const viennaBlock = {
+  type: 'FeatureCollection', numberMatched: 1, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::31256' } },
+  features: [{
+    type: 'Feature', properties: { FMZK_ID: 1, BW_GEB_ID: 2, O_KOTE: 28, U_KOTE: null, T_KOTE: 20, HOEHE_DGM: 20.2 },
+    geometry: { type: 'Polygon', coordinates: [[[1740, 340_740], [1750, 340_740], [1750, 340_748], [1740, 340_748], [1740, 340_740]]] },
+  }],
+};
+
+test('Vienna blocks come directly from data.wien.gv.at in Wiener Null and Trieste heights', { skip }, async t => {
+  for (const [provider, verticalCrs, baseZ, expectedCodes] of [
+    ['vienna-blocks', 'EPSG:8881', 20, ['vienna-blocks']],
+    ['vienna-blocks-trieste', 'EPSG:5778', 176.68, ['vienna-blocks', 'vienna-heights-converted']],
+  ] as const) {
+    const { requested, freed } = serve(t, () => new Response(JSON.stringify(viennaBlock), { headers: { 'content-type': 'application/json' } }));
+    const snapshot = await decodeRegionalArea({ provider, layer: 'buildings', bounds: VIENNA_CITY });
+    assert.equal(requested.length, 1);
+    assert.match(String(requested[0]), /^https:\/\/data\.wien\.gv\.at\/daten\/geo\?/);
+    assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:31256', verticalCrs]);
+    assert.equal(snapshot.layers[0].features.length, 1);
+    assert.ok(Math.abs(snapshot.layers[0].features[0].origin[2] - baseZ) < 1e-6);
+    assert.deepEqual(snapshot.layers[0].issues.map(issue => issue.code), expectedCodes);
+    assert.equal(freed.callCount(), 0);
+  }
+});

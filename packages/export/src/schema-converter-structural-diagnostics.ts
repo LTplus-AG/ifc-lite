@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /** Matches rust/export/src/schema_structural_diagnostics.rs (#9668). */
+import { structuralLoss, type ExportWarningDetail } from './export-warning-details.js';
 import { getSchemaRegistryForVersion, getCanonicalEntityName } from '@ifc-lite/parser';
 import { convertEntityType } from './schema-converter.js';
 import { destabilizingUnknown, isConstantActionConversion, isStructuralAssignmentConversion } from './schema-converter-structural.js';
@@ -48,7 +49,7 @@ export class StructuralDiagnostics {
   readonly ports = new PortLinks();
   readonly thickness = new StructuralThickness();
   readonly nesting = new PortNesting();
-  private readonly losses = new Map<string, number>();
+  private readonly losses = new Map<string, { detail: ExportWarningDetail; count: number }>();
   /** Source record id -> attributes the target holds elsewhere (`note*`), which `inspect` does not report lost. */
   private readonly carried = new Map<number, ReadonlySet<string>>();
   /** Source record id -> attributes the target leaves out or holds elsewhere that the reverse conversion writes back. */
@@ -87,23 +88,25 @@ export class StructuralDiagnostics {
     if (!this.carriers.rewritesAfter) return line;
     const filled = this.carriers.after(Number(/^\s*#(\d+)/.exec(line)?.[1]), line, withheld);
     if (!filled) return line;
-    if (filled.loss) this.record(filled.loss);
+    if (filled.loss) this.record(structuralLoss('structCauseDown', filled.loss));
     return filled.line;
   }
 
   /** Clear one omission once the writer has emitted a replacement property. */
   restoreOmittedValue(entity: string, attribute: string, to: string): void {
     const message = entity + '.' + attribute + ' has no slot in ' + to + '; its value is omitted';
-    const count = this.losses.get(message);
-    if (count === 1) this.losses.delete(message);
-    else if (count) this.losses.set(message, count - 1);
+    const entry = this.losses.get(message);
+    if (entry && --entry.count === 0) this.losses.delete(message);
   }
 
   inspect(id: number, line: string, from: string, to: string): void {
     const type = stepRecordType(line);
     if (type === null) return;
     if (isStructuralAssignmentConversion(type, from, to) && readStepSlots(line)) {
-      this.record('IfcRelConnectsStructuralElement is mapped to IfcRelAssignsToProduct; the relationship kind is not kept in the target file');
+      this.record(structuralLoss(
+        'structAssign',
+        'IfcRelConnectsStructuralElement is mapped to IfcRelAssignsToProduct; the relationship kind is not kept in the target file',
+      ));
       return;
     }
     if (!((from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3')) || ((from === 'IFC4' || from === 'IFC4X3') && to === 'IFC2X3'))) return;
@@ -116,7 +119,7 @@ export class StructuralDiagnostics {
     if (this.deferredVarying && varyingTarget(type)) return;
     // Recorded here, where the record takes the generic path, never for one withheld or rewritten.
     const notice = this.thickness.notice(id, rec.type, rec.slots);
-    if (notice) this.record(notice);
+    if (notice) this.record(structuralLoss('structThicknessLost', notice));
     const source = getSchemaRegistryForVersion(from), target = getSchemaRegistryForVersion(to);
     const name = getCanonicalEntityName(source, rec.type);
     if (!name) return;
@@ -125,7 +128,10 @@ export class StructuralDiagnostics {
     const meta = targetName ? target.entities[targetName] : undefined;
     if (!meta) {
       const outcome = to === 'IFC4' ? 'record remains unconverted; output does not conform to IFC4' : 'the original entity semantics cannot be retained';
-      this.record(`${rec.type} has no representation in ${to}; ${outcome}`);
+      this.record(structuralLoss(
+        to === 'IFC4' ? 'structInvalid' : 'structMissing',
+        `${rec.type} has no representation in ${to}; ${outcome}`, { type: rec.type, schema: to },
+      ));
       return;
     }
     const tgt = (meta.allAttributes ?? meta.attributes).map(a => a.name);
@@ -136,17 +142,23 @@ export class StructuralDiagnostics {
       if (attr.name === 'PredefinedType' && withoutComments(rec.slots[i] ?? '') === '.CONST.'
         && ['IFCSTRUCTURALCURVEACTION', 'IFCSTRUCTURALSURFACEACTION', 'IFCSTRUCTURALLINEARACTION', 'IFCSTRUCTURALPLANARACTION'].includes(rec.type)) return;
       if (attr.name === 'DestabilizingLoad' && withoutComments(rec.slots[i] ?? '') === '$' && to === 'IFC2X3')
-        this.record(destabilizingUnknown(rec.type));
+        this.record(structuralLoss('structDestabilizing', destabilizingUnknown(rec.type), { type: rec.type }));
       if (carried?.has(attr.name)) return;
       // The dropped count's own test (#10779): a comment-only slot is no value.
       if (!tgt.includes(attr.name) && holdsValue(rec.slots[i] ?? '')) {
         const effect = attr.name === 'ConditionCoordinateSystem' ? '; restraint directions in that coordinate system are not preserved' : '';
-        this.record(`${rec.type}.${attr.name} has no slot in ${to}; its value is omitted${effect}`);
+        this.record(structuralLoss(
+          effect ? 'structDirections' : 'structSlot',
+          `${rec.type}.${attr.name} has no slot in ${to}; its value is omitted${effect}`, { type: rec.type, attribute: attr.name, schema: to },
+        ));
       }
     });
     // A tangent does not determine the local section z-axis. Do not invent one.
     if (to === 'IFC4' && tgt.includes('Axis') && !src.some(a => a.name === 'Axis') && !this.axes.axis(line))
-      this.record(`${rec.type}.Axis is required by IFC4 but unknown; output does not conform until the model's section orientation is resolved`);
+      this.record(structuralLoss(
+        'structAxis',
+        `${rec.type}.Axis is required by IFC4 but unknown; output does not conform until the model's section orientation is resolved`, { type: rec.type },
+      ));
   }
 
   /**
@@ -161,7 +173,7 @@ export class StructuralDiagnostics {
     // An IFC2X3 varying action that stays unconverted is no IFC4 product a 'Causes' relationship could name.
     const unconverted = this.varying.staysUnconverted(entity, args);
     const reaction = this.carriers.causeOf(entity, args, withheld) !== null;
-    if (unconverted && reaction) this.record(CAUSED_BY_UNCONVERTED);
+    if (unconverted && reaction) this.record(structuralLoss('structCauseKept', CAUSED_BY_UNCONVERTED));
     const cause = unconverted ? null : this.carriers.noteCause(id, entity, args, withheld);
     const stranded = this.roundTrip ? strandedAs(entity, args, unconverted, reaction, cause) : null;
     if (stranded) this.stranded.set(id, stranded);
@@ -171,13 +183,15 @@ export class StructuralDiagnostics {
     let carried = NONE;
     if (held.length) {
       carried = new Set(held);
-      this.record(cause?.message ?? axis ?? THICKNESS_WRITTEN);
+      this.record(cause
+        ? structuralLoss(cause.restored ? 'structCauseUp' : 'structCauseMany', cause.message)
+        : axis ? structuralLoss('structAxisSaved', axis) : structuralLoss('structThicknessUp', THICKNESS_WRITTEN));
       this.carried.set(id, carried);
       // The downgrade reads a held thickness back (`StructuralThickness.rewrite`); a cause only when it says so.
       if (this.roundTrip && cause?.restored !== false && (!axis || this.axes.fillWritten(id))) this.restore(id, held);
     }
     const attrs = this.links.link(entity, args);
-    const rewrite = attrs ? { body: `IFCRELCONNECTSSTRUCTURALELEMENT(${attrs})`, losses: [LINK] }
+    const rewrite = attrs ? { body: `IFCRELCONNECTSSTRUCTURALELEMENT(${attrs})`, losses: [structuralLoss('structLink', LINK)] }
       : this.ports.rewrite(id, entity, args, withheld)
         ?? this.varying.rewrite(id, entity, args, carried) ?? this.carriers.rewrite(id, entity, args, withheld)
         ?? this.thickness.rewrite(id, entity, args) ?? this.axes.rewrite(id, args, withheld) ?? this.nesting.rewrite(id, entity);
@@ -207,11 +221,24 @@ export class StructuralDiagnostics {
   /** Convert retained varying actions and return the number of records appended. */
   finishEffectiveVarying(lines: string[]): number {
     const deferred = this.deferredVarying;
-    return deferred ? finishEffectiveVarying(lines, deferred.includeRelationships, (message) => this.record(message)) : 0;
+    return deferred ? finishEffectiveVarying(lines, deferred.includeRelationships, (detail) => this.record(detail)) : 0;
   }
 
-  private record(message: string): void { this.losses.set(message, (this.losses.get(message) ?? 0) + 1); }
-  warnings(): string[] { return [...this.losses].sort(([a], [b]) => a.localeCompare(b)).map(([message, count]) => `${count} structural conversion record(s): ${message} (#9668).`); }
+  private record(detail: ExportWarningDetail): void {
+    const entry = this.losses.get(detail.message);
+    if (entry) entry.count++;
+    else this.losses.set(detail.message, { detail, count: 1 });
+  }
+
+  warningDetails(): ExportWarningDetail[] {
+    return [...this.losses].sort(([a], [b]) => a.localeCompare(b)).map(([line, { detail, count }]) => ({
+      code: detail.code,
+      message: `${count} structural conversion record(s): ${line} (#9668).`,
+      params: { ...detail.params, total: count },
+    }));
+  }
+
+  warnings(): string[] { return this.warningDetails().map(({ message }) => message); }
 }
 
 /**

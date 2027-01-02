@@ -11,14 +11,19 @@
  * shared by several products) and type-library geometry survive partial
  * selections by construction.
  *
- * The reverse index is built from the UNMODIFIED source bytes via the
- * string-literal-aware `#N` scanner in `reference-collector.ts`; overlay
- * entities added by the writer are invisible to it, which is why shared
- * infrastructure (`PROTECTED_TYPES`) must never fall even when orphaned.
+ * The reverse index starts from the UNMODIFIED source bytes via the
+ * string-literal-aware `#N` scanner in `reference-collector.ts` and folds in
+ * live overlay-created entities and pending positional/named attribute edits
+ * when the editor exposes its `MutablePropertyView`. Shared infrastructure
+ * (`PROTECTED_TYPES`) still never falls even when orphaned.
  */
 
+import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { appendAuthoredEntityRefs, retypeSlots, writtenAttributeEdits } from './effective-index-refs.js';
+import { openingCandidate, voidsToStrip } from './demesh-openings.js';
 import { collectReferencedEntityIds, collectRefsInByteRange } from './reference-collector.js';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
 
 /**
@@ -54,8 +59,9 @@ export function pruneReplacedSubgraphs(
   report: DemeshApplyReport,
 ): void {
   const source = store.source!;
-  // @raw-entity-enumeration-ok reverse-reference prune indexes original source bytes; new overlay geometry is excluded and shared infrastructure is protected
+  // @raw-entity-enumeration-ok reverse-reference prune indexes original source bytes; live overlay referrers are folded in below and shared infrastructure is protected
   const byId = store.entityIndex.byId;
+  const view = editor.getMutationView?.() ?? null;
   const extractor = new EntityExtractor(source);
   const indexAdapter = {
     get: (id: number) => byId.get(id),
@@ -68,76 +74,150 @@ export function pruneReplacedSubgraphs(
     if (oldRep !== null && byId.has(oldRep)) roots.add(oldRep);
   }
 
-  // -- Openings of replaced hosts: the rel is deleted outright (its cut is
-  // baked into the new mesh); the opening element and its geometry join the
-  // candidate closure and fall to the ordinary sweep.
-  const deleted = new Set<number>();
+  // Defer stripping until we can see edits below each opening in the reverse index.
+  const candidates = new Map<number, number | null>();
   if (stripOpenings) {
     for (const [id, ref] of byId) {
       if (ref.type.toUpperCase() !== 'IFCRELVOIDSELEMENT') continue;
-      const rel = extractor.extractEntity(ref);
-      const relating = rel?.attributes?.[4];
-      const opening = rel?.attributes?.[5];
-      if (typeof relating !== 'number' || !replacedOldRep.has(relating)) continue;
-      deleted.add(id);
-      if (typeof opening === 'number' && byId.has(opening)) {
-        roots.add(opening);
-      }
+      const opening = openingCandidate(
+        view, id, extractor.extractEntity(ref)?.attributes, replacedOldRep, store.schemaVersion, report.warnings,
+      );
+      if (opening === undefined) continue;
+      candidates.set(id, opening);
+      if (opening !== null && byId.has(opening)) roots.add(opening);
     }
   }
 
-  if (roots.size === 0 && deleted.size === 0) return;
+  if (roots.size === 0 && candidates.size === 0) return;
 
   // -- Candidate closure: everything transitively reachable from the roots.
   const closure = collectReferencedEntityIds(roots, source, indexAdapter);
 
-  // Style/annotation entities hang OFF the geometry (IfcStyledItem.Item →
-  // geometry item), so forward reachability misses them; pull in styled
-  // items whose target is in the closure, plus what they reference (shared
-  // surface styles survive via their other referrers).
-  const styledItemRoots = new Set<number>();
-  for (const [id, ref] of byId) {
-    if (closure.has(id) || ref.type.toUpperCase() !== 'IFCSTYLEDITEM') continue;
-    const refs = collectRefsInByteRange(source, ref.byteOffset, ref.byteLength);
-    if (refs.some((target) => target !== id && closure.has(target))) {
-      styledItemRoots.add(id);
-    }
-  }
-  if (styledItemRoots.size > 0) {
-    for (const id of collectReferencedEntityIds(styledItemRoots, source, indexAdapter)) {
-      closure.add(id);
-    }
-  }
+  // IfcStyledItem annotates geometry (Item → geometry item) rather than owning
+  // it: defer unreferenced Item edges so dead styles do not pin dead geometry,
+  // and prune them (plus orphaned style chains) only if their Item falls below.
+  const styledItemTargets = collectSourceStyledTargets(byId, closure, extractor, view, store.schemaVersion);
+  const createdEffective = view ? collectCreatedEffective(view, store.schemaVersion) : [];
+  const overlayStyledTargets = collectOverlayStyledTargets(createdEffective, closure);
+  const referencedStyledItems = new Set<number>();
 
   // -- Reverse-reference index, restricted to edges INTO the closure.
   const referrers = new Map<number, Set<number>>();
   for (const [id, ref] of byId) {
-    // Presentation layers ANNOTATE geometry, they don't own it: counting
-    // their edges as referrers would keep replaced geometry alive forever
-    // (the layer itself is outside the closure and never falls), defeating
-    // the AssignedItems filtering below. Skip them so layer-only-referenced
-    // geometry prunes and the filter then cleans the surviving layer's list.
-    if (ref.type.toUpperCase() === 'IFCPRESENTATIONLAYERASSIGNMENT') continue;
-    const refs = collectRefsInByteRange(source, ref.byteOffset, ref.byteLength);
-    for (const target of refs) {
-      if (target === id || !closure.has(target)) continue;
-      let set = referrers.get(target);
-      if (!set) {
-        set = new Set();
-        referrers.set(target, set);
-      }
-      set.add(id);
+    if (isPresentationLayerType(ref.type) || styledItemTargets.has(id)) continue;
+    for (const target of collectRefsInByteRange(source, ref.byteOffset, ref.byteLength)) {
+      if (target === id) continue;
+      if (closure.has(target)) addReferrer(referrers, target, id);
+      if (styledItemTargets.has(target) || overlayStyledTargets.has(target)) referencedStyledItems.add(target);
     }
   }
 
-  // The representation swap detached product → old-PDS: remove those edges
-  // (the reverse index was built from the unmodified source bytes).
+  // Detach product → old-PDS edges (reverse index came from unmodified source bytes).
   for (const [productId, oldRep] of replacedOldRep) {
     if (oldRep !== null) referrers.get(oldRep)?.delete(productId);
   }
 
-  // -- Sweep to fixpoint: tombstone an entity once every referrer is
-  // tombstoned. Protected infrastructure never falls, even if orphaned.
+  // Fold in live overlay entities (e.g. pending duplicates sharing old geometry)
+  // and pending positional/named edits after detaching replaced source edges.
+  if (view) {
+    addOverlayReferrers(
+      view, byId, store.schemaVersion, createdEffective, closure, referrers,
+      overlayStyledTargets, styledItemTargets, referencedStyledItems,
+    );
+  }
+
+  // Keep the Item of any externally referenced IfcStyledItem (e.g. IfcStyledRepresentation).
+  for (const styledId of referencedStyledItems) {
+    const target = styledItemTargets.get(styledId) ?? overlayStyledTargets.get(styledId);
+    if (target !== undefined && closure.has(target)) addReferrer(referrers, target, styledId);
+  }
+
+  // -- Stage 1 sweep: tombstone replaced geometry whose referrers all fell.
+  const deleted = voidsToStrip(candidates, view, referrers, report.warnings, {
+    byId, extractor, protectedTypes: PROTECTED_TYPES, schema: store.schemaVersion,
+  });
+  sweepClosure(closure, byId, referrers, deleted);
+
+  // -- Stage 2 sweep: prune unreferenced IfcStyledItem annotations whose Item
+  // fell in Stage 1, along with any surface-style chain that becomes orphaned.
+  const deadStyledItems = new Set<number>();
+  for (const [styledId, target] of styledItemTargets) {
+    if (!referencedStyledItems.has(styledId) && deleted.has(target)) {
+      deadStyledItems.add(styledId);
+      deleted.add(styledId);
+    }
+  }
+  const deadOverlayStyledItems = new Set<number>();
+  for (const [styledId, target] of overlayStyledTargets) {
+    if (!referencedStyledItems.has(styledId) && deleted.has(target)) deadOverlayStyledItems.add(styledId);
+  }
+  if (deadStyledItems.size > 0) {
+    const styleClosure = collectReferencedEntityIds(deadStyledItems, source, indexAdapter);
+    for (const id of deleted) styleClosure.delete(id);
+    if (styleClosure.size > 0) {
+      const styleReferrers = new Map<number, Set<number>>();
+      for (const [id, ref] of byId) {
+        if (deleted.has(id)) continue;
+        for (const target of collectRefsInByteRange(source, ref.byteOffset, ref.byteLength)) {
+          if (target !== id && styleClosure.has(target)) addReferrer(styleReferrers, target, id);
+        }
+      }
+      if (view) {
+        addOverlayReferrers(
+          view, byId, store.schemaVersion, createdEffective, styleClosure, styleReferrers,
+          undefined, undefined, undefined, deadOverlayStyledItems,
+        );
+      }
+      sweepClosure(styleClosure, byId, styleReferrers, deleted);
+    }
+  }
+
+  // -- Apply tombstones.
+  let openingCount = 0;
+  for (const id of deleted) {
+    const type = byId.get(id)?.type.toUpperCase();
+    if (type === 'IFCRELVOIDSELEMENT' || type === 'IFCOPENINGELEMENT') openingCount++;
+    if (editor.removeEntity(id)) report.prunedEntityCount++;
+  }
+  for (const id of deadOverlayStyledItems) {
+    if (editor.removeEntity(id)) report.prunedEntityCount++;
+  }
+  report.strippedOpeningCount = openingCount;
+
+  // -- Presentation layers: filter tombstoned items out of AssignedItems;
+  // a layer left empty is tombstoned too (an empty list is schema-invalid).
+  for (const [id, ref] of byId) {
+    if (deleted.has(id) || !isPresentationLayerType(ref.type)) continue;
+    if (view && hasPendingLayerItemsEdit(view, id, ref.type, store.schemaVersion)) continue;
+    const items = extractor.extractEntity(ref)?.attributes?.[2];
+    if (!Array.isArray(items)) continue;
+    const kept = items.filter((item) => typeof item === 'number' && !deleted.has(item));
+    if (kept.length === items.length) continue;
+    if (kept.length === 0) {
+      if (editor.removeEntity(id)) report.prunedEntityCount++;
+    } else {
+      editor.setPositionalAttribute(id, 2, kept.map((item) => `#${item as number}`));
+    }
+  }
+}
+
+interface EffectiveCreatedRow {
+  expressId: number;
+  effectiveType: string;
+  values: Array<IfcAttributeValue | string | undefined>;
+}
+
+function isPresentationLayerType(type: string): boolean {
+  const upper = type.toUpperCase();
+  return upper === 'IFCPRESENTATIONLAYERASSIGNMENT' || upper === 'IFCPRESENTATIONLAYERWITHSTYLE';
+}
+
+function sweepClosure(
+  closure: ReadonlySet<number>,
+  byId: IfcDataStore['entityIndex']['byId'],
+  referrers: ReadonlyMap<number, ReadonlySet<number>>,
+  deleted: Set<number>,
+): void {
   let changed = true;
   while (changed) {
     changed = false;
@@ -149,41 +229,167 @@ export function pruneReplacedSubgraphs(
       let live = false;
       if (incoming) {
         for (const from of incoming) {
-          if (!deleted.has(from)) {
-            live = true;
-            break;
-          }
+          if (!deleted.has(from)) { live = true; break; }
         }
       }
-      if (!live) {
-        deleted.add(id);
-        changed = true;
+      if (!live) { deleted.add(id); changed = true; }
+    }
+  }
+}
+
+function singleAuthoredRef(value: IfcAttributeValue | string | undefined, refs: number[]): number | null {
+  refs.length = 0;
+  appendAuthoredEntityRefs(value, refs);
+  return refs.length === 1 ? refs[0] : null;
+}
+
+function collectSourceStyledTargets(
+  byId: IfcDataStore['entityIndex']['byId'],
+  closure: ReadonlySet<number>,
+  extractor: EntityExtractor,
+  view: MutablePropertyView | null,
+  schema: string | undefined,
+): Map<number, number> {
+  const targets = new Map<number, number>();
+  const refs: number[] = [];
+  for (const [id, ref] of byId) {
+    if (closure.has(id) || ref.type.toUpperCase() !== 'IFCSTYLEDITEM') continue;
+    if (view?.isDeleted?.(id)) continue;
+    const effectiveType = view?.getEntityTypeMutation?.(id)?.newType ?? ref.type;
+    if (effectiveType.toUpperCase() !== 'IFCSTYLEDITEM') continue;
+    const pos = view?.getPositionalMutationsForEntity?.(id) ?? null;
+    let itemId: number | null = null;
+    if (pos?.has(0)) {
+      itemId = singleAuthoredRef(pos.get(0), refs);
+    } else {
+      const named = view?.getAttributeMutationsForEntity ? writtenAttributeEdits(view, id, effectiveType, schema) : null;
+      if (named?.has('Item')) {
+        itemId = singleAuthoredRef(named.get('Item'), refs);
+      } else {
+        const raw = extractor.extractEntity(ref)?.attributes?.[0];
+        if (typeof raw === 'number') itemId = raw;
       }
     }
+    if (itemId !== null && itemId !== id && closure.has(itemId)) targets.set(id, itemId);
   }
+  return targets;
+}
 
-  // -- Apply tombstones.
-  let openingCount = 0;
-  for (const id of deleted) {
-    const type = byId.get(id)?.type.toUpperCase();
-    if (type === 'IFCRELVOIDSELEMENT' || type === 'IFCOPENINGELEMENT') openingCount++;
-    if (editor.removeEntity(id)) report.prunedEntityCount++;
-  }
-  report.strippedOpeningCount = openingCount;
-
-  // -- Presentation layers: filter tombstoned items out of AssignedItems;
-  // a layer left empty is tombstoned too (an empty list is schema-invalid).
-  for (const [id, ref] of byId) {
-    if (deleted.has(id) || ref.type.toUpperCase() !== 'IFCPRESENTATIONLAYERASSIGNMENT') continue;
-    const layer = extractor.extractEntity(ref);
-    const items = layer?.attributes?.[2];
-    if (!Array.isArray(items)) continue;
-    const kept = items.filter((item) => typeof item === 'number' && !deleted.has(item));
-    if (kept.length === items.length) continue;
-    if (kept.length === 0) {
-      if (editor.removeEntity(id)) report.prunedEntityCount++;
-    } else {
-      editor.setPositionalAttribute(id, 2, kept.map((item) => `#${item as number}`));
+function collectCreatedEffective(view: MutablePropertyView, schema: string | undefined): EffectiveCreatedRow[] {
+  const created = typeof view.readNewEntities === 'function'
+    ? view.readNewEntities()
+    : typeof view.getNewEntities === 'function' ? view.getNewEntities() : [];
+  const rows: EffectiveCreatedRow[] = [];
+  for (const entity of created) {
+    if (view.isDeleted?.(entity.expressId)) continue;
+    const retype = view.getEntityTypeMutation?.(entity.expressId) ?? null;
+    const effectiveType = retype?.newType ?? entity.type;
+    const values: Array<IfcAttributeValue | string | undefined> = retype
+      ? retypeSlots(entity.attributes, entity.type, retype.newType, schema)
+      : entity.attributes.slice();
+    if (typeof view.getAttributeMutationsForEntity === 'function') {
+      const named = writtenAttributeEdits(view, entity.expressId, effectiveType, schema);
+      if (named.size > 0) {
+        const names = schemaAttributeNames(effectiveType, schema);
+        for (const [name, value] of named) {
+          const index = names.indexOf(name);
+          if (index >= 0) values[index] = value;
+        }
+      }
     }
+    const positional = view.getPositionalMutationsForEntity?.(entity.expressId) ?? null;
+    if (positional) for (const [index, value] of positional) values[index] = value;
+    rows.push({ expressId: entity.expressId, effectiveType, values });
   }
+  return rows;
+}
+
+function collectOverlayStyledTargets(created: readonly EffectiveCreatedRow[], closure: ReadonlySet<number>): Map<number, number> {
+  const targets = new Map<number, number>();
+  const refs: number[] = [];
+  for (const row of created) {
+    if (row.effectiveType.toUpperCase() !== 'IFCSTYLEDITEM') continue;
+    const itemId = singleAuthoredRef(row.values[0], refs);
+    if (itemId !== null && itemId !== row.expressId && closure.has(itemId)) targets.set(row.expressId, itemId);
+  }
+  return targets;
+}
+
+function addReferrer(referrers: Map<number, Set<number>>, target: number, from: number): void {
+  let set = referrers.get(target);
+  if (!set) { set = new Set(); referrers.set(target, set); }
+  set.add(from);
+}
+
+function addOverlayReferrers(
+  view: MutablePropertyView,
+  byId: IfcDataStore['entityIndex']['byId'],
+  schema: string | undefined,
+  created: readonly EffectiveCreatedRow[],
+  closure: ReadonlySet<number>,
+  referrers: Map<number, Set<number>>,
+  overlayStyledTargets?: ReadonlyMap<number, number>,
+  sourceStyledTargets?: ReadonlyMap<number, number>,
+  referencedStyledItems?: Set<number>,
+  excludeCreated?: ReadonlySet<number>,
+): void {
+  const refs: number[] = [];
+  const recordRefs = (from: number, values: ReadonlyArray<IfcAttributeValue | string | undefined>): void => {
+    refs.length = 0;
+    for (const value of values) appendAuthoredEntityRefs(value, refs);
+    for (const target of refs) {
+      if (target === from) continue;
+      if (closure.has(target)) addReferrer(referrers, target, from);
+      if (referencedStyledItems && (sourceStyledTargets?.has(target) || overlayStyledTargets?.has(target))) {
+        referencedStyledItems.add(target);
+      }
+    }
+  };
+
+  for (const row of created) {
+    if (excludeCreated?.has(row.expressId)) continue;
+    // Skip an unreferenced overlay IfcStyledItem's Item slot (0) in Stage 1 so
+    // it does not pin dead geometry; Stage 2 drops it if its Item falls.
+    recordRefs(row.expressId, overlayStyledTargets?.has(row.expressId) ? row.values.slice(1) : row.values);
+  }
+
+  const hasPositional = typeof view.getPositionalMutationsForEntity === 'function';
+  const hasNamed = typeof view.getAttributeMutationsForEntity === 'function';
+  if (!hasPositional && !hasNamed) return;
+  for (const [id, ref] of byId) {
+    if (view.isDeleted?.(id) || sourceStyledTargets?.has(id)) continue;
+    const positional = hasPositional ? view.getPositionalMutationsForEntity(id) : null;
+    const named = hasNamed ? view.getAttributeMutationsForEntity(id) : [];
+    if ((!positional || positional.size === 0) && named.length === 0) continue;
+    const values: Array<IfcAttributeValue | string | undefined> = [];
+    if (positional) for (const value of positional.values()) values.push(value);
+    if (named.length > 0) {
+      const effectiveType = view.getEntityTypeMutation?.(id)?.newType ?? ref.type;
+      const written = writtenAttributeEdits(view, id, effectiveType, schema, named);
+      if (written.size > 0) {
+        const names = schemaAttributeNames(effectiveType, schema);
+        for (const [name, value] of written) {
+          const index = names.indexOf(name);
+          if (index >= 0 && positional?.has(index)) continue;
+          values.push(value);
+        }
+      }
+    }
+    recordRefs(id, values);
+  }
+}
+
+function hasPendingLayerItemsEdit(
+  view: MutablePropertyView,
+  id: number,
+  sourceType: string,
+  schema: string | undefined,
+): boolean {
+  if (view.isDeleted?.(id)) return true;
+  const effectiveType = view.getEntityTypeMutation?.(id)?.newType ?? sourceType;
+  if (!isPresentationLayerType(effectiveType)) return true;
+  if (view.getPositionalMutationsForEntity?.(id)?.has(2)) return true;
+  if (typeof view.getAttributeMutationsForEntity === 'function'
+    && writtenAttributeEdits(view, id, effectiveType, schema).has('AssignedItems')) return true;
+  return false;
 }

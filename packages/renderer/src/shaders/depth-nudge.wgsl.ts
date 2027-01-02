@@ -140,6 +140,15 @@ export const PERSPECTIVE_PAINTED_DEPTH_NUDGE_LEVELS = PERSPECTIVE_DEPTH_NUDGE_LE
 export const PERSPECTIVE_MAX_PAINTED_DEPTH_NUDGE_RELATIVE =
   (PERSPECTIVE_DEPTH_NUDGE_LEVELS + PERSPECTIVE_PAINTED_DEPTH_NUDGE_LEVELS - 1) * PERSPECTIVE_DEPTH_NUDGE_PER_LEVEL;
 
+/**
+ * Perspective: lift of the roads on a terrain, relative to their distance: 10 cm at 1 km. The NDC
+ * lift above is worth `PERSPECTIVE_OVERLAY_DEPTH_LIFT * d / near` of the distance `d`, and `near`
+ * follows the distance to the camera's target (`camera-matrices.ts`): about 5 % at the target and
+ * more beyond it. That is little for a drawing on a floor, but 30 m at 600 m, and roads showed
+ * through the buildings of a city. This one only clears the furthest a surface is nudged.
+ */
+export const PERSPECTIVE_GROUND_DEPTH_LIFT_RELATIVE = 1e-4;
+
 /** Keep explanations above, outside the shipped WGSL literals (#7918). */
 const projectionWgsl = `
         const ORTHOGRAPHIC_DEPTH_NUDGE_PER_LEVEL: f32 = ${ORTHOGRAPHIC_DEPTH_NUDGE_PER_LEVEL};
@@ -200,5 +209,17 @@ export const overlayDepthLiftWgsl = `
             return orthographicOffsetInsideDepthRange(clip, max(PERSPECTIVE_OVERLAY_DEPTH_LIFT, levelsLift));
           }
           return clip.z + PERSPECTIVE_OVERLAY_DEPTH_LIFT * clip.w;
+        }
+`;
+
+export const groundDepthLiftWgsl = `
+        ${projectionWgsl}
+        fn groundLiftedClipZ(clip: vec4<f32>, viewProj: mat4x4<f32>) -> f32 {
+          if (isOrthographicProjection(viewProj)) {
+            let levels = orthographicNudgeLevels(viewProj);
+            return orthographicOffsetInsideDepthRange(clip,
+              f32(levels + orthographicPaintedLevels(levels) + 1u) * ORTHOGRAPHIC_DEPTH_NUDGE_PER_LEVEL);
+          }
+          return clip.z * (1.0 + ${PERSPECTIVE_GROUND_DEPTH_LIFT_RELATIVE});
         }
 `;

@@ -2,7 +2,10 @@
 
 The `@ifc-lite/mcp` package turns any IFC model into a set of tools an LLM agent can call. It speaks the [Model Context Protocol](https://modelcontextprotocol.io) over JSON-RPC, so agents like Claude Code, Claude Desktop, Cursor, Windsurf, Goose, and Zed can query, validate, edit, and visualize real building models directly, no browser and no bespoke integration required. For a BIM audience: it is the same query, geometry, clash, IDS, BCF, and export capabilities you get from the [CLI](cli.md), exposed as agent-callable tools with a permission model on top.
 
-The server bundles the same headless kernel the [CLI](cli.md) and [server](server.md) use, and can optionally drive the WebGL viewer so an agent paints results into a live 3D scene.
+The server bundles the same headless kernel the [CLI](cli.md) and [server](server.md) use. It can also drive a 3D scene in two different ways:
+
+- **Lightweight WebGL 2 CLI viewer (`@ifc-lite/viewer-core`):** The `viewer_*` tools are registered by default. With a preloaded model, `--viewer` starts the lightweight WebGL 2 viewer over stdio (use `--open` to launch its URL in a browser, or call `viewer_open` later). See [3D Viewer & Analysis](viewer-api.md).
+- **Full WebGPU web viewer (`apps/viewer`):** `--bridge` (stdio only) pairs with an open tab of the full web viewer and exposes its tools under the `tab_*` prefix (`tab_viewer_operations`, `tab_viewer_commands`, `tab_viewer_screenshot`, …). See [Viewer Operations for Agents](viewer-operations.md).
 
 For 5D workflows, `cost_data` returns the canonical IFC cost graph and
 `cost_evaluate` evaluates an `item` or `value` by local `express_id`. Pass
@@ -17,7 +20,7 @@ source snapshot rather than pending mutation overlays.
 The default transport is stdio, the mode Claude Desktop and Cursor expect. Pass one or more IFC files as positional arguments and they are preloaded into the model registry. Each gets a `model_id` derived from the file name: the `.ifc`/`.ifcxml`/`.ifczip` extension dropped and runs of characters outside `a-z A-Z 0-9 _ -` replaced by `_`, lowercased (`Tower A.ifc` becomes `tower_a`; `model_list` shows the ids); a second file with the same name gets `_2` (`model`, `model_2`), and a file passed twice loads once:
 
 ```bash
-# Single model over stdio
+# Single model over stdio (recommended with @ifc-lite/cli installed)
 ifc-lite mcp ./model.ifc
 
 # Read-only (mutation tools are hidden, not just refused)
@@ -26,18 +29,18 @@ ifc-lite mcp ./model.ifc --read-only
 # Federate several files into one session
 ifc-lite mcp ./arch.ifc ./struct.ifc ./mep.ifc
 
-# Also open the WebGL viewer at startup
+# Also start the lightweight WebGL 2 viewer server at startup (add --open to launch a browser tab)
 ifc-lite mcp ./model.ifc --viewer
 ```
 
-You can also invoke the package directly with `npx @ifc-lite/mcp ./model.ifc`. Both entry points share the same runtime and flags.
+Without the CLI installed, run `npx -y @ifc-lite/mcp ./model.ifc`. Both entry points share the same runtime and flags.
 
 ### HTTP (remote agents)
 
 The Streamable HTTP transport serves remote agents:
 
 ```bash
-ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
+ifc-lite mcp --transport http --port 8765 --token "$API_TOKEN" --allow ./models
 ```
 
 !!! note "HTTP sessions start empty"
@@ -79,7 +82,9 @@ By default the server binds `127.0.0.1`. Binding a non-loopback host requires ei
 | `--read-only` | Hide mutation tools. Loading and unloading models still works, and export and flow-checkpoint tools still write files under the allowed roots (`--allow`, or the working, temp and model directories without it) |
 | `--bsdd <url>` | Override the bSDD endpoint |
 | `--allow <path>` | Restrict file-system access, over stdio and HTTP (repeatable) |
-| `--viewer` | Auto-open the 3D viewer |
+| `--flow-grant <digest>=<capability>` | Grant one exact capability to a reviewed graph and input digest computed with `ifc-lite flow digest` (repeatable). Never copy a digest from a `run_flow` refusal |
+| `--bcf-grant <capability>` | Grant BCF publication recovery one exact `secret.read:<NAME>` capability (repeatable) |
+| `--viewer` | With a preloaded model over stdio, start the lightweight WebGL 2 viewer server (`@ifc-lite/viewer-core`); use `--open` to launch its URL in a browser |
 | `--viewer-port <N>` | Preferred viewer port (0 = auto) |
 | `--open` | Auto-open the viewer **and** open its URL in the browser |
 | `--bridge` | Also serve a paired ifc-lite browser tab's tools, as `tab_*` (see [Bridge to a browser tab](#bridge-to-a-browser-tab)) |
@@ -136,6 +141,7 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Category | Tools |
 |----------|-------|
 | Discovery | `model_info`, `model_list`, `model_load`, `model_unload`, `schema_describe` |
+| Model health | `model_stats`, `model_diagnose_geometry`, `model_delivery`, `model_door_topology` |
 | Query | `query_entities`, `count_entities`, `get_entity`, `get_entities_bulk`, `spatial_hierarchy`, `containment_chain`, `relationships`, `properties_unique`, `materials_list`, `classifications_list`, `georeferencing`, `georeferencing_check`, `units`, `cost_data`, `cost_evaluate`, `structural_data` |
 | Geometry | `geometry_bbox`, `geometry_volume`, `geometry_area`, `geometry_get` *(planned)*, `raycast` *(planned)* |
 | Clash | `clash_check`, `clash_matrix` |
@@ -153,13 +159,13 @@ Tools are grouped by capability. Everything below is registered in the default t
 | BCF | `bcf_topic_list`, `bcf_topic_create`, `bcf_topic_update`, `bcf_topic_close`, `bcf_viewpoint_create`, `bcf_export`, `bcf_publications_list`, `bcf_publication_check`, `bcf_publication_reconcile`, `bcf_publication_confirm_absent` |
 | bSDD | `bsdd_search`, `bsdd_class`, `bsdd_property_sets`, `bsdd_match` |
 | Diff | `model_diff`, `quantity_diff` |
-| Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
+| Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_usdz`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson`, `export_radiance` |
 | Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |
 | Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits. `model_extract` preserves attached materials, property/quantity sets, types, templates, classifications, documents, libraries and approvals (including on kept spatial ancestors and hosted openings/fillers) and can retain identifying data. Use `model_anonymize` and review the result before sharing. |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection`, `viewer_select` |
 | Result surfaces | `present_query`, `present_ids_results`, `present_clash_results`; `a2ui_viewer_action` is called by the surface itself, not by the agent |
-| Draft layers & review | `create_draft_layer`, `draft_apply_ops`, `publish_layer`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `request_review`, `add_review_feedback`, `get_review_feedback`, `add_review_topic`, `respond_to_review` |
+| Draft layers & review | `create_draft_layer`, `draft_apply_ops`, `draft_apply_param_ops`, `publish_layer`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `request_review`, `add_review_feedback`, `get_review_feedback`, `add_review_topic`, `respond_to_review` |
 
 File-writing tools refuse to overwrite models loaded in the caller's session,
 including symlink and hard-link aliases. Choose a separate output path, even for IFC exports.
@@ -293,7 +299,8 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
 
 !!! tip "Reading back an edit you just made"
     A `model_id` names a *session*, not a file. `entity_set_property`,
-    `entity_set_attribute`, `entity_create` and `entity_delete` queue their edits
+    `entity_set_attribute` (where passing `"$"` clears an optional attribute to
+    STEP unset), `entity_create` and `entity_delete` queue their edits
     in an overlay that only reaches disk at `export_ifc` / `model_save`, so the
     read tools fold that overlay in and answer about the model as the session
     has it.
@@ -512,12 +519,74 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     and `raycast` need the WASM geometry pipeline; the IDS four wait for their
     engines.
 
+### Drafts on a loaded IFCX model
+
+To try an edit on a local IFCX file, load it with `model_load` and use its
+model ID as the `base` of `create_draft_layer`. For example, if the model ID
+is `site`, send the following arguments.
+
+```json
+{ "base": "site", "intent": "Try a new wall name" }
+```
+
+Use the returned `draft_id` with `draft_apply_ops`. The changes stay in your
+session's draft. The loaded model and the shared layer store stay unchanged.
+
+- Draft creation requires `mutate`. Using a loaded source also requires `read`
+  and access to that model. An inaccessible model looks like an unknown base.
+- The server checks ref names first, then published layer IDs, then loaded
+  model IDs. Omit `base` for an empty draft. STEP files, unavailable sources
+  and models with unsaved edits cannot serve as a direct model base.
+- The draft records the IFCX layer's content ID. If the loaded file is a delta,
+  its recorded parents must be available too. When you start a later draft
+  on a layer or use `respond_to_review`, the server reconstructs its recorded
+  base from weakest to strongest. It uses the original loaded file, excluding
+  any subsequent unsaved edits. A different file with the same model ID cannot
+  replace it. Reload the original file if the server reports an incomplete base.
+- Missing layers, cycles and histories that exceed traversal limits stop the
+  operation before a draft is opened or a review response is recorded.
+
+### Parametric draft operations
+
+Use `draft_apply_param_ops` with `mutate` permission to edit parametric objects
+in your session's draft. For example, if the draft contains type `shelf-type`
+and storey `ground`, you can place a shelf and set its width in one call.
+
+```json
+{
+  "draft_id": "<id returned by create_draft_layer>",
+  "ops": [
+    { "op": "place", "type": "shelf-type", "storey": "ground", "path": "shelf-1", "position": [2, 0, 0] },
+    { "op": "set_inputs", "path": "shelf-1", "inputs": { "width": { "q": "900", "u": "mm" } } }
+  ]
+}
+```
+
+- For `place`, supply a type path or a `definition` (a complete document or
+  an existing `<id>@<version>`). Omit `path` to receive a generated ID.
+  Paths in the base stay reserved even after deletion.
+- In `set_inputs`, use `null` to reset an input. If the base already states a
+  value, the layer must store a replacement from the type or the default.
+  Without either, the tool refuses the batch. A draft-only input can be cleared.
+- For `move`, supply the object's path and its new storey, position or rotation.
+  Positions are in metres relative to the storey, Z up. Positive rotation is
+  counter-clockwise in degrees viewed from above. Use `delete` with a path to remove an object.
+- Operations run in order. The reply includes `draft_id`, the `applied` count and
+  `objects` with the affected paths. The server checks all generated edits against
+  the draft's claims and installs the evaluated geometry and schemas in one update.
+  Deleting an object in the same batch still requires permission for any other
+  changes stored on that object.
+  The tool never publishes a layer.
+- A refused batch leaves the draft unchanged. A writer error identifies the
+  zero-based `ops[i]` and its cause. Correct that operation and retry the whole
+  batch. On `STATE_CHANGED`, inspect the current draft before retrying.
+
 ### Parametric definitions
 
 The `param_*` tools write and check parametric object definitions. They come
-unchanged from the [`ifcx-param`](https://www.npmjs.com/package/ifcx-param)
-package and need no model. A definition travels in the call as `doc`, a JSON
-object or its JSON text, and nothing is saved.
+from the [`ifcx-param`](https://www.npmjs.com/package/ifcx-param) package. A
+definition travels in the call as `doc`, a JSON object or its JSON text, and
+nothing is saved. A definition that pins no other document needs no model.
 
 `param_check` and `param_cases` need the `validate` scope, the other seven
 `read`. None needs `mutate`, so all work under `--read-only`.
@@ -529,9 +598,22 @@ object or its JSON text, and nothing is saved.
   patch that does not apply; `details.problems` gives each path.
 - A document holds at most 4 MiB, and a result at most 1 MiB besides its
   `doc`. A longer result is cut and lists the places in `truncated`.
-- No tool takes a path or opens a file. The server has no bundle of pinned
-  documents, so a pinned definition, data package or mesh is reported as
-  `unresolved`, by `param_pin` too.
+- No tool takes a path or opens a file. Load the IFCX file that embeds the
+  pinned definition, data package or mesh with `model_load`. The seven tools
+  that accept `doc` automatically select a model when you can read exactly one.
+  With several models open, select one with `model_id`. The other models stay
+  out of the search.
+- Pass `draft_id` to use the documents in your draft instead. Supply both IDs
+  to search both sources. If the distinct documents total more than 64 MiB,
+  the call uses none of them and reports `limitEmbedded` on an unresolved pin.
+- For example, pass the wall basin definition as `doc`, `"B600"` as `row`
+  and the catalog model's ID as `model_id` to `param_flex` or `param_preview`.
+  Neither tool saves changes.
+- `param_check` reports `unresolved` when a pin cannot be matched by digest.
+  Use `param_pin` with the same `doc` and model selection and the pin's `path`
+  to check the stored digest. If the package exists with a different digest,
+  the result includes `matches: false` and the computed digest. The call
+  leaves the original pin unchanged.
 
 The evaluator loads on the first call, in a worker thread. Calls run one at a
 time for the whole server process and do not hold up other tools. `param_check`,
@@ -595,12 +677,14 @@ When the viewer is open, every viewer-touching tool drives the live scene, and a
 
 ## Bridge to a browser tab
 
-`ifc-lite-mcp --bridge` lets a local agent also work on the model open in an ifc-lite browser tab, including models loaded from a cloud source or carrying unsaved edits. It adds to the stdio server: headless tools, resources, prompts and file arguments all stay. Once a tab pairs, its tools are listed as `tab_<name>` and forwarded over a WebSocket on `127.0.0.1` to that tab; they are removed when it disconnects. The prefix keeps the tab's tools apart from this server's tools of the same name (`model_audit` runs here, `tab_model_audit` in the tab). With the default port nothing is bound until the agent first calls `bridge_status` (an explicit `--bridge-port` is bound at start); 21517 is preferred, and when another session holds it the next free port is used and carried in the link. The bridge stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or SIGTERM.
+`ifc-lite mcp --bridge` (or `npx -y @ifc-lite/mcp --bridge`, stdio only) lets a local agent also work on the model open in a full WebGPU `apps/viewer` browser tab, including models loaded from a cloud source or carrying unsaved edits. It adds to the stdio server: headless tools, resources, prompts and file arguments all stay. The standard viewer tools (plus `tab_show_ui`) are pre-registered statically as `tab_<name>` at startup (and remain listed after a tab disconnects) so MCP clients that do not refresh after `notifications/tools/list_changed` still expose them; forwarded `tab_*` calls and `tab_show_ui` fail immediately with `VIEWER_NOT_CONNECTED` while no tab is paired (`tab_ui_events` continues to drain clicks queued before disconnect and returns `VIEWER_NOT_CONNECTED` once empty). Once a tab pairs, `tools/list` reflects the paired tab's live tools and permissions, calls are forwarded over a WebSocket on `127.0.0.1` to that tab, and `notifications/tools/list_changed` is sent on connect, disconnect, replacement, and an `update` that actually changes the effective permission or tool list. The prefix keeps the tab's tools apart from this server's tools of the same name (`model_audit` runs here, `tab_model_audit` in the tab). With the default port nothing is bound until the agent first calls `bridge_status` (an explicit `--bridge-port` is bound at start); 21517 is preferred, and when another session holds it the next free port is used and carried in the link. The bridge stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or SIGTERM.
 
 ```bash
-ifc-lite-mcp --bridge              # read-write if the tab allows it
-ifc-lite-mcp --bridge --read-only  # tools the tab labels as mutating stay off whatever the tab grants
+ifc-lite mcp --bridge              # read-write if the tab allows it
+ifc-lite mcp --bridge --read-only  # tools the tab labels as mutating stay off whatever the tab grants
 ```
+
+If your client already launches the standalone executable, `ifc-lite-mcp --bridge` uses the same runtime.
 
 - **Pairing.** The bridge mints a one-time code. The `bridge_status` tool, always listed, returns it (`pairingCode`; left out after a port fallback, when only the link is safe) with a link such as `https://ifclite.com/#mcp-bridge=1&port=21517&code=...`; the port and code sit in the URL fragment, which the browser never sends to a server. With the default port the bridge binds only on that first call, so there is no link before it. The tab must send it within 3 s of connecting. A code works once. Wrong codes never retire it. After one, every comparison waits for a delay that doubles per wrong code (250 ms up to 5 s), and a waiting attempt keeps its slot even if it disconnects: at most 4 comparisons per delay, 0.8 per second at the cap, so a local process without the code cannot pair.
 - **One tab.** A new pairing replaces the paired tab, which is disconnected. While a tab is paired no code is live; `bridge_status` with `pair_new_tab: true` issues one.
@@ -608,7 +692,7 @@ ifc-lite-mcp --bridge --read-only  # tools the tab labels as mutating stay off w
 - **Permissions.** The tab labels each tool `readOnly` or not, and says whether the user allowed changes. Read-only is the default. While read-only, tools the tab labels mutating are neither listed nor forwarded. The bridge cannot see what a tool does, so the labels are the tab's claim: the tab is the authority and must refuse model-changing calls itself while read-only. There is no tool for writing back to a cloud source.
 - **Tab-supplied data.** Tool names, descriptions and results come from the tab and from model data; the bridge tells the agent they are data, not instructions. Results carry text, structured content and images (PNG, JPEG or WebP; the bytes must match the declared type; at most 2 per result and 3 MiB of base64 each). Descriptors, schemas and results are bounded in size and depth (see `BRIDGE_LIMITS`).
 - **Hostile frames.** Frames are bounded as a whole before any field is read; an unpaired connection may send at most 1.25 MiB; diagnostic strings derived from tab input (errors, log lines, client name) are clipped and stripped of control characters; tool names, descriptions and schemas are bounded by `BRIDGE_LIMITS`; tool results pass through unaltered within the result limits, and the agent is told to treat them as data; frame handlers run under a guard, so a frame cannot crash the process. A local process, or a page on an allowed origin (pages on other origins are refused before a slot is allocated), CAN block pairing for as long as it keeps attacking, by keeping the 4 unpaired slots busy so the real tab gets HTTP 429. It still cannot pair without the code. Allow only origins whose content you trust. The bridge logs "pairing is being blocked: every unpaired slot is busy …", and `bridge_status` reports `pairingPressure` and what to do.
-- **No tab.** No `tab_*` tool is listed (except `tab_ui_events` while it still holds clicks from a tab that went away), and a call to one fails at once with `VIEWER_NOT_CONNECTED`. A tab that closes fails its pending calls the same way.
+- **No tab.** The static viewer `tab_*` catalog (and `tab_show_ui`, plus `tab_ui_events` while it still holds clicks from a tab that went away) stays discoverable in `tools/list` before pairing and after disconnect (filtered by `--read-only`). Without a paired tab, forwarded `tab_*` calls and `tab_show_ui` fail at once with `VIEWER_NOT_CONNECTED` (`Viewer not connected`), while `tab_ui_events` remains readable until drained and fails with `VIEWER_NOT_CONNECTED` once empty. A tab that closes fails its pending calls the same way.
 
 Browser integrations can import `validateInput` from `@ifc-lite/mcp/browser` to validate tool arguments against their own schemas. The viewer uses it to enforce constraints such as `pattern` and `oneOf` before calling a tool handler. A failed validation returns `valid: false` and an `errors` array with paths and messages.
 
@@ -688,12 +772,14 @@ A failed native library save carries the library's reason in `details.save`. Sto
 
 ## Wiring it into a client
 
-`install` writes the config for you. It merges into an existing file, keeps
-every other server, and backs the file up first. `--dry-run` prints the JSON
-or command and changes nothing.
+Run `ifc-lite mcp install --client <client> --dry-run` to inspect the command or JSON. File-based installs merge and back up existing configuration. Ordinary Claude Code installs run `claude mcp add`. For project scope use `ifc-lite mcp install --client claude-code --scope project ./model.ifc`.
 
 ```bash
+# Default setup (with @ifc-lite/cli installed)
+ifc-lite mcp install --client claude-code ./model.ifc
 ifc-lite mcp install --client claude-desktop ./model.ifc
+
+# Without @ifc-lite/cli installed, or with bridge mode
 npx -y @ifc-lite/mcp install --client cursor -- --bridge
 ```
 
@@ -726,8 +812,12 @@ the server's PATH includes that installation's bin directory.
 
 === "Claude Code"
 
-    The repository is a plugin marketplace. The `ifc-lite` plugin bundles the
-    `use-ifclite` skill and the viewer bridge (`--bridge --channel`):
+    The default setup is `ifc-lite mcp install --client claude-code ./model.ifc`
+    (or `-- --bridge` to drive an open viewer tab). For project scope, run
+    `ifc-lite mcp install --client claude-code --scope project ./model.ifc`.
+
+    If you also want the bundled `use-ifclite` skill alongside the viewer bridge
+    (`--bridge --channel`), install the repository's Claude Code plugin:
 
     ```bash
     claude plugin marketplace add LTplus-AG/ifc-lite
@@ -746,14 +836,8 @@ the server's PATH includes that installation's bin directory.
 
     Without the flag, Claude reads the clicks with `tab_ui_events`.
 
-    To serve a file instead of a viewer tab, register the server with the
-    `claude mcp add` command:
-
-    ```bash
-    claude mcp add ifc-lite -- npx -y @ifc-lite/mcp /abs/path/to/model.ifc
-    ```
-
-    Or commit a project-scoped `.mcp.json` so the whole team shares it:
+    For manual registration use `claude mcp add ifc-lite -- npx -y @ifc-lite/mcp /abs/path/to/model.ifc`,
+    or commit a project-scoped `.mcp.json` so the whole team shares it:
 
     ```json
     {
@@ -768,7 +852,9 @@ the server's PATH includes that installation's bin directory.
 
 === "Claude Desktop"
 
-    Add the server to `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on macOS, `%APPDATA%\Claude\` on Windows):
+    Run `ifc-lite mcp install --client claude-desktop ./model.ifc`, or edit
+    `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on
+    macOS, `%APPDATA%\Claude\` on Windows) manually:
 
     ```json
     {
@@ -799,7 +885,7 @@ the server's PATH includes that installation's bin directory.
 
     Each session starts empty: call `model_load` first.
 
-Cursor, Windsurf, Goose, and Zed all accept the same `npx @ifc-lite/mcp <file>` stdio command.
+Cursor, Windsurf, Goose, and Zed all accept the same `npx -y @ifc-lite/mcp <file>` stdio command.
 
 ### Claude Desktop bundle
 
@@ -919,17 +1005,6 @@ The server speaks MCP `2026-07-28` and the 2025 revisions `2025-11-25`, `2025-06
 
 Besides tools, resources and prompts, the server answers `resources/templates/list` (the entity URI template) and, for 2025 clients, `logging/setLevel` (server log lines at or above the level arrive as `notifications/message`). A tool's required scope is at `_meta["ifc-lite/scope"]` in `tools/list`. `notifications/resources/list_changed` follows the loaded models: a custom `ModelRegistry` that implements the optional `onChange` gets it for every change, one without it only for changes made by a tool call.
 
-## Why agents plus BIM
-
-MCP is the richest integration: stateful sessions, live viewer control, subscriptions, and a permission model. But it is not the only way to give an agent BIM capability. If your agent already runs shell commands, the [CLI](cli.md) is often enough:
-
-- `ifc-lite ask model.ifc "how many walls?"` answers common questions in plain language through a local recipe engine, with no external AI service involved.
-- `ifc-lite eval model.ifc "<expr>"` runs arbitrary SDK expressions, and `ifc-lite schema` dumps the full API so an agent can discover it first.
-
-Reach for MCP when you want the model held open across a conversation, the viewer in the loop, or scoped permissions. Reach for the CLI when a one-shot command answers the question. Both share the same kernel, so results are consistent either way.
-
-See the [`@ifc-lite/mcp` README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/mcp) for the complete tool and resource catalogue.
-
 ### Loaded-model design placement
 
 `place_curtain_wall`, `place_grid` and `place_grid_column` create elements in
@@ -996,6 +1071,14 @@ the viewer Duplicate naming policy and copies the complete hosted graph.
 are IFC storey-local metres; rotation angles are radians. Dimension names
 retain their IFC spelling (`Depth`, `XDim`, `YDim`).
 
+`mirror_elements` reflects upright products about a two-point, storey-local XY
+axis in metres, with optional `copy`. Hosted openings remain attached and door
+handedness flips.
+
+`add_classification` creates or reuses an IFC classification system and
+reference, optionally associating `objects`. `assign_classification` associates
+more objects with an existing classification or reference.
+
 Supply `model_id` when multiple models are loaded. These tools require mutation
 scope. Each write records one `mutation_undo` batch including its graph helpers.
 Unsupported shapes, independent hosted copies, unsafe shared geometry, read-only
@@ -1040,6 +1123,24 @@ only `model.read` and `network.ai`. The current read scope and model allowlist
 still apply; the separate `resume_flow` requires current mutate authorization.
 MCP responses and checkpoint budgets include provider usage receipts without
 prompts, replies or credentials; receipt history survives subsequent pauses.
+
+### Door topology
+
+`model_door_topology` returns paged, model-local door and space evidence for
+a loaded STEP model. Pass both `from_space` and `to_space` to request a
+minimum-door route. Use `offset` and `limit` with the returned `next_offset`
+to page through results. Route pages include the space at each end of the
+returned door sequence. A door with a disputed association is excluded
+from routes, and a missing route refers to the known graph. Both `found`
+and `no_known_route` report `work_limit_reached` when door analysis runs
+out of work budget. A shorter route may exist when the flag is true.
+Pages list at most `limit` authored boundaries per door and report the full
+`authored_boundary_count`. Pass `door` alone with an IfcDoor EXPRESS ID to
+read that door with every authored boundary.
+
+Set `spatial: true` to include sampled room occupancy, shared walls, and stair
+and ramp endpoints. With both route endpoints, this mode returns `connectors`
+instead of `doors` so the path can include vertical connections.
 
 ## Captured native Review reads
 
@@ -1199,26 +1300,13 @@ should make this assertion; live vendor authorization is not qualified.
 
 Unsupported native Review mode is refused before graph effects on CLI/viewer hosts. Supplied historical parameters and Player overrides remain supported; MCP additionally supports captured native Review. Validated restored nodes are not executed or required to reacquire their former services.
 
-`mirror_elements` reflects upright products about a two-point, storey-local XY
-axis in metres, with optional `copy`. Hosted openings remain attached and door
-handedness flips. `add_classification` creates or reuses an IFC classification
-system and reference, optionally associating `objects`. `assign_classification`
-associates more objects with an existing classification or reference.
+## Why agents plus BIM
 
-### Door topology
+MCP is the richest integration: stateful sessions, live viewer control, subscriptions, and a permission model. But it is not the only way to give an agent BIM capability. If your agent already runs shell commands, the [CLI](cli.md) is often enough:
 
-`model_door_topology` returns paged, model-local door and space evidence for
-a loaded STEP model. Pass both `from_space` and `to_space` to request a
-minimum-door route. Use `offset` and `limit` with the returned `next_offset`
-to page through results. Route pages include the space at each end of the
-returned door sequence. A door with a disputed association is excluded
-from routes, and a missing route refers to the known graph. Both `found`
-and `no_known_route` report `work_limit_reached` when door analysis runs
-out of work budget. A shorter route may exist when the flag is true.
-Pages list at most `limit` authored boundaries per door and report the full
-`authored_boundary_count`. Pass `door` alone with an IfcDoor EXPRESS ID to
-read that door with every authored boundary.
+- `ifc-lite ask model.ifc "how many walls?"` answers common questions in plain language through a local recipe engine, with no external AI service involved.
+- `ifc-lite eval model.ifc "<expr>"` runs arbitrary SDK expressions, and `ifc-lite schema` dumps the full API so an agent can discover it first.
 
-Set `spatial: true` to include sampled room occupancy, shared walls, and stair
-and ramp endpoints. With both route endpoints, this mode returns `connectors`
-instead of `doors` so the path can include vertical connections.
+Reach for MCP when you want the model held open across a conversation, the viewer in the loop, or scoped permissions. Reach for the CLI when a one-shot command answers the question. Both share the same kernel, so results are consistent either way.
+
+See the [`@ifc-lite/mcp` README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/mcp) for the complete tool and resource catalogue.

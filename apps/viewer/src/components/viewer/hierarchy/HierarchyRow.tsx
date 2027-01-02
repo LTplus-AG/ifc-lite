@@ -10,7 +10,7 @@ export type HierarchyRowSection = 'filtered' | 'storeys' | 'models';
 type ActivationEvent = React.MouseEvent | React.KeyboardEvent;
 
 type NodeHandlers = Pick<HierarchyNodeProps, 'onToggleExpand' | 'onVisibilityToggle' | 'onModelVisibilityToggle'
-  | 'onRemoveModel' | 'onModelHeaderClick'> & Required<Pick<HierarchyNodeProps, 'onAction' | 'onSyncSourceModel'>>;
+  | 'onRemoveModel' | 'onModelHeaderClick'> & Required<Pick<HierarchyNodeProps, 'onAction' | 'onSyncSourceModel' | 'showOnlyChoices' | 'onShowOnly'>>;
 
 /** The panel's current row callbacks, read at call time. */
 export interface HierarchyRowCallbacks extends NodeHandlers {
@@ -18,14 +18,23 @@ export interface HierarchyRowCallbacks extends NodeHandlers {
 }
 
 /**
- * One forwarder per callback name, each calling the latest callback of that
- * name. Built here, not in the hook, so the forwarders close over only
- * `latest` and their name, never a render's callbacks.
+ * One forwarder per callback, each calling the latest callback of that name.
+ * Built here, not in the hook, so the forwarders close over only `latest`,
+ * never a render's callbacks.
  */
-function forwardToLatest(latest: { readonly current: HierarchyRowCallbacks }, names: string[]): HierarchyRowCallbacks {
-  // `names` are the callbacks' own keys, a link `Object.fromEntries` cannot carry into the type.
-  return Object.fromEntries(names.map((key) => [key,
-    (...args: unknown[]) => Reflect.apply(Reflect.get(latest.current, key), undefined, args)])) as unknown as HierarchyRowCallbacks;
+function forwardToLatest(latest: { readonly current: HierarchyRowCallbacks }): HierarchyRowCallbacks {
+  return {
+    click: (node, event, section, index) => latest.current.click(node, event, section, index),
+    onToggleExpand: (nodeId) => latest.current.onToggleExpand(nodeId),
+    onVisibilityToggle: (node) => latest.current.onVisibilityToggle(node),
+    onModelVisibilityToggle: (modelId, e) => latest.current.onModelVisibilityToggle(modelId, e),
+    onRemoveModel: (modelId, e) => latest.current.onRemoveModel(modelId, e),
+    onModelHeaderClick: (modelId, nodeId, hasChildren) => latest.current.onModelHeaderClick(modelId, nodeId, hasChildren),
+    onAction: (node, action) => latest.current.onAction(node, action),
+    onSyncSourceModel: (modelId, e) => latest.current.onSyncSourceModel(modelId, e),
+    showOnlyChoices: (node) => latest.current.showOnlyChoices(node),
+    onShowOnly: (node, family, label) => latest.current.onShowOnly(node, family, label),
+  };
 }
 
 /**
@@ -37,7 +46,7 @@ export function useStableRowHandlers(callbacks: HierarchyRowCallbacks): Hierarch
   const latest = useRef(callbacks);
   // Published at commit, so a discarded render never leaves rows calling its callbacks.
   useLayoutEffect(() => { latest.current = callbacks; });
-  return useState(() => forwardToLatest(latest, Object.keys(callbacks)))[0];
+  return useState(() => forwardToLatest(latest))[0];
 }
 
 type RowValues = Omit<HierarchyNodeProps, 'virtualRow' | 'onNodeClick' | 'rowRef' | 'onRowFocus' | keyof NodeHandlers>;

@@ -34,7 +34,7 @@ const PAIR_LIMIT: usize = 1 << 27;
 /// gap to be closed. Of 21 gaps that crossing drills left, 20 were at most 15 steps of the grid
 /// wide, and one was 78. This is about twice the 15. For a caller whose unit is 1/16 m it is 31
 /// micrometres; those gaps were 0.02 to 14, and 74.
-const WIDEST_GAP: f64 = 32.0 * SNAP_GRID;
+pub(super) const WIDEST_GAP: f64 = 32.0 * SNAP_GRID;
 
 /// The pairs a call has compared so far.
 #[derive(Default)]
@@ -301,7 +301,7 @@ fn next_ring(
 }
 
 /// Whether every corner lies within [`WIDEST_GAP`] of the line through the two furthest apart.
-fn is_thin(ring: &[[f64; 3]]) -> bool {
+pub(super) fn is_thin(ring: &[[f64; 3]]) -> bool {
     let square = |v: [f64; 3]| dot3(v, v);
     let mut ends = (ring[0], [0.0; 3], 0.0);
     for (k, &a) in ring.iter().enumerate() {
@@ -341,15 +341,15 @@ fn same_triangle(t: &Tri, [a, b, c]: &Tri) -> bool {
     [[*a, *b, *c], [*b, *c, *a], [*c, *a, *b]].contains(t)
 }
 
-fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(super) fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(super) fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(super) fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],

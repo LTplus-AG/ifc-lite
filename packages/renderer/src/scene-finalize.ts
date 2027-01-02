@@ -94,7 +94,7 @@ export function finalizeStreamingInner(scene: FinalizeScene, device: GPUDevice, 
   try {
     scene.streamingFragments = [];
     regroup = regroupStreamed(scene);
-    scene.batchedMeshes = []; scene.bumpPickGeometryRevision(); // meshes past the fragment budget become pickable here
+    scene.batchedMeshes = []; scene.bumpPickGeometryRevision('keep'); // meshes past the fragment budget become pickable here
     scene.rebuildAndPublishBatches(device, pipeline); // publishes untouched batches too, even with no key pending (#9154)
     rebuilt = true;
   } finally {
@@ -307,7 +307,7 @@ function rebuildStreamed(
           ...[...scene.buckets.values()].flatMap((b) => (b.batchedMesh ? [b.batchedMesh] : [])),
           ...scene.streamingFragments,
         ];
-        retireFinalizedBatches(scene, retired); scene.bumpPickGeometryRevision();
+        retireFinalizedBatches(scene, retired); scene.bumpPickGeometryRevision('keep');
         scene.fragmentPieces.retainOnly(scene.batchedMeshes); // a batch built here may already have a record
         perfCount('render.finalize.batches', createdOwned.length);
         release();

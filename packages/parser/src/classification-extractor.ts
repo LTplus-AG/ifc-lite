@@ -209,10 +209,14 @@ export function getClassificationPath(
   classificationsData: ClassificationsData
 ): string[] {
   const path: string[] = [];
+  const visited = new Set<number>();
   let currentId: number | undefined = classificationRefId;
 
   // Walk up the reference chain
   while (currentId !== undefined) {
+    if (visited.has(currentId)) break;
+    visited.add(currentId);
+
     const ref = classificationsData.classificationReferences.get(currentId);
     if (!ref) break;
 
@@ -251,9 +255,14 @@ export function groupElementsByClassification(
     const ref = classificationsData.classificationReferences.get(assoc.classificationId);
     const code = ref?.identification || ref?.name || 'Unclassified';
 
-    const existing = groups.get(code) || [];
-    existing.push(...assoc.relatedObjects);
-    groups.set(code, existing);
+    let existing = groups.get(code);
+    if (!existing) {
+      existing = [];
+      groups.set(code, existing);
+    }
+    for (let i = 0; i < assoc.relatedObjects.length; i++) {
+      existing.push(assoc.relatedObjects[i]);
+    }
   }
 
   return groups;
@@ -267,9 +276,13 @@ export function getClassificationSystemName(
   classificationsData: ClassificationsData
 ): string | undefined {
   // Walk up to find the root Classification
+  const visited = new Set<number>();
   let currentId: number | undefined = classificationRefId;
 
   while (currentId !== undefined) {
+    if (visited.has(currentId)) return undefined;
+    visited.add(currentId);
+
     // Check if this is a Classification
     const classification = classificationsData.classifications.get(currentId);
     if (classification) {

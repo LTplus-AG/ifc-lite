@@ -60,7 +60,7 @@ import { TIMINGS_S } from './lib/ci-e2e-timings.mjs';
  * Twelve since #13316's follow-up: at eight, queue batches b-0745..b-0747 ran
  * shards at 9-14 min of job time against the 13-minute test cap, because the
  * suite runs ~30% slower than this table on a busy runner (b-0747 shard 8:
- * 729s of tests where the table says 557s). Twelve plans ~414s a shard.
+ * 729s of tests where the table says 557s). Twelve plans ~371s a shard.
  */
 export const SHARD_COUNT = 12;
 export const PROJECT = 'viewer-e2e-ci';

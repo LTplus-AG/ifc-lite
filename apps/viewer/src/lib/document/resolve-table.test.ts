@@ -43,6 +43,22 @@ describe('flattenExportModel (#5142)', () => {
     assert.equal(t.totalRows, 5);
   });
 
+  // #5142: a deleted measure should behave like no sum in every table presentation.
+  for (const view of ['flat', 'nested', 'schedule'] as const) {
+    it(`omits a deleted-only sum footer in the ${view} document table`, () => {
+      const render = (sumColumnIds: string[]) => flattenExportModel(model(
+        view === 'flat' ? { columnId: '', sumColumnIds } : { columnId: 'storey', view, sumColumnIds },
+        rows.slice(0, 3),
+      ), 50, labels);
+      const absent = render([]);
+      assert.equal(absent.rows.some(r => r.role === 'total'), false);
+      assert.deepEqual(render(['vol']).rows.filter(r => r.role === 'total'), [
+        { role: 'total', cells: ['T3', view === 'schedule' ? '3' : '', '3.75'] },
+      ]);
+      assert.deepEqual(render(['deleted-volume']), absent);
+    });
+  }
+
   it('caps data rows, says how many more there are, and still prints the grand total of ALL rows', () => {
     const t = flattenExportModel(model({ columnId: '', sumColumnIds: ['vol'] }), 2, labels);
     assert.deepEqual(t.rows.map((r) => r.role), ['row', 'row', 'more', 'total']);

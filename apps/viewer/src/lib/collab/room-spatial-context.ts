@@ -4,17 +4,22 @@
 
 /** #6499: immutable spatial facts belong to the model slot, not its GUID roots. */
 import { computeTransformMatrix, extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
-import type { AABB, CoordinateInfo, RtcFrame, Vec3 } from '@ifc-lite/geometry';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { CollabSession, ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
-import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, inferMapUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import { markGeoreferenceStated, markGeoreferenceUnstated } from '@/lib/geo/georef-edit-refusal';
 import { collabNotice, isRoomNoticeError, roomNoticeError } from './collab-notices';
+import { finite, parseCoordinateInfo, parseOptionalFinite, record } from './room-spatial-frame';
+import { roomSymbolicSource } from './room-symbolic-source';
+
+// Older snapshots omit the marker. Never infer authorship from a numeric unit ratio.
+type RoomGeoreference = GeoreferenceInfo & { implicitScale?: boolean };
 
 interface RoomSpatialContext {
   version: 1;
-  georeferencing: GeoreferenceInfo | null;
+  georeferencing: RoomGeoreference | null;
   coordinateInfo?: CoordinateInfo;
   lengthUnitScale: number;
 }
@@ -26,29 +31,8 @@ const SUPPORTED_SOURCES: Readonly<Record<SupportedGeorefSource, true>> = {
   siteLocation: true,
 };
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-function finite(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
 function isSupportedSource(value: unknown): value is SupportedGeorefSource {
   return typeof value === 'string' && Object.hasOwn(SUPPORTED_SOURCES, value);
-}
-function parseVec3(value: unknown): Vec3 | null {
-  if (!record(value) || !finite(value.x) || !finite(value.y) || !finite(value.z)) return null;
-  return { x: value.x, y: value.y, z: value.z };
-}
-function parseBounds(value: unknown): AABB | null {
-  if (!record(value)) return null;
-  const min = parseVec3(value.min);
-  const max = parseVec3(value.max);
-  if (!min || !max) return null;
-  return min.x <= max.x && min.y <= max.y && min.z <= max.z ? { min, max } : null;
-}
-function parseOptionalFinite(value: unknown): { ok: true; value: number | undefined } | { ok: false } {
-  if (value === undefined) return { ok: true, value: undefined };
-  return finite(value) ? { ok: true, value } : { ok: false };
 }
 function parseOptionalString(value: unknown): { ok: true; value: string | undefined } | { ok: false } {
   if (value === undefined) return { ok: true, value: undefined };
@@ -122,7 +106,7 @@ function parseProjectedCrs(value: unknown): ProjectedCRS | null {
     ...(wellKnownText.value !== undefined ? { wellKnownText: wellKnownText.value } : {}),
   };
 }
-function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo | null } | { ok: false } {
+function parseGeoreference(value: unknown): { ok: true; value: RoomGeoreference | null } | { ok: false } {
   if (value === null) return { ok: true, value: null };
   if (!record(value) || typeof value.hasGeoreference !== 'boolean') return { ok: false };
   let source: SupportedGeorefSource | undefined;
@@ -136,6 +120,8 @@ function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo 
     if (!parsed) return { ok: false };
     mapConversion = parsed;
   }
+  if (value.implicitScale !== undefined && typeof value.implicitScale !== 'boolean') return { ok: false };
+  if (value.implicitScale && mapConversion?.scale === undefined) return { ok: false };
   let projectedCRS: ProjectedCRS | undefined;
   if (value.projectedCRS !== undefined) {
     const parsed = parseProjectedCrs(value.projectedCRS);
@@ -149,56 +135,21 @@ function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo 
     }
     transformMatrix = [...value.transformMatrix];
   }
+  // The unit of a later project the georeference belongs to (#14634); null when it cannot be read.
+  const projectLengthUnitScale = value.projectLengthUnitScale;
+  if (projectLengthUnitScale !== undefined && projectLengthUnitScale !== null
+    && !(finite(projectLengthUnitScale) && projectLengthUnitScale > 0)) return { ok: false };
   return {
     ok: true,
     value: {
       hasGeoreference: value.hasGeoreference,
+      ...(value.implicitScale ? { implicitScale: true } : {}),
       ...(source !== undefined ? { source } : {}),
       ...(mapConversion !== undefined ? { mapConversion } : {}),
       ...(projectedCRS !== undefined ? { projectedCRS } : {}),
       ...(transformMatrix !== undefined ? { transformMatrix } : {}),
+      ...(projectLengthUnitScale !== undefined ? { projectLengthUnitScale } : {}),
     },
-  };
-}
-function parseCoordinateInfo(value: unknown): CoordinateInfo | null {
-  if (!record(value) || typeof value.hasLargeCoordinates !== 'boolean') return null;
-  const originShift = parseVec3(value.originShift);
-  const originalBounds = parseBounds(value.originalBounds);
-  const shiftedBounds = parseBounds(value.shiftedBounds);
-  if (!originShift || !originalBounds || !shiftedBounds) return null;
-  const buildingRotation = parseOptionalFinite(value.buildingRotation);
-  const lengthUnitScale = parseOptionalFinite(value.lengthUnitScale);
-  const boundsRecoveryFallbackCount = parseOptionalFinite(value.boundsRecoveryFallbackCount);
-  if (!buildingRotation.ok || !lengthUnitScale.ok || !boundsRecoveryFallbackCount.ok) return null;
-  if (lengthUnitScale.value !== undefined && lengthUnitScale.value <= 0) return null;
-  let wasmRtcOffset: Vec3 | undefined;
-  if (value.wasmRtcOffset !== undefined) {
-    wasmRtcOffset = parseVec3(value.wasmRtcOffset) ?? undefined;
-    if (!wasmRtcOffset) return null;
-  }
-  let wasmRtcFrame: RtcFrame | undefined;
-  if (value.wasmRtcFrame !== undefined) {
-    const frameVec = parseVec3(value.wasmRtcFrame);
-    if (!frameVec || !record(value.wasmRtcFrame) || typeof value.wasmRtcFrame.needsShift !== 'boolean') return null;
-    wasmRtcFrame = { ...frameVec, needsShift: value.wasmRtcFrame.needsShift };
-  }
-  let siteOrigin: Vec3 | undefined;
-  if (value.siteOrigin !== undefined) {
-    const parsed = parseVec3(value.siteOrigin);
-    if (!parsed) return null;
-    siteOrigin = parsed;
-  }
-  return {
-    originShift,
-    originalBounds,
-    shiftedBounds,
-    hasLargeCoordinates: value.hasLargeCoordinates,
-    ...(boundsRecoveryFallbackCount.value !== undefined ? { boundsRecoveryFallbackCount: boundsRecoveryFallbackCount.value } : {}),
-    ...(wasmRtcOffset !== undefined ? { wasmRtcOffset } : {}),
-    ...(wasmRtcFrame !== undefined ? { wasmRtcFrame } : {}),
-    ...(buildingRotation.value !== undefined ? { buildingRotation: buildingRotation.value } : {}),
-    ...(siteOrigin !== undefined ? { siteOrigin } : {}),
-    ...(lengthUnitScale.value !== undefined ? { lengthUnitScale: lengthUnitScale.value } : {}),
   };
 }
 
@@ -232,13 +183,18 @@ export function createRoomSpatialContext(
   mutations?: GeorefMutationDataLike,
 ): Record<string, unknown> {
   const effective = getEffectiveGeoreference(store, frame, mutations);
-  const original = extractGeoreferencingOnDemand(store);
+  const original: RoomGeoreference | null = extractGeoreferencingOnDemand(store);
+  const implicitScale = mutations?.mapConversion?.scale === undefined
+    ? original?.implicitScale
+    : mutations.implicitMapConversion?.includes('scale') && !mutations.explicitMapConversion?.includes('scale');
   const georeferencing = effective ? {
+    ...(implicitScale ? { implicitScale: true } : {}),
     hasGeoreference: effective.hasGeoreference,
     mapConversion: effective.mapConversion,
     projectedCRS: effective.projectedCRS,
     source: effective.source,
     transformMatrix: effective.mapConversion ? computeTransformMatrix(effective.mapConversion) : effective.transformMatrix,
+    ...(effective.projectLengthUnitScale !== undefined ? { projectLengthUnitScale: effective.projectLengthUnitScale } : {}),
   } : original;
   const value: RoomSpatialContext = { version: 1, georeferencing, coordinateInfo: frame, lengthUnitScale: getIfcLengthUnitScale(store) };
   // Validate before stringify, which otherwise converts non-finite numbers into null.
@@ -251,7 +207,7 @@ export function createRoomSpatialContext(
  * inventing a conversion; a recipient with no such source record needs an explicit complete position for export.
  */
 export function receivedGeorefMutations(
-  georeferencing: Pick<GeoreferenceInfo, 'mapConversion' | 'projectedCRS'>,
+  georeferencing: Pick<RoomGeoreference, 'mapConversion' | 'projectedCRS' | 'implicitScale'>,
   store?: IfcDataStore | null,
   view?: { isDeleted(id: number): boolean },
 ): GeorefMutationDataLike {
@@ -265,6 +221,18 @@ export function receivedGeorefMutations(
   const sourceGeo = store?.sourceGeoreferencing !== undefined
     ? store.sourceGeoreferencing
     : (store ? extractGeoreferencingOnDemand(store) : null);
+  // The restored store already carries the unreadable unit. Replaying its display label as an edit
+  // would turn a peer's datum change into a choice of METRE and replace the native STEP reference.
+  const sourceCrs = sourceGeo?.projectedCRS;
+  const roomCrs = pending.projectedCRS;
+  // A guest can join during a pick and remember that pick as the source. A readable label marked
+  // unresolved is still a fallback after undo; an actual edit to a readable unit clears that marker.
+  if (roomCrs?.mapUnitResolved === false && (inferMapUnitScale(roomCrs.mapUnit) !== undefined
+    || (sourceCrs?.mapUnitResolved === false && roomCrs.mapUnit === sourceCrs.mapUnit))) {
+    pending.projectedCRS = { ...roomCrs };
+    delete pending.projectedCRS.mapUnit;
+    delete pending.projectedCRS.mapUnitResolved;
+  }
   const sourceMap = sourceGeo?.mapConversion;
   const sourceUnstated = sourceMap?.unstated ?? [];
   const foreign = foreignPositionFields(sourceGeo, georeferencing.projectedCRS);
@@ -275,7 +243,8 @@ export function receivedGeorefMutations(
       && !roomUnstated.includes(field)
       && (sourceUnstated.includes(field) || foreign.includes(field) || roomMap[field] !== sourceMap?.[field]))
     : [];
-  const implicit = [...new Set([...roomUnstated, ...completion.map(({ field }) => field)])];
+  const implicit: (keyof MapConversion)[] = [...new Set([...roomUnstated, ...completion.map(({ field }) => field)])];
+  if (georeferencing.implicitScale && roomMap?.scale !== undefined) implicit.push('scale');
   return {
     ...pending,
     mapConversion,
@@ -358,7 +327,15 @@ export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: { spa
       return;
     }
     restoreRoomSpatialFacts(payload.dataStore, context);
-    if (context.coordinateInfo) payload.geometryResult.coordinateInfo = context.coordinateInfo;
+    if (context.coordinateInfo) {
+      payload.geometryResult.coordinateInfo = context.coordinateInfo;
+      const symbolic = roomSymbolicSource(payload.dataStore);
+      if (symbolic) {
+        symbolic.rtcFrame = context.coordinateInfo.wasmRtcFrame;
+        symbolic.originShift = context.coordinateInfo.originShift;
+        symbolic.legacyRtcOffset = context.coordinateInfo.wasmRtcFrame ? undefined : context.coordinateInfo.wasmRtcOffset;
+      }
+    }
   } catch (error) {
     // Also with the file attached: the owner may have changed its position since.
     markGeoreferenceUnstated(payload.dataStore);

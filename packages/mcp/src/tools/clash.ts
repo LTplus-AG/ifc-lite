@@ -19,7 +19,7 @@
  * stated explicitly so output never silently truncates.
  */
 
-import { readFile } from 'node:fs/promises';
+import { rereadModelSource } from '../loaded-source.js';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import {
   createClashEngine,
@@ -63,7 +63,7 @@ async function meshModel(m: LoadedModel, ctx: ToolContext): Promise<MeshData[]> 
     try {
       await gp.init();
       if (ctx.signal.aborted) {
-        throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'Clash run cancelled before meshing.' });
+        throw new ToolExecutionError({ code: ToolErrorCode.CANCELLED, message: 'Clash run cancelled before meshing.' });
       }
       const result = await gp.process(bytes);
       const meshes = result.meshes;
@@ -92,11 +92,7 @@ async function meshModel(m: LoadedModel, ctx: ToolContext): Promise<MeshData[]> 
  */
 async function withIfcBytes<T>(m: LoadedModel, fn: (bytes: Uint8Array) => Promise<T>): Promise<T> {
   if (m.store.source.byteLength > 0) return m.store.source.withMaterializedAsync(fn);
-  if (m.filePath) return fn(await readFile(m.filePath));
-  throw new ToolExecutionError({
-    code: ToolErrorCode.UNSUPPORTED_OPERATION,
-    message: 'Model has no in-memory source bytes and no file path to re-read for meshing.',
-  });
+  return fn(await rereadModelSource(m, 'meshing'));
 }
 
 /** Run a rule set against a model, returning the engine result. */

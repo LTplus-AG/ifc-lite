@@ -8,6 +8,7 @@
 mod disk;
 mod revolved;
 mod surface_curve;
+mod tangents;
 
 pub(crate) use disk::SweptDiskPlan;
 pub(crate) use revolved::RevolvedPlan;

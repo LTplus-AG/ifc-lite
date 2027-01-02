@@ -14,7 +14,6 @@ import type { Suppression, StudioDocument } from '../document/types.js';
 import { canonical } from '../match/cascade.js';
 import type { PrimitiveOp } from '../ops/types.js';
 import { applyPrimitive } from '../reducer/apply.js';
-import { findTestCase } from '../reducer/test-ops.js';
 import type { TestCase } from '../testing/types.js';
 import { deriveId, type Uuid } from '../uuid.js';
 
@@ -58,25 +57,40 @@ export function sidecarMergeOps(base: StudioDocument, ours: StudioDocument, thei
   };
 
   const [bs, os, ts] = [suppressions(base), suppressions(ours), suppressions(theirs)];
+  const currentSuppressions = suppressions(doc);
   for (const key of new Set([...bs.keys(), ...os.keys(), ...ts.keys()])) {
     const want = pick(bs.get(key), os.get(key), ts.get(key));
-    const have = suppressions(doc).get(key);
+    const have = currentSuppressions.get(key);
     if (canonical(want ?? null) === canonical(have ?? null)) continue;
-    if (want) push('meta.suppress', { nodeId: want.nodeId, suppression: want.suppression });
-    else if (have) push('meta.unsuppress', { nodeId: have.nodeId, rule: have.suppression.rule });
+    if (want) {
+      push('meta.suppress', { nodeId: want.nodeId, suppression: want.suppression });
+      currentSuppressions.set(key, want);
+    } else if (have) {
+      push('meta.unsuppress', { nodeId: have.nodeId, rule: have.suppression.rule });
+      currentSuppressions.delete(key);
+    }
   }
 
   const [bc, oc, tc] = [cases(base), cases(ours), cases(theirs)];
+  const currentCases = cases(doc);
   for (const id of new Set([...bc.keys(), ...oc.keys(), ...tc.keys()])) {
     const want = pick(bc.get(id), oc.get(id), tc.get(id));
-    const have = findTestCase(doc, id);
-    if (canonical(want ?? null) === canonical(have ? { specId: have.specId, testCase: have.testCase } : null)) continue;
-    if (have) push('meta.test.remove', { testId: id });
+    const have = currentCases.get(id);
+    if (canonical(want ?? null) === canonical(have ?? null)) continue;
+    let haveIndex = -1;
+    if (have && want && have.specId === want.specId) {
+      haveIndex = doc.meta.tests[have.specId]?.cases.findIndex((c) => c.id === id) ?? -1;
+    }
+    if (have) {
+      push('meta.test.remove', { testId: id });
+      currentCases.delete(id);
+    }
     if (want) {
       // Keep the case's place when it stays in its suite; otherwise append. Suites outlive their specification.
       const length = doc.meta.tests[want.specId]?.cases.length ?? 0;
-      const index = have && have.specId === want.specId ? Math.min(have.index, length) : length;
+      const index = have && have.specId === want.specId && haveIndex >= 0 ? Math.min(haveIndex, length) : length;
       push('meta.test.restore', { specId: want.specId, index, testCase: want.testCase });
+      currentCases.set(id, want);
     }
   }
   return ops;

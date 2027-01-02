@@ -25,6 +25,7 @@
 import { editOwnershipRefusal, expandAffectedSet } from '@ifc-lite/export';
 import { relayoutCurtainWallHeight, readCurtainWallParts } from '../curtain-wall-relayout.js';
 import { resolveLinearElementChain } from '../edit/linear-element-edit.js';
+import { elementUnitRefusal } from '../edit/element-unit-guard.js';
 import { getModelLengthUnitScale } from '../edit/length-unit-scale.js';
 import type { EditTarget } from '../edit/target.js';
 import { planLinearSizeInStore } from '../element-size-edit.js';
@@ -223,6 +224,8 @@ function setColumnHeight(target: EditTarget, id: number, height: number): Attach
   const body = columnBody(target, id);
   if (!body) return { ok: false, reason: 'This column is not a single vertical extrusion, so its height cannot follow' };
   if (Math.abs(body.depth - height) < 1e-9) return { ok: true, remesh: [] };
+  const otherUnit = elementUnitRefusal(target.dataStore, target.view, id);
+  if (otherUnit) return { ok: false, reason: otherUnit };
   const ownership = editOwnershipRefusal(target.dataStore, target.view, [body.solidId], expandAffectedSet(target.dataStore, target.view, [id], 'hostsChanged'));
   if (ownership) return { ok: false, reason: ownership };
   target.editor.setPositionalAttribute(body.solidId, 3, Math.round(height / getModelLengthUnitScale(target.dataStore) * 1e9) / 1e9);

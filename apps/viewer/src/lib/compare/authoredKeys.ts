@@ -18,6 +18,7 @@ import {
 import { findPropertyInSets } from '@ifc-lite/query';
 import type { EntityFingerprint } from '@ifc-lite/diff';
 import type { CompareRef } from './buildFingerprints.js';
+import { isTypeObjectClass } from './typeObjectTag.js';
 import { yieldForPaint } from '@ifc-lite/data';
 
 export type ExtractedPropertySets = ReturnType<typeof extractPropertiesOnDemand>;
@@ -46,7 +47,9 @@ export async function resolveAuthoredKeys(
   let scanned = 0;
   for (const localId of localIds) {
     let value: string | undefined;
-    if (spec.kind === 'property') {
+    // A type's own HasPropertySets never name a key (#15360), so types take the
+    // reader shared with the CLI. Their sets are not cached: buildDataInput reads them itself.
+    if (spec.kind === 'property' && !isTypeObjectClass(store.entities.getTypeName(localId))) {
       const { pset, property } = spec;
       if (!pset || !property) continue;
       const sets = extractPropertiesOnDemand(store, localId);

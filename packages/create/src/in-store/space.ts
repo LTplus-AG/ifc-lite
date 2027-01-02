@@ -22,7 +22,7 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import { assertFinitePoint3 } from '../ifc-creator-math.js';
 import { toNativeLength, type SpatialAnchor } from './anchor.js';
 import { polygonArea } from './polygon-2d.js';
-import { assertPositiveFinite, emitBodyRepresentation, emitExtrudedSolid, emitLocalPlacement, emitPolygonProfile, emitRectangleProfile, ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { assertPositiveFinite, emitBodyRepresentation, emitExtrudedSolid, emitLocalPlacement, emitPolygonProfile, emitRectangleProfile, ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 
 export type SpaceInStoreParams = SpaceRectangleParams | SpacePolygonParams;
 
@@ -141,6 +141,16 @@ export function addSpaceToStore(
   anchor: SpatialAnchor,
   params: SpaceInStoreParams,
 ): SpaceBuildResult {
+  return buildSpaceInStore(editor, anchor, params, { omitCommonPset: false });
+}
+
+/** Internal split path may attach saved property records instead of creating a second set. */
+export function buildSpaceInStore(
+  editor: StoreEditor,
+  anchor: SpatialAnchor,
+  params: SpaceInStoreParams,
+  options: { omitCommonPset: boolean },
+): SpaceBuildResult {
   const polygon = isPolygonParams(params);
   if (params.Position !== undefined) {
     assertFinitePoint3({ Position: params.Position }, 'addSpaceToStore');
@@ -194,12 +204,12 @@ export function addSpaceToStore(
   const attrs: Array<unknown> = [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name ?? 'Space',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Space'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     `#${productShapeId}`,
-    params.LongName ?? null,
+    stepText(params.LongName),
     '.ELEMENT.',
     `.${PredefinedType}.`,
     null,
@@ -248,14 +258,18 @@ export function addSpaceToStore(
   // Pset_SpaceCommon — the standard IfcSpace pset, so the space carries real
   // properties (not just an empty schema template). Planned areas mirror the
   // measured ones; EXTERNAL must agree with IsExternal per Pset_SpaceCommon.
-  editor.addPropertySet(spaceId, 'Pset_SpaceCommon', [
-    { name: 'Reference', value: params.Name ?? '', type: 'LABEL' },
-    { name: 'IsExternal', value: PredefinedType === 'EXTERNAL', type: 'BOOLEAN' },
-    ...(areas ? [
-      { name: 'GrossPlannedArea', value: areas.gross, type: 'REAL' as const },
-      { name: 'NetPlannedArea', value: areas.net, type: 'REAL' as const },
-    ] : []),
-  ]);
+  // Split rooms whose source already owns a file Pset_SpaceCommon omit this
+  // overlay set so the source's property records can be reused losslessly (#14891).
+  if (!options.omitCommonPset) {
+    editor.addPropertySet(spaceId, 'Pset_SpaceCommon', [
+      { name: 'Reference', value: params.Name ?? '', type: 'LABEL' },
+      { name: 'IsExternal', value: PredefinedType === 'EXTERNAL', type: 'BOOLEAN' },
+      ...(areas ? [
+        { name: 'GrossPlannedArea', value: areas.gross, type: 'REAL' as const },
+        { name: 'NetPlannedArea', value: areas.net, type: 'REAL' as const },
+      ] : []),
+    ]);
+  }
 
   // Space boundaries — one IfcRelSpaceBoundary per bounding element. Attribute
   // order is stable across IFC2X3/IFC4: GlobalId, OwnerHistory, Name,

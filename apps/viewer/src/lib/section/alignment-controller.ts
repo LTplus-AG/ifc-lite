@@ -9,6 +9,7 @@ import { resolveExportModel } from '@/components/viewer/export-model-selection';
 import { getWholeSourceForWorker } from '@/lib/overlay-parse/source-handoff';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { AlignmentClient } from './alignment-client';
+import { invalidateAlignmentBridge, registerAlignmentController } from './alignment-bridge';
 import { placementCoordinateInfo } from './placement-coordinate-info';
 import { mergedSectionBounds, sectionAxisRange, worldToPercent } from './section-distance';
 import { customPlaneCenter } from '@/store/slices/section-plane-center';
@@ -74,6 +75,7 @@ export function chooseAlignmentMode(): void {
 }
 
 export function leaveAlignmentMode(): void {
+  invalidateAlignmentBridge();
   closeAlignmentEvaluator();
   useAlignmentToolState.setState({ choosing: false, error: undefined });
 }
@@ -111,12 +113,13 @@ export async function bindAlignment(modelId: string, expressId: number, distance
     // UTF-8 decoding belong in the disposable worker, never the render thread.
     let source;
     if (view?.hasPendingChanges()) {
-      const { editedModelBytes } = await import('@/lib/export/edited-model-bytes');
+      const { editedModelBytesAsync } = await import('@/lib/export/edited-model-bytes');
       if (version !== generation) return;
-      source = contiguousSourceBytes(editedModelBytes(model.ifcDataStore, view)).toTransferable();
+      source = contiguousSourceBytes(await editedModelBytesAsync(model.ifcDataStore, view)).toTransferable();
     } else {
       source = getWholeSourceForWorker(model.ifcDataStore);
     }
+    if (version !== generation) return;
     client = new AlignmentClient();
     const opened = await client.request({ kind: 'open', source, expressId });
     if (version !== generation) return;
@@ -189,3 +192,5 @@ export function startAlignmentTool(): () => void {
     chooseAlignmentMode(); leaveAlignmentMode();
   };
 }
+
+registerAlignmentController({ chooseAlignmentMode, leaveAlignmentMode, setAlignmentDistance });

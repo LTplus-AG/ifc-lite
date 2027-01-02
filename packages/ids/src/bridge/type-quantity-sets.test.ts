@@ -183,6 +183,27 @@ describe('IDS: quantity sets held by a type object are inherited (#7542)', () =>
     }
   });
 
+  it('tops up each same-named type property set with a matching type quantity set independently', async () => {
+    const a = await accessorFor({
+      typeSets: {
+        ids: [80, 82, 84],
+        lines: [
+          "#80=IFCPROPERTYSET('0pset00000000000000080',$,'X',$,(#81));",
+          "#81=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('R1'),$);",
+          "#82=IFCPROPERTYSET('0pset00000000000000082',$,'X',$,(#83));",
+          "#83=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(5.),$);",
+          "#84=IFCELEMENTQUANTITY('0qto000000000000000084',$,'X',$,$,(#85));",
+          "#85=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+        ],
+      },
+    });
+    for (const id of [W1, WT]) {
+      expect(a.getPropertySets(id).filter((s) => s.name === 'X')).toHaveLength(2);
+      expect(checkPropertyFacet(facet('X', 'Length'), id, a).passed).toBe(true);
+      expect(checkPropertyFacet(facet('X', 'Length', '5'), id, a).passed).toBe(true);
+    }
+  });
+
   it('inherits a quantity set attached to the type through IfcRelDefinesByProperties, as property sets attached that way are', async () => {
     // IFC4 forbids the attachment (rule NoRelatedTypeObject), but files carry it.
     const a = await accessorFor({ viaRel: true });

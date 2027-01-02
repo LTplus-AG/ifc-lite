@@ -1,0 +1,7 @@
+diff --git a/packages/ifcx/src/intake.ts b/packages/ifcx/src/intake.ts
+--- a/packages/ifcx/src/intake.ts
++++ b/packages/ifcx/src/intake.ts
+@@ -322,2 +322,3 @@
+     }
++    decoder.decode();
+   } catch (error) {

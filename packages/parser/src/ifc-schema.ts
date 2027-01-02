@@ -10,37 +10,34 @@ import { getCanonicalEntityName, type SchemaEntityNameSnapshot } from './schema-
  * Do NOT hardcode entity types or attributes here; regenerate instead.
  */
 
-import { getSchemaRegistry, getAllAttributesForEntity, isKnownEntity, getInheritanceChainForEntity, getEntityMetadata } from './generated/schema-registry.js';
+import { getAllAttributesForEntity, isKnownEntity, getInheritanceChainForEntity, getEntityMetadata, type EntityMetadata } from './generated/schema-registry.js';
 import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
 import { schemaFromIdentifier } from './schema-family.js';
-import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, getNonEntityTypeNamesUpper, resolveSchemaEntityAttributeNames, type IfcEntityInfo } from '@ifc-lite/data';
 
-// Union map across every bundled IFC schema (2X3 + 4 + 4X3). The parser
-// has to categorize entities from ANY schema the user loads — so the
-// inheritance walk must consult more than the IFC4 registry the parser's
-// codegen pinned. Later schemas win on name collision (a non-issue in
-// practice because the modern schemas are supersets).
+const BUNDLED_VERSIONS = ['IFC2X3', 'IFC4', 'IFC4X3'] as const;
+
+// Union map across every bundled IFC schema (2X3 + 4 + 4X3), built from the
+// codegen EXPRESS schema registries this package already carries rather than
+// `@ifc-lite/data`'s ~309 KB `ENTITIES_IFC*` tables. Later schemas win on name
+// collision, and the registries contain only EXPRESS ENTITY declarations (no
+// defined types, enums or selects).
 //
-// The IFC4 table is `ENTITIES_IFC4_EXPRESS`, not the raw `ENTITIES_IFC4`: the
-// raw table carries alignment-extension entities IFC4 does not declare
-// (#5204), and folding them in made `isKnownType` answer `true` for names no
-// bundled schema has.
-//
-// Built on first use, not when this module loads: the three tables are
+// Built on first use, not when this module loads: the three registries are
 // decoded on first use too, and a bundle that loads the parser need not pay
 // for them before it parses anything.
-let entityInfoByUpper: Map<string, IfcEntityInfo> | undefined;
-function getEntityInfoByUpper(): Map<string, IfcEntityInfo> {
-    if (entityInfoByUpper === undefined) {
-        const map = new Map<string, IfcEntityInfo>();
-        for (const list of [getEntitiesIfc2x3(), getEntitiesIfc4Express(), getEntitiesIfc4x3()]) {
-            for (const entity of list) {
+let entityMetaByUpper: Map<string, EntityMetadata> | undefined;
+function getEntityMetaByUpper(): Map<string, EntityMetadata> {
+    if (entityMetaByUpper === undefined) {
+        const map = new Map<string, EntityMetadata>();
+        for (const version of BUNDLED_VERSIONS) {
+            const entities = getSchemaRegistryForVersion(version).entities;
+            for (const entity of Object.values(entities)) {
                 map.set(entity.name.toUpperCase(), entity);
             }
         }
-        entityInfoByUpper = map;
+        entityMetaByUpper = map;
     }
-    return entityInfoByUpper;
+    return entityMetaByUpper;
 }
 
 // Aliases for entity names that appear in real STEP files but aren't in
@@ -94,44 +91,6 @@ export function resolveEntityNameAlias(type: string): string {
     return ENTITY_NAME_ALIASES[type.toUpperCase()] ?? type;
 }
 
-// The bundled `ENTITIES_*` tables are generated from buildingSMART's
-// SchemaInfo dumps, which list EXPRESS *defined types* (IfcLengthMeasure,
-// IfcBoolean, IfcCountMeasure, …) alongside real ENTITY declarations. Those
-// are not instantiable, so an "is this a class?" predicate has to subtract
-// them or it would start answering yes for `IfcLengthMeasure`, which the IFC4
-// codegen pin has always answered no for.
-//
-// Two authoritative tables say which names are not ENTITY declarations, and
-// both are needed — measured over the 1159 union rows:
-//   - `IFC_DATA_TYPES` (cross-schema, IDS-derived): 132 rows.
-//   - `SCHEMA_REGISTRY.types` (the pin's own EXPRESS TYPE map): 6 more that
-//     the IDS table omits — IfcBinary, IfcArcIndex, IfcLineIndex,
-//     IfcComplexNumber, IfcCompoundPlaneAngleMeasure, IfcPropertySetDefinitionSet.
-// `.enums` and `.selects` subtract nothing today and are folded in because the
-// question is "does the pin classify this name as a non-ENTITY declaration",
-// and answering it from two thirds of the pin's own classification would be
-// the arbitrary choice. Asserted in `known-type-across-schemas.test.ts`.
-//
-// None of the pin's 776 ENTITY names appears in any of these tables, so the
-// subtraction cannot change an IFC4 answer — and could not reject a pinned
-// class even if it did, because `isKnownType` falls back to `isKnownEntity`.
-// Built on first use: it reads the IFC4 pin's registry, which is decoded only
-// when something first asks (a bundle that loads this module but never asks
-// pays nothing for it).
-let nonEntityNamesUpper: ReadonlySet<string> | undefined;
-function getNonEntityNamesUpper(): ReadonlySet<string> {
-    if (nonEntityNamesUpper === undefined) {
-        const pin = getSchemaRegistry();
-        nonEntityNamesUpper = new Set([
-            ...getNonEntityTypeNamesUpper(),
-            ...Object.keys(pin.types).map(n => n.toUpperCase()),
-            ...Object.keys(pin.enums).map(n => n.toUpperCase()),
-            ...Object.keys(pin.selects).map(n => n.toUpperCase()),
-        ]);
-    }
-    return nonEntityNamesUpper;
-}
-
 /**
  * Entity-metadata lookup across the bundled schema union (2X3 + 4 + 4X3) —
  * the counterpart of the generated `getEntityMetadata`, which only knows the
@@ -144,16 +103,15 @@ function getNonEntityNamesUpper(): ReadonlySet<string> {
  * it here would turn `normalizeIfcTypeName('IfcSolidStratum')` into
  * `'IfcGeotechnicalStratum'`, silently changing the caller's class.
  */
-function getEntityInfoAcrossSchemas(type: string): IfcEntityInfo | undefined {
-    const upper = type.toUpperCase();
-    if (getNonEntityNamesUpper().has(upper)) return undefined;
-    return getEntityInfoByUpper().get(upper);
+function getEntityInfoAcrossSchemas(type: string): EntityMetadata | undefined {
+    return getEntityMetaByUpper().get(type.toUpperCase());
 }
 
 function getInheritanceChainFromSchemaUnion(type: string): string[] | null {
     const upper = type.toUpperCase();
     const canonical = resolveEntityNameAlias(type);
-    const start = getEntityInfoByUpper().get(canonical.toUpperCase());
+    const union = getEntityMetaByUpper();
+    const start = union.get(canonical.toUpperCase());
     if (!start) return null;
     const chain: string[] = [];
     const seen = new Set<string>();
@@ -161,11 +119,11 @@ function getInheritanceChainFromSchemaUnion(type: string): string[] | null {
     // chain so consumers that compare against the leaf name still match,
     // then continue with the schema-known supertype chain.
     if (ENTITY_NAME_ALIASES[upper]) chain.push(type);
-    let cursor: IfcEntityInfo | undefined = start;
+    let cursor: EntityMetadata | undefined = start;
     while (cursor && !seen.has(cursor.name)) {
         chain.push(cursor.name);
         seen.add(cursor.name);
-        cursor = cursor.parent ? getEntityInfoByUpper().get(cursor.parent.toUpperCase()) : undefined;
+        cursor = cursor.parent ? union.get(cursor.parent.toUpperCase()) : undefined;
     }
     return chain;
 }
@@ -193,8 +151,8 @@ export function getAttributeNamesAcrossSchemas(type: string): string[] {
     const pinned = getAttributeNames(type);
     if (pinned.length > 0) return pinned;
     const canonical = resolveEntityNameAlias(type);
-    const info = getEntityInfoByUpper().get(canonical.toUpperCase());
-    return info ? [...info.attributes] : [];
+    const info = getEntityMetaByUpper().get(canonical.toUpperCase());
+    return info?.allAttributes ? info.allAttributes.map(a => a.name) : [];
 }
 
 /**
@@ -208,39 +166,19 @@ function registryFamily(schema: string | undefined): 'IFC2X3' | 'IFC4' | 'IFC4X3
     return family === 'IFC2X3' || family === 'IFC4' || family === 'IFC4X3' ? family : undefined;
 }
 
-// A finite name snapshot already validated its registry. Keep an enumerable
-// witness so repeated reads avoid recounting every class; removal/replacement
-// still goes through the original empty-registry guard and its diagnostic.
-const nameSnapshotRegistries = new WeakMap<SchemaEntityNameSnapshot, {
-    family: NonNullable<ReturnType<typeof registryFamily>>;
-    registry: SchemaEntityNameSnapshot['registry']; witness: string;
-}>();
-
-function registryForAttributeNames(family: NonNullable<ReturnType<typeof registryFamily>>, snapshot?: SchemaEntityNameSnapshot) {
-    const cached = snapshot && nameSnapshotRegistries.get(snapshot);
-    if (cached?.family === family && cached.registry === snapshot?.registry
-        && Object.prototype.propertyIsEnumerable.call(cached.registry.entities, cached.witness)) return cached.registry;
-    const registry = getSchemaRegistryForVersion(family);
-    if (snapshot?.registry === registry) {
-        nameSnapshotRegistries.set(snapshot, { family, registry, witness: Object.keys(registry.entities)[0]! });
-    }
-    return registry;
-}
-
 /** Like {@link getAttributeNamesForSchema}, returning `undefined` for unknown classes and `[]` for known 0-attribute classes (`IfcVertex`, #15086). */
 export function resolveAttributeNamesForSchema(type: string, schema: string | undefined, snapshot?: SchemaEntityNameSnapshot): string[] | undefined {
     const family = registryFamily(schema);
     if (family) {
-        const registry = registryForAttributeNames(family, snapshot);
+        const registry = getSchemaRegistryForVersion(family);
         const canonical = getCanonicalEntityName(registry, type, snapshot);
         const attributes = canonical ? registry.entities[canonical]?.allAttributes : undefined;
         if (attributes) return attributes.map(attribute => attribute.name);
     }
     if (getEntityMetadata(type)) return getAllAttributesForEntity(type).map(a => a.name);
     const canonical = resolveEntityNameAlias(type);
-    if (getNonEntityNamesUpper().has(canonical.toUpperCase())) return undefined;
-    const bundled = resolveSchemaEntityAttributeNames(canonical, family);
-    return bundled ? [...bundled] : undefined;
+    const info = getEntityMetaByUpper().get(canonical.toUpperCase());
+    return info ? (info.allAttributes ?? []).map(a => a.name) : undefined;
 }
 
 /** Attribute names in one model schema, falling back to the bundled union. */
@@ -314,7 +252,7 @@ export function isKnownType(type: string): boolean {
  */
 export function isInstantiable(type: string): boolean {
     const info = getEntityInfoAcrossSchemas(type);
-    if (info) return !info.abstract;
+    if (info) return !info.isAbstract;
     const metadata = getEntityMetadata(type);
     if (metadata) return !metadata.isAbstract;
     return false;

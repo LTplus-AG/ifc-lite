@@ -105,10 +105,29 @@ function interiorPoint(poly: Flat, holes: readonly Flat[]): readonly [number, nu
 
 /** Cells whose openness the refinement may evaluate (each is one pass over the face's edges), so a long thin face costs a bounded amount. */
 const POLE_CELL_BUDGET = 8192;
+/** Total edge evaluations across polylabel cells, keeping huge polygons bounded in time. */
+const POLE_EDGE_BUDGET = 524_288;
+/** Total edge evaluations across scanline candidates in `scanlinePoint`. */
+const SCANLINE_EDGE_BUDGET = 262_144;
+
+function faceEdgeCount(poly: Flat, holes: readonly Flat[]): number {
+  let n = poly.length;
+  for (let i = 0; i < holes.length; i++) n += holes[i].length;
+  return n;
+}
+
+function minClearance(p: readonly [number, number], poly: Flat, holes: readonly Flat[]): number {
+  let d = clearance(p, poly);
+  for (let i = 0; i < holes.length; i++) {
+    const hd = clearance(p, holes[i]);
+    if (hd < d) d = hd;
+  }
+  return d;
+}
 
 /** Distance to the nearest edge of the face, positive on it and negative off it. */
 const openness = (p: readonly [number, number], poly: Flat, holes: readonly Flat[]): number => {
-  const d = Math.min(...[poly, ...holes].map((loop) => clearance(p, loop)));
+  const d = minClearance(p, poly, holes);
   return onFace(p, poly, holes) ? d : -d;
 };
 
@@ -120,12 +139,17 @@ const openness = (p: readonly [number, number], poly: Flat, holes: readonly Flat
  * band) stays exactly where it is. At most {@link POLE_CELL_BUDGET} cells are evaluated.
  */
 function mostOpenPoint(seed: readonly [number, number], poly: Flat, holes: readonly Flat[]): readonly [number, number] {
+  const cellBudget = Math.min(POLE_CELL_BUDGET, Math.floor(POLE_EDGE_BUDGET / Math.max(faceEdgeCount(poly, holes), 1)));
+  if (cellBudget < 256) return seed;
   let best = seed;
   let bestOpen = openness(seed, poly, holes);
   const margin = bestOpen * 1e-3;
-  const xs = poly.map((p) => p[0]);
-  const ys = poly.map((p) => p[1]);
-  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const [x, y] = poly[i];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
   if (!(x1 > x0) || !(y1 > y0) || !(margin > 0)) return seed;
   // Rectangular cells, a 16 x 16 grid over the bounds: a long thin face gets cells as thin as itself, so the
   // budget is not spent on cells far outside it.
@@ -140,7 +164,7 @@ function mostOpenPoint(seed: readonly [number, number], poly: Flat, holes: reado
   const queue: Cell[] = [];
   for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) queue.push(cell(x0 + hx0 * (2 * i + 1), y0 + hy0 * (2 * j + 1), hx0, hy0));
   // Children are evaluated when made, so the budget counts evaluations (four per cell looked at), not cells looked at.
-  while (queue.length && evaluated + 4 <= POLE_CELL_BUDGET) {
+  while (queue.length && evaluated + 4 <= cellBudget) {
     // Best first; ties by position so the result does not depend on insertion order.
     let top = 0;
     for (let i = 1; i < queue.length; i++) {
@@ -158,21 +182,59 @@ function mostOpenPoint(seed: readonly [number, number], poly: Flat, holes: reado
 
 /** The scanline candidate farthest from every edge. */
 function scanlinePoint(poly: Flat, holes: readonly Flat[]): readonly [number, number] {
-  const heights = [...new Set([poly, ...holes].flatMap((loop) => loop.map((p) => p[1])))].sort((a, b) => a - b);
+  const heightSet = new Set<number>();
+  for (let i = 0; i < poly.length; i++) heightSet.add(poly[i][1]);
+  for (let h = 0; h < holes.length; h++) {
+    for (let i = 0; i < holes[h].length; i++) heightSet.add(holes[h][i][1]);
+  }
+  const heights = [...heightSet].sort((a, b) => a - b);
+  const totalEdges = Math.max(faceEdgeCount(poly, holes), 1);
+  const maxRows = Math.max(1, Math.floor(SCANLINE_EDGE_BUDGET / totalEdges));
+  const rowStep = heights.length > 1 ? Math.max(1, Math.floor((heights.length - 1) / maxRows)) : 1;
+  let remainingEdges = SCANLINE_EDGE_BUDGET;
   let best: readonly [number, number] = poly[0];
   let farthest = -1;
-  for (let k = 1; k < heights.length; k++) {
+  for (let k = 1; k < heights.length; k += rowStep) {
     const v = (heights[k - 1] + heights[k]) / 2;
-    const xs = [poly, ...holes].flatMap((loop) => crossings(loop, v)).sort((a, b) => a - b);
+    const xs = crossings(poly, v);
+    for (let h = 0; h < holes.length; h++) {
+      const hxs = crossings(holes[h], v);
+      for (let m = 0; m < hxs.length; m++) xs.push(hxs[m]);
+    }
+    xs.sort((a, b) => a - b);
+    remainingEdges -= totalEdges;
+    const spans = xs.length >>> 1;
+    if (spans * totalEdges > remainingEdges && spans > 0) {
+      let widest = 0;
+      let widestLen = -1;
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        const w = xs[i + 1] - xs[i];
+        if (w > widestLen) { widestLen = w; widest = i; }
+      }
+      const candidate = [(xs[widest] + xs[widest + 1]) / 2, v] as const;
+      if (onFace(candidate, poly, holes)) {
+        const d = minClearance(candidate, poly, holes);
+        if (d > farthest) { farthest = d; best = candidate; }
+      }
+      remainingEdges -= totalEdges;
+      if (remainingEdges <= 0 && farthest >= 0) break;
+      continue;
+    }
     for (let i = 0; i + 1 < xs.length; i += 2) {
       const candidate = [(xs[i] + xs[i + 1]) / 2, v] as const;
-      if (!onFace(candidate, poly, holes)) continue;
-      const d = Math.min(...[poly, ...holes].map((loop) => clearance(candidate, loop)));
+      remainingEdges -= totalEdges;
+      if (!onFace(candidate, poly, holes)) {
+        if (remainingEdges <= 0 && farthest >= 0) break;
+        continue;
+      }
+      const d = minClearance(candidate, poly, holes);
       if (d > farthest) {
         farthest = d;
         best = candidate;
       }
+      if (remainingEdges <= 0 && farthest >= 0) break;
     }
+    if (remainingEdges <= 0 && farthest >= 0) break;
   }
   return best;
 }
@@ -203,8 +265,13 @@ const onAnyRegion = (p: readonly [number, number], face: FlatFace) =>
 function faceCentre(polygon: readonly Vec3[], face = flatten(polygon)): Vec3 {
   if (!face) return centroid(polygon);
   const { frame, flat, holes, more } = face;
-  const all = [flat, ...more.map((region) => region.flat)].flat();
-  const c = [all.reduce((s, p) => s + p[0], 0) / all.length, all.reduce((s, p) => s + p[1], 0) / all.length] as const;
+  let su = 0, sv = 0, count = 0;
+  for (let i = 0; i < flat.length; i++) { su += flat[i][0]; sv += flat[i][1]; count++; }
+  for (let r = 0; r < more.length; r++) {
+    const rf = more[r].flat;
+    for (let i = 0; i < rf.length; i++) { su += rf[i][0]; sv += rf[i][1]; count++; }
+  }
+  const c = [su / count, sv / count] as const;
   return pointIn(frame, ...(onAnyRegion(c, face) ? c : interiorPoint(flat, holes)));
 }
 
@@ -217,10 +284,16 @@ function faceStations(polygon: readonly Vec3[], innerBounds?: Vec3[][], regions?
   const face = flatten(polygon, innerBounds, regions);
   if (!face) return [centroid(polygon)];
   const { frame, flat, more } = face;
-  const all = [flat, ...more.map((region) => region.flat)].flat();
-  const us = all.map((p) => p[0]);
-  const vs = all.map((p) => p[1]);
-  const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  const accumBounds = (ring: Flat): void => {
+    for (let i = 0; i < ring.length; i++) {
+      const [u, v] = ring[i];
+      if (u < u0) u0 = u; if (u > u1) u1 = u;
+      if (v < v0) v0 = v; if (v > v1) v1 = v;
+    }
+  };
+  accumBounds(flat);
+  for (let r = 0; r < more.length; r++) accumBounds(more[r].flat);
   const out: Vec3[] = [];
   for (const fu of FACE_LATTICE) {
     for (const fv of FACE_LATTICE) {

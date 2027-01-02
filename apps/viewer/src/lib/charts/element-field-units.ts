@@ -23,9 +23,9 @@
  * labels), so a mixed-unit federation can still be grouped honestly.
  */
 import type { ElementFieldBinding, NormalizedElementFieldValue } from '@ifc-lite/charts';
-import { measureUnit, type MeasureUnit, type ProjectUnits } from '@ifc-lite/parser';
+import { measureUnit, unitSiOffset, type MeasureUnit, type ProjectUnits } from '@ifc-lite/parser';
 import type { ListColumnUnitResolver } from '@/lib/units/list-column-units';
-import { sourceUnitSymbolForMeasure } from '@/lib/units/list-column-units';
+import { convertBetweenProjects, sourceUnitSymbolForMeasure } from '@/lib/units/list-column-units';
 import { alternativesForUnitType } from '@/lib/units/alternatives';
 import { convertValue, type LinearUnit } from '@/lib/units/convert';
 import type { ResolvedElementFieldValue } from './element-field-reader';
@@ -68,7 +68,7 @@ export function resolveFieldColumnUnit(
 function explicitSourceUnit(unitType: string, symbol: string, siScale: number | undefined, siOffset?: number): LinearUnit | undefined {
   const curated = alternativesForUnitType(unitType).find((option) => option.symbol === symbol);
   // The unit's own resolved offset (°F) wins over a curated symbol's.
-  if (siScale !== undefined) return { scale: siScale, offset: siOffset ?? curated?.offset ?? 0 };
+  if (siScale !== undefined) return { scale: siScale, offset: siOffset ?? curated?.offset ?? unitSiOffset({ symbol }, unitType) };
   return curated ? { scale: curated.scale, offset: curated.offset ?? 0 } : undefined;
 }
 
@@ -83,7 +83,10 @@ export interface FieldCellContext {
   /** The column's resolved display unit (see {@link resolveFieldColumnUnit}). */
   columnUnit: string | undefined;
   modelId: string;
+  /** The units of the project the element belongs to. */
   projectUnits: ProjectUnits | undefined;
+  /** The units the resolver knows the model by, its first project's; the same as `projectUnits` when left out. */
+  fileUnits?: ProjectUnits;
   resolver: ListColumnUnitResolver;
 }
 
@@ -138,5 +141,8 @@ export function resolveFieldCell(cell: ResolvedElementFieldValue, context: Field
     return source ? { value: convertValue(cell.value, source, target), status: 'value' } : UNSUPPORTED;
   }
   if (!hasSourceUnit(projectUnits, kind.unitType)) return UNSUPPORTED;
-  return { value: resolver.convertCell(index, cell.value, modelId), status: 'value' };
+  const measureType = unitBearing(declared) ? declaredType : bindingType;
+  const value = projectUnits && context.fileUnits && measureType
+    ? convertBetweenProjects(cell.value, measureType, projectUnits, context.fileUnits) : cell.value;
+  return value === undefined ? UNSUPPORTED : { value: resolver.convertCell(index, value, modelId), status: 'value' };
 }

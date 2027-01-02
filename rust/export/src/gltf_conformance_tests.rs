@@ -452,3 +452,394 @@ fn streaming_bounded_export_is_structurally_conformant() {
     assert!(stats.meshes > 0, "the bounded assembler produced no meshes to check");
     assert_gltf_conformant(&glb, "streaming_bounded");
 }
+
+fn assert_json_extras_key_order(json_text: &str, label: &str) {
+    let Some(mesh_pos) = json_text.find("\"meshCount\":") else {
+        panic!("{label}: missing asset.extras.meshCount");
+    };
+    let Some(tri_pos) = json_text.find("\"triangleCount\":") else {
+        panic!("{label}: missing asset.extras.triangleCount");
+    };
+    let Some(vert_pos) = json_text.find("\"vertexCount\":") else {
+        panic!("{label}: missing asset.extras.vertexCount");
+    };
+    assert!(
+        mesh_pos < tri_pos && tri_pos < vert_pos,
+        "{label}: asset.extras keys must keep alphabetical BTreeMap order"
+    );
+
+    let mut rest = json_text;
+    let mut seen_nodes = 0usize;
+    while let Some(idx) = rest.find("\"extras\":{") {
+        let after = &rest[idx + "\"extras\":{".len()..];
+        let Some(end) = after.find('}') else {
+            panic!("{label}: unterminated extras object");
+        };
+        let obj = &after[..end];
+        if obj.contains("\"expressId\":") {
+            seen_nodes += 1;
+            let Some(e_pos) = obj.find("\"expressId\":") else {
+                panic!("{label}: missing expressId");
+            };
+            let Some(t_pos) = obj.find("\"ifcType\":") else {
+                panic!("{label}: missing ifcType");
+            };
+            assert!(e_pos < t_pos, "{label}: expressId must precede ifcType in {obj}");
+            if let Some(g_pos) = obj.find("\"GlobalId\":") {
+                assert!(g_pos < e_pos, "{label}: GlobalId must precede expressId in {obj}");
+            }
+            if let Some(m_pos) = obj.find("\"modelId\":") {
+                assert!(t_pos < m_pos, "{label}: ifcType must precede modelId in {obj}");
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    assert!(seen_nodes > 0, "{label}: expected at least one node extras object");
+}
+
+fn assert_glb_extras_key_order(glb: &[u8], label: &str) {
+    assert!(glb.len() >= 20, "{label}: GLB too short");
+    let json_len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+    let Ok(json_text) = std::str::from_utf8(&glb[20..20 + json_len]) else {
+        panic!("{label}: JSON chunk is not UTF-8");
+    };
+    assert_json_extras_key_order(json_text, label);
+}
+
+#[test]
+fn streamed_request_skips_unused_properties_and_layers_while_keeping_batching() {
+    let req = super::streaming::streamed_request(&GltfOptions::default(), &None);
+    assert!(!req.retain_meshes, "streamed glTF/GLB must not retain emitted meshes");
+    assert!(!req.features.properties, "glTF/GLB export never reads space/zone properties");
+    assert!(
+        !req.features.presentation_layers,
+        "glTF/GLB export never reads presentation layers"
+    );
+    assert_eq!(req.batching.initial, 50, "keep default chunking for cut-cache parity");
+    assert_eq!(req.batching.throughput, 50, "keep default chunking for cut-cache parity");
+}
+
+#[test]
+fn typed_extras_and_bounded_paths_preserve_json_key_order_and_bytes() {
+    let mapped: &[u8] =
+        include_bytes!("../../geometry/tests/fixtures/mapped_instances_synthetic.ifc");
+    let fixtures = [
+        ("mapped", mapped),
+        ("rotated_site", crate::frame_fixtures::ROTATED_SITE.as_bytes()),
+    ];
+    for (name, content) in fixtures {
+        for quantize in [false, true] {
+            for name_by_global_id in [false, true] {
+                let make_opts = || {
+                    GltfOptions::default()
+                        .with_include_metadata(true)
+                        .with_model_id(Some("m1".to_owned()))
+                        .with_quantize(quantize)
+                        .with_name_by_global_id(name_by_global_id)
+                };
+                let Ok((in_mem, _)) = try_export_glb_with_stats(content, &make_opts()) else {
+                    panic!("{name}: in-memory GLB failed");
+                };
+                assert_gltf_conformant(&in_mem, name);
+                assert_glb_extras_key_order(&in_mem, name);
+
+                let Ok((two_pass, two_stats)) = try_export_glb_streaming_bounded(
+                    content,
+                    &make_opts().with_single_pass_budget_bytes(0),
+                ) else {
+                    panic!("{name}: bounded two-pass GLB failed");
+                };
+                let Ok((one_pass, one_stats)) = try_export_glb_streaming_bounded(
+                    content,
+                    &make_opts().with_single_pass_budget_bytes(u64::MAX),
+                ) else {
+                    panic!("{name}: bounded single-pass GLB failed");
+                };
+                assert_eq!(
+                    two_pass, one_pass,
+                    "{name} quantize={quantize} named={name_by_global_id}: single/two-pass GLB bytes diverged"
+                );
+                assert_eq!(two_stats, one_stats, "{name}: bounded stats diverged");
+                assert_gltf_conformant(&two_pass, name);
+                assert_glb_extras_key_order(&two_pass, name);
+            }
+        }
+    }
+}
+
+#[test]
+fn batched_chunker_matches_exact_f32_and_negative_zero_across_batch_boundaries() {
+    // 300 vertices (> 256-vertex chunker batch) and 1,050 indices (> 1,024-index batch).
+    // Two identical meshes trigger flat content-dedup (zero vertex_offset fast path),
+    // and one distinct singleton exercises the non-zero vertex_offset baking path.
+    const VERTS: usize = 300;
+    const TRIS: usize = 350;
+    let mut shared_pos = Vec::with_capacity(VERTS * 3);
+    let mut shared_nrm = Vec::with_capacity(VERTS * 3);
+    for i in 0..VERTS {
+        let x = if i == 0 { -0.0f32 } else { (i as f32) * 0.125 };
+        let y = ((i % 17) as f32) * 0.25;
+        let z = ((i / 17) as f32) * 0.5;
+        shared_pos.extend_from_slice(&[x, y, z]);
+        shared_nrm.extend_from_slice(&[0.0f32, 0.0, 1.0]);
+    }
+    let mut shared_idx = Vec::with_capacity(TRIS * 3);
+    for t in 0..TRIS {
+        let a = (t % (VERTS - 2)) as u32;
+        shared_idx.extend_from_slice(&[a, a + 1, a + 2]);
+    }
+    let mut singleton_pos = shared_pos.clone();
+    singleton_pos[0] = 0.75;
+
+    let mut positions = Vec::with_capacity(VERTS * 9);
+    positions.extend_from_slice(&shared_pos);
+    positions.extend_from_slice(&shared_pos);
+    positions.extend_from_slice(&singleton_pos);
+    let mut normals = Vec::with_capacity(VERTS * 9);
+    normals.extend_from_slice(&shared_nrm);
+    normals.extend_from_slice(&shared_nrm);
+    normals.extend_from_slice(&shared_nrm);
+    let mut indices = Vec::with_capacity(TRIS * 9);
+    indices.extend_from_slice(&shared_idx);
+    indices.extend_from_slice(&shared_idx);
+    indices.extend_from_slice(&shared_idx);
+
+    let vertex_counts = [VERTS as u32, VERTS as u32, VERTS as u32];
+    let index_counts = [(TRIS * 3) as u32, (TRIS * 3) as u32, (TRIS * 3) as u32];
+    let colors = [
+        0.7f32, 0.2, 0.2, 1.0, // shared A
+        0.7, 0.2, 0.2, 1.0,    // shared B (same geometry+colour -> deduped, zero offset)
+        0.2, 0.6, 0.8, 1.0,    // singleton (non-zero baked offset)
+    ];
+    let origins = [
+        0.0f64, 0.0, 0.0, // shared A
+        10.0, 2.0, -4.0,  // shared B
+        -6.0, 8.0, 3.0,   // singleton
+    ];
+    let express_ids = [101u32, 102, 103];
+
+    let Ok((glb, stats)) = try_export_glb_from_meshes(
+        &positions,
+        &normals,
+        &indices,
+        &vertex_counts,
+        &index_counts,
+        &colors,
+        &origins,
+        &express_ids,
+        true,
+        true,
+        false,
+        None,
+    ) else {
+        panic!("batched from_meshes export failed");
+    };
+    assert_eq!(stats.meshes, 2, "two identical meshes must deduplicate into one");
+    assert_gltf_conformant(&glb, "batched_from_meshes");
+    assert_glb_extras_key_order(&glb, "batched_from_meshes");
+
+    let (json, bin) = split_glb_checked(&glb, "batched_from_meshes");
+    let Some(accessors) = json["accessors"].as_array() else {
+        panic!("missing accessors");
+    };
+    let Some(views) = json["bufferViews"].as_array() else {
+        panic!("missing bufferViews");
+    };
+    // Accessor 0 is the shared mesh's POSITION run (vertex_offset == [0,0,0]).
+    // Verify vertex 0's `-0.0f32` canonicalized to `+0.0f32` (matching `(pv as f64 + 0.0) as f32`)
+    // and every subsequent vertex across the 256-vertex batch boundary is bit-identical.
+    let pos_bv = accessors[0]["bufferView"].as_u64().unwrap_or(0) as usize;
+    let pos_off = views[pos_bv]["byteOffset"].as_u64().unwrap_or(0) as usize
+        + accessors[0]["byteOffset"].as_u64().unwrap_or(0) as usize;
+    for (k, &orig) in shared_pos.iter().enumerate() {
+        let at = pos_off + k * 4;
+        let got_bits = u32::from_le_bytes([bin[at], bin[at + 1], bin[at + 2], bin[at + 3]]);
+        let want_bits = ((orig as f64) + 0.0f64) as f32;
+        assert_eq!(got_bits, want_bits.to_bits(), "shared position float {k} bit mismatch");
+    }
+    // Accessor 2 is the shared mesh's INDICES run (1,050 indices > 1,024 batch).
+    let idx_bv = accessors[2]["bufferView"].as_u64().unwrap_or(0) as usize;
+    let idx_off = views[idx_bv]["byteOffset"].as_u64().unwrap_or(0) as usize
+        + accessors[2]["byteOffset"].as_u64().unwrap_or(0) as usize;
+    for (k, &want) in shared_idx.iter().enumerate() {
+        let at = idx_off + k * 4;
+        let got = u32::from_le_bytes([bin[at], bin[at + 1], bin[at + 2], bin[at + 3]]);
+        assert_eq!(got, want, "index {k} mismatch");
+    }
+    // Accessor 3 is the singleton mesh's POSITION run (non-zero baked vertex_offset).
+    let Some(nodes) = json["nodes"].as_array() else {
+        panic!("missing nodes");
+    };
+    let root_idx = json["scenes"][0]["nodes"][0].as_u64().unwrap_or(0) as usize;
+    let Some(sc_arr) = nodes[root_idx]["translation"].as_array() else {
+        panic!("missing root translation");
+    };
+    let sc = [
+        sc_arr[0].as_f64().unwrap_or(0.0),
+        sc_arr[1].as_f64().unwrap_or(0.0),
+        sc_arr[2].as_f64().unwrap_or(0.0),
+    ];
+    let s_off = [origins[6] - sc[0], origins[7] - sc[1], origins[8] - sc[2]];
+    let s_bv = accessors[3]["bufferView"].as_u64().unwrap_or(0) as usize;
+    let s_pos_off = views[s_bv]["byteOffset"].as_u64().unwrap_or(0) as usize
+        + accessors[3]["byteOffset"].as_u64().unwrap_or(0) as usize;
+    for (v, p) in singleton_pos.chunks_exact(3).enumerate() {
+        for c in 0..3 {
+            let at = s_pos_off + (v * 3 + c) * 4;
+            let got_bits = u32::from_le_bytes([bin[at], bin[at + 1], bin[at + 2], bin[at + 3]]);
+            let want = (p[c] as f64 + s_off[c]) as f32;
+            assert_eq!(
+                got_bits,
+                want.to_bits(),
+                "singleton vertex {v} comp {c} bit mismatch"
+            );
+        }
+    }
+}
+
+#[test]
+fn multi_buffer_streaming_preserves_conformance_and_extras_key_order() {
+    let mapped: &[u8] =
+        include_bytes!("../../geometry/tests/fixtures/mapped_instances_synthetic.ifc");
+    for quantize in [false, true] {
+        let opts = GltfOptions::default()
+            .with_include_metadata(true)
+            .with_model_id(Some("stream1".to_owned()))
+            .with_quantize(quantize);
+        let mut buffers = Vec::new();
+        let Ok(json_bytes) = export_gltf_streaming(mapped, &opts, 16 * 1024, |b| {
+            buffers.push(b);
+        }) else {
+            panic!("multi-buffer streaming quantize={quantize} failed");
+        };
+        assert!(!buffers.is_empty(), "expected at least one external buffer");
+        let Ok(json_text) = std::str::from_utf8(&json_bytes) else {
+            panic!("streaming glTF JSON is not UTF-8");
+        };
+        assert_json_extras_key_order(json_text, "multi_buffer_streaming");
+    }
+}
+
+#[test]
+fn quantized_u16_index_batch_boundary_and_4byte_padding() {
+    // Mesh A: 300 vertices (> 256-vertex qbatch) and 351 triangles = 1,053 indices
+    // (> 1,024-index u16 ibatch). 1,053 * 2 = 2,106 bytes -> needs 2 trailing zero
+    // pad bytes to reach 4-byte alignment (2,108) before Mesh B's index run.
+    const VERTS_A: usize = 300;
+    const TRIS_A: usize = 351;
+    let mut pos_a = Vec::with_capacity(VERTS_A * 3);
+    let mut nrm_a = Vec::with_capacity(VERTS_A * 3);
+    for i in 0..VERTS_A {
+        pos_a.extend_from_slice(&[
+            (i as f32) * 0.125,
+            ((i % 19) as f32) * 0.25,
+            ((i / 19) as f32) * 0.5,
+        ]);
+        nrm_a.extend_from_slice(&[0.0f32, 1.0, 0.0]);
+    }
+    let mut idx_a = Vec::with_capacity(TRIS_A * 3);
+    for t in 0..TRIS_A {
+        let a = (t % (VERTS_A - 2)) as u32;
+        idx_a.extend_from_slice(&[a, a + 1, a + 2]);
+    }
+    let pos_b: [f32; 12] = [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 3.0, 0.0, 0.0, 3.0, 0.0];
+    let nrm_b: [f32; 12] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+    let idx_b: [u32; 6] = [0, 1, 2, 0, 2, 3];
+    let views = [
+        MeshView {
+            express_id: 201,
+            ifc_type: "IfcWall",
+            global_id: None,
+            positions: &pos_a,
+            normals: &nrm_a,
+            indices: &idx_a,
+            color: [0.8, 0.2, 0.2, 1.0],
+            origin: [0.0, 0.0, 0.0],
+            instance: None,
+            appearance: None,
+            finish: None,
+        },
+        MeshView {
+            express_id: 202,
+            ifc_type: "IfcSlab",
+            global_id: None,
+            positions: &pos_b,
+            normals: &nrm_b,
+            indices: &idx_b,
+            color: [0.2, 0.4, 0.8, 1.0],
+            origin: [5.0, 0.0, 0.0],
+            instance: None,
+            appearance: None,
+            finish: None,
+        },
+    ];
+    let mut ch = Chunker::new(8, usize::MAX, None);
+    let (gltf, stats) = build_gltf(
+        &views,
+        false,
+        None,
+        true,
+        false,
+        MeshCoordinateSpace::RawIfc,
+        [0.0; 3],
+        None,
+        true,
+        &mut ch,
+    );
+    assert_eq!(stats.meshes, 2);
+    let Ok(json_bytes) = serde_json::to_vec(&gltf) else {
+        panic!("quantized glTF JSON serialization failed");
+    };
+    let Ok(glb) = pack_glb(&json_bytes, &ch.runs()) else {
+        panic!("quantized pack_glb failed");
+    };
+    assert_gltf_conformant(&glb, "quantized_u16_batch_boundary");
+
+    let (json, bin) = split_glb_checked(&glb, "quantized_u16_batch_boundary");
+    let Some(accessors) = json["accessors"].as_array() else {
+        panic!("missing accessors");
+    };
+    let Some(views_json) = json["bufferViews"].as_array() else {
+        panic!("missing bufferViews");
+    };
+
+    // Mesh A: accessors 0 (pos), 1 (norm), 2 (u16 indices).
+    assert_eq!(accessors[2]["componentType"].as_u64(), Some(5123), "Mesh A must use u16 indices");
+    assert_eq!(accessors[2]["count"].as_u64(), Some(idx_a.len() as u64));
+    assert_eq!(accessors[2]["byteOffset"].as_u64(), Some(0));
+    let idx_bv = accessors[2]["bufferView"].as_u64().unwrap_or(0) as usize;
+    let idx_base = views_json[idx_bv]["byteOffset"].as_u64().unwrap_or(0) as usize;
+
+    // Every u16 index across the 1,024-index batch boundary must match exactly.
+    for (k, &want) in idx_a.iter().enumerate() {
+        let at = idx_base + k * 2;
+        let got = u16::from_le_bytes([bin[at], bin[at + 1]]);
+        assert_eq!(got, want as u16, "Mesh A u16 index {k} mismatch");
+    }
+    // 1,053 * 2 = 2,106 bytes -> 2 trailing zero pad bytes before Mesh B at +2,108.
+    let pad_at = idx_base + idx_a.len() * 2;
+    assert_eq!(&bin[pad_at..pad_at + 2], &[0u8, 0u8], "u16 index run must zero-pad to 4 bytes");
+
+    // Mesh B: accessor 5 (u16 indices) starts at exact 4-byte aligned offset 2,108.
+    assert_eq!(accessors[5]["componentType"].as_u64(), Some(5123), "Mesh B must use u16 indices");
+    assert_eq!(accessors[5]["byteOffset"].as_u64(), Some((idx_a.len() * 2 + 2) as u64));
+    let b_idx_base = idx_base + idx_a.len() * 2 + 2;
+    for (k, &want) in idx_b.iter().enumerate() {
+        let at = b_idx_base + k * 2;
+        let got = u16::from_le_bytes([bin[at], bin[at + 1]]);
+        assert_eq!(got, want as u16, "Mesh B u16 index {k} mismatch");
+    }
+
+    // Verify every 8-byte quantized position and normal vertex across the 256-vertex
+    // qbatch boundary keeps its 2-byte stride pad zeroed.
+    let pos_bv = accessors[0]["bufferView"].as_u64().unwrap_or(0) as usize;
+    let pos_base = views_json[pos_bv]["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let nrm_bv = accessors[1]["bufferView"].as_u64().unwrap_or(0) as usize;
+    let nrm_base = views_json[nrm_bv]["byteOffset"].as_u64().unwrap_or(0) as usize;
+    for v in 0..VERTS_A {
+        let p_pad = pos_base + v * 8 + 6;
+        let n_pad = nrm_base + v * 8 + 6;
+        assert_eq!(&bin[p_pad..p_pad + 2], &[0u8, 0u8], "Mesh A pos vertex {v} stride pad");
+        assert_eq!(&bin[n_pad..n_pad + 2], &[0u8, 0u8], "Mesh A norm vertex {v} stride pad");
+    }
+}

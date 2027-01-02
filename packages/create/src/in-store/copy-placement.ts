@@ -13,6 +13,7 @@
  */
 
 import type { SourceAttributes } from './duplicate.js';
+import { ProjectUnitRefusalError } from './project-measure-scales.js';
 import { resolveDuplicateSource } from './resolve-source.js';
 import { asRef } from './style-entity-reader.js';
 import {
@@ -53,6 +54,7 @@ export function gridCopyRefusal(ctx: CopyContext, rootId: number): string | null
   try {
     reference = storeyPlacementId(ctx.read, resolveDuplicateSource(ctx.store, rootId, ctx.editor, ctx.sourceScope).storeyId);
   } catch (error) {
+    if (error instanceof ProjectUnitRefusalError) throw error;
     console.warn(`[create] #${rootId} has no readable placement to copy from`, error);
     return UNREADABLE_GRID_PLACEMENT;
   }
@@ -147,6 +149,7 @@ export function productStoreyOrigin(ctx: CopyContext, id: number): { storeyId: n
   try {
     source = resolveDuplicateSource(ctx.store, id, ctx.editor, ctx.sourceScope);
   } catch (error) {
+    if (error instanceof ProjectUnitRefusalError) throw error;
     console.warn(`[create] #${id} has no readable placement to copy from`, error);
     return null;
   }

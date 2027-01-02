@@ -74,26 +74,39 @@ export interface PlyHeader {
 
 const TEXT_DECODER = new TextDecoder();
 
-export function parsePlyHeader(buffer: Uint8Array): PlyHeader {
-  // The header is ASCII. Find the line that says `end_header`. PLY files
-  // never have headers larger than a few KB even with many properties;
-  // 64 KB is a generous probe.
+/** Locate a standalone `end_header` line within the first 64 KB, returning exact byte offset. */
+export function findPlyHeaderEnd(buffer: Uint8Array): { bodyOffset: number; unterminated: boolean } | null {
   const probeLen = Math.min(65536, buffer.length);
-  const probe = TEXT_DECODER.decode(buffer.subarray(0, probeLen));
-  if (!probe.startsWith('ply')) {
+  let lineStart = 0;
+  while (lineStart < probeLen) {
+    const lf = buffer.indexOf(0x0a, lineStart);
+    const hasLf = lf >= 0 && lf < probeLen;
+    const lineEnd = hasLf ? lf : probeLen;
+    if (TEXT_DECODER.decode(buffer.subarray(lineStart, lineEnd)).trim() === 'end_header') {
+      return hasLf
+        ? { bodyOffset: lf + 1, unterminated: false }
+        : { bodyOffset: probeLen, unterminated: true };
+    }
+    if (!hasLf) break;
+    lineStart = lf + 1;
+  }
+  return null;
+}
+
+export function parsePlyHeader(buffer: Uint8Array): PlyHeader {
+  const probeLen = Math.min(65536, buffer.length);
+  if (!TEXT_DECODER.decode(buffer.subarray(0, Math.min(16, buffer.length))).startsWith('ply')) {
     throw new Error('PLY: missing magic — file does not start with "ply"');
   }
-  const endIdx = probe.indexOf('end_header');
-  if (endIdx < 0) {
+  const end = findPlyHeaderEnd(buffer);
+  if (!end) {
     throw new Error('PLY: missing end_header line in first ' + probeLen + ' bytes');
   }
-  // Body starts after the next newline that follows end_header.
-  const newline = probe.indexOf('\n', endIdx);
-  if (newline < 0) {
+  if (end.unterminated) {
     throw new Error('PLY: end_header line not terminated by newline');
   }
-  const headerText = probe.slice(0, newline + 1);
-  const bodyOffset = newline + 1;
+  const bodyOffset = end.bodyOffset;
+  const headerText = TEXT_DECODER.decode(buffer.subarray(0, bodyOffset));
 
   const lines = headerText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
   let format: PlyHeader['format'] | null = null;

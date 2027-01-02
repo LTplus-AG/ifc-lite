@@ -50,7 +50,7 @@ function init(ctx: CommandContext): AlignGesture {
 }
 
 function withSelection(g: AlignGesture, ctx: CommandContext): AlignGesture {
-  const plan = planSelectionTransform(ctx.get(), ctx.modelId, g.targets);
+  const plan = planSelectionTransform(ctx.get(), ctx.modelId, g.targets, 'move');
   // #8947: palette planning is read-only; a real valid command owns its edit target.
   if (plan && plan.roots.length > 0 && plan.refused.length === 0) modelEditTarget(ctx.get(), ctx.modelId);
   return { ...g, carried: plan?.carried ?? [] };

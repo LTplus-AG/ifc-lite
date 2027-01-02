@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use crate::broad_cursor::{read_aabb, BroadPhaseCursor};
 use crate::bvh_cache::BvhLruCache;
-use crate::narrow::{test_pair, ClashStatus, DistanceKind};
+use crate::narrow::{test_pair_with_scratch, ClashStatus, DistanceKind};
+use crate::narrow_scan::PairScratch;
 use crate::tri_mesh::{TriMesh, TriMeshScratch};
 
 const DEFAULT_SESSION_BVH_CAP_BYTES: usize = 48 * 1024 * 1024;
@@ -126,6 +127,7 @@ impl ClashSession {
         let mut cursor = BroadPhaseCursor::new(&self.aabbs_flat, None, group_a, group_b, margin, usize::MAX);
         let mut records = Vec::new();
         let mut depth_floors = Vec::new();
+        let mut scratch = PairScratch::default();
         let mut st = self.state.borrow_mut();
         while !cursor.is_done() {
             let page = cursor.next_page_packed(BROAD_PAGE_PAIRS);
@@ -137,7 +139,9 @@ impl ClashSession {
                 let (mesh_a, mesh_b) = state.cache.get_pair(a_global, b_global);
                 let aabb_a = read_aabb(&self.aabbs_flat, a_global as usize);
                 let aabb_b = read_aabb(&self.aabbs_flat, b_global as usize);
-                if let Some(r) = test_pair(&aabb_a, mesh_a, &aabb_b, mesh_b, mode, tolerance, clearance, report_touch) {
+                if let Some(r) = test_pair_with_scratch(
+                    &aabb_a, mesh_a, &aabb_b, mesh_b, mode, tolerance, clearance, report_touch, &mut scratch,
+                ) {
                     depth_floors.push(r.depth_floor);
                     records.push(ClashRecord {
                         a: a_global, b: b_global, status: r.status, distance: r.distance,
@@ -145,6 +149,7 @@ impl ClashSession {
                         bounds: [r.bounds.min[0], r.bounds.min[1], r.bounds.min[2], r.bounds.max[0], r.bounds.max[1], r.bounds.max[2]],
                     });
                 }
+                state.cache.count_shells(a_global, b_global);
             }
         }
         if st.scratch.tri_boxes.capacity() > 65_536 {

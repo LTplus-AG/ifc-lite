@@ -6,17 +6,13 @@ import { useMemo } from 'react';
 // This module belongs to the lazy SolarStudyActive chunk.
 import lookup from '@photostructure/tz-lookup';
 import { readModelTrueNorth } from '@ifc-lite/georef-check';
-import { extractGeoreferenceCandidatesOnDemand } from '@ifc-lite/parser';
-import { editedSiteLocation } from '@/lib/geo/georef-diagnosis';
+import { modelSiteLocation, validSite } from '@/lib/geo/model-site';
 import { placementFor } from '@/lib/model-placement/state';
 import { rotateWorkspacePoint, ZERO_ROTATION } from '@/lib/model-placement/rotation';
 import { useViewerStore } from '@/store';
 import type { SolarLocation } from '@/store/slices/solarSlice';
 
-export function validSite(latitude: number, longitude: number): boolean {
-  return Number.isFinite(latitude) && Number.isFinite(longitude)
-    && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-}
+export { validSite };
 
 /** A geographic guess is editable. Browser zones can lag the lookup data. */
 export function siteTimeZone(latitude: number, longitude: number): string | null {
@@ -46,15 +42,12 @@ export function useSolarLocation(needed: boolean) {
       return { ...manual, north: Math.atan2(Math.sin(angle), Math.cos(angle)) * 180 / Math.PI };
     }
     if (!store) return null;
-    const edit = editedSiteLocation(store, view);
-    const origin = edit === undefined ? extractGeoreferenceCandidatesOnDemand(store)?.siteLocation?.mapConversion : null;
-    const latitude = edit?.latitude ?? origin?.northings;
-    const longitude = edit?.longitude ?? origin?.eastings;
-    if (latitude === undefined || longitude === undefined || !validSite(latitude, longitude)) return null;
+    const own = modelSiteLocation(store, view);
+    if (!own) return null;
     const authored = readModelTrueNorth(store);
     const direction = authored ?? { x: 0, y: 1 };
     const [x, y] = rotateWorkspacePoint([direction.x, direction.y, 0], { ...ZERO_ROTATION, angle: rotation });
-    return { latitude, longitude, northAssumed: !authored, north: Math.atan2(x, y) * 180 / Math.PI };
+    return { ...own, northAssumed: !authored, north: Math.atan2(x, y) * 180 / Math.PI };
     // Positional mutations are edited in place.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needed, store, view, version, rotation, manual]);

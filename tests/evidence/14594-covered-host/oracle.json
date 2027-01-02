@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #14594, without the box check an opening that covers a wall completely leaves the wall standing.",
+  "key": "rust/geometry/src/router/voids/covered_host.rs",
+  "mutation": "tests/evidence/14594-covered-host/behaviour.oracle.patch",
+  "test": "rust/geometry/src/router/voids/covered_host_tests.rs"
+}

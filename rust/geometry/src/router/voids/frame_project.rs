@@ -19,6 +19,7 @@ use crate::{Mesh, Point3, Vector3};
 /// when mapped back. Issue #1167: cutting the openings in this frame makes the
 /// wall and its openings axis-aligned, where the exact subtract is clean — the
 /// world-space tilted cut at large coordinates fragments badly.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn wall_frame_from_depth(
     depth: Vector3<f64>,
 ) -> Option<[Vector3<f64>; 3]> {
@@ -38,6 +39,7 @@ pub(in crate::router::voids) fn wall_frame_from_depth(
 /// coordinates small (f32-precise) and the rotation makes a frame-oriented box
 /// axis-aligned. [`rotate_mesh_from_frame`] inverts it, returning the centre
 /// in [`Mesh::origin`] rather than in the coordinates.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn mesh_to_frame(
     mesh: &Mesh,
     axes: &[Vector3<f64>; 3],
@@ -62,6 +64,7 @@ pub(in crate::router::voids) fn mesh_to_frame(
 }
 
 /// Axis-aligned bounds of `mesh` expressed in the frame `axes` about `center`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn project_aabb_in_frame(
     mesh: &Mesh,
     axes: &[Vector3<f64>; 3],

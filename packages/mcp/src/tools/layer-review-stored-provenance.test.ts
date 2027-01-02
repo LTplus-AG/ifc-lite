@@ -72,7 +72,9 @@ describe('review of a layer whose stored manifest has no author (#12390)', () =>
         [PROVENANCE_KEY]: { v: 1, intent: 'From another tool', base: { id: 'blake3:base' } },
       } as IfcxFile['header'],
     };
-    getLayerWorkspace(ctx.session?.id).layers.set(kindless.header.id, kindless);
+    const { layers } = getLayerWorkspace(ctx.session?.id);
+    layers.set(kindless.header.id, kindless);
+    layers.set('blake3:base', { ...authorless, header: { ...authorless.header, id: 'blake3:base' } });
     const { review_id } = await call('request_review', { layer_id: kindless.header.id, into: 'main' });
     const response = await call('respond_to_review', { review_id });
     expect(response.base).toEqual({ kind: 'layer', id: 'blake3:base' });

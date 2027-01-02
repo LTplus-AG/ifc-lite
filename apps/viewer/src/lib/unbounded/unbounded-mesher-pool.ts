@@ -11,6 +11,7 @@ import type { MeshResult, TileFrame, TileTask } from './unbounded-sparse-tile.js
 
 interface Source {
   file: File;
+  shadowedRecords?: Blob;
   blocks: SerializedEntityBlocks;
   frame: TileFrame;
   wasmModule: WebAssembly.Module | null;

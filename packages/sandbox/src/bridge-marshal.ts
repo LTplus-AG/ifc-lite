@@ -82,10 +82,10 @@ function marshalValueWithGuard(
     // A typed array's own enumerable properties are its numeric indices —
     // walking one with `Object.entries` (the generic-object branch below)
     // hands the script `{ "0": …, "1": … }` with no `.length`, not an array.
-    // `bim.export.ifc()` returns exactly this shape once STEP output exceeds
-    // V8's string-length limit and the SDK falls back to `Uint8Array` chunks
-    // (see step-exporter.ts), so a script that works on small models silently
-    // gets junk on large ones.
+    // Binary STEP exports (`bim.export.ifc()`) use the dedicated
+    // `stringOrUint8Array` marshaler to hand scripts a real QuickJS
+    // `Uint8Array`, while generic `marshalValue` converts other/nested
+    // numeric typed arrays into plain script arrays.
     //
     // Three view kinds are excluded and fall through to the generic branch,
     // which marshals them as their actual own-property shape:
@@ -154,4 +154,67 @@ function marshalValueWithGuard(
   } finally {
     stack.delete(obj);
   }
+}
+
+/** Cross-realm check for a Uint8Array view. */
+export function isUint8Array(value: unknown): value is Uint8Array {
+  return ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]';
+}
+
+export interface Uint8ArrayMarshaler {
+  marshal(vm: QuickJSContext, bytes: Uint8Array): QuickJSHandle;
+  dispose(): void;
+}
+
+/**
+ * Capture the realm's intrinsic `Uint8Array` constructor before guest code runs
+ * so binary bridge returns (`bim.export.ifc`) become genuine QuickJS `Uint8Array`
+ * instances even if guest code later mutates `globalThis.Uint8Array` (#15615).
+ */
+export function createUint8ArrayMarshaler(vm: QuickJSContext): Uint8ArrayMarshaler {
+  const ctorWrapper = vm.unwrapResult(vm.evalCode('((U) => (buf) => new U(buf))(Uint8Array)'));
+  return {
+    marshal(ctx: QuickJSContext, bytes: Uint8Array): QuickJSHandle {
+      let tightBuffer: ArrayBuffer;
+      try {
+        // Guard against detached ArrayBuffers (e.g. transferred to a worker).
+        // Never use `bytes.slice().buffer`: Node's `Buffer` subclasses `Uint8Array`
+        // and overrides `.slice()` to return a non-copying view on its shared
+        // 8 KiB slab pool, which would leak unrelated host bytes into QuickJS.
+        if ('detached' in bytes.buffer && bytes.buffer.detached === true) {
+          return ctx.null;
+        }
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        tightBuffer = copy.buffer;
+      } catch {
+        return ctx.null;
+      }
+      const abHandle = ctx.newArrayBuffer(tightBuffer);
+      try {
+        const result = ctx.callFunction(ctorWrapper, ctx.undefined, abHandle);
+        if (result.error) {
+          const errHandle = result.error;
+          try {
+            let message = 'Failed to construct Uint8Array inside sandbox';
+            try {
+              const text = ctx.getString(errHandle);
+              if (text) message = text;
+            } catch {
+              // swallow-ok: fallback message is already set if OOM prevents reading the error string
+            }
+            throw new Error(message);
+          } finally {
+            errHandle.dispose();
+          }
+        }
+        return result.value;
+      } finally {
+        abHandle.dispose();
+      }
+    },
+    dispose(): void {
+      if (ctorWrapper.alive) ctorWrapper.dispose();
+    },
+  };
 }

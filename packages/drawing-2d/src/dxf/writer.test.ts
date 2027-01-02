@@ -25,6 +25,36 @@ import { encodeDxfCp1252 } from './encoding.js';
 import type { DxfLineEntity, DxfPolylineEntity, DxfTextEntity } from './types.js';
 
 describe('DxfWriter BYLAYER colour (#12667)', () => {
+  it('resolves a shared hidden-line colour once and preserves override handling (#15259)', async () => {
+    const colors = await import('./aci-colors.js');
+    const lookup = vi.spyOn(colors, 'cssToAci');
+    try {
+      const w = new DxfWriter();
+      const layer = w.layer('IFC-HIDDEN', '#666666', 'DASHED');
+      for (let i = 0; i < 128; i++) {
+        w.addLine({ x: i, y: 0 }, { x: i, y: 1 }, layer, '#666666');
+      }
+      expect(lookup).toHaveBeenCalledTimes(1);
+
+      // Same ACI under a different spelling, a real override and an unregistered layer.
+      w.addLine({ x: 0, y: 2 }, { x: 1, y: 2 }, layer, '#666');
+      w.addLine({ x: 0, y: 3 }, { x: 1, y: 3 }, layer, '#00ff00');
+      w.addLine({ x: 0, y: 4 }, { x: 1, y: 4 }, 'MISSING', '#ff0000');
+      const long = '#ff0000'.padStart(65);
+      const other = w.layer('LONG', long);
+      lookup.mockClear();
+      w.addLine({ x: 0, y: 5 }, { x: 1, y: 5 }, other, long);
+      expect(lookup).toHaveBeenCalledWith(long);
+
+      const entities = parseDxf(w.toString()).entities;
+      expect(entities).toHaveLength(132);
+      expect(entities.slice(0, 128).every(e => e.colorNumber === 256)).toBe(true);
+      expect(entities.slice(128).map(e => e.colorNumber)).toEqual([256, 3, 1, 256]);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it('omits group 62 when the colour maps to the layer ACI, writes it otherwise', () => {
     const w = new DxfWriter();
     const layer = w.layer('L', '#ff0000');

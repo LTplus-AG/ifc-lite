@@ -156,8 +156,10 @@
 //! [`InstanceMeta`]: crate::mesh::InstanceMeta
 
 mod collate;
+mod compensated;
 mod dont_bake;
 mod group;
+mod rel_anchor;
 mod verify;
 mod wire;
 mod wire_decode;
@@ -166,11 +168,13 @@ mod wire_decode;
 mod tests;
 
 pub use collate::{
-    bake_source_at_world, collate_instances, compose_instance_world_row_major,
-    instance_rel_row_major_f32, recomposes, verify_recomposition, Collated, InstanceMeshRef,
+    bake_source_at_world, bake_source_with_origin, bake_template_at_world, collate_instances,
+    compose_instance_world_row_major, instance_rel_row_major_f32,
+    recomposes, verify_recomposition, Collated, InstanceMeshRef,
     InstanceOccurrence, InstanceTemplate,
 };
 pub use group::{collate_refs, collate_refs_in_basis, collate_refs_verified_in};
+pub use rel_anchor::RelAnchor;
 pub use wire::{
     collate_and_encode, encode_instanced, encode_refs, encode_refs_with_finishes, encode_refs_with_styles, DecodedInstance,
     append_own_order_mark, DecodedInstanced, DecodedTemplate, INSTANCED_MAGIC, INSTANCED_VERSION, OWN_ORDER_MAGIC,

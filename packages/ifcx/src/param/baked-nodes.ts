@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { expandTypeNamesToDescendants } from '@ifc-lite/data';
+import { INTAKE_LIMITS, type IntakeLimits } from '../intake.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import {
   bakedDigest, bakedPath, MAX_CARRIER_WORK, missingReferences, ownOpinions, renderedAttributes, renderMasksOf,
@@ -22,7 +23,7 @@ function isProduct(node: ComposedNode) {
 
 // Output digests cover the listed node, never its children. Walk all geometry
 // owned by this occurrence, stopping at separate IFC products.
-function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, legacy: boolean) {
+export function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, legacy: boolean) {
   if (node.attributes.has(ATTR.MESH)) throw new CarrierError('outputDigest', node.path);
   const visited = new Set([node]);
   const queue = [node];
@@ -71,6 +72,27 @@ function storedTopology(value: unknown): 'empty' | 'faces' | 'invalid' {
   return remaining === 0 ? 'faces' : 'invalid';
 }
 
+const MATERIAL_PRESENTATION: ReadonlySet<string> = new Set([ATTR.DIFFUSE_COLOR, ATTR.OPACITY]);
+
+function isMaterialPresentationAllowed(edge: string, parent: ComposedNode, key: string): boolean {
+  return edge === 'material' && parent.attributes.has(ATTR.MATERIAL) && MATERIAL_PRESENTATION.has(key);
+}
+
+/** True when every inherited rendered attribute on `child` comes strictly from its `material` node's colour/opacity. */
+function hasNonMaterialInheritedOutput(child: ComposedNode, scene: ReadonlyMap<string, ComposedNode>, keys: ReadonlySet<string> | undefined): boolean {
+  if (!child.inherits) return false;
+  const materialPath = child.inherits.material;
+  const materialNode = materialPath ? scene.get(materialPath) : undefined;
+  for (const key of renderedAttributes) {
+    if (!child.attributes.has(key) || keys?.has(key)) continue;
+    if (materialNode && isMaterialPresentationAllowed('material', materialNode, key) && materialNode.attributes.has(key)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 // An absent template can hide placement or visibility even if the mesh is
 // local. Standalone composition creates stubs, federation omits missing nodes.
 function completeBakeTemplates(child: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
@@ -91,13 +113,15 @@ function completeBakeTemplates(child: ComposedNode, scene: ReadonlyMap<string, C
     if (active.has(node)) return false;
     active.add(node);
     stack.push({ node, leaving: true });
-    for (const path of Object.values(node.inherits ?? {})) {
+    for (const [edge, path] of Object.entries(node.inherits ?? {})) {
       if (--remaining < 0) return false;
       const parent = scene.get(path);
       if (!parent || missingReferences.has(parent)) return false;
       // A depth-limited composer can omit a presentation opinion that is
       // visible on a later-completed ancestor. A local mask still wins.
-      if (renderedAttributes.some(key => !keys?.has(key) && parent.attributes.has(key))) return false;
+      // Colour and opacity on the direct `material` node are legitimate material appearance.
+      if (renderedAttributes.some(key => !keys?.has(key) && parent.attributes.has(key)
+        && !(node === child && isMaterialPresentationAllowed(edge, parent, key)))) return false;
       for (const key of renderMasksOf(parent) ?? []) {
         if (--remaining < 0) return false;
         if (!keys?.has(key)) return false;
@@ -108,12 +132,8 @@ function completeBakeTemplates(child: ComposedNode, scene: ReadonlyMap<string, C
   return true;
 }
 
-export interface PointLimits {
-  node: number;
-  file: number;
-}
-/** `limitMesh` of the ifcx-param resource profile: the points of one baked node, and of one file. */
-export const POINT_LIMITS: PointLimits = { node: 1_000_000, file: 50_000_000 };
+/** The points of one baked node, and of one file. Intake counts each file before composition; this counts the scene. */
+type PointLimits = IntakeLimits['limitMesh'];
 
 interface VerifiedChild {
   digest: string;
@@ -168,7 +188,7 @@ function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLi
     const verified = {
       digest: digestOf(child),
       topology: storedTopology(child.attributes.get(ATTR.MESH)),
-      inheritedOutput: !!child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key)),
+      inheritedOutput: hasNonMaterialInheritedOutput(child, scene, keys),
       incomplete: !completeBakeTemplates(child, scene),
     };
     cache.set(child, verified);
@@ -219,8 +239,7 @@ function verifyOutput(node: ComposedNode, name: string, expected: unknown, verif
  * What is wrong with one output of a node, for a reader that keeps the others when `checkBakedNodes` finds an error. It
  * is `usable` when the stored bytes match their digest and only a template is missing.
  */
-export function outputFaultReader(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = POINT_LIMITS) {
-  const verifyChild = childVerifier(scene, limits);
+export function outputFaultReader(verifyChild: ChildVerifier) {
   return (node: ComposedNode, name: string, expected: unknown): { error: CarrierError; usable: boolean } | undefined => {
     try {
       const { inheritedOutput, incomplete } = verifyOutput(node, name, expected, verifyChild);
@@ -266,9 +285,18 @@ function checkNode(node: ComposedNode, verifyChild: ChildVerifier): BakedNodeChe
  */
 export function checkBakedNodes(
   scene: ReadonlyMap<string, ComposedNode>,
-  limits: PointLimits = POINT_LIMITS,
+  limits: PointLimits = INTAKE_LIMITS.limitMesh,
 ): Map<ComposedNode, BakedNodeCheck> {
+  return checkNodes(scene, childVerifier(scene, limits));
+}
+
+/** Retrying individual outputs must share the original file budget and verified children. */
+export function checkExportBakes(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = INTAKE_LIMITS.limitMesh) {
   const verifyChild = childVerifier(scene, limits);
+  return { bakes: checkNodes(scene, verifyChild), faultOf: outputFaultReader(verifyChild) };
+}
+
+function checkNodes(scene: ReadonlyMap<string, ComposedNode>, verifyChild: ChildVerifier) {
   const checks = new Map<ComposedNode, BakedNodeCheck>();
   const recorded = new Set<ComposedNode>();
   for (const node of scene.values()) {

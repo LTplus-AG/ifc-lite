@@ -11,7 +11,15 @@ type Definition = ExtrusionDefinitions['sources'][number];
 export interface ProductExtrusions {
   occurrences: { instance: Instance; definition: Definition | null }[];
   diagnostics: string[];
+  /** Metres per length unit of the product's own project. */
   lengthUnitScale: number;
+}
+
+/** The f64 a source key's 16 hex digits stand for; `fallback` when they are not one. */
+function scaleFromBits(bits: string | undefined, fallback: number): number {
+  if (!bits || !/^[0-9a-f]{16}$/i.test(bits)) return fallback;
+  const scale = new DataView(BigUint64Array.of(BigInt(`0x${bits}`)).buffer).getFloat64(0, true);
+  return Number.isFinite(scale) && scale > 0 ? scale : fallback;
 }
 
 /** Selected-product source records, keyed by the retained IFC source identity. */
@@ -29,7 +37,8 @@ export class ExtrusionCache extends AnalyticProductCache<ExtrusionDefinitions, P
         instance, definition: sources.get(JSON.stringify(instance.source)) ?? null,
       })),
       diagnostics: diagnosticsById.get(String(id)) ?? [],
-      lengthUnitScale: result.length_unit_scale,
+      // A file can hold projects with different units (#14634); the source key has the scale of the product's own.
+      lengthUnitScale: scaleFromBits(result.instances[id]?.[0]?.source.length_unit_scale_bits, result.length_unit_scale),
     }]));
   }
 }

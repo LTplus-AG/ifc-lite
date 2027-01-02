@@ -7,11 +7,20 @@
  * the reverse-reference index INVERSE attributes and USEDIN need.
  */
 
+import { ambiguityOf, sourceAmbiguity, type Ambiguity } from '@ifc-lite/encoding';
 import { EntityInstance } from './instance.js';
 import type { InverseMeta } from './schema-meta.js';
 import type { ResolvedEntity, SchemaRuntime } from './schema-runtime.js';
 import { readStepRecord, splitStepRecords, StepRecordError } from './step-reader.js';
 import { Ref, Typed, type Value } from './values.js';
+
+// Keep file-level information off the public Model and RecordProvider surfaces.
+export const modelAmbiguities = new WeakMap<Model, Ambiguity>();
+
+function fromSource(model: Model, ambiguity: Ambiguity | undefined): Model {
+  if (ambiguity) modelAmbiguities.set(model, ambiguity);
+  return model;
+}
 
 export interface RecordProvider {
   syntaxErrors?: string[];
@@ -67,21 +76,16 @@ export function dataStoreRecords(store: StepRecordSource): RecordProvider {
   const saved = new Map<number, { type: string; text: string }>();
   const scannedTypes = new Map<number, string>();
   // Enumerate physical statements because a malformed one may have no index entry.
+  // Duplicate ids keep the last physical record, matching the parser, exporter, and core index.
   for (const r of splitStepRecords(sourceChunks(store.source), message => syntaxErrors.push(message))) {
-    if (ids.has(r.id)) duplicateIds.push(r.id);
-    else {
+    if (ids.has(r.id)) {
+      duplicateIds.push(r.id);
+      saved.set(r.id, r);
+    } else {
+      ids.add(r.id);
       const indexed = byId.get(r.id);
       if (!indexed) saved.set(r.id, r);
       else if (!indexed.type) scannedTypes.set(r.id, r.type);
-    }
-    ids.add(r.id);
-  }
-  if (duplicateIds.length) {
-    // The index may point to any occurrence, including a later well-formed record.
-    const needed = new Set(duplicateIds);
-    for (const r of splitStepRecords(sourceChunks(store.source))) {
-      if (needed.delete(r.id)) saved.set(r.id, r);
-      if (!needed.size) break;
     }
   }
   return {
@@ -103,7 +107,7 @@ export function stepTextRecords(text: string): RecordProvider {
   const syntaxErrors: string[] = [];
   for (const r of splitStepRecords(text, message => syntaxErrors.push(message))) {
     if (records.has(r.id)) duplicateIds.push(r.id);
-    else records.set(r.id, { type: r.type, text: r.text });
+    records.set(r.id, { type: r.type, text: r.text });
   }
   return { duplicateIds, syntaxErrors, ids: () => records.keys(), type: (id) => records.get(id)?.type, text: (id) => records.get(id)?.text };
 }
@@ -131,11 +135,11 @@ export class Model {
   get duplicateIds(): readonly number[] { return this.records.duplicateIds ?? []; }
 
   static fromDataStore(store: StepRecordSource, schema: SchemaRuntime): Model {
-    return new Model(schema, dataStoreRecords(store));
+    return fromSource(new Model(schema, dataStoreRecords(store)), sourceAmbiguity(store.source));
   }
 
   static fromStepText(text: string, schema: SchemaRuntime): Model {
-    return new Model(schema, stepTextRecords(text));
+    return fromSource(new Model(schema, stepTextRecords(text)), ambiguityOf(text));
   }
 
   ids(): readonly number[] {
@@ -164,6 +168,11 @@ export class Model {
       this.instances.set(id, inst);
     }
     return inst ?? undefined;
+  }
+
+  /** Drops the decoded record, for a caller that visits each record once. Not while a population is in use: the next `get` makes a new object. */
+  forget(id: number): void {
+    this.instances.delete(id);
   }
 
   decode(id: number): Value[] {

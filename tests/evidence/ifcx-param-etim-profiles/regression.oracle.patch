@@ -1,0 +1,7 @@
+diff --git a/packages/cli/src/param-etim/definition.ts b/packages/cli/src/param-etim/definition.ts
+--- a/packages/cli/src/param-etim/definition.ts
++++ b/packages/cli/src/param-etim/definition.ts
+@@ -79,2 +79,3 @@
+   if (input.uri !== feature.uri) differs('uri');
++  if ((input.portCode ?? '0') !== (feature.portCode ?? '0')) differs('port code');
+   if (input.part !== part) differs('part');

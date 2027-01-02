@@ -16,7 +16,7 @@ import type { Capability } from '@ifc-lite/extensions';
 import type { SandboxPermissions } from './types.js';
 import type { DecodeValue } from './bridge-unmarshal.js';
 import { HostWorkQueue, isThenable } from './bridge-async.js';
-import { marshalValue } from './bridge-marshal.js';
+import { isUint8Array, marshalValue, type Uint8ArrayMarshaler } from './bridge-marshal.js';
 import { unmarshalArgs } from './bridge-unmarshal.js';
 import { creatorRegistry } from './creator-registry.js';
 import { buildNetworkNamespace } from './bridge-network.js';
@@ -55,6 +55,7 @@ export function buildSchemaNamespaces(
 ): void {
   // Replace typegen placeholders with namespaces scoped to this sandbox's real grants.
   const { decode } = hostWork.getValueDecoder(vm);
+  const uint8ArrayMarshaler = hostWork.getUint8ArrayMarshaler(vm);
   const realNetwork = buildNetworkNamespace(networkGrants, networkTransport);
   const realSemantic = buildSemanticNamespace(semanticGrants, semanticRunner);
   const schemas = NAMESPACE_SCHEMAS.map((s) =>
@@ -62,7 +63,7 @@ export function buildSchemaNamespaces(
   );
   for (const schema of schemas) {
     if (!permissions[schema.permission]) continue;
-    buildNamespace(vm, bimHandle, sdk, schema, context, hostWork, decode);
+    buildNamespace(vm, bimHandle, sdk, schema, context, hostWork, decode, uint8ArrayMarshaler);
   }
 }
 
@@ -74,6 +75,7 @@ function buildNamespace(
   context: BridgeCallContext,
   hostWork: HostWorkQueue,
   decode: DecodeValue,
+  uint8ArrayMarshaler: Uint8ArrayMarshaler,
 ): void {
   // try/finally, not a bare sequence: a throw anywhere in the registration
   // loop would otherwise orphan `nsHandle` (and the in-flight `fn`), and an
@@ -113,10 +115,10 @@ function buildNamespace(
             // schema: a `returns: 'string'` method would hand a number back as
             // a number rather than the `vm.null` the contract promises.
             return hostWork.adopt(vm, result, label, (ctx, value) =>
-              marshalReturn(ctx, value, method.returns) ?? ctx.undefined,
+              marshalReturn(ctx, value, method.returns, uint8ArrayMarshaler) ?? ctx.undefined,
             );
           }
-          return marshalReturn(vm, result, method.returns);
+          return marshalReturn(vm, result, method.returns, uint8ArrayMarshaler);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           // Many `call:` implementations already name themselves in the message
@@ -149,12 +151,17 @@ function marshalReturn(
   vm: QuickJSContext,
   value: unknown,
   type: MethodSchema['returns'],
+  uint8ArrayMarshaler: Uint8ArrayMarshaler,
 ): QuickJSHandle | undefined {
   switch (type) {
     case 'void':
       return undefined;
     case 'string':
       return typeof value === 'string' ? vm.newString(value) : vm.null;
+    case 'stringOrUint8Array':
+      if (typeof value === 'string') return vm.newString(value);
+      if (isUint8Array(value)) return uint8ArrayMarshaler.marshal(vm, value);
+      return vm.null;
     case 'value':
       return marshalValue(vm, value);
   }

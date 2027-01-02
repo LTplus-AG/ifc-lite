@@ -54,10 +54,10 @@ type AttributeXsdIndex = Map<string, Map<string, readonly string[]>>;
 const attributeXsdIndexCache = new Map<IfcSchemaVersion, AttributeXsdIndex>();
 
 function getAttributeXsdIndex(v: IfcSchemaVersion): AttributeXsdIndex | undefined {
-  const list = ATTRIBUTES_BY_VERSION[v]?.();
-  if (!list) return undefined;
+  if (!Object.hasOwn(ATTRIBUTES_BY_VERSION, v)) return undefined;
   const cached = attributeXsdIndexCache.get(v);
   if (cached) return cached;
+  const list = ATTRIBUTES_BY_VERSION[v]();
 
   const index: AttributeXsdIndex = new Map();
   for (const attr of list) {

@@ -25,6 +25,7 @@
 //! | [`directed_closed`] | `GridDiv(1e-4)` | skip triangle | every edge nets to zero |
 //! | [`closed_or_hairline`] | `GridDiv(1e-4)` | skip triangle | zero net, or a bounded T-junction chain |
 //! | [`edge_multiplicity_defects`] | `BitsZeroFolded` | skip triangle | uses per undirected edge |
+//! | `unpaired_edges` | `BitsZeroFolded` | skip triangle | undirected edges without exactly two uses |
 //! | `directed_closed_exact` | `Bits` | reject | every edge nets to zero |
 //! | `undirected_defect_count` | `GridDiv(1e-4)` | skip triangle | uses per undirected edge |
 //! | `strictly_paired_at(k)` | `GridMul(k)` | skip triangle | exactly one use each way |
@@ -47,7 +48,10 @@
 //! the shared test oracles can delegate to it.
 
 mod area;
+mod shell_contact;
+mod shell_winding;
 mod closure;
+mod connected;
 mod hairline;
 mod ledger;
 mod shape;
@@ -56,6 +60,9 @@ mod volume;
 #[cfg(test)]
 pub(crate) mod closure_tests;
 
+pub(crate) use closure::{closure_pitch_in_units, validated_length_unit_scale};
+#[cfg(test)]
+pub(crate) use closure::CLOSURE_PITCH;
 pub use closure::{
     closed_enough_to_emit, directed_closed, directed_closed_exact, is_watertight, strictly_paired_at,
     undirected_defect_count, ClosureVerdict,
@@ -63,12 +70,18 @@ pub use closure::{
 // Named only by tests and the shared test oracles.
 #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_imports))]
 pub use closure::{closed_or_hairline, EdgeMultiplicityDefects};
-// Called there and by the opt-in manifold gate.
-#[cfg_attr(not(any(test, feature = "csg_manifold_gate", feature = "test-support")), allow(unused_imports))]
 pub use closure::edge_multiplicity_defects;
+pub(crate) use closure::unpaired_edges;
 pub(crate) use area::surface_area;
+pub(crate) use connected::edge_connected;
+pub(crate) use hairline::MAX_UNMATCHED;
+pub(crate) use ledger::{bits_zero_folded, NumberedEdgeLedger};
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};
 pub use shape::triangle_shape;
 #[cfg(feature = "test-support")]
 pub use shape::TriangleShape;
 pub use volume::{signed_volume, signed_volume_about, volume_reference};
+// The opening-volume check (#14997).
+pub(crate) use area::{cut_measures, triangle_balance, CutMeasures};
+pub(crate) use shell_winding::{has_conflicting_shell_winding, winding};
+pub(crate) use volume::referenced_bounds;

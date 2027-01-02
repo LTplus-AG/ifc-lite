@@ -490,8 +490,7 @@ fn lofted_output_beyond_the_f32_range_is_refused_14048() {
 
 /// #14048. Depth and profile points must fit the f32 mesh. A unit square at
 /// depth 1e39 came back `Ok` with 12 infinite position components, and a NaN
-/// outer corner, which the aspect-ratio bounding box ignores, skipped the caps
-/// and came back with 4 NaN positions and 24 NaN normals.
+/// outer corner once skipped the caps and came back with 4 NaN positions and 24 NaN normals.
 #[test]
 fn extrusion_beyond_the_f32_range_is_refused_14048() {
     let with_voids = |p: &Profile2D| crate::profile::Profile2DWithVoids::from_profile(p.clone());

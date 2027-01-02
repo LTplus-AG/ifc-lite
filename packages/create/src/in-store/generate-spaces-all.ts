@@ -26,7 +26,10 @@ import {
 } from './generate-spaces.js';
 import { existingSpaceFootprintsByStorey, type OverlayWallReader } from './extract-walls.js';
 import { authoredScalar, createOverlayLookup, effectiveStoreyIds } from './spatial-children.js';
+import { hasSeveralProjects } from './element-length-unit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
+import { effectiveStoreyElevation } from './room-storey-elevation.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 
 /** Snap tolerances tried, in order, when `snap: 'auto'`. First that encloses
  *  rooms wins (least over-merging); else the largest is used. */
@@ -107,6 +110,8 @@ export function listStoreys(store: IfcDataStore, overlay?: OverlayWallReader): S
   const scale = store.source
     ? safeLengthUnitScale(store.source, store.entityIndex, 'listStoreys') ?? 1
     : 1;
+  // The parsed hierarchy holds the storeys of the first project only (#14634).
+  const laterElevation = (id: number) => hasSeveralProjects(store) ? effectiveStoreyElevation(store, null, id) : 0;
   const list = effectiveStoreyIds(store, lookup).map((id) => {
     const authored = lookup.createdAttributes(id);
     if (authored) {
@@ -121,7 +126,7 @@ export function listStoreys(store: IfcDataStore, overlay?: OverlayWallReader): S
     return {
       id,
       name: store.entities.getName(id) || `Storey #${id}`,
-      elevation: elevs?.get(id) ?? 0,
+      elevation: elevs?.get(id) ?? laterElevation(id),
     };
   });
   list.sort((a, b) => a.elevation - b.elevation);
@@ -139,6 +144,9 @@ export function generateSpaces(
   const selected = want === undefined || want === 'all'
     ? all
     : all.filter((s) => want.includes(s.id));
+
+  // Before the first storey is written: a refusal further on would leave the earlier ones changed.
+  if (!options.dryRun) assertElementUnit(store, editor.getMutationView(), selected.map((st) => st.id));
 
   // Per-space dedup: skip detected rooms that overlap an existing space, while
   // still emitting non-overlapping rooms on the same storey. `force` opts out.

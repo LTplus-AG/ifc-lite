@@ -7,9 +7,9 @@ name: Release PR cadence
 # Queues the Version Packages PR (`changeset-release/main`) about twice a day
 # instead of on every regeneration, behind the repo variable CI_RELEASE_CADENCE.
 #
-# With the cadence on, release.yml leaves the label alone and this workflow
-# adds `queue` once per window (09:00 and 17:00 UTC), unless there is
-# no open release PR, it is a draft, a check on its head is red, its head
+# With the cadence on, release.yml leaves the label alone; this workflow and
+# version-packages.yml share the same decision, which adds `queue` once per window (09:00 and 17:00 UTC), unless there is
+# no open release PR, it is held or a draft, a check on its head is red, its head
 # moved while the checks were read, or a person took the label off it in this
 # window (that holds until the next window). Once on, the label stays through every
 # regeneration until that release lands; nothing here or in release.yml takes
@@ -17,8 +17,8 @@ name: Release PR cadence
 #
 # Every 15 minutes, because scheduled events are best-effort (the two daily
 # crons of the first version fired once in 24 hours): each run asks whether
-# the current window is served yet, so a dropped or late run is made up by the
-# next one. Why, and the #12205 timeline: the header of
+# the current window is served yet, so a dropped or late run can be made up
+# by the next cron or version refresh. Why, and the #12205 timeline: the header of
 # scripts/ci-release-cadence.mjs, which holds the decision; its tests sit
 # beside it.
 #

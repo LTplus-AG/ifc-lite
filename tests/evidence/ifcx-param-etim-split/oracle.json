@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "LTplus-AG/ifcx-param#94: let a second --part silently rename the same value. Keep the new package module available to the importer tests.",
+  "key": "packages/cli/src/param-etim/packages.ts",
+  "mutation": "tests/evidence/ifcx-param-etim-split/regression.oracle.patch",
+  "test": "packages/cli/src/param-etim/import.test.ts"
+}

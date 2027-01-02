@@ -34,7 +34,7 @@ export function liveSetReader(
     const inFile = entry(saved, entityId, () => savedQuantities(store, entityId)).get(setName);
     for (const name of inFile?.keys() ?? []) names.add(name);
     return [...names].some((name) => {
-      const row = view.getQuantityMutation?.(entityId, setName, name);
+      const row = view.getQuantityMutation?.(entityId, setName, name, { includeReplaced: true });
       return row !== undefined && differs(row, inFile?.get(name) ?? []);
     });
   });

@@ -8,6 +8,7 @@ import { editOwnershipRefusal } from '@ifc-lite/export';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { conformsTo, schemaRegistry } from './schema-attributes.js';
 import type { SpatialAnchorSchema } from './anchor.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { placementInAncestor, placementRelativeTo, refId, type Frame3 } from './host-geometry-frame.js';
 
 const OP = 'reassignElementsToStoreyInStore';
@@ -59,7 +60,8 @@ function planningInventory(store: IfcDataStore, view: MutablePropertyView) {
   class CachedReader extends AnchorEntityReader {
     private readonly records = new Map<number, ReturnType<AnchorEntityReader['entity']>>();
     override entity(id: number) {
-      if (!this.records.has(id)) this.records.set(id, super.entity(id));
+      // A split copies the reviewed membership, including omitted text slots.
+      if (!this.records.has(id)) this.records.set(id, super.entity(id, 'copy'));
       return this.records.get(id) ?? null;
     }
   }
@@ -86,6 +88,8 @@ function planWithInventory(store: IfcDataStore, view: MutablePropertyView, selec
   destinationStoreyId: number, inventory: Inventory): StoreyReassignmentPlan {
   if (!selectedIds.length || selectedIds.length > 200 || new Set(selectedIds).size !== selectedIds.length) fail('select 1–200 distinct products');
   if (sourceStoreyId === destinationStoreyId) fail('source and destination storeys must differ');
+  // The lengths stay as they are written, so in a project with another unit they would mean something else.
+  assertElementUnit(store, view, [sourceStoreyId, destinationStoreyId]);
   const { reader, registry, outgoing, incomingById, relationOrder, guidCounts, ownership } = inventory;
   const storeyPlacement = (id: number) => {
     const entity = reader.entity(id);

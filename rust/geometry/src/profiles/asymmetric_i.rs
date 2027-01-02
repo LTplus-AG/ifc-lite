@@ -49,10 +49,10 @@ impl AsymmetricI {
             };
         let positive = |value: Option<f64>, name: &str| match value {
             Some(x) if x.is_finite() && x > 0.0 => Ok(x),
-            Some(_) => Err(Error::geometry(format!(
+            Some(_) => Err(Error::geometry_fmt(format_args!(
                 "AsymmetricI {name} must be positive"
             ))),
-            None => Err(Error::geometry(format!("AsymmetricI missing {name}"))),
+            None => Err(Error::geometry_fmt(format_args!("AsymmetricI missing {name}"))),
         };
         let bottom_width = positive(width.and_then(|s| profile.real_at(s)), width_name)?;
         let top_width = positive(profile.real_at(Shape::TOP_FLANGE_WIDTH), "TopFlangeWidth")?;
@@ -66,7 +66,7 @@ impl AsymmetricI {
             Some(v) => v
                 .as_float()
                 .filter(|x| x.is_finite() && *x >= 0.0)
-                .ok_or_else(|| Error::geometry(format!("AsymmetricI invalid {name}"))),
+                .ok_or_else(|| Error::geometry_fmt(format_args!("AsymmetricI invalid {name}"))),
         };
         // WR3 permits the bottom thickness to stand in for an omitted top value.
         let top = optional(
@@ -76,12 +76,12 @@ impl AsymmetricI {
         )?;
         let top_flange_thickness = positive(Some(top), "TopFlangeThickness")?;
         if web_thickness >= bottom_width.min(top_width) {
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "AsymmetricI WebThickness must be less than {width_name} and TopFlangeWidth"
             )));
         }
         if overall_depth <= bottom_flange_thickness + top_flange_thickness {
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "AsymmetricI OverallDepth must exceed {thickness_name} + TopFlangeThickness"
             )));
         }

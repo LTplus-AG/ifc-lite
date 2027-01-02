@@ -79,8 +79,8 @@
 //! Welding is not the only stage that can make two occurrences disagree. Anything
 //! that edits INDICES after the bake can too, and two do: `degenerate::clean`
 //! compares a triangle height computed from f32 world positions against an
-//! ABSOLUTE threshold, and `mesh_orient`'s adjacency grid is 10 um, which is
-//! finer than the f32 world grid at 128 m and beyond (one ULP there is 1.5e-5 m).
+//! ABSOLUTE threshold, and `mesh_orient` compares boundary gaps using
+//! the stored f32 rounding intervals, whose widths vary with placement.
 //! Either can drop or reorient a different triangle in one occurrence than in
 //! another, and `instancing::group` rejects a group whose members' index buffers
 //! differ, which is the #4103 symptom reached by another route. UNMEASURED: this

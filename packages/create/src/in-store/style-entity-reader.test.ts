@@ -66,9 +66,25 @@ it('#13360 code review round 5 finding 2 falls back to metadata resolution when 
   ]);
 });
 
+it('#14996 rejects a malformed colour SELECT before scanning a created rendering for edits', async () => {
+  const { editor, store, view } = await fixture('IFC4');
+  const id = editor.addEntity('IfcSurfaceStyleRendering', [
+    '#30', 0.7, 1, '.0.', null, null, null, null, '.FLAT.',
+  ]).expressId;
+  editor.setAttribute(id, 'Transparency', '0.4');
+  expect(stepRecords.effectiveCreatedRecord(view, id, 'IFC4')?.notWritten).toEqual([
+    expect.stringContaining('TransmissionColour'),
+  ]);
+  expect(createStyleEntityReader(store, editor, 'exported')(id)?.attributes.slice(0, 4)).toEqual([
+    30, 0.4, ['IFCNORMALISEDRATIOMEASURE', 1], null,
+  ]);
+});
+
+// Keep the malformed enum in ReflectanceMethod. A colour SELECT rejects
+// it before the overlay scanner sees the argument list (#14996).
 it('#13360 code review round 6 finding 3 refuses unwritable renderings and non-scan errors while keeping non-rendering scan fallback', async () => {
   const { editor, store } = await fixture('IFC4');
-  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, null, null, null, null, null, '.0.']).expressId;
   editor.setAttribute(rendering, 'Transparency', '0.4');
   expect(() => createStyleEntityReader(store, editor, 'exported')(rendering)).toThrow(/invalid STEP argument list/);
 
@@ -85,21 +101,23 @@ it('#13360 code review round 6 finding 3 refuses unwritable renderings and non-s
 
 it('#13360 code review round 7 finding 3 keeps authored metadata fallback for unscannable renderings', async () => {
   const { editor, store } = await fixture('IFC4');
-  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, null, null, null, null, null, '.0.']).expressId;
   editor.setAttribute(rendering, 'Transparency', '0.4');
   expect(() => createStyleEntityReader(store, editor, 'exported')(rendering)).toThrow(/invalid STEP argument list/);
-  expect(createStyleEntityReader(store, editor)(rendering)?.attributes.slice(0, 4)).toEqual(['#30', 0.4, 1, '.0.']);
+  expect(createStyleEntityReader(store, editor)(rendering)?.attributes).toEqual(['#30', 0.4, 1, null, null, null, null, null, '.0.']);
 
-  const badRendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, [Number.NaN]]).expressId;
+  const badRendering = editor.addEntity('IfcSurfaceStyleRendering', [
+    '#30', 0.7, { typed: { type: 'IfcNormalisedRatioMeasure', value: Number.NaN } },
+  ]).expressId;
   editor.setAttribute(badRendering, 'Transparency', '0.4');
   expect(() => createStyleEntityReader(store, editor)(badRendering)).toThrow(/Cannot write NaN/);
 });
 
 it('#13360 code review round 8 finding 2 refuses unscannable renderings with a rejected Transparency edit in authored mode', async () => {
   const { editor, store } = await fixture('IFC4');
-  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, null, null, null, null, null, '.0.']).expressId;
   const authored = createStyleEntityReader(store, editor);
-  expect(authored(rendering)?.attributes.slice(0, 4)).toEqual(['#30', 0.7, 1, '.0.']);
+  expect(authored(rendering)?.attributes).toEqual(['#30', 0.7, 1, null, null, null, null, null, '.0.']);
 
   for (const bad of ['n/a', 'Infinity', '-Infinity', 'NaN', '$']) {
     editor.setAttribute(rendering, 'Transparency', bad);
@@ -108,9 +126,20 @@ it('#13360 code review round 8 finding 2 refuses unscannable renderings with a r
 
   // Round 7 fallback remains intact for writer-accepted Transparency edits.
   editor.setAttribute(rendering, 'Transparency', '0.4');
-  expect(authored(rendering)?.attributes.slice(0, 4)).toEqual(['#30', 0.4, 1, '.0.']);
+  expect(authored(rendering)?.attributes).toEqual(['#30', 0.4, 1, null, null, null, null, null, '.0.']);
   editor.setAttribute(rendering, 'Transparency', '');
-  expect(authored(rendering)?.attributes.slice(0, 4)).toEqual(['#30', null, 1, '.0.']);
+  expect(authored(rendering)?.attributes).toEqual(['#30', null, 1, null, null, null, null, null, '.0.']);
+});
+
+it.each([true, false])('#14891 reads the latest exported name after a second edit (revision available: %s)', async revisioned => {
+  const { editor, store, view } = await fixture('IFC4');
+  // The viewer's overlay-only editor exposes a partial view without a revision.
+  if (!revisioned) Object.defineProperty(view, 'getMutationRevision', { value: undefined });
+  const read = createStyleEntityReader(store, editor, 'exported');
+  editor.setAttribute(25, 'Name', 'First');
+  expect(read(25)?.attributes[2]).toBe('First');
+  editor.setAttribute(25, 'Name', 'Second');
+  expect(read(25)?.attributes[2]).toBe('Second');
 });
 
 it('#13360 code review round 10 finding 1 returns the unedited source entity for edited unreadable source records', async () => {
@@ -245,9 +274,16 @@ it('#13360 code review round 12 finding 4 bypasses the source record memo for ar
   const read = createStyleEntityReader(store, editor, 'exported');
   const decodes = vi.spyOn(store.source, 'decodeUtf8');
   try {
+    // Styles accepts a list of references. DiffuseColour is a scalar SELECT.
+    editor.setPositionalAttribute(45, 2, ['#29']);
+    expect(read(45)?.attributes[2]).toEqual([29]);
+    expect(read(45)?.attributes[2]).toEqual([29]);
+    expect(decodes).toHaveBeenCalledTimes(2);
+
+    decodes.mockClear();
     editor.setPositionalAttribute(46, 2, [0.2]);
-    expect(read(46)?.attributes[2]).toEqual([0.2]);
-    expect(read(46)?.attributes[2]).toEqual([0.2]);
+    expect(read(46)?.attributes[2]).toEqual(['IFCNORMALISEDRATIOMEASURE', 0.8]);
+    expect(read(46)?.attributes[2]).toEqual(['IFCNORMALISEDRATIOMEASURE', 0.8]);
     expect(decodes).toHaveBeenCalledTimes(2);
 
     decodes.mockClear();

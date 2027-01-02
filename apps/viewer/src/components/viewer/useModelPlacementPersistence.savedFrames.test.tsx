@@ -9,6 +9,7 @@
  */
 
 import '@/test/setup-dom.js';
+import '@/test/placement-locks.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, it } from 'node:test';
 import { act } from 'react';
@@ -19,6 +20,7 @@ import { parsePlacementManifest } from '@/lib/model-placement/manifest';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
 import { emptyPlacementState } from '@/lib/model-placement/state';
 import { useViewerStore, type FederatedModel } from '@/store';
+import { getToasts } from '@/components/ui/toast-store';
 import { cleanup, render } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
 import { useModelPlacementPersistence } from './useModelPlacementPersistence';
@@ -104,3 +106,28 @@ for (const [name, key, written, georeferenced, frame] of FRAMES) for (const besi
     assert.deepEqual([saved?.translation, saved?.rotation, saved?.locked], [PLACE.translation, PLACE.rotation, false]);
   });
 }
+
+function discardSavedPositions() {
+  const action = getToasts().find(item => item.key === 'placement-recovery')?.action;
+  assert.ok(action && !Array.isArray(action));
+  act(() => action.onClick());
+}
+
+it('#15032 discarding a current record cannot resurrect its 1.47 predecessor', async () => {
+  const legacy = record(MAPPED_1_47, entry('house', PLACE));
+  localStorage.setItem(PREFIX + MAPPED_1_47, legacy);
+  localStorage.setItem(PREFIX + MAPPED, '{broken');
+  open([await model('house', 1, ROTATED, true)]);
+  discardSavedPositions();
+  assert.equal(localStorage.getItem(PREFIX + MAPPED_1_47), legacy);
+  open([await model('house', 1, ROTATED, true)]);
+  assert.equal(state().modelPlacement.placements.has('house'), false);
+});
+
+it('#15032 discarding a broken 1.47 record removes that key', async () => {
+  localStorage.setItem(PREFIX + MAPPED_1_47, '{broken');
+  open([await model('house', 1, ROTATED, true)]);
+  discardSavedPositions();
+  assert.equal(localStorage.getItem(PREFIX + MAPPED_1_47), null);
+  assert.equal(localStorage.getItem(PREFIX + MAPPED), null);
+});

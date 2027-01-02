@@ -191,4 +191,25 @@ describe('Model inspector edits (#6232 M2.5)', () => {
     assert.equal(undoDepth(), depth);
     assert.equal(entityName(live(), wall), 'W1');
   });
+
+  it('refuses lone "$" in renameElement, createElementType, and new layer material without writing (#14996 B1)', () => {
+    const depth = undoDepth();
+    const overlay = view.getNewEntities().length;
+    assert.equal(renameElement(MODEL_ID, wall, '$', 'W1'), false);
+    assert.equal(renameElement(MODEL_ID, wall, ' $ ', 'W1'), false);
+    // When the current name is already '$', trim-equal ' $ ' is a no-op (never writes clear sentinel).
+    assert.equal(renameElement(MODEL_ID, wall, ' $ ', '$'), true);
+    assert.equal(view.getAttributeMutationsForEntity(wall).length, 0);
+    assert.equal(createElementType(MODEL_ID, 'wall', '$', wall), null);
+    assert.equal(createElementType(MODEL_ID, 'wall', ' $ ', wall), null);
+    assert.equal(applyMaterialLayers(MODEL_ID, {
+      kind: 'wall', target: 'element', elementId: wall, typeId: null,
+      layers: [{ thickness: 0.2, material: { name: '$' } }],
+    }), null);
+    assert.equal(undoDepth(), depth);
+    assert.equal(view.getNewEntities().length, overlay);
+    assert.equal(entityName(live(), wall), 'W1');
+    assert.deepEqual(typesOfKind(live(), 'wall'), []);
+    assert.deepEqual(materialsOf(live()), []);
+  });
 });

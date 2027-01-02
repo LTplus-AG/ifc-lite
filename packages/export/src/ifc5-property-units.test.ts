@@ -57,10 +57,11 @@ describe('units of properties in an IFCX file (#14990)', () => {
   it('temperatures: °C and °F become kelvin with their zero point, and °F without one keeps its unit', async () => {
     const temperature = (id: number, type: string, more = ''): string => `#${id}=${type}(#80,.THERMODYNAMICTEMPERATUREUNIT.,'DEGREE FAHRENHEIT',#81${more});`;
     const { typed, leftOut } = exported(await model(
-      [['Project', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(20.)')], ['Offset', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(68.)', '#82')], ['NoOffset', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(68.)', '#83')]],
+      [['Project', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(20.)')], ['Offset', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(68.)', '#82')], ['Milli', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(20000.)', '#85')], ['NoOffset', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(68.)', '#83')]],
       '#90=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);',
-      `#80=IFCDIMENSIONALEXPONENTS(0,0,0,0,1,0,0);\n#84=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);\n#81=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(0.5555555555555556),#84);\n${temperature(82, 'IFCCONVERSIONBASEDUNITWITHOFFSET', ',-459.67')}\n${temperature(83, 'IFCCONVERSIONBASEDUNIT')}`));
+      `#80=IFCDIMENSIONALEXPONENTS(0,0,0,0,1,0,0);\n#85=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,.MILLI.,.DEGREE_CELSIUS.);\n#84=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);\n#81=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(0.5555555555555556),#84);\n${temperature(82, 'IFCCONVERSIONBASEDUNITWITHOFFSET', ',-459.67')}\n${temperature(83, 'IFCCONVERSIONBASEDUNIT')}`));
     expect(typed('Project')).toEqual({ type: 'IfcThermodynamicTemperatureMeasure', value: 293.15, unit: 'K' });
+    expect(typed('Milli')).toEqual({ type: 'IfcThermodynamicTemperatureMeasure', value: 293.15, unit: 'K' });
     expect((typed('Offset') as { value: number }).value).toBeCloseTo(293.15, 9);
     expect(typed('NoOffset')).toMatchObject({ value: 68, unit: expect.stringContaining('F') });
     expect(leftOut).toEqual([]);

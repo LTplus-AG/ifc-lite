@@ -7,14 +7,10 @@
  * an edit adds has to change the output or the report, and an edge or node that an edit breaks has to be reported.
  */
 
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
-import { house, moved, node, TETRAHEDRON } from './__test__/ifcx-models.oracle.js';
+import { catalogExample, house, moved, node, TETRAHEDRON } from './__test__/ifcx-models.oracle.js';
 import { exportParametricIfcx } from './export-parametric-ifcx.js';
-
-const catalog = JSON.parse(readFileSync(
-  new URL('../../../../tests/vectors/ifcx-param/catalog-products.ifcx', import.meta.url), 'utf8')) as IfcxFile;
 
 const CLASS = 'bsi::ifc::class';
 const MESH = 'usd::usdgeom::mesh';
@@ -57,6 +53,9 @@ const ADDITIONS: Edit[] = [
   attribute('ifcxparam::value::org.example::thing::width', 2), attribute('ifclite::materials', ['OTHER']),
   attribute('ifcxparam::stale', { status: 'stale' }), attribute('ifcxparam::stale', { status: 'unheard of' }),
   attribute(IFC, { type: { Description: 'extra' } }), attribute(IFC, { occurrence: { Description: 'extra' } }), attribute(IFC, { other: 1 }), attribute(IFC, 'text'),
+  attribute('ifcxparam::catalog', { accessories: { extra: {} } }), attribute('ifcxparam::catalog', { colour: 'red' }), attribute('ifcxparam::catalog', 'text'),
+  attribute('ifcxparam::classification', [{ system: 'S', code: 'C' }]), attribute('ifcxparam::classification', [{}]), attribute('ifcxparam::classification', {}),
+  attribute('bsi::ifc::material', { code: 'STEEL' }), inherit('material', [node('added', undefined, { attributes: { 'bsi::ifc::material': { code: 'STEEL' } } })]),
   child('Prop', [node('added', undefined, { attributes: { 'org.example::prop::Extra': 1 } })]),
   child('Shape', [node('added', undefined, { mesh: true })]), child('Clearance.extra', [node('added', undefined, { mesh: true })]),
   child('Void', [node('added', undefined, { mesh: true })]),
@@ -126,7 +125,7 @@ async function silent(
 }
 const reported = (before: { reports: Set<string> }, after: { reports: Set<string> }): boolean => [...after.reports].some(report => !before.reports.has(report));
 
-describe.each([['the catalogue example', catalog], ['a house', house()]])('one edit of %s', (_, file) => {
+describe.each([['the catalogue example', catalogExample()], ['a house', house()]])('one edit of %s', (_, file) => {
   it('adds nothing that neither the output nor the report shows', async () => {
     expect(await silent(file, ADDITIONS, (before, after) => before.content !== after.content || reported(before, after))).toEqual([]);
   }, 120_000);

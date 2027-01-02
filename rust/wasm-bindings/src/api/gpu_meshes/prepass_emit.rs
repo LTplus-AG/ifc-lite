@@ -26,6 +26,7 @@ pub(super) fn emit_scanned(
         index: entity_index_arc,
         mut discovery,
         plane_angle_to_radians,
+        first_scales,
         oversized_id_count,
         malformed_record_found,
         external_styles,
@@ -62,6 +63,9 @@ pub(super) fn emit_scanned(
             "malformedRecordFound",
             &malformed_record_found.into(),
         ); // #3695
+        if discovery.has_blob_texture {
+            crate::api::set_js_prop(&index_event, "hasBlobTexture", &true.into());
+        }
         crate::js_catch::call1(on_event, &JsValue::NULL, &index_event.into())?;
     }
 
@@ -88,6 +92,9 @@ pub(super) fn emit_scanned(
         let styles_event =
             super::prepass_styles::styles_payload(&resolved, &geometry_finishes, &mut decoder);
         crate::api::set_js_prop(&styles_event, "type", &"styles".into());
+        if discovery.has_blob_texture {
+            crate::api::set_js_prop(&styles_event, "hasBlobTexture", &true.into());
+        }
         crate::js_catch::call1(on_event, &JsValue::NULL, &styles_event.into())?;
     }
 
@@ -103,6 +110,18 @@ pub(super) fn emit_scanned(
         &mut decoder,
         planning == KeyPlanning::Capped,
     )?;
+    if discovery.project_ids.len() > 1 {
+        let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::resolve(
+            content,
+            &discovery.project_ids,
+            &first_scales,
+            &mut decoder,
+        );
+        if let Some(units) = unit_plan.wire_columns(buffered_jobs, &discovery.type_candidate_spans) {
+            let ev = super::prepass_events::project_units_to_js(&units, Some("project-units"));
+            crate::js_catch::call1(on_event, &JsValue::NULL, &ev.into())?;
+        }
+    }
     super::prepass_key_plan::emit_prepass_jobs(
         on_event,
         content,

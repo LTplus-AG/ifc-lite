@@ -44,18 +44,32 @@ validation and publication.
 
 ## PDF page projection
 
-1. Upload a PDF in the same source picker. Enter its password if prompted.
+1. Choose **Apply to IFC** if you want the drawing on the surfaces of the
+   chosen objects. Use **Place as reference** for a separate drawing you can
+   move later. For this example, stay in **Apply to IFC** and upload a PDF in
+   the source picker. Enter its password if prompted.
 2. Choose the page and rotation. Drag a crop on the full-page preview, or enter
    its paper margins. Image quality changes raster resolution, not drawing scale.
-3. Under **Drawing scale**, choose two known points A and B on the cropped image
-   and enter their measured building distance in metres. Keyboard users can
-   focus the image, move the cursor with arrow keys, and press Enter to place
-   each point.
+3. Under **Drawing scale**, click two grid intersections on the cropped page.
+   The first click places A and the second places B. For a dimension marked
+   6,000 mm, enter `6` in **Distance A–B (m)**. To fix one point, choose
+   **Point A** or **Point B** and click its new position. The points must be
+   distinct and the distance positive.
+   With the page focused, use the arrow keys to move the cursor by 1% of the
+   image width or height. Hold `Shift` for 10% steps. Press `Enter` to place
+   the active point.
 4. Choose a horizontal or vertical projection plane. Under alignment, enter the
    model coordinates of point A and the rotation of the A–B direction. These
    coordinates use the IFC model's Z-up axes.
-5. Review the shared projection across the selected objects, compare the
-   original, and Apply.
+5. Check that both grid intersections line up with the model and that a
+   line crossing two objects continues across their boundary. Choose
+   **Compare original**, then **Show preview** to switch back. Select **Apply**
+   when the alignment is correct.
+
+If A lines up but B misses, check the distance in metres and the direction
+from A to B. If both points are displaced by the same amount, check the
+model coordinates of A. If the model changed during setup, refresh the
+preview and check the alignment again before applying.
 
 The page has finite bounds. It does not repeat or stretch separately to each
 object. The bake combines the page with the existing surface colour or texture
@@ -131,15 +145,12 @@ placed drawing. Coordinate-frame mismatches leave the registration unavailable
 until it is registered for that frame; renderer origin rebasing preserves its
 engineering position.
 
-The existing 2D drawing canvas also shows visible registered rasters beneath
-the cut geometry. Plan, elevation, mirrored, custom-plane and sheet views project
-the same four engineering corners as 3D; they do not resize the image to its
-screen-aligned bounding box. An edge-on reference has no visible projected area.
-Hide, opacity, frame checks and relinking the original image apply to both views.
-SVG, PDF and Print exports include the committed raster at its registered
-four-corner placement and opacity. Raw section PDFs keep vector cut strokes;
-sheet PDFs use the existing raster-sheet output. DXF export reports visible
-raster references as omitted before continuing.
+Plan, elevation, mirrored, custom-plane and sheet views draw visible registered
+rasters beneath the cut geometry. They project the same four engineering corners
+as 3D instead of stretching the image to a screen-aligned bounding box. An
+edge-on raster has no visible projected area. Hide, opacity, frame checks and
+relinking apply to both views. For how registered rasters appear in SVG, PDF,
+Print and DXF exports, see [Choosing a drawing export](drawing-2d.md#choosing-a-drawing-export).
 These workspace underlays do not become vector drawing entities; use
 **Save into model** for a portable textured IFC annotation.
 
@@ -253,72 +264,10 @@ Some readers, including IfcOpenShell 0.8.2 with its default subtraction setting,
 incorrectly subtract Reference openings again; see the
 [independent interoperability evidence](https://github.com/LTplus-AG/ifc-lite/blob/f98785c722/docs/architecture/evidence/evaluated-openings/README.md).
 
-Native `planAppearance` and `planPageAppearance` requests accept
-`representationPolicy: "evaluatedOccurrence"`; the omitted policy is `"preserve"`.
-Returned `conversions` identify the original item and corner provenance and the
-replacement item. Renderer integrations pass validated global original/replacement
-IDs in `AppearancePreview.begin(owner, { geometryItemRemaps })`; each pair has
-`from` and `to` fields. The renderer freezes these explicit pairs, retains exact
-triangle-corner and ownership checks, and records the pairs in `AppearanceChange`
-for reversible history. Unlisted item-ID changes remain invalid. Opening conversions
-also carry bounded `sourceRemovedMeshes` in canonical native `MeshData` form.
-After validating product/item identity and placement, renderer integrations pass
-`companionOriginals` to `AppearancePreview.begin`; the only permitted transitions
-are those exact untextured originals and an empty mesh list. `sameCompanionParts`
-compares that restoration contract. `companionHidden: true` additionally requires
-the host to prove current hidden visibility and exact canonical source inventory;
-it preserves nonresident originals without uploading or exposing them during
-preparation. Retain the source resources through command history and release them
-when that history is disposed. See the
-[evaluated-occurrence contract](../architecture/appearance-evaluated-occurrences.md).
-
-Renderer integrations preparing an occurrence replacement can call
-`scene.retainInstancedOccurrence(globalId, modelIndex)` after geometry is resident.
-The returned lease has `valid`, `setSuppressed(boolean)`, and `release()` members.
-Suppression removes that occurrence from drawing, picking, and CPU instance
-geometry enumeration while retaining its shared template, current placement,
-selection, and colour override state. Releasing it restores the current user
-hide/isolate state. Model removal or a scene reset invalidates the lease.
-Retained leases prevent CPU geometry release until history releases them.
-
-This resource operation does not create IFC geometry or canonical UV provenance.
-An appearance integration must separately validate the native evaluated mesh and
-its model frame, publish a replacement, and retain the lease for Undo. It must
-release the lease if preparation fails or the preview is discarded.
-
-Opted-in native occurrence plans include canonical `sourcePositions`,
-`sourceNormals`, `sourceOrigin`, `sourceColor`, and `rtcOffset` alongside
-`sourceIndices` in each `conversions` entry. Renderer integrations use that bounded
-IFC Z-up snapshot to prepare one occurrence; reconstructing a GPU instance does
-not supply equivalent source provenance. See the
-[evaluated occurrence contract](../architecture/appearance-evaluated-occurrences.md)
-for units, frame restoration, and eligibility limits.
-
-The viewer passes that canonical source in renderer Y-up coordinates through
-`scene.placeAppearanceSource(mesh)` and then
-`AppearancePreview.begin(owner, { materializedOriginals, geometryItemRemaps })`.
-`getParts(owner)` includes retained canonical originals when the GPU instance is
-visible. Before committing, each history command calls `retainSource(owner)` and
-keeps the returned release function until that command is disposed. Multiple
-commands share one original occurrence; disposing an older command cannot restore
-it beneath a newer edit. `scene.appearanceSourceMesh(mesh)` recovers model-local
-geometry for publication without applying the registered model translation twice.
-These methods are optional on custom renderer adapters; the viewer refuses
-instance conversion if its frame conversion API is unavailable.
-
-For a flat-geometry rebuild, `scene.clearFlatGeometryForRebuild(visibleGeometry,
-loadedModelIndices, sourceGeometry)` validates every retained owner against the
-full loaded source geometry before disposing GPU buffers. Pass hidden models in
-that source inventory to retain their appearance history across hide/show.
-Changed or removed owners lose their old instance lease; ordinary
-`clearFlatGeometry()` and full scene reset still invalidate all such leases.
-
-Authored annotation/captured-object `Name` values and appearance image paths
-must not consist of a reserved mutation wire token (`$`, `*`, `#123`, or
-`.ENUM.`, including surrounding whitespace). Native planners refuse these
-values before returning a plan because the current STEP mutation protocol has
-no unqualified literal-string marker. Ordinary names, including Unicode and
-punctuation, remain unchanged. Preserved page material names use the same rule.
+For native planner and renderer integration details (`planAppearance`,
+`planPageAppearance`, `AppearancePreview`, instance leases, flat-geometry
+rebuilds and reserved STEP wire tokens for authored names and image paths), see
+the [evaluated-occurrence contract](../architecture/appearance-evaluated-occurrences.md#renderer-preview-and-instance-lease-contract).
 
 ### Texturing only some faces
 
@@ -381,7 +330,8 @@ and BIM models.
 
 Use **Download positioned file…** on a scan's model row, in the Point Clouds panel, or in the Local placement
 panel. Apply or cancel the placement preview before downloading. The original
-source is read at full resolution independently of the displayed sample.
+source is read at full resolution independently of the displayed sample. (For
+Gaussian splat captures, see [Download a positioned capture](gaussian-captures.md#download-a-positioned-capture).)
 
 The result is binary PLY in project coordinates, Z up, with the active scan
 alignment and applied model translation baked in. Reopen it without the old

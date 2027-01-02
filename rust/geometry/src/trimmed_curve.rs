@@ -12,6 +12,7 @@ pub(crate) use selectors::TrimSelectors;
 use crate::curve_source::{
     circle_basis, line_basis, mesh_line_basis, trim_angle, trim_point, CartesianTrimRead,
 };
+use crate::placement::note_substitution;
 use crate::Result;
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::TAU;
@@ -92,7 +93,15 @@ pub(crate) fn decode_trimmed_primitive(
                 }
                 TrimRecovery::BasisDefaults | TrimRecovery::BasisDefaultsStrictPoints => {
                     let basis_end = std::array::from_fn(|i| origin[i] + direction[i]);
-                    (first.unwrap_or(origin), second.unwrap_or(basis_end))
+                    let start = first.unwrap_or_else(|| {
+                        note_substitution();
+                        origin
+                    });
+                    let end = second.unwrap_or_else(|| {
+                        note_substitution();
+                        basis_end
+                    });
+                    (start, end)
                 }
             };
             Ok(Some(TrimmedPrimitive::Line { start, end }))
@@ -125,7 +134,15 @@ pub(crate) fn decode_trimmed_primitive(
                     (start, end)
                 }
                 TrimRecovery::BasisDefaults | TrimRecovery::BasisDefaultsStrictPoints => {
-                    (first.unwrap_or(0.0), second.unwrap_or(TAU))
+                    let start = first.unwrap_or_else(|| {
+                        note_substitution();
+                        0.0
+                    });
+                    let end = second.unwrap_or_else(|| {
+                        note_substitution();
+                        TAU
+                    });
+                    (start, end)
                 }
             };
             let sweep_angle = match recovery {

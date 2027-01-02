@@ -9,6 +9,24 @@ export type Mat4 = number[];
 
 export const MAT4_IDENTITY: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
+export function isPlainObject<T>(v: T): v is Exclude<T, null | undefined | boolean | number | string | symbol | bigint | readonly unknown[]> & object {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+export function isValidIndex(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+
+export function arrayItem<T>(arr: readonly T[] | undefined, idx: unknown): T | undefined {
+  return Array.isArray(arr) && isValidIndex(idx) ? arr[idx] : undefined;
+}
+
+export function assertOptionalArray(value: unknown, name: string): void {
+  if (value !== undefined && !Array.isArray(value)) {
+    throw new Error(`GLB: ${name} must be an array`);
+  }
+}
+
 /** Column-major 4x4 multiply `a * b`. */
 export function mat4Mul(a: Mat4, b: Mat4): Mat4 {
   const out = new Array<number>(16);
@@ -24,7 +42,8 @@ export function mat4Mul(a: Mat4, b: Mat4): Mat4 {
 
 /** A node's local transform: its `matrix` (column-major) or a translation matrix. */
 export function nodeLocalMat4(nd: GLTFNode): Mat4 {
-  const finite = (values: number[] | undefined, count: number) => values === undefined || (values.length === count && values.every(Number.isFinite));
+  const finite = (values: number[] | undefined, count: number) =>
+    values === undefined || (Array.isArray(values) && values.length === count && values.every((v) => typeof v === 'number' && Number.isFinite(v)));
   if (!finite(nd.matrix, 16) || !finite(nd.translation, 3) || !finite(nd.rotation, 4) || !finite(nd.scale, 3)) throw new Error('GLB: invalid node transform');
   if (nd.matrix) {
     if (nd.translation || nd.rotation || nd.scale || nd.matrix[3] !== 0 || nd.matrix[7] !== 0 || nd.matrix[11] !== 0 || nd.matrix[15] !== 1) throw new Error('GLB: invalid affine node matrix');

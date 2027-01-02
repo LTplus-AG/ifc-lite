@@ -5,15 +5,17 @@
 /** Strict decoder for durable outbox records. */
 
 import { isRecord, isText } from '../bcf-drafts/draft-codec.js';
+import { isBcfTopicIndex } from '../bcf-topic-number.js';
 import {
   OUTBOX_OPERATIONS, OUTBOX_STATES, type BcfPublication, type OutboxCandidate, type OutboxCheck, type OutboxEntry,
-  type OutboxFailure, type OutboxOperation, type OutboxReceipt, type OutboxState,
+  type OutboxFailure, type OutboxIssueNumber, type OutboxOperation, type OutboxReceipt, type OutboxState,
 } from './outbox-types.js';
 
 export const MAX_OUTBOX_GUID = 200;
 export const MAX_OUTBOX_FAILURE_MESSAGE = 2_000;
 export const MAX_OUTBOX_CANDIDATE_TEXT = 500;
 export const MAX_OUTBOX_DATE = 60;
+const MAX_OUTBOX_ASSIGNED_ID = 200;
 
 export const isValidOutboxGuid = (value: unknown): value is string => isText(value, MAX_OUTBOX_GUID);
 
@@ -25,9 +27,16 @@ export function boundOutboxMessage(message: string): string {
   return clipOutboxText(message, MAX_OUTBOX_FAILURE_MESSAGE);
 }
 
+/** The usable part of a topic's numbering. It is display data: an unusable value is dropped, never a reason to lose a record (#15994). */
+export function outboxIssueNumber({ index, serverAssignedId }: { index?: unknown; serverAssignedId?: unknown }): OutboxIssueNumber {
+  return { ...(isBcfTopicIndex(index) ? { index } : {}), ...(isText(serverAssignedId, MAX_OUTBOX_ASSIGNED_ID) ? { serverAssignedId } : {}) };
+}
+
 const FAILURES: ReadonlyArray<OutboxFailure['code']> = ['auth', 'permission', 'vocabulary', 'rejected', 'no-response', 'server-error',
   'conflict-exists', 'interrupted', 'confirmed-absent', 'discarded'];
-const CAUSES: ReadonlyArray<NonNullable<OutboxFailure['cause']>> = ['payload-field', 'topic-unknown', 'action-denied'];
+const CAUSES: ReadonlyArray<NonNullable<OutboxFailure['cause']>> = ['payload-field', 'topic-unknown', 'action-denied',
+  'receipt-id', 'receipt-credential', 'journal-unrecorded', 'server-status', 'server-error', 'server-answer', 'server-unreachable', 'no-reply', 'remote-failure', 'server-denied',
+  'matches-rejected'];
 const NOTE_CODES: ReadonlyArray<NonNullable<OutboxCheck['noteCode']>> = ['list-incomplete', 'other-author', 'flow-title', 'flow-comment',
   'topic-unknown', 'topic-differs'];
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -42,7 +51,7 @@ function receipt(value: unknown): OutboxReceipt | null {
     || value.topicActions !== undefined && !strings(value.topicActions)
     || value.fields !== undefined && !isRecord(value.fields)) return null;
   return { remoteGuid: value.remoteGuid, at: value.at, evidence: value.evidence as OutboxReceipt['evidence'],
-    ...(value.topicActions ? { topicActions: [...value.topicActions as string[]] } : {}),
+    ...(value.topicActions ? { topicActions: [...value.topicActions as string[]] } : {}), ...outboxIssueNumber(value),
     ...(value.fields !== undefined ? { fields: JSON.parse(JSON.stringify(value.fields)) as Record<string, unknown> } : {}) };
 }
 
@@ -64,7 +73,7 @@ function candidate(value: unknown): OutboxCandidate | null {
   const date = clippedOptional(value.date, MAX_OUTBOX_DATE);
   if (title === null || author === null || date === null) return null;
   return { guid: value.guid, ...(title !== undefined ? { title } : {}),
-    ...(author !== undefined ? { author } : {}), ...(date !== undefined ? { date } : {}),
+    ...(author !== undefined ? { author } : {}), ...(date !== undefined ? { date } : {}), ...outboxIssueNumber(value),
     ...(value.fields !== undefined ? { fields: JSON.parse(JSON.stringify(value.fields)) as Record<string, unknown> } : {}) };
 }
 
@@ -102,7 +111,7 @@ export function decodeEntry(value: unknown): OutboxEntry | null {
     && !isValidOutboxGuid(value.receipt.remoteGuid) && isText(value.receipt.at, 40);
   const decodedReceipt = legacyBadReceipt || value.receipt === undefined ? undefined : receipt(value.receipt);
   const decodedFailure: OutboxFailure | null | undefined = legacyBadReceipt
-    ? { code: 'no-response', message: 'BCF server receipt has no valid identifier.', at: (value.receipt as { at: string }).at }
+    ? { code: 'no-response', cause: 'receipt-id', message: 'BCF server receipt has no valid identifier.', at: (value.receipt as { at: string }).at }
     : value.failure === undefined ? undefined : failure(value.failure);
   // A bad legacy check snapshot (e.g. a server candidate with a >200-char GUID saved by an earlier
   // build) must never drop the entry or lock the project: discard the stale check and keep the entry.
@@ -125,11 +134,12 @@ export function decodeEntry(value: unknown): OutboxEntry | null {
     ...(value.baseline !== undefined ? { baseline: JSON.parse(JSON.stringify(value.baseline)) as Record<string, unknown> } : {}),
     ...(value.withheld !== undefined ? { withheld: JSON.parse(JSON.stringify(value.withheld)) as Record<string, unknown> } : {}),
     ...(value.topicTypeFrom !== undefined ? { topicTypeFrom: value.topicTypeFrom as string } : {}),
+    ...outboxIssueNumber(value),
   };
 }
 
 export function decodePublication(value: unknown): BcfPublication | null {
-  if (!isRecord(value) || value.version !== 1 || !isText(value.id, 200) || (value.origin !== 'draft' && value.origin !== 'flow')
+  if (!isRecord(value) || value.version !== 1 || !isText(value.id, 200) || (value.origin !== 'draft' && value.origin !== 'flow' && value.origin !== 'panel')
     || !optional(value.batchId, 200) || !optional(value.batchName, 200) || !isRecord(value.target)
     || !isText(value.target.serverUrl, 2_000) || !isText(value.target.projectId, 500) || !optional(value.target.projectName, 500)
     || !isText(value.target.userId, 500, true) || !isText(value.createdAt, 40) || !isText(value.updatedAt, 40)

@@ -183,7 +183,7 @@ fn encode_keyed_batch(mut batch: KeyedBatch, rtc: [f64; 3]) -> Vec<u8> {
     if batch.occurrences.is_empty() {
         return Vec::new();
     }
-    batch.occurrences.sort_by_key(|o| (o.key, o.entity_id));
+    ifc_lite_geometry::stable_sort_by(&mut batch.occurrences, |a, b| (a.key, a.entity_id).cmp(&(b.key, b.entity_id)));
     let mut keys: Vec<u64> = batch.templates.keys().copied().collect();
     keys.sort_unstable();
     encode_keyed_shard(&keys, &batch.templates, &batch.occurrences, rtc)

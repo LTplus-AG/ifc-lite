@@ -289,6 +289,44 @@ describe('CsvConnector.match: tag strategy (#5167)', () => {
  * overlay (`getForEntity`) rather than a raw property table.
  */
 describe('CsvConnector.match: property strategy (#5167)', () => {
+  it('does not write a two-member CSV key to a single member containing a semicolon', () => {
+    const { connector, view } = makeConnector([{ expressId: 1, globalId: 'g1', name: 'East' }]);
+    view.setProperty(1, 'Custom', 'Keys', ['A;B'], PropertyValueType.List);
+    const mapping: DataMapping = {
+      matchStrategy: { type: 'property', psetName: 'Custom', propName: 'Keys', column: 'Keys' },
+      propertyMappings: [{
+        sourceColumn: 'Status', targetPset: 'Custom', targetProperty: 'Status', valueType: PropertyValueType.String,
+      }],
+    };
+    const csv = 'Keys,Status\nA;B,Chosen';
+    const [match] = connector.match(connector.parse(csv), mapping);
+    const result = connector['import'](csv, mapping);
+    expect(view.getPropertyValue(1, 'Custom', 'Status')).toBeNull();
+    expect(result).toMatchObject({ errors: [], unmatchedRows: 1, mutationsCreated: 0 });
+    expect(match).toMatchObject({ matchedEntityIds: [], confidence: 0 });
+
+    // JSON preserves the literal semicolon in a single member.
+    const exact = connector['import']('Keys,Status\n"[""A;B""]",Exact', mapping);
+    expect(exact).toMatchObject({ errors: [], matchedRows: 1, mutationsCreated: 1 });
+    expect(view.getPropertyValue(1, 'Custom', 'Status')).toBe('Exact');
+  });
+
+  it('joins semicolon and JSON lists to the same ordered members only', () => {
+    const { connector, view } = makeConnector([1, 2, 3, 4].map(expressId => ({
+      expressId, globalId: String(expressId), name: 'Wall',
+    })));
+    view.setProperty(1, 'Custom', 'Keys', ['A;B'], PropertyValueType.List);
+    view.setProperty(2, 'Custom', 'Keys', ['A', 'B'], PropertyValueType.List);
+    view.setProperty(3, 'Custom', 'Keys', ['B', 'A'], PropertyValueType.List);
+    view.setProperty(4, 'Custom', 'Keys', [1, 2], PropertyValueType.List);
+    const rows = ['A;B', '["A","B"]', '["A;B"]', '1;2', '[1,2]'].map(Keys => ({ Keys }));
+    const matches = connector.match(rows, {
+      matchStrategy: { type: 'property', psetName: 'Custom', propName: 'Keys', column: 'Keys' },
+      propertyMappings: [],
+    });
+    expect(matches.map(m => m.matchedEntityIds)).toEqual([[2], [2], [1], [4], [4]]);
+  });
+
   it('matches through the SECOND same-named property set (type + occurrence), not just the first', () => {
     // Two entities each carry a TYPE-level and an OCCURRENCE-level
     // "Pset_Common", same name, different Mark values -- the shape

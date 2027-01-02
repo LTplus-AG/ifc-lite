@@ -19,6 +19,7 @@ import { Download } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { LayerRegistryClient, RegistryError } from '@/lib/layers/registry-client';
+import { layerEntityId } from '@/lib/layers/stack';
 import { downloadBlob } from '@/lib/export/download';
 import { PlainButton } from '@/components/ui/plain-button';
 
@@ -97,8 +98,8 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
 
   const selectEntity = useCallback((globalId: string) => {
     const store = useViewerStore.getState();
-    const expressId = store.layerStackPathToId?.get(globalId);
-    if (expressId !== undefined) store.setSelectedEntityIds([expressId]);
+    const entityId = layerEntityId(store, globalId);
+    if (entityId !== undefined) store.setSelectedEntityIds([entityId]);
   }, []);
 
   const download = useCallback(() => {

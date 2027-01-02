@@ -11,7 +11,7 @@ import {
   type ColumnInStoreParams, type ProfiledColumnInStoreParams, type GridColumnBinding,
 } from '@ifc-lite/create';
 import { readAttachedTop } from '../../../../../packages/create/src/in-store/storey/storey-attached.js';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 import { completeAuthoredGeometry } from './authoredGeometryCompletion.js';
@@ -38,8 +38,7 @@ export function addGridColumnIn(
       return { ...column, height };
     });
     if (target.dataStore.spatialHierarchy) {
-      const name = target.view.getNewEntity(build.columnId)?.attributes[2];
-      registerAuthoredElement(target.dataStore.spatialHierarchy, storeyId, build.columnId, 'IFCCOLUMN', typeof name === 'string' ? name : '');
+      registerAuthoredElement(target.dataStore.spatialHierarchy, storeyId, build.columnId, 'IFCCOLUMN', authoredElementName(target.view.getNewEntity(build.columnId)));
     }
     completeAuthoredGeometry(store.getState, modelId, target.dataStore, storeyId, build.columnId, { kind: 'column', params: { ...params, Height: build.height } });
     return { expressId: build.columnId };

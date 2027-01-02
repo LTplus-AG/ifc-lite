@@ -102,3 +102,13 @@ describe('createDataAccessor — getEntitiesByType with entityVisibility (#5184 
     expect(withoutView.getEntitiesByType('IfcDoor')).toEqual([]);
   });
 });
+
+describe('a created entity whose text looks like a STEP token (#14568)', () => {
+  it.each(['#12', '.A.', '*', '$'])('reads the Name %s as that text', (text) => {
+    const accessor = createDataAccessor(makeStore(), undefined, {
+      isDeleted: () => false,
+      getNewEntities: () => [{ expressId: 40, type: 'IfcWall', attributes: ['guid', null, { literal: text }] }],
+    });
+    expect(accessor.getEntityName(40)).toBe(text);
+  });
+});

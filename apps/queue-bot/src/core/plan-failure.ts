@@ -8,8 +8,8 @@
  * and then:
  *
  * - `flake-suspect`: rerun the failed jobs, once per (batch, run). The batch
- *   stays TESTING; the next attempt's result decides. A second failure of a
- *   run already rerun is `pr`.
+ *   stays TESTING. A job timeout has its own retry even after a runner
+ *   loss. A second timeout in the run is `pr` (#15101).
  * - `infra`: never ejects. The consecutive-infra counter goes up; at
  *   `failure.infra_breaker_consecutive` the circuit breaker sets a SAFETY
  *   pause (cause `breaker`), pages, and drops the batch with every PR kept in
@@ -40,14 +40,15 @@
  */
 
 import { bisectGroups } from './batching.js';
-import { classifyBatch, isAggregate, type Classification, type FailureClass } from './classify.js';
+import { classifyBatch, gatedTimeouts, isAggregate, type Classification, type FailureClass } from './classify.js';
 import { jobNameMatches } from './glob.js';
+import { rerunsInFlight, spentTimeoutRetry } from './memory.js';
 import { evaluateRuns, isPassing, latestJobs, settledJob, type BatchResult } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
 import { eject, failureEvidence } from './plan-eject.js';
 import type { BatchEntry, BatchMemory, FailureRecord, JobState, Verdict } from './world.js';
 
-export type FailedResult = Extract<BatchResult, { state: 'failed' }>;
+export type FailedResult = Extract<BatchResult, { state: 'failed' }> & { timeoutRunIds?: number[] };
 
 /** Key prefix of the records fail fast (plan-fail-fast.ts) keeps in `batch.failures`: `early:<runId>#<attempt>`. */
 export const EARLY_KEY_PREFIX = 'early:';
@@ -80,29 +81,30 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedRe
   // Already acted on and the batch dropped; never act twice on one result.
   if (prior && prior.action !== 'decide') return 'discard';
 
-  let cls: Classification;
+  const jobs = latestJobs(b.refSha ?? '', ctx.world.runs);
+  const siblingsFor = (job: JobState) => {
+    const run = jobs.get(job.name)?.run;
+    return run?.jobs.map((sibling) => settledJob(sibling, run) ?? sibling) ?? [];
+  };
+  const timeoutRuns = new Set<number>();
+  const causes = result.failed.flatMap((job) => {
+    const run = jobs.get(job.name)?.run;
+    const dependencies = isAggregate(job) ? gatedTimeouts(job, ctx.policy, siblingsFor(job)) : [];
+    // A same-named shard in a different workflow cannot own this gate's retry.
+    if (run && (job.conclusion === 'timed_out' || dependencies.length)) timeoutRuns.add(run.runId);
+    return [job, ...dependencies];
+  });
+  const judged = timeoutRuns.size ? { ...result, failed: causes, timeoutRunIds: [...timeoutRuns] } : result;
   if (prior?.action === 'decide') {
     const early = b.failures[EARLY_KEY_PREFIX + key];
     const reusedEarly = early?.action === 'decide' && early.decisionId === prior.decisionId;
-    if (!reusedEarly || canReuseEarly(ctx, b, result, early)) {
+    if (!reusedEarly || canReuseEarly(ctx, b, judged, early)) {
       const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
       if (verdict === null) return 'keep';
-      cls = { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` };
-    } else {
-      cls = classifyRequiredFailures(ctx, b, result);
+      return act(ctx, b, judged, key, { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` });
     }
-  } else {
-    cls = classifyRequiredFailures(ctx, b, result);
   }
-  return act(ctx, b, result, key, cls);
-}
-
-function classifyRequiredFailures(ctx: PlanContext, b: BatchMemory, result: FailedResult): Classification {
-  const jobs = latestJobs(b.refSha ?? '', ctx.world.runs);
-  return classifyBatch(result.failed, ctx.policy, (job) => {
-    const run = jobs.get(job.name)?.run;
-    return run?.jobs.map((sibling) => settledJob(sibling, run) ?? sibling) ?? [];
-  });
+  return act(ctx, b, judged, key, classifyBatch(judged.failed, ctx.policy, siblingsFor));
 }
 
 /**
@@ -112,8 +114,7 @@ function classifyRequiredFailures(ctx: PlanContext, b: BatchMemory, result: Fail
  * Null when nothing else failed.
  */
 function withoutRerunsInFlight(ctx: PlanContext, b: BatchMemory, result: FailedResult): FailedResult | null {
-  const inFlight = new Set<string>();
-  for (const [key, f] of Object.entries(b.failures ?? {})) if (f.action === 'rerun') for (const k of key.split(',')) inFlight.add(k);
+  const inFlight = rerunsInFlight(b);
   if (!result.runs.some((r) => inFlight.has(`${r.runId}#${r.attempt}`))) return result;
   // A run being rerun keeps its place: passing jobs stay, every other job reads
   // as pending, so it still outranks an older run's job of the same name (red or
@@ -132,10 +133,10 @@ function withoutRerunsInFlight(ctx: PlanContext, b: BatchMemory, result: FailedR
 function act(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
   const failures = (b.failures ??= {});
   const reruns = (b.reruns ??= []);
-  const fresh = result.runs.every((r) => !reruns.includes(r.runId));
-  const record = (r: FailureRecord): void => {
-    failures[key] = r;
-  };
+  const fresh = result.runs.every(({ runId }) => result.timeoutRunIds?.includes(runId)
+    ? !spentTimeoutRetry(b, runId)
+    : !reruns.includes(runId));
+  const record = (r: FailureRecord): void => { failures[key] = r; };
 
   if ((cls.class === 'flake-suspect' || cls.class === 'infra') && mustWait(ctx, b, result)) return 'keep';
   const refused = refusedOut(b, result);
@@ -148,7 +149,7 @@ function act(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string
           return ejectCulprit(ctx, b, result, key, { class: 'pr', rule: `${cls.rule}; ${refused}` });
         }
         rerun(ctx, b, result, `flake suspect: ${cls.rule}`);
-        record({ class: cls.class, action: 'rerun', rule: cls.rule });
+        record({ class: cls.class, action: 'rerun', rule: cls.rule, timeoutRunIds: result.timeoutRunIds });
         return 'keep';
       }
       return ejectCulprit(ctx, b, result, key, {
@@ -219,7 +220,7 @@ function rerun(ctx: PlanContext, b: BatchMemory, result: FailedResult, why: stri
   const reruns = (b.reruns ??= []);
   for (const r of result.runs) {
     ctx.mutate({ kind: 'rerunFailed', runId: r.runId });
-    reruns.push(r.runId);
+    if (!reruns.includes(r.runId)) reruns.push(r.runId);
   }
   ctx.emit({
     kind: 'alert',

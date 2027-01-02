@@ -9,6 +9,7 @@
  * array shares one.
  */
 
+import { recordSchemaOf } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import type { CopyContext } from './copy-product.js';
 import { hangsFromGrid, localPlacementHop, composeRigid, IDENTITY_FRAME, type CopyVec3, type RigidFrame } from './copy-frame.js';
@@ -142,7 +143,7 @@ export function landOnCrossing(
       if (gridPlacementId === null || !gridFrame) continue;
       const at = [crossing.at[0] / scale, crossing.at[1] / scale] as const;
       try {
-        const { placementId } = gridIntersectionPlacement(ctx.editor, { schema: (ctx.store.schemaVersion ?? 'IFC4') as Parameters<typeof gridIntersectionPlacement>[1]['schema'], lengthUnitScale: scale }, {
+        const { placementId } = gridIntersectionPlacement(ctx.editor, { schema: (recordSchemaOf(ctx.store) ?? 'IFC4') as Parameters<typeof gridIntersectionPlacement>[1]['schema'], lengthUnitScale: scale }, {
           Axes: crossing.IntersectingAxes, GridPlacementId: gridPlacementId,
         }, ctx.store);
         return {

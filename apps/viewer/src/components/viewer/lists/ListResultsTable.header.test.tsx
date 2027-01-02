@@ -15,7 +15,8 @@ import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, StrictMode, useState } from 'react';
 import type { ListGrouping, ListResult } from '@ifc-lite/lists';
-import { render, cleanup, click, activate } from '@/test/render.js';
+import { render, cleanup, click, activate, press } from '@/test/render.js';
+import { recordListRun } from '@/lib/lists/run-provenance';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { installLayout } from '@/test/dom-layout.js';
@@ -68,12 +69,12 @@ const showAllRows = () => click(document.body.querySelector<HTMLElement>('[aria-
 /** The Type cell of each rendered data row, top to bottom. */
 const typeColumn = () => [...document.body.querySelectorAll('button[aria-pressed] > span:nth-child(2)')].map((s) => s.textContent);
 /** Renders a table over `initial`; the returned function re-runs it with another result. */
-function renderRerunnable(initial: ListResult) {
+function renderRerunnable(initial: ListResult, onGroupingChange: (next: ListGrouping | undefined) => void = () => {}) {
   let setResult: (next: ListResult) => void = () => {};
   function Rerunnable() {
     const [current, setCurrent] = useState(initial);
     setResult = setCurrent;
-    return <ListResultsTable result={current} modelUnits={new Map()} onGroupingChange={() => {}} />;
+    return <ListResultsTable result={current} modelUnits={new Map()} onGroupingChange={onGroupingChange} />;
   }
   render(<Rerunnable />);
   return (next: ListResult) => act(() => setResult(next));
@@ -106,6 +107,38 @@ describe('ListResultsTable — column header row', () => {
     click(sortButton('Type'));
     assert.equal(sortArrow('Type'), 'down', 'second click flips to descending');
     assert.deepEqual(typeColumn(), ['Wall', 'Slab', 'Door'], 'rows sorted by Type, descending');
+  });
+
+  it('closes a stale column menu when another saved list reuses the same columns', () => {
+    const run = (id: string) => recordListRun({ ...result }, {
+      id, name: id, columns: result.columns, entityTypes: [], groups: [], createdAt: 1, updatedAt: 1,
+    }, { mutationVersion: 0, geometryContentVersion: 0 });
+    const changes: (ListGrouping | undefined)[] = [];
+    const rerun = renderRerunnable(run('a'), (next) => changes.push(next));
+    const openGroupItem = () => {
+      activate(headerCell('Type').querySelector<HTMLElement>('[aria-label="Column options"]')!);
+      const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((el) => el.textContent?.includes(resolve('lists.columnMenu.groupByThisColumn')));
+      assert.ok(item);
+      return item;
+    };
+
+    click(sortButton('Type'));
+    const cell = headerCell('Type');
+    const width = parseInt(cell.style.width, 10);
+    press(cell.querySelector('button[title]')!, 'ArrowRight');
+    const stale = openGroupItem();
+    rerun(run('a'));
+    assert.equal(stale.isConnected, true, 'rerunning the same list keeps the menu');
+    rerun(run('b'));
+    click(stale);
+    assert.equal(changes.length, 0, 'a delayed click must not group the replacement list');
+    assert.equal(stale.isConnected, false);
+    assert.equal(sortArrow('Type'), 'up');
+    assert.equal(headerCell('Type').style.width, `${width + 10}px`);
+
+    click(openGroupItem());
+    assert.deepEqual(changes.map((change) => change?.columnIds), [['type']]);
   });
 
   it('flips to descending on the second click under StrictMode too (#13689)', () => {
@@ -167,6 +200,36 @@ describe('ListResultsTable — column header row', () => {
     const marks = (label: string) => [...headerCell(label).querySelectorAll('button span')].map((s) => s.textContent);
     assert.ok(marks('Area').includes('Σ'), 'the summed column carries the sum marker');
     assert.ok(!marks('Type').includes('Σ'), 'an unsummed column does not');
+  });
+
+  it('lets a text column lose a saved sum without allowing it to be added again', () => {
+    const changes: (ListGrouping | undefined)[] = [];
+    function Harness() {
+      const [grouping, setGrouping] = useState<ListGrouping | undefined>({
+        columnId: 'storey', columnIds: ['storey'], sumColumnIds: ['type', 'area', 'area', 'deleted'],
+      });
+      return <ListResultsTable result={result} modelUnits={new Map()} grouping={grouping}
+        onGroupingChange={(next) => { changes.push(next); setGrouping(next); }} />;
+    }
+    render(<Harness />);
+    const openSum = () => {
+      activate(headerCell('Type').querySelector<HTMLElement>('[aria-label="Column options"]')!);
+      const item = document.body.querySelector<HTMLElement>('[role="menuitemcheckbox"]');
+      assert.ok(item);
+      return item;
+    };
+    const saved = openSum();
+    assert.equal(saved.getAttribute('aria-checked'), 'true');
+    click(saved);
+    assert.equal(changes.length, 1);
+    assert.deepEqual(changes[0]?.sumColumnIds, ['area']);
+    assert.equal(changes[0]?.columnId, 'storey');
+
+    const removed = openSum();
+    assert.equal(removed.getAttribute('aria-checked'), 'false');
+    assert.equal(removed.getAttribute('aria-disabled'), 'true');
+    click(removed);
+    assert.equal(changes.length, 1);
   });
 
   it('offers the column menu only when grouping can be written back', () => {

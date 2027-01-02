@@ -2,12 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { EntityFlags } from '@ifc-lite/data';
+import { EntityFlags, recordSchemaOf } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, normalizeIfcTypeName, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { ElementsEntityTable } from '@ifc-lite/charts';
 
 function textValue(value: unknown): string {
+  if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
   if (typeof value !== 'string' || value === '$' || value === '*') return '';
   const text = value.trim();
   return text.length >= 2 && text.startsWith("'") && text.endsWith("'")
@@ -22,7 +23,7 @@ function effectiveCreatedRecord(store: IfcDataStore, view: MutablePropertyView, 
     retype: view.getEntityTypeMutation(id)?.newType,
     named: view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
     positional: view.getPositionalMutationsForEntity(id) ?? [],
-  }, store.schemaVersion);
+  }, recordSchemaOf(store));
 }
 
 export interface EffectiveChartRow {

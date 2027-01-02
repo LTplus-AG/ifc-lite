@@ -196,25 +196,28 @@ pub(super) fn inside_triangles(triangles: &[usize], constraints: &[(usize, usize
         let start = constrained.partition_point(|c| *c < e);
         constrained[start..].iter().take_while(|c| **c == e).count() % 2 == 1
     };
-    let mut edges: Vec<((usize, usize), usize)> = Vec::with_capacity(triangles.len());
+    // Edge ends and triangle in one integer, each an index below 2^32.
+    let mut edges: Vec<u128> = Vec::with_capacity(triangles.len());
     for (t, tri) in triangles.chunks_exact(3).enumerate() {
         for k in 0..3 {
-            edges.push((key(tri[k], tri[(k + 1) % 3]), t));
+            let (a, b) = key(tri[k], tri[(k + 1) % 3]);
+            edges.push((a as u128) << 64 | (b as u128) << 32 | t as u128);
         }
     }
     edges.sort_unstable();
+    let triangle = |at: usize| edges[at] as u32 as usize;
     let mut parity: Vec<Option<bool>> = vec![None; count];
     let mut queue = std::collections::VecDeque::new();
     let mut neighbours: Vec<Vec<(usize, bool)>> = vec![Vec::new(); count];
     let mut k = 0;
     while k < edges.len() {
         let mut end = k + 1;
-        while end < edges.len() && edges[end].0 == edges[k].0 {
+        while end < edges.len() && edges[end] >> 32 == edges[k] >> 32 {
             end += 1;
         }
-        let flip = flips(edges[k].0);
+        let flip = flips(((edges[k] >> 64) as usize, (edges[k] >> 32) as u32 as usize));
         if end - k == 1 {
-            let t = edges[k].1;
+            let t = triangle(k);
             if parity[t].is_none() {
                 parity[t] = Some(flip);
                 queue.push_back(t);
@@ -223,7 +226,7 @@ pub(super) fn inside_triangles(triangles: &[usize], constraints: &[(usize, usize
             for a in k..end {
                 for b in k..end {
                     if a != b {
-                        neighbours[edges[a].1].push((edges[b].1, flip));
+                        neighbours[triangle(a)].push((triangle(b), flip));
                     }
                 }
             }

@@ -23,7 +23,8 @@
 export const TEARDOWN_EXEMPTIONS: Readonly<Record<string, string>> = {
   measurementSlice:
     "Torn down by an explicit action call, not the pure teardown seam: `resetViewerState` " +
-    '(store/index.ts) calls `get().resetAllMeasurementState()`, which owns its own full field ' +
+    '(store/createViewerActions.ts) and `clearAllModels` (store/slices/modelSlice.lifecycle.ts) ' +
+    'call `resetAllMeasurementState()`, which owns its own full field ' +
     'list (see that action\'s doc comment for why the list must not be duplicated as a ' +
     "`SliceTeardown`). An action is a side effect a pure teardown may not perform — see " +
     'teardown-registry.ts\'s own module doc, "Slices that are absent".',

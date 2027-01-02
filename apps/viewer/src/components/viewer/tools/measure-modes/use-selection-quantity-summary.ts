@@ -9,8 +9,10 @@ import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
 import { stringToEntityRef, type EntityRef } from '@/store/types';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { extractMaterialPropertiesOnDemand, extractProjectUnits, ProjectUnits, type IfcDataStore, type extractQuantitiesOnDemand } from '@ifc-lite/parser';
+import { getLegacySourceMutationView, isLegacySourceRef } from '@/sdk/adapters/model-compat';
+import { readCurrentProjectUnits, type ProjectUnits, type IfcDataStore, type extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
+import { entityProjectUnits, entityUnitContexts, type EntityUnits } from '@/lib/units/entity-project-units';
 import { pickElementQuantities, rollupQuantities, rollupGeometryVolumes, rollupMeshArea, MEASURABLE_QUANTITY_TYPES, type PickedQuantity } from './quantities';
 import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
 import {
@@ -26,8 +28,11 @@ import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
-import { pickIfcDensity, resolveElementWeight, rollupWeights, classifyWeightUnitKind, type WeightOutcome } from './weight';
-import { siConverterFor, densitySiConverterFor, quantitySetsFor } from './quantity-source';
+import { resolveElementWeight, rollupWeights, classifyWeightUnitKind, type WeightOutcome } from './weight';
+import { siConverterFor, densitySiConverterFor, elementDensity, quantitySetsFor } from './quantity-source';
+
+// A length unit tells entityUnitContexts that this project has its own units.
+const weightUnits = new Set(['LENGTHUNIT', 'MASSUNIT', 'MASSDENSITYUNIT']);
 
 export function useSelectionQuantitySummary() {
   const selectedEntity = useViewerStore((s) => s.selectedEntity);
@@ -200,11 +205,12 @@ export function useSelectionQuantitySummary() {
       plan: storedAreaPlan,
     });
 
-    const unitsCache = new Map<string, ProjectUnits>();
-    // Per model, not per element: resolving MASSDENSITYUNIT walks the unit
+    const unitsCache = new Map<string, EntityUnits<ProjectUnits>>();
+    // Per project, not per element: resolving MASSDENSITYUNIT walks the unit
     // assignment, and a 5000-element selection would otherwise redo it 5000
-    // times for the one answer its model can give.
-    const densityConverters = new Map<string, (value: number) => number>();
+    // times for the one answer its project can give.
+    const liveUnits = new Map<string, ReturnType<typeof entityUnitContexts>>();
+    const densityConverters = new Map<ProjectUnits, (value: number) => number>();
     const typeCaches = new Map<string, Map<number, ReturnType<typeof extractQuantitiesOnDemand>>>();
     const perElement: PickedQuantity[][] = [];
     const geometryVolumes: Array<number | undefined> = [];
@@ -229,18 +235,15 @@ export function useSelectionQuantitySummary() {
         continue;
       }
 
-      let units = unitsCache.get(ref.modelId);
-      if (!units) {
-        units = store.source?.length && store.entityIndex
-          ? extractProjectUnits(store.source, store.entityIndex)
-          : ProjectUnits.empty();
-        unitsCache.set(ref.modelId, units);
+      const state = { models, ifcDataStore, mutationViews };
+      const view = isLegacySourceRef(state, ref.modelId)
+        ? getLegacySourceMutationView(state) ?? undefined : mutationViews.get(ref.modelId);
+      let entityUnits = unitsCache.get(ref.modelId);
+      if (!entityUnits) {
+        entityUnits = entityProjectUnits(store, view);
+        unitsCache.set(ref.modelId, entityUnits);
       }
-      let densityToSi = densityConverters.get(ref.modelId);
-      if (!densityToSi) {
-        densityToSi = densitySiConverterFor(units);
-        densityConverters.set(ref.modelId, densityToSi);
-      }
+      const units = entityUnits.of(ref.expressId);
       let typeCache = typeCaches.get(ref.modelId);
       if (!typeCache) {
         typeCache = new Map();
@@ -248,7 +251,7 @@ export function useSelectionQuantitySummary() {
       }
 
       const { picked, unreadable } = pickElementQuantities(
-        quantitySetsFor(store, ref.expressId, typeCache, mutationViews.get(ref.modelId === 'legacy' ? '__legacy__' : ref.modelId)),
+        quantitySetsFor(store, ref.expressId, typeCache, view),
         siConverterFor(units),
       );
       if (unreadable > 0) unknownUnits += 1;
@@ -278,53 +281,32 @@ export function useSelectionQuantitySummary() {
       const declaredWeight = picked.find(
         (q) => q.quantityType === MEASURABLE_QUANTITY_TYPES.Weight,
       );
-      // Exactly the complement of `resolveElementWeight`'s `no-volume` and
-      // `volume-untrusted` guards — `Number.isFinite(undefined)` is `false`,
-      // so this is one expression for both.
-      const densityCouldMatter = volumeTrusted && Number.isFinite(volume);
-      weightOutcomes.push(
-        resolveElementWeight(
-          declaredWeight
-            ? {
-                declared: { value: declaredWeight.value, provenance: declaredWeight.provenance },
-                volumeTrusted,
-              }
-            : {
-                volume,
-                volumeTrusted,
-                unitKind: classifyWeightUnitKind(units.resolvedForUnitType('MASSUNIT')?.symbol),
-                // Only the file's own density is wired today; there is no
-                // project density library to fall back to (see the module's
-                // `derived-library-density`, which no call site can reach yet).
-                //
-                // Gated on the SAME condition as `extractProjectUnits` above,
-                // and for the same reason: material properties live in
-                // `IfcMaterialProperties` entities that are only reachable by
-                // reading attributes out of the STEP source through
-                // `entityIndex`. A server-parsed store has neither — its
-                // prebuilt tables carry properties and quantities, not
-                // material psets — so there is genuinely no density to read,
-                // and asking anyway walks an index that is not there.
-                //
-                // Gated a SECOND time on the volume, because
-                // `extractMaterialPropertiesOnDemand` re-parses the source
-                // buffer per element and `resolveElementWeight` returns
-                // `no-volume` / `volume-untrusted` BEFORE it ever reads a
-                // density. Without this the panel paid that per-element parse
-                // for every element it was already going to withhold — the one
-                // place the per-model caching above was not applied. It is a
-                // cost guard only: it mirrors the resolver's two volume
-                // refusals, so every element it skips is one whose outcome the
-                // density could not have changed.
-                density: densityCouldMatter && store.source?.length && store.entityIndex
-                  ? pickIfcDensity(
-                      extractMaterialPropertiesOnDemand(store, ref.expressId),
-                      densityToSi,
-                    )
-                  : undefined,
-              },
-        ),
-      );
+      let unitKind = classifyWeightUnitKind(units.resolvedForUnitType('MASSUNIT')?.symbol);
+      let density;
+      if (!declaredWeight && volumeTrusted && Number.isFinite(volume) && store.source?.length && store.entityIndex) {
+        let current: ProjectUnits | null = units;
+        if (view) {
+          let contexts = liveUnits.get(ref.modelId);
+          if (!contexts) {
+            contexts = entityUnitContexts(store, view, (source, edits, id) => readCurrentProjectUnits(source, edits, id, weightUnits));
+            liveUnits.set(ref.modelId, contexts);
+          }
+          current = contexts.of(ref.expressId).value;
+        }
+        if (current && view) unitKind = classifyWeightUnitKind(current.resolvedForUnitType('MASSUNIT')?.symbol);
+        if (unitKind === 'mass') {
+          let toSi = current && densityConverters.get(current);
+          if (!toSi) {
+            toSi = current ? densitySiConverterFor(current) : () => Number.NaN;
+            if (current) densityConverters.set(current, toSi);
+          }
+          density = elementDensity(store, ref.expressId, view, mutationVersion, toSi);
+        }
+      }
+      weightOutcomes.push(resolveElementWeight({
+        declared: declaredWeight,
+        volume, volumeTrusted, unitKind, density,
+      }));
     }
 
     return {

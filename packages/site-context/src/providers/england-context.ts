@@ -8,6 +8,9 @@ import { englandCogTerrainDataset, loadEnglandCogTerrain, type EnglandTerrainOpt
 
 type Terrain = Extract<EnglandTerrainResult, { kind: 'grid' }>;
 
+const COARSE = { code: 'england-terrain-2m', severity: 'info' as const,
+  message: 'For an area this large the terrain has a height every 2 m, averaged from the 1 m survey. Where building heights are measured, that is done at 1 m.' };
+
 /** The panel lists issues, so every gap has to appear there too. */
 const gapIssues = (reasons: readonly string[]) =>
   reasons.map(message => ({ code: 'england-source-gap', severity: 'warning' as const, message }));
@@ -17,10 +20,10 @@ function makeTerrainLayer(result: Terrain, grid: TerrainGrid, referenceHeight: n
   const reasons = [...result.coverage.reasons];
   if (droppedCells) reasons.push('Terrain cells adjoining missing samples were omitted');
   return {
-    kind: 'terrain', complete: reasons.length === 0, attribution: englandCogTerrainDataset.attribution, issues: gapIssues(reasons),
+    kind: 'terrain', complete: reasons.length === 0, attribution: englandCogTerrainDataset.attribution, issues: [...gapIssues(reasons), ...(grid.resolution === 1 ? [] : [COARSE])],
     coverage: { status: reasons.length ? 'partial' : 'complete', requestedExtent: [...result.grid.bounds],
       receivedExtent: reasons.length ? null : [...result.grid.bounds], reasons },
-    provenance: { requests: result.transport.requests, rangeBytes: result.transport.bytes, missingSamples: result.grid.missingSamples, droppedCells },
+    provenance: { samplingMetres: grid.resolution, requests: result.transport.requests, rangeBytes: result.transport.bytes, missingSamples: result.grid.missingSamples, droppedCells },
     features: chunks.map(chunk => ({
       id: `${result.grid.id}/${chunk.row}/${chunk.col}`, sourceObjectId: `${result.grid.id}/${chunk.row}/${chunk.col}`, sourceId: result.source.id,
       origin: chunk.origin, mesh: chunk.mesh, ifcType: 'IfcGeographicElement', name: 'Environment Agency LiDAR terrain',
@@ -35,7 +38,7 @@ export async function loadEnglandContext(options: EnglandTerrainOptions): Promis
   options.signal?.throwIfAborted();
   if (terrain.kind !== 'grid') throw new Error(terrain.message);
   const native = terrain.grid;
-  const grid: TerrainGrid = { origin: { x: native.origin[0], y: native.origin[1] }, resolution: 1,
+  const grid: TerrainGrid = { origin: { x: native.origin[0], y: native.origin[1] }, resolution: native.spacing[0],
     width: native.width, height: native.height, values: native.elevations };
   const e = (options.bounds[0] + options.bounds[2]) / 2, n = (options.bounds[1] + options.bounds[3]) / 2;
   const center = sampleTerrain(grid, e, n);

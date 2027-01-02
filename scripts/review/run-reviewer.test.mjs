@@ -10,18 +10,15 @@
  *
  * `spawn` is injected, so a drained pool, an expired token and a truncated
  * envelope are all reachable without a model, a token or a network.
+ *
+ * That the workflow hands each step its credentials and model lists is tested
+ * by running those steps, in claude-review-lane.test.mjs.
  */
 
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const HERE = dirname(fileURLToPath(import.meta.url));
 import assert from 'node:assert/strict';
 import { classify, checkToken, fenceUntrusted, runReviewer, runReviewerWithFailover, resolveTokens, DISALLOWED_TOOLS } from './run-reviewer.mjs';
 import { buildPrompt } from './review-prompt.mjs';
-import { RETRYABLE_VALIDATION_REASONS } from './retry-prompt.mjs';
 import { applicableClassesFromRaw } from './lib/class-applicability.mjs';
 import { DEFECT_CLASSES } from './lib/defect-classes.mjs';
 
@@ -644,41 +641,6 @@ test('buildPrompt: retryReason PROOF_OF_WORK_FAILED (explicit) matches the uncha
   assert.doesNotMatch(explicit, /terminal sentinel was missing/);
 });
 
-test('THE WIRING: the workflow actually passes the fallback secret', () => {
-  // Without this the failover is dead code that tests green: `resolveTokens`
-  // reads the environment, and the environment is built by the workflow. Static,
-  // because nothing else can reach that step -- it needs a runner and a secret.
-  const wf = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const step = wf.split('- name: Run the reviewer')[1];
-  assert.ok(step, 'the reviewer step must exist');
-  const env = step.split('run:')[0];
-  assert.match(env, /CLAUDE_CODE_OAUTH_TOKEN:\s*\$\{\{\s*secrets\.CLAUDE_CODE_OAUTH_TOKEN\s*\}\}/);
-  assert.match(env, /CLAUDE_CODE_OAUTH_TOKEN_2:\s*\$\{\{\s*secrets\.CLAUDE_CODE_OAUTH_TOKEN_2\s*\}\}/);
-  assert.match(env, /OPENROUTER_API_KEY:\s*\$\{\{\s*secrets\.OPENROUTER_API_KEY\s*\}\}/);
-  assert.match(env, /OPENROUTER_REVIEW_MODELS:\s*\$\{\{\s*vars\.OPENROUTER_REVIEW_MODELS\s*\}\}/);
-  assert.match(env, /OPENAI_API_KEY:\s*\$\{\{\s*secrets\.OPENAI_API_KEY\s*\}\}/);
-});
-
-test('THE WIRING: the validate/retry step carries the same provider chain as the first attempt', () => {
-  const wf = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const step = wf.split('- name: Validate the findings')[1];
-  assert.ok(step, 'the validate step must exist');
-  const env = step.split('run: |')[0];
-  assert.match(env, /OPENROUTER_API_KEY:\s*\$\{\{\s*secrets\.OPENROUTER_API_KEY\s*\}\}/);
-  assert.match(env, /OPENAI_API_KEY:\s*\$\{\{\s*secrets\.OPENAI_API_KEY\s*\}\}/);
-});
-
-test('THE WIRING: the judge step carries its own provider chain and model list', () => {
-  const wf = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const step = wf.split('- name: Judge the findings')[1];
-  assert.ok(step, 'the judge step must exist');
-  const env = step.split('run: |')[0];
-  assert.match(env, /CLAUDE_CODE_OAUTH_TOKEN:\s*\$\{\{\s*secrets\.CLAUDE_CODE_OAUTH_TOKEN\s*\}\}/);
-  assert.match(env, /OPENROUTER_API_KEY:\s*\$\{\{\s*secrets\.OPENROUTER_API_KEY\s*\}\}/);
-  assert.match(env, /OPENROUTER_JUDGE_MODELS:\s*\$\{\{\s*vars\.OPENROUTER_JUDGE_MODELS\s*\}\}/);
-  assert.match(env, /OPENAI_API_KEY:\s*\$\{\{\s*secrets\.OPENAI_API_KEY\s*\}\}/);
-});
-
 // ── THE PROMPT AND THE VALIDATOR MUST READ ONE FIRING SET (#review-lane-disclosure) ──
 //
 // The lane's largest source of red was a hidden oracle: the model had to guess
@@ -729,26 +691,6 @@ test('buildPrompt says nothing fired when nothing fires, leaving not-applicable 
   };
   assert.equal(applicableClassesFromRaw(input).size, 0);
   assert.match(buildPrompt('R', input), /found no site for any class/);
-});
-
-// The retry set lives in TWO places that nothing held together: this Set, and
-// `claude-review.yml`'s bash `grep -oE '^❌ (A|B|...):'` that extracts the reason
-// from the validator's log. The docstring on RETRYABLE_VALIDATION_REASONS claimed
-// this file pinned them to each other; it did not, and adding RAW_UNPARSEABLE to
-// the Set alone changed nothing, because the workflow would never have matched it.
-// Two copies held together only by prose is how they silently diverge.
-test('the workflow grep matches RETRYABLE_VALIDATION_REASONS exactly', () => {
-  const wf = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const m = wf.match(/grep -oE '\^❌ \(([A-Z_|]+)\):'/);
-  assert.ok(m, 'claude-review.yml must still extract the retry reason with a grep over an alternation');
-  const inWorkflow = new Set(m[1].split('|'));
-  const inModule = RETRYABLE_VALIDATION_REASONS;
-  assert.deepEqual(
-    [...inWorkflow].sort(),
-    [...inModule].sort(),
-    'the workflow grep and RETRYABLE_VALIDATION_REASONS must list the same reasons; ' +
-      'a reason in one but not the other is either a retry that never fires or prose that lies',
-  );
 });
 
 test('runReviewerWithFailover combines systemPrompt for legacy array-style fallbacks and splits for opt-in providers', () => {

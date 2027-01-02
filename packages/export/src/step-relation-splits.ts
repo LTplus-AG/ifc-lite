@@ -139,14 +139,24 @@ export function splitRelation(
  */
 function splitGlobalIds(taken: () => Iterable<string | null>): (original: string, part: DefinedRelation) => string {
   let used: Set<string | null> | undefined;
-  return (original, { related, setIds }) => {
-    used ??= new Set(taken());
-    const seed = `rel-split|${original}|${related.join()}|${setIds.join()}`;
-    let globalId = deterministicGlobalId(seed);
-    for (let n = 1; used.has(globalId); n++) globalId = deterministicGlobalId(`${seed}|${n}`);
-    used.add(globalId);
+  return (original, part) => {
+    const known = (used ??= new Set(taken()));
+    const globalId = splitGlobalId(id => known.has(id), original, part);
+    known.add(globalId);
     return globalId;
   };
+}
+
+/**
+ * The GlobalId of a relation split off `original`: named from it and from what the relation holds, so every
+ * export of a model writes the same one, and passed over while `isTaken` says a record has it. The one rule
+ * the merged exporter (`merged-relation-splits.ts`) and the Rust writers (`step_log::split_global_id`) share.
+ */
+export function splitGlobalId(isTaken: (globalId: string) => boolean, original: string, { related, setIds }: DefinedRelation): string {
+  const seed = `rel-split|${original}|${related.join()}|${setIds.join()}`;
+  let globalId = deterministicGlobalId(seed);
+  for (let n = 1; isTaken(globalId); n++) globalId = deterministicGlobalId(`${seed}|${n}`);
+  return globalId;
 }
 
 /** The text an authored value is written as: a plain string, or one marked as literal text (`stepString`). */
@@ -196,7 +206,7 @@ export function splitRelationIds(pass: ExportPass, ctx: PropertySetContext): (re
  *
  * Which relation names a set follows one rule: in the order of the file, each relation
  * takes the first of its sets that no earlier one took, and keeps its record
- * and GlobalId for it. Those the session created follow by number. A reader
+ * and GlobalId for it. Created relations follow in overlay order. A reader
  * takes an element's sets in that same order (#14588). A relation left without
  * a set is not written. A set left without a relation gets a new one beside the
  * first that named it. An element's sets can change places, when an
@@ -249,7 +259,10 @@ export function splitRelationsForIfc2x3(
       && (options.deltaOnly !== true || pass.isOverlayCreated(relId))));
     return inFileOrder(pass, written).map(({ relId, relation }) => before.get(relId) ?? { relId, groups: [relation] });
   }, wanted => assignSets(merged, wanted));
-  for (const { message, elements } of warnings) warnAboutElements(pass, elements, message);
+  for (const { detail, elements } of warnings) {
+    warnAboutElements(pass, elements, detail.message);
+    pass.warningDetails.push(detail);
+  }
 
   const mint = splitRelationIds(pass, ctx);
   for (const [relId, relation] of settled) {
@@ -259,7 +272,10 @@ export function splitRelationsForIfc2x3(
       pass.skipRelationshipIds.add(relId);
       const dropped = droppedRelationEditWarning(ctx, relId);
       // The relation itself is not in the file: the line is of use while one of its elements is.
-      if (dropped !== null) warnAboutRecords(pass, relation.related, dropped);
+      if (dropped !== null) {
+        warnAboutRecords(pass, relation.related, dropped.message);
+        pass.warningDetails.push(dropped);
+      }
       continue;
     }
     const listed = new Set(relation.related);
@@ -274,7 +290,7 @@ export function splitRelationsForIfc2x3(
 }
 
 /** Which relation of `merged` names which set, by the rule of {@link splitRelationsForIfc2x3}; a set in `wanted` goes to that relation. */
-function assignSets(merged: readonly MergedRelation[], wanted: ReadonlyMap<number, number>) {
+export function assignSets(merged: readonly MergedRelation[], wanted: ReadonlyMap<number, number>) {
   /** Set → the elements that carry it, and the first relation naming it. */
   const carried = new Map<number, { readonly related: Set<number>; readonly first: number }>();
   /** Relation → the set its own line names; and every set so named. */
@@ -308,10 +324,10 @@ function assignSets(merged: readonly MergedRelation[], wanted: ReadonlyMap<numbe
   return { carried, setOf, added, home };
 }
 
-/** `relations` as a reader of the output meets them: those of the file where they stand, then the created ones by number. */
+/** Stable sort keeps created rows in effective.byType order, as createdRowsSnapshot writes them. */
 function inFileOrder(pass: ExportPass, relations: Iterable<readonly [number, DefinedRelation]>): Array<{ relId: number; relation: DefinedRelation }> {
   return Array.from(relations, ([relId, relation]) => ({ relId, relation, at: pass.isOverlayCreated(relId) ? Infinity : pass.effective.get(relId)?.byteOffset ?? Infinity }))
-    .sort((a, b) => a.at === b.at ? a.relId - b.relId : a.at - b.at);
+    .sort((a, b) => a.at === b.at ? 0 : a.at - b.at);
 }
 
 /** Whether the output filter lets the relation's line through. */

@@ -16,6 +16,8 @@ import { parseOmittedTypeRecords } from './omitted-type-records.js';
 import { forwardKeyPlan } from './global-instance-plan.js';
 import { launchSparsePrepass, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import { postStreamingPrepass } from './pool-setup.js';
+import { unitRefusal } from './unit-refusal.js';
+import { hasPrepassClass, PREPASS_CLASS_BLOB_TEXTURE } from './prepass-routing.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
 import type { SharedSourceBacking } from './blocked-source-types.js';
 
@@ -54,6 +56,7 @@ export function installPoolPrepass(host: PrepassHost) {
     fileSource, snapshot, ensureSharedBuffer, broadcastSetup, wholeFileFallback } = host;
   // Pre-pass worker drives the entire pipeline via streaming events.
   let prepassMeta: PrepassMeta | null = null;
+  let refusal: ReturnType<typeof unitRefusal>;
   let prepassJobsTotal = 0;
   let omittedTypeRecords: number | undefined;
   let prepassDone = false;
@@ -78,6 +81,7 @@ export function installPoolPrepass(host: PrepassHost) {
   // A sparse launch needs the pool's source and index gates. Otherwise deliver
   // the index early and fan out styles before starting the sharded pre-pass.
   const onStitched: ShardedPrepassHost['onStitched'] = (stitched, pieces) => {
+    if (hasPrepassClass(stitched.classes, PREPASS_CLASS_BLOB_TEXTURE)) setup.noteBlobTexture();
     const ids = stitched.ids, starts = stitched.starts, lengths = stitched.lengths;
     const sharedBuffer = host.sharedBuffer();
     entityIndexDeliveredEarly = true;
@@ -140,12 +144,18 @@ export function installPoolPrepass(host: PrepassHost) {
           needsShift: evt.needsShift as boolean,
           buildingRotation: (evt.buildingRotation as number | null | undefined) ?? null, siteOrigin: (evt.siteOrigin as Float64Array | null | undefined) ?? null,
         };
+        refusal = unitRefusal(prepassMeta.unitRefused);
         console.log(`[stream] meta @ ${elapsed()}ms unitScale=${prepassMeta.unitScale} rtc=[${(prepassMeta.rtcOffset[0]).toFixed(0)},${(prepassMeta.rtcOffset[1]).toFixed(0)},${(prepassMeta.rtcOffset[2]).toFixed(0)}]`);
         shardPrepass.maybeDispatchFinalize();
         dispatch.start(prepassMeta);
         wake();
       } else if (evt.type === 'jobs') {
         const jobsArr = evt.jobs as Uint32Array;
+        const event = refusal?.add(jobsArr);
+        if (event) {
+          eventQueue.push(event);
+          wake();
+        }
         // Parallel per-job affinity keys (#1130 follow-up). Absent on older
         // pre-pass builds → dispatcher falls back to interleaving.
         const affinityArr = (evt.affinity as Uint32Array | undefined) ?? null;
@@ -162,8 +172,19 @@ export function installPoolPrepass(host: PrepassHost) {
         forwardKeyPlan(broadcastSetup, jobsArr, evt.planIndex); // global instance plan: before the chunk, FIFO
         dispatch.enqueue(jobsArr, affinityArr);
       } else if (evt.type === 'styles') {
+        if (evt.hasBlobTexture === true) setup.noteBlobTexture();
         setup.styles(evt);
+      } else if (evt.type === 'project-units') {
+        const projectUnits = {
+          jobIds: evt.jobIds as Uint32Array,
+          jobClasses: evt.jobClasses as Uint32Array,
+          lengthScales: evt.lengthScales as Float64Array,
+          planeAngles: evt.planeAngles as Float64Array,
+        };
+        refusal = unitRefusal(prepassMeta?.unitRefused, projectUnits);
+        broadcastSetup((w) => w.postMessage({ type: 'set-project-units', projectUnits }));
       } else if (evt.type === 'entity-index') {
+        if (evt.hasBlobTexture === true) setup.noteBlobTexture();
         // Pre-pass exported its built entity_index. In the SPIKE sharded path
         // the stitched index was already delivered early — here we only run the
         // byte-identical assertion against the pre-pass's single-scan columns
@@ -204,6 +225,10 @@ export function installPoolPrepass(host: PrepassHost) {
         // prepassDone flips even when totalJobs === 0.
         if (!prepassCompleteSeen) {
           prepassCompleteSeen = true;
+          // Meta describes only the first project. With no jobs, wait for
+          // all project units before restoring the whole-file event (#7678).
+          if (prepassJobsTotal === 0 && refusal?.wholeFileEvent) eventQueue.push(refusal.wholeFileEvent);
+          refusal?.report();
           onPrepassComplete();
         }
       }

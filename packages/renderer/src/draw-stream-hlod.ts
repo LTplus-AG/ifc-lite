@@ -69,6 +69,8 @@ export class HlodTree {
   private worker: Worker | null = null;
   private jobs = new Map<number, HlodNode>();
   private nextJob = 1;
+  private unvisited: Generator<HlodNode> | null = null;
+  private readonly waiting: HlodNode[] = [];
   private readonly palette = new Map<string, number>();
   /** Proxy colour slots: colour and surface finish, as the source pieces drew them. */
   private readonly colours: { colour: [number, number, number, number]; finish: Finish | undefined }[] = [];
@@ -130,6 +132,8 @@ export class HlodTree {
     }
     this.roots = [...this.levels[level]!.values()];
     this.stats.nodes = this.levels.reduce((a, l) => a + (l ? l.size : 0), 0);
+    this.unvisited = this.nodes();
+    this.waiting.length = 0;
     this.pump();
   }
 
@@ -149,16 +153,28 @@ export class HlodTree {
   private pump(): void {
     if (this.jobs.size >= 2) return;
     this.worker ??= this.startWorker();
-    for (let level = 1; level < this.levels.length && this.jobs.size < 2; level++) {
-      const nodes = this.levels[level]; if (!nodes) continue;
-      for (const n of nodes.values()) {
-        if (this.jobs.size >= 2) break;
-        if (n.state !== 'idle') continue;
-        if (level > 1 && n.children.some((c) => c.state === 'idle' || c.state === 'pending')) continue;
-        this.submit(n);
-      }
+    // A submitted node never becomes idle again. Resume the level-order walk
+    // instead of rescanning the submitted prefix on every worker reply (#15259).
+    // Retry skipped parents first, in order, even if replies came out of order.
+    // With one other job in flight only its ancestor chain can still be blocked.
+    for (let i = 0; i < this.waiting.length && this.jobs.size < 2;) {
+      const n = this.waiting[i]!;
+      if (this.blocked(n)) { i++; continue; }
+      this.waiting.splice(i, 1);
+      this.submit(n);
+    }
+    while (this.unvisited && this.jobs.size < 2) {
+      const step = this.unvisited.next();
+      if (step.done) { this.unvisited = null; break; }
+      const n = step.value;
+      if (this.blocked(n)) this.waiting.push(n);
+      else this.submit(n);
     }
     this.stats.pending = this.jobs.size;
+  }
+
+  private blocked(n: HlodNode): boolean {
+    return n.level > 1 && n.children.some((c) => c.state === 'idle' || c.state === 'pending');
   }
 
   private startWorker(): Worker {
@@ -285,6 +301,8 @@ export class HlodTree {
   }
 
   destroy(): void {
+    this.unvisited = null;
+    this.waiting.length = 0;
     this.worker?.terminate(); this.worker = null; this.jobs.clear();
     for (const c of this.chunks) c.destroy(); this.chunks = []; this.chunk = null;
     this.recordBuffer?.destroy(); this.deltaBuffer?.destroy(); this.iota?.destroy();

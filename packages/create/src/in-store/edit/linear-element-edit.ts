@@ -28,6 +28,7 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { fromNativeLength } from '../anchor.js';
+import { readSingleBodyItemId } from './single-body-item.js';
 import { profileSectionExtent, type ProfileSection } from '../profile.js';
 import { sectionFromProfile } from './read-profile.js';
 import {
@@ -38,6 +39,7 @@ import {
   readPlacementAttributes,
   resolvePlacementChain,
 } from './placement-core.js';
+import { readTaperedEndSection, type TaperedEndSection } from './tapered-linear-edit.js';
 
 export const MIN_LINEAR_SEGMENT_LENGTH = 0.05; // metres
 
@@ -101,6 +103,13 @@ export interface LinearElementEditChain {
    * authored elements alike; a writer divides by this to go back (#6233).
    */
   lengthUnitScale: number;
+  /** End profile metadata when the body is an `IfcExtrudedAreaSolidTapered` (#15604). */
+  tapered?: TaperedEndSection;
+}
+
+export interface LinearReadOptions {
+  /** Opt in to `IfcExtrudedAreaSolidTapered` (supported by split and base quantities). */
+  readonly allowTapered?: boolean;
 }
 
 type AttributeReader = (id: number | null) => unknown[] | null;
@@ -140,6 +149,7 @@ export function resolveLinearElementChain(
   editor: StoreEditor,
   expressId: number,
   lengthUnitScale = 1,
+  options: LinearReadOptions = {},
 ): LinearElementEditChain | null {
   const rawType = editor.getEntityType(expressId);
   if (!rawType || !LINEAR_ELEMENT_STEP_TYPES.has(rawType.toUpperCase())) return null;
@@ -176,7 +186,7 @@ export function resolveLinearElementChain(
     axisDirection = [ratios[0] / len, ratios[1] / len, ratios[2] / len];
   }
 
-  const body = readLinearBodyMeasures(dataStore, view, editor, expressId, lengthUnitScale);
+  const body = readLinearBodyMeasures(dataStore, view, editor, expressId, lengthUnitScale, options);
   if (!body) return null;
   const m = (native: number) => fromNativeLength({ lengthUnitScale }, native);
   const [sx, sy, sz] = chain.coordinates;
@@ -188,25 +198,15 @@ export function resolveLinearElementChain(
  * neither. Keep the writable placement guard above strict (#9354). */
 export function readLinearBodyMeasures(
   dataStore: IfcDataStore, view: MutablePropertyView, editor: StoreEditor,
-  expressId: number, lengthUnitScale = 1,
-): Pick<LinearElementEditChain, 'extrudedSolidId' | 'profileId' | 'depth' | 'profileWidth' | 'profileHeight' | 'profile' | 'lengthUnitScale'> | null {
+  expressId: number, lengthUnitScale = 1, options: LinearReadOptions = {},
+): Pick<LinearElementEditChain, 'extrudedSolidId' | 'profileId' | 'depth' | 'profileWidth' | 'profileHeight' | 'profile' | 'lengthUnitScale' | 'tapered'> | null {
   // Representation chain: same shape as walls but the length lives
   // on the extrusion depth, not the profile XDim.
   const elementAttrs = readAttributes(dataStore, view, editor, expressId);
   if (!elementAttrs) return null;
   const productShapeId = asExpressIdRef(elementAttrs[6]);
   if (productShapeId === null) return null;
-  const productShapeAttrs = readAttributes(dataStore, view, editor, productShapeId);
-  if (!productShapeAttrs) return null;
-  const reps = productShapeAttrs[2];
-  if (!Array.isArray(reps) || reps.length === 0) return null;
-  const shapeRepId = asExpressIdRef(reps[0]);
-  if (shapeRepId === null) return null;
-  const shapeRepAttrs = readAttributes(dataStore, view, editor, shapeRepId);
-  if (!shapeRepAttrs) return null;
-  const items = shapeRepAttrs[3];
-  if (!Array.isArray(items) || items.length === 0) return null;
-  const solidId = asExpressIdRef(items[0]);
+  const solidId = readSingleBodyItemId(dataStore, view, editor, productShapeId);
   if (solidId === null) return null;
 
   const solidAttrs = readAttributes(dataStore, view, editor, solidId);
@@ -219,6 +219,9 @@ export function readLinearBodyMeasures(
   const read = (id: number | null) => (id === null ? null : readAttributes(dataStore, view, editor, id));
   if (!isIdentitySolidPosition(read, asExpressIdRef(solidAttrs[1]))) return null;
   if (solidAttrs[2] != null && !isDirection(read(asExpressIdRef(solidAttrs[2]))?.[0], [0, 0, 1])) return null;
+  const solidType = editor.getEntityType(solidId)?.toUpperCase();
+  const isTapered = solidType === 'IFCEXTRUDEDAREASOLIDTAPERED';
+  if (solidType !== 'IFCEXTRUDEDAREASOLID' && !(isTapered && options.allowTapered)) return null;
   const profileId = asExpressIdRef(solidAttrs[0]);
   const depthRaw = solidAttrs[3];
   if (
@@ -230,26 +233,23 @@ export function readLinearBodyMeasures(
     return null;
   }
 
-  // Cross-section dimensions from the IfcRectangleProfileDef
-  // (Width = XDim attr 3, Height = YDim attr 4). Not strictly
-  // needed for the split math, but exposed so callers building the
-  // new element can carry the same cross-section forward. Reject
-  // non-finite / non-positive — would silently produce zero-area
-  // or NaN-area profiles downstream.
+  const isCenteredProfilePos = (posAttr: unknown): boolean => {
+    if (posAttr == null) return true;
+    const pos = read(asExpressIdRef(posAttr));
+    if (!pos || !isPoint(read(asExpressIdRef(pos[0]))?.[0], [0, 0, 0])) return false;
+    return pos[1] == null || isDirection(read(asExpressIdRef(pos[1]))?.[0], [1, 0, 0]);
+  };
   const profileAttrs = readAttributes(dataStore, view, editor, profileId);
-  if (!profileAttrs) return null;
-  // Centred, unrotated cross-section, as the builders write (the split
-  // re-authors a piece with a centred profile).
-  const profilePosition = read(asExpressIdRef(profileAttrs[2]));
-  if (profileAttrs[2] != null) {
-    if (!profilePosition || !isPoint(read(asExpressIdRef(profilePosition[0]))?.[0], [0, 0, 0])) return null;
-    if (profilePosition[1] != null && !isDirection(read(asExpressIdRef(profilePosition[1]))?.[0], [1, 0, 0])) return null;
-  }
+  if (!profileAttrs || !isCenteredProfilePos(profileAttrs[2])) return null;
   // A rectangle reads as its XDim x YDim; the picker's other sections as their
   // outer size, with the section itself carried for whoever writes a piece.
   const profileType = editor.getEntityType(profileId);
   const parsed = profileType ? sectionFromProfile(profileType, profileAttrs, lengthUnitScale, dataStore.schemaVersion ?? 'IFC4') : null;
   if (!parsed) return null;
+  const tapered = isTapered
+    ? readTaperedEndSection(dataStore, editor, read, isCenteredProfilePos, solidAttrs, parsed, lengthUnitScale)
+    : undefined;
+  if (isTapered && !tapered) return null;
   const section = parsed.Type === 'Rectangle' ? null : parsed;
   const [profileWidth, profileHeight] = profileSectionExtent(parsed);
 
@@ -262,6 +262,7 @@ export function readLinearBodyMeasures(
     profileHeight,
     profile: section,
     lengthUnitScale,
+    ...(tapered ? { tapered } : {}),
   };
 }
 

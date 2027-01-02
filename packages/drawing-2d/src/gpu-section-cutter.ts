@@ -84,7 +84,7 @@ export class GPUSectionCutter {
 
     // Plane uniform buffer
     const planeBuffer = this.device.createBuffer({
-      size: 32, // 4 floats normal + 1 distance + 2 axes + 1 flip + 1 padding = 8 floats
+      size: 32, // normal (vec3) + distance + axisU + axisV + flipU + triangleCount = 32 bytes
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
@@ -178,7 +178,7 @@ export class GPUSectionCutter {
     );
 
     // Upload plane data
-    const planeData = createPlaneData(config);
+    const planeData = createPlaneData(config, triangleCount);
     this.device.queue.writeBuffer(
       resources.planeBuffer,
       0,

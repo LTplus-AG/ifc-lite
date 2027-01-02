@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { finishStepWork } from './step-work.js';
+
 /**
  * Assembly of a whole ISO 10303-21 file from its already-serialized parts.
  *
@@ -41,6 +43,10 @@ const UTF8_WORST_CASE_BYTES_PER_UNIT = 3;
  * the final buffer. Output is byte-identical to that version.
  */
 export function assembleStepBytes(header: string, entities: string[]): Uint8Array {
+  return finishStepWork(assembleStepByteBatches(header, entities));
+}
+
+export function* assembleStepByteBatches(header: string, entities: string[]): Generator<void, Uint8Array> {
   const encoder = new TextEncoder();
 
   const headBytes = encoder.encode(`${header}DATA;\n`);
@@ -52,6 +58,7 @@ export function assembleStepBytes(header: string, entities: string[]): Uint8Arra
   const entityLengths = new Array<number>(entities.length);
   let totalSize = headBytes.byteLength + tailBytes.byteLength;
   for (let i = 0; i < entities.length; i++) {
+    if ((i & 4095) === 0) yield;
     const str = entities[i];
     const worstCase = str.length * UTF8_WORST_CASE_BYTES_PER_UNIT;
     if (scratch.byteLength < worstCase) {
@@ -70,6 +77,7 @@ export function assembleStepBytes(header: string, entities: string[]): Uint8Arra
   offset += headBytes.byteLength;
 
   for (let i = 0; i < entities.length; i++) {
+    if ((i & 4095) === 0) yield;
     const len = entityLengths[i];
     encoder.encodeInto(entities[i], result.subarray(offset, offset + len));
     offset += len;

@@ -35,13 +35,16 @@ import { Separator } from '@/components/ui/separator';
 import { PlainButton } from '@/components/ui/plain-button';
 import type { BCFTopic, BCFViewpoint } from '@ifc-lite/bcf';
 import { useTranslation } from '@/i18n';
-import { PriorityBadge, formatDate, formatDateTime, TOPIC_STATUSES } from './bcfHelpers';
+import { BCFServerTopic } from './BCFServerTopic';
+import { PriorityBadge, TopicNumber, formatDate, formatDateTime, TOPIC_STATUSES } from './bcfHelpers';
 // ============================================================================
 // Types
 // ============================================================================
 
 export interface BCFTopicDetailProps {
+  serverStatuses?: string[];
   topic: BCFTopic;
+  syncMark?: React.ReactNode;
   onBack: () => void;
   /** Open the edit form for this topic (#1461). */
   onEditTopic: () => void;
@@ -69,6 +72,7 @@ export interface BCFTopicDetailProps {
 
 export function BCFTopicDetail({
   topic,
+  syncMark,
   onBack,
   onEditTopic,
   onAddComment,
@@ -79,6 +83,7 @@ export function BCFTopicDetail({
   onActivateViewpoint,
   onDeleteViewpoint,
   onUpdateStatus,
+  serverStatuses,
   onZoomToTopic,
   canZoomToTopic,
   onDeleteTopic,
@@ -129,7 +134,9 @@ export function BCFTopicDetail({
         <IconButton label={t('bcf.topicDetail.backToTopics')} variant="ghost" size="sm" onClick={onBack}>
           <ChevronLeft className="h-4 w-4" />
         </IconButton>
+        <TopicNumber topic={topic} />
         <h3 className="font-medium text-sm flex-1 truncate">{topic.title}</h3>
+        {syncMark}
         <IconButton
           label={t('bcf.topicDetail.zoomToTopicAria')}
           tooltip={t('bcf.topicDetail.zoomTo')}
@@ -162,12 +169,12 @@ export function BCFTopicDetail({
           {/* Topic Info */}
           <div className="space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <Select value={topic.topicStatus || 'Open'} onValueChange={onUpdateStatus}>
+              <Select value={topic.topicStatus ?? (serverStatuses ? '' : 'Open')} onValueChange={onUpdateStatus}>
                 <SelectTrigger className="h-7 w-auto">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {TOPIC_STATUSES.map((status) => (
+                  {(serverStatuses?.length ? serverStatuses : TOPIC_STATUSES).filter(Boolean).map((status) => (
                     <SelectItem key={status} value={status}>
                       {status}
                     </SelectItem>
@@ -194,6 +201,8 @@ export function BCFTopicDetail({
           </div>
 
           <Separator />
+
+          <BCFServerTopic topic={topic} />
 
           {/* Viewpoints */}
           <div>

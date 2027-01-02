@@ -49,7 +49,7 @@ const settled = async (page: Page) => {
 
 async function openSample(page: Page): Promise<void> {
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'file-input' });
   await viewer.loadFile(fixture);
   await expect.poll(async () => (await state(page)).ready, { timeout: 120_000 }).toBe(true);
   await page.evaluate(() => {

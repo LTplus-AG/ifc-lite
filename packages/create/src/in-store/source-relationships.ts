@@ -2,7 +2,7 @@
 /* This Source Code Form is subject to the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { RelationshipType } from '@ifc-lite/data';
+import { edgeSurvives, RelationshipType } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
 import { resolveEffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
 import { refList } from './style-entity-reader.js';
@@ -73,6 +73,8 @@ export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyV
   };
   const queue = [sourceId], visited = new Set(queue);
   let relationships = resolveEffectiveRelationshipOverlay(store, reader);
+  let removedParent = false;
+  const superseded = (id: number) => view.isDeleted(id) || relationships.supersededSourceIds.has(id);
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const id = queue[cursor];
     let added = false;
@@ -81,14 +83,16 @@ export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyV
       created.set(row.expressId, row); added = true;
     }
     if (added) relationships = resolveEffectiveRelationshipOverlay(store, reader);
-    const parents = store.relationships.inverse.getEdges(id, RelationshipType.ContainsElements)
+    const edges = store.relationships.inverse.getEdges(id, RelationshipType.ContainsElements)
       .concat(store.relationships.inverse.getEdges(id, RelationshipType.Aggregates),
-        store.relationships.inverse.getEdges(id, RelationshipType.Nests)).map(edge => edge.target);
+        store.relationships.inverse.getEdges(id, RelationshipType.Nests));
+    if (store.sharedFile && edges.some(edge => view.isDeleted(edge.target) || !edgeSurvives(edge, superseded))) removedParent = true;
+    const parents = edges.map(edge => edge.target);
     for (const rel of relationships.relationships) {
       if (MEMBER_SLOT.has(rel.relationshipType.toUpperCase()) && rel.related.includes(id)) parents.push(...rel.relating);
     }
     for (const parent of parents) if (!visited.has(parent) && !view.isDeleted(parent)) { visited.add(parent); queue.push(parent); }
   }
-  return { relationships, isDeleted: reader.isDeleted,
+  return { relationships, removedParent, isDeleted: reader.isDeleted,
     typeName, isCreated: (id: number) => view.getNewEntity(id) !== null };
 }

@@ -124,10 +124,16 @@ export function formatStepReal(value: number): string {
   return s.includes('.') ? s : `${s}.`;
 }
 
+const MAX_STEP_SERIALIZE_DEPTH = 256;
+
 /**
  * Serialize a single value to STEP format
  */
 export function serializeValue(value: StepValue): string {
+  return serializeValueInner(value, undefined, 0);
+}
+
+function serializeValueInner(value: StepValue, seen: Set<unknown> | undefined, depth: number): string {
   if (value && typeof value === 'object' && 'literal' in value) {
     return "'" + escapeStepString(value.literal) + "'";
   }
@@ -161,6 +167,9 @@ export function serializeValue(value: StepValue): string {
 
   // Entity reference
   if (isEntityRef(value)) {
+    if (!Number.isSafeInteger(value.ref) || value.ref < 0) {
+      throw new Error(`Invalid STEP entity reference: ${value.ref}`);
+    }
     return '#' + value.ref;
   }
 
@@ -174,7 +183,23 @@ export function serializeValue(value: StepValue): string {
     if (value.length === 0) {
       return '()';
     }
-    return '(' + value.map(v => serializeValue(v as StepValue)).join(',') + ')';
+    if (depth >= MAX_STEP_SERIALIZE_DEPTH) {
+      throw new Error(`STEP list nesting depth exceeds limit (${MAX_STEP_SERIALIZE_DEPTH})`);
+    }
+    const active = seen ?? new Set<unknown>();
+    if (active.has(value)) {
+      throw new Error('Cannot serialize cyclic STEP list');
+    }
+    active.add(value);
+    try {
+      const parts: string[] = new Array(value.length);
+      for (let i = 0; i < value.length; i++) {
+        parts[i] = serializeValueInner(value[i] as StepValue, active, depth + 1);
+      }
+      return '(' + parts.join(',') + ')';
+    } finally {
+      active.delete(value);
+    }
   }
 
   // Object (shouldn't happen for valid STEP values)
@@ -224,7 +249,7 @@ export function escapeStepString(str: string): string {
  * supplied schema registry.
  */
 export function toStepLineWithRegistry(registry: StepSchemaRegistry, entity: StepEntity): string {
-  const schema = registry.entities[entity.type];
+  const schema = Object.hasOwn(registry.entities, entity.type) ? registry.entities[entity.type] : undefined;
   if (!schema) {
     throw new Error(`Unknown entity type: ${entity.type}`);
   }
@@ -247,6 +272,9 @@ export function toStepLineWithRegistry(registry: StepSchemaRegistry, entity: Ste
  * `FILE_DESCRIPTION` / multiple authors verbatim. `schema` is a free string so
  * exact tokens like `IFC4X3_ADD2` survive (the coarse enum would flatten them).
  * All string fields are STEP-escaped.
+ *
+ * An empty list is written as `('')`: ISO 10303-21 declares all three as
+ * `LIST [1:?] OF STRING (256)`, so `()` is not a valid value for them.
  */
 export function generateHeader(options: {
   description?: string | string[];
@@ -264,7 +292,7 @@ export function generateHeader(options: {
   const toList = (v: string | string[] | undefined, fallback: string[]): string[] =>
     v === undefined ? fallback : Array.isArray(v) ? v : [v];
   const quoteList = (items: string[]): string =>
-    '(' + items.map(s => "'" + escapeStepString(s) + "'").join(',') + ')';
+    '(' + (items.length > 0 ? items : ['']).map(s => "'" + escapeStepString(s) + "'").join(',') + ')';
 
   const now = options.timeStamp ?? new Date().toISOString().replace(/\.\d{3}Z$/, ''); // ISO 8601 time_stamp: keep '-'/':', drop only ms+'Z'
   const description = toList(options.description, ['ViewDefinition [CoordinationView]']);

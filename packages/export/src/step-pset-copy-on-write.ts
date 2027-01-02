@@ -40,6 +40,7 @@ import {
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 import { reusedMember } from './step-renamed-members.js';
+import { sourceListType, sourceRecordKeepsKind, sourceRecordKeepsUnit } from './step-property-unit-compat.js';
 import type { LiveMember } from './step-pset-live-members.js';
 import { readLeadingGuid } from './merged-guid.js';
 
@@ -49,6 +50,7 @@ import { readLeadingGuid } from './merged-guid.js';
  * distinct source sets share the name, so neither is the one replaced (#12616).
  */
 export type SourceSetIds = ReadonlyMap<string, SourceSet | null>;
+export type SourceUnit = number | null | { listType: string; unit: number | null };
 export type SourceSetMap = Map<string, SourceSet | null>;
 interface SourceSet { setId: number; relIds: number[] }
 
@@ -329,11 +331,9 @@ function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set
 }
 
 /**
- * The `Unit` reference of each live member the session EDITED without
- * naming a unit of its own, by property name, as its record carries it. An edit changes the value, not
- * the unit it is measured in, and the regenerated member can only name a
- * length unit from the symbol the overlay carries, so a mass, angle or
- * derived unit would otherwise come back as `$`. Members the session did not
+ * Keep the source list type and Unit reference by occurrence. The overlay
+ * can lose both when a list replaces its display text. An explicitly named
+ * unit overrides the reference. Members the session did not
  * touch are referenced whole (see {@link unmodifiedSourceMembers}) and need
  * no entry. `IfcPropertyBoundedValue` keeps its `Unit` one slot later. A
  * repeated name lists every live occurrence in set order, `null` where that
@@ -344,24 +344,31 @@ export function editedSourceMemberUnits(
   entityId: number,
   setName: string,
   members: readonly LiveMember[],
-): Map<string, Array<number | null>> {
-  const units = new Map<string, Array<number | null>>();
+): Map<string, SourceUnit[]> {
+  const units = new Map<string, SourceUnit[]>();
   if (typeof view.getPropertyMutation !== 'function') return units;
   for (const { id, name, record, reusable, removed } of members) {
     if (removed) continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (mutation?.operation !== 'SET' || (mutation.deleteAll && !mutation.renamedFrom)) continue;
-    if (mutation.renamedFrom ? mutation.renamedFrom.unitChanged : mutation.unit !== undefined) continue;
+    const namedUnit = mutation.renamedFrom ? mutation.renamedFrom.unitChanged : mutation.unit !== undefined;
+    if (namedUnit && !Array.isArray(mutation.value)) continue;
+    const member = sourceListType(record, mutation.value);
+    const listType = mutation.dataType ? undefined : member;
     const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
     // A rename pinned to another source id keeps this occurrence's slot as null, so later occurrences stay aligned.
-    const donates = mutation.renamedFrom?.sourceId === undefined || mutation.renamedFrom.sourceId === id;
-    const unitRef = donates && reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
+    const donates = (mutation.renamedFrom?.sourceId === undefined || mutation.renamedFrom.sourceId === id)
+      // A rename alone changes no value, so also a text keeps the unit it has in the file.
+      && (mutation.renamedFrom && !mutation.renamedFrom.edited
+        ? sourceRecordKeepsKind(record, mutation.valueType, mutation.dataType)
+        : sourceRecordKeepsUnit(record, mutation.valueType, mutation.dataType, mutation.value, member));
+    const unitRef = !namedUnit && donates && reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
     const unit = typeof unitRef === 'number' ? unitRef : null;
-    const list = units.get(name);
-    if (list) list.push(unit);
-    else units.set(name, [unit]);
+    const uncertain = Array.isArray(mutation.value) && donates && slot === 3 && typeof record.attributes[3] === 'number' && unit === null && mutation.unit === undefined;
+    const list = units.get(name) ?? []; list.push(uncertain ? { listType: '', unit: null } : listType ? { listType, unit } : unit);
+    units.set(name, list);
   }
   for (const [name, list] of units) if (list.every((unit) => unit === null)) units.delete(name);
   return units;

@@ -28,9 +28,15 @@ import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
 import { changeSetToOps } from '@ifc-lite/mutations';
 import type { ChangeSet, ChangeSetOp, Mutation, PropertyValue } from '@ifc-lite/mutations';
+import { classCode, publishedClassAttributes } from './published-class-attributes';
+import { deletedMembers } from './deleted-members';
 import type { BrowserLayerStore } from './browser-store';
 
 const V5A_PREFIX = 'bsi::ifc::v5a::';
+
+/** The key `parseV5aKey` splits into `set` and `member`, also for a set name that ends in ":". */
+const v5aKey = (set: string, member: string): string =>
+  `${V5A_PREFIX}${set.endsWith(':') ? `::${set.slice(0, -1)}` : set}::${member}`;
 
 /**
  * Canonical wire shape for property values (#1031): scalars wrap in the
@@ -54,14 +60,14 @@ function wireEntry(
 ): { key: string; value: unknown } | null {
   if (componentKey.startsWith('pset:')) {
     const set = componentKey.slice('pset:'.length);
-    return { key: `${V5A_PREFIX}${set}::${member}`, value: value === null ? null : typedPropertyRecord(value) };
+    return { key: v5aKey(set, member), value: value === null ? null : typedPropertyRecord(value) };
   }
   if (componentKey.startsWith('qset:')) {
     const set = componentKey.slice('qset:'.length);
     // The quantities branch stores plain finite numbers (inflation
     // unwraps typed records under Qto_* anyway).
     const wire = typeof value === 'number' && Number.isFinite(value) ? value : value === null ? null : typedPropertyRecord(value);
-    return { key: `${V5A_PREFIX}${set}::${member}`, value: wire };
+    return { key: v5aKey(set, member), value: wire };
   }
   if (componentKey === 'attr:core') {
     // Core attributes travel RAW: the IFCX entity/hierarchy extractors
@@ -98,7 +104,10 @@ export function buildDeltaNodes(
    * `opCount` still counts it as published.
    */
   unrepresentedOps?: ChangeSetOp[],
+  /** Layers that these edits were published in before, and that `baseFiles` lacks: a deleted set goes there too. */
+  earlierFiles: readonly IfcxFile[] = [],
 ): IfcxNode[] {
+  const earlierState = extractStackState(earlierFiles);
   const baseState = ops.some((op) => op.op === 'tombstone-component')
     ? extractStackState(baseFiles)
     : null;
@@ -128,10 +137,11 @@ export function buildDeltaNodes(
         break;
       }
       case 'tombstone-component': {
-        const baseEntity = baseState?.get(op.entity);
-        const members = baseEntity?.components.get(op.componentKey);
-        for (const key of Object.keys(members ?? {})) {
-          node.attributes = { ...node.attributes, [key]: null };
+        for (const state of [baseState, earlierState]) {
+          const members = state?.get(op.entity)?.components.get(op.componentKey);
+          for (const key of Object.keys(members ?? {})) {
+            node.attributes = { ...node.attributes, [key]: null };
+          }
         }
         break;
       }
@@ -153,6 +163,64 @@ export function buildDeltaNodes(
     .filter((node) => node.attributes !== undefined)
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
+
+/**
+ * The layers that each model's edits were published in, by model id. Such a
+ * layer can lie on the ref while the edits are still pending: it did not load.
+ */
+const publishedLayers = new WeakMap<BrowserLayerStore, Map<string, Set<string>>>();
+
+function layersPublishedBefore({ store, stackFiles, mutations }: PublishDraftInit): IfcxFile[] {
+  const loaded = new Set(stackFiles.map((file) => file.header.id));
+  const ids = new Set(mutations.flatMap(({ modelId }) => [...(publishedLayers.get(store)?.get(modelId) ?? [])]));
+  return [...ids].filter((id) => !loaded.has(id)).map((id) => store.loadLayer(id));
+}
+
+function notePublished(store: BrowserLayerStore, modelIds: Iterable<string>, layerId: string): void {
+  const models = publishedLayers.get(store) ?? new Map<string, Set<string>>();
+  publishedLayers.set(store, models);
+  for (const modelId of modelIds) models.set(modelId, (models.get(modelId) ?? new Set()).add(layerId));
+}
+
+/**
+ * `ops` with exactly the deletions that others need (#14827). Without that of a
+ * member that only these edits ever gave a value: the `null` could only delete
+ * the value that somebody else gave it. It stays if the stack has the member, or
+ * if an earlier layer of these edits gave it to others. And with that of a
+ * member from elsewhere, as from a shared room, whose whole set was deleted.
+ */
+function withNeededDeletions(ops: ChangeSetOp[], init: PublishDraftInit, earlierFiles: readonly IfcxFile[]): ChangeSetOp[] {
+  const members = deletedMembers([...init.mutations]);
+  if (members.length === 0) return ops;
+  const states = [extractStackState(init.stackFiles), extractStackState(earlierFiles)];
+  const deletedEntities = new Set(ops.flatMap((op) => (op.op === 'tombstone-entity' ? [op.entity] : [])));
+  const result = ops.map((op) => (op.op === 'set-component' ? { ...op, values: { ...op.values } } : op));
+  const writtenIn = new Map<string, Record<string, unknown>>();
+  const place = (entity: string, componentKey: string) => JSON.stringify([entity, componentKey]);
+  for (const op of result) {
+    if (op.op === 'set-component' && !writtenIn.has(place(op.entity, op.componentKey))) writtenIn.set(place(op.entity, op.componentKey), op.values);
+  }
+  for (const { entityId, componentKey, member, isOnlyOurs } of members) {
+    const entity = init.pathOf(entityId), key = wireEntry(componentKey, member, null)?.key;
+    if (entity === undefined || key === undefined || deletedEntities.has(entity)) continue;
+    const values = writtenIn.get(place(entity, componentKey));
+    const isNeeded = !isOnlyOurs || states.some((state) => [...(state.get(entity)?.components.values() ?? [])].some((known) => key in known));
+    if (!isNeeded) { if (values?.[member] === null) delete values[member]; }
+    else if (values) {
+      // A member can have the name of something that every object has, such as "constructor".
+      if (!Object.hasOwn(values, member)) Object.defineProperty(values, member, { value: null, enumerable: true, writable: true, configurable: true });
+    }
+    else {
+      const added = { [member]: null };
+      result.push({ op: 'set-component', entity, componentKey, values: added });
+      writtenIn.set(place(entity, componentKey), added);
+    }
+  }
+  // What had only needless deletions is no edit any more. An empty set that the session created was empty before.
+  return result.filter((op, index) => op.op !== 'set-component' || Object.keys(op.values).length > 0 || isEmptyIn(ops[index]));
+}
+
+const isEmptyIn = (op: ChangeSetOp | undefined): boolean => op?.op === 'set-component' && Object.keys(op.values).length === 0;
 
 export interface PublishDraftInit {
   store: BrowserLayerStore;
@@ -198,13 +266,41 @@ export function publishViewerDraft(init: PublishDraftInit): PublishDraftResult {
     mutations: [...init.mutations],
     applied: true,
   };
-  const { ops, identityMap, unresolved, skipped } = changeSetToOps(changeSet, {
+  const earlierFiles = layersPublishedBefore(init);
+  const needsBaseState = (init.stackFiles.length > 0 || earlierFiles.length > 0) && init.mutations.some(
+    (m) => m.type === 'UPDATE_ENTITY_TYPE' || m.type === 'UPDATE_POSITIONAL_ATTRIBUTE' || (m.type === 'UPDATE_ATTRIBUTE' && m.attributeName === 'PredefinedType'),
+  );
+  const baseState = needsBaseState && init.stackFiles.length > 0 ? extractStackState(init.stackFiles) : null;
+  const earlier = publishedClassAttributes(needsBaseState ? earlierFiles : [], (id) => init.pathOf(id));
+  const baseText = (expressId: number, name: string): string | undefined => {
+    const path = init.pathOf(expressId);
+    const value = path ? baseState?.get(path)?.components.get(`attr:prop:${name}`)?.[`${ATTR.PROP_PREFIX}${name}`] : undefined;
+    return typeof value === 'string' ? value : undefined;
+  };
+  const { ops: allOps, identityMap, unresolved, skipped } = changeSetToOps(changeSet, {
     globalIdOf: (expressId) => init.pathOf(expressId),
+    ifcTypeOf: (expressId) => {
+      const published = earlier(expressId)?.ifcType;
+      if (published !== undefined) return published;
+      const path = init.pathOf(expressId);
+      return path ? classCode(baseState?.get(path)?.components.get('attr:class')?.[ATTR.CLASS]) : undefined;
+    },
+    predefinedTypeOf: (expressId) => baseText(expressId, 'PredefinedType'),
+    publishedPredefinedTypeOf: (expressId) => earlier(expressId)?.PredefinedType,
+    classLabelFallbackOf: (expressId, label) => {
+      const published = earlier(expressId);
+      if (published?.PredefinedType !== 'USERDEFINED' || typeof published[label] !== 'string') return undefined;
+      const base = baseText(expressId, label);
+      return published[label] === base ? undefined : base ?? null;
+    },
+    // A layer stack is IFC5, whose classes and values are those of IFC4X3 (#15380).
+    schemaVersion: 'IFC5',
   });
   const unrepresentedOps: ChangeSetOp[] = [];
-  const data = buildDeltaNodes(ops, init.stackFiles, unrepresentedOps);
+  const ops = withNeededDeletions(allOps, init, earlierFiles);
+  const data = buildDeltaNodes(ops, init.stackFiles, unrepresentedOps, earlierFiles);
   if (data.length === 0) {
-    throw new Error('No publishable changes: every pending edit failed identity resolution or was empty.');
+    throw new Error('No publishable changes: the pending edits cancel each other out, are empty, or failed identity resolution.');
   }
 
   const manifest = createProvenanceManifest({
@@ -234,6 +330,7 @@ export function publishViewerDraft(init: PublishDraftInit): PublishDraftResult {
   init.store.storeLayer(file);
   const existing = init.store.getRef(init.refName);
   init.store.setRef(init.refName, { layers: [...(existing?.layers ?? []), layerId] });
+  notePublished(init.store, init.mutations.map(({ modelId }) => modelId), layerId);
 
   // `unrepresentedOps` carries ops the wire dialect cannot express (e.g. an
   // empty-pset creation, `values: {}`) — same "no layer representation"
@@ -255,6 +352,8 @@ export interface CollabPublishInit {
   /** True when peers contributed to the doc (author.kind becomes hybrid). */
   hybrid: boolean;
   refName: string;
+  /** The models of the composition: edits of them stay pending when the layer does not load. */
+  modelIds?: readonly string[];
   created?: string;
 }
 
@@ -290,5 +389,6 @@ export async function publishCollabDraft(init: CollabPublishInit): Promise<Colla
   init.store.storeLayer(published.file);
   const existing = init.store.getRef(init.refName);
   init.store.setRef(init.refName, { layers: [...(existing?.layers ?? []), published.layerId] });
+  notePublished(init.store, init.modelIds ?? [], published.layerId);
   return { layerId: published.layerId, file: published.file, opCount: published.opCount };
 }

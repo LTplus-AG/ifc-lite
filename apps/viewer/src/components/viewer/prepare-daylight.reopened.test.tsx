@@ -29,6 +29,8 @@ import { discardInstancedShards } from '../../store/instancedShardQueue.js';
 import {
   addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, roomAndOpening, wall,
 } from '../../test/reopened-model-fixture.js';
+import { rebuildScene, turnModel } from '../../test/reopened-model-control.js';
+import { device, pipeline } from '../../test/reopened-model-fixture.js';
 import { prepareDaylight } from './prepare-daylight.js';
 import { useDaylight } from './useDaylight.js';
 
@@ -204,15 +206,20 @@ it('#14932 a moved model is lit where it is shown, its ordinary and its repeated
   }
 });
 
-it('#14932 a reopened model that was turned gives no daylight and no picture, and its copy is not read for it', async () => {
-  mock.method(console, 'warn', () => {});
-  await firstOpening();
-  const scene = await reopen(), read = reads();
-  place(scene, 0, Math.PI / 2);
-  assert.equal(await daylight(scene), undefined);
-  assert.match(messages()[0], /daylight.*“house” was turned/);
-  await assert.rejects(collected(scene), /“house” was turned/);
-  assert.equal(read.count, 0);
+it('#14787 a reopened model that was turned is lit where it stands now, like on a first opening', async () => {
+  const lit = async (scene: Scene) => {
+    await turnModel(MODEL, Math.PI / 2);
+    rebuildScene(); // as the viewport does after a turn
+    await scene.finalizeStreamingAsync(device, pipeline);
+    return [await daylight(scene), await collected(scene)].map((shapes) => { assert.ok(shapes); return triangles(shapes); });
+  };
+  const first = await firstOpening(), plain = await daylight(first);
+  assert.ok(plain);
+  const expected = await lit(first);
+  assert.notDeepEqual(expected[0], triangles(plain));
+  modelRotationBaker.clear();
+  assert.deepEqual(await lit(await reopen()), expected);
+  assert.deepEqual(messages(), []);
 });
 
 it('#14932 each of several models is lit in its own place', async () => {

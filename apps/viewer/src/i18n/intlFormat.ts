@@ -56,7 +56,7 @@ export function localeCount(locale: string, count: number): { count: number; cou
 export function parseLocaleNumber(locale: string, input: string): number | null {
   const canonicalLocale = supportedLocale(locale);
   const formatter = new Intl.NumberFormat(canonicalLocale, { useGrouping: true });
-  const parts = formatter.formatToParts(-12345.6);
+  const parts = formatter.formatToParts(-1234567890.5);
   const group = parts.find((part) => part.type === 'group')?.value;
   const decimal = parts.find((part) => part.type === 'decimal')?.value ?? '.';
   const minus = parts.find((part) => part.type === 'minusSign')?.value ?? '-';
@@ -66,8 +66,24 @@ export function parseLocaleNumber(locale: string, input: string): number | null 
   );
   let normalized = input.trim().replace(/[\u200e\u200f\u061c]/g, '');
   for (const [localized, ascii] of digits) normalized = normalized.replaceAll(localized, ascii);
-  if (group) normalized = normalized.replaceAll(group, '');
-  normalized = normalized.replaceAll(decimal, '.').replaceAll(minus, '-');
+  normalized = normalized.replaceAll(minus, '-');
+  if (group && normalized.includes(group)) {
+    // Grouping applies only to the integer. The last group can be wider than
+    // the repeating groups to its left (e.g. 12,34,567 in India).
+    const [integer] = normalized.split(decimal, 1)[0].split(/[eE]/, 1);
+    if (normalized.slice(integer.length).includes(group)) return null;
+    const widths = parts.filter((part) => part.type === 'integer').map((part) => Array.from(part.value).length);
+    const last = widths[widths.length - 1];
+    const repeating = widths[widths.length - 2];
+    const groups = integer.replace(/^[+-]/, '').split(group);
+    for (const [i, chunk] of groups.entries()) {
+      if (!/^\d+$/.test(chunk)) return null;
+      const width = i === groups.length - 1 ? last : repeating;
+      if (i === 0 ? chunk.length > width : chunk.length !== width) return null;
+    }
+    normalized = normalized.replaceAll(group, '');
+  }
+  normalized = normalized.replaceAll(decimal, '.');
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) return null;
   const value = Number(normalized);
   return Number.isFinite(value) ? value : null;

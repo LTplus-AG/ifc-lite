@@ -25,12 +25,13 @@
 import type { ViewerState } from '@/store';
 import { RefusalError } from '@/lib/refusal';
 import type { AuthoringTransaction, CommitResult, Vec3 } from '@/lib/commands/modeling/types';
+import { roomCopyRefusal } from '@/lib/commands/modeling/room-copy-refusal';
 import { buildStoreyWorkplane, elementStoreyId, isWorkplane } from '@/lib/commands/modeling/workplane';
-import { planElementTransform, type TransformPlan } from './plan.js';
+import { planElementTransform, planPlacementTransform, type TransformPlan } from './plan.js';
 import { transformElementsInStore, describeTransformRefusal } from '../../../../../packages/create/src/in-store/element-transform-edit.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { modelEditTarget, readModelEditTarget, recordModellingCommit } from '@/store/slices/mutation-modelling-records';
-import { mirrorElementsInStore, alignElementsInStore, type ElementAlignParams, type PlanBox } from '@ifc-lite/create';
+import { createCopyContext, mirrorElementsInStore, alignElementsInStore, type ElementAlignParams, type PlanBox } from '@ifc-lite/create';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import { carryWallJoins } from './wall-join-carrier.js';
 
@@ -62,10 +63,13 @@ export function setTransformJoinCarrier(carrier: TransformJoinCarrier | null): (
 }
 
 /** Plan a transform of `selected` (model-local ids) as the store sees it now. */
-export function planSelectionTransform(s: ViewerState, modelId: string, selected: readonly number[]): TransformPlan | null {
+export function planSelectionTransform(
+  s: ViewerState, modelId: string, selected: readonly number[], kind?: ElementTransformOp['kind'],
+): TransformPlan | null {
   const target = readModelEditTarget(s, modelId);
   if (!target) return null;
-  return planElementTransform({ dataStore: target.dataStore, view: target.view, selected, storeyOf: (id) => elementStoreyId(s, modelId, id) });
+  const input = { dataStore: target.dataStore, view: target.view, selected, storeyOf: (id: number) => elementStoreyId(s, modelId, id) };
+  return kind ? planPlacementTransform(input, () => kind) : planElementTransform(input);
 }
 
 export const describeRefusal = describeTransformRefusal;
@@ -133,6 +137,8 @@ export function commitElementAlignment(tx: AuthoringTransaction, modelId: string
 export function commitElementMirror(tx: AuthoringTransaction, modelId: string, selected: readonly number[], axis: readonly [Vec3, Vec3], copy: boolean): CommitResult {
   const target = modelEditTarget(tx.store, modelId);
   if (!target) throw new Error('The model has no editable IFC data.');
+  const inRoom = copy && target.dataStore.sharedFile ? roomCopyRefusal(tx.store, createCopyContext(target.dataStore, target.editor), selected) : null;
+  if (inRoom) throw new RefusalError(inRoom);
   const groups = new Map<number, number[]>();
   for (const id of selected) {
     const storey = elementStoreyId(tx.store, modelId, id);

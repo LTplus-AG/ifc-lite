@@ -11,8 +11,10 @@ import {
   decideMeshOnlyCacheHit,
   decideSourceTierCacheHit,
   decideCacheLoadOutcome,
+  checkCacheSource,
   type CacheTierOptions,
 } from './cacheTier.js';
+import { PLACEMENT_IDENTITY_PREFIX } from '../lib/model-placement/source-identity.js';
 
 // Mirror the production constants (ifcConfig.ts). Not imported: ifcConfig reads
 // import.meta.env at module load and can't be evaluated under `node:test`.
@@ -188,5 +190,27 @@ describe('decideCacheLoadOutcome', () => {
       decideCacheLoadOutcome({ loadSucceeded: true, isStale: true }),
       'stale',
     );
+  });
+});
+
+describe('#15259 checkCacheSource', () => {
+  const A = `${PLACEMENT_IDENTITY_PREFIX}a`, B = `${PLACEMENT_IDENTITY_PREFIX}b`;
+  for (const sourceDecoupled of [true, false]) {
+    for (const [storedMtime, freshMtime] of [[1234, undefined], [undefined, 1234], [undefined, undefined], [1234, 0], [0, 1234], [NaN, 1234]]) {
+      it(`compares the whole file first when a date is unknown (${storedMtime} / ${freshMtime}, decoupled ${sourceDecoupled})`, async () => {
+        const opts = { sourceDecoupled, storedMtime, freshMtime, fullSourceHash: A };
+        assert.deepEqual(await checkCacheSource(opts, async () => B), { serve: false });
+        assert.deepEqual(await checkCacheSource(opts, async () => A), { serve: true, confirmedHash: A });
+        // #14860: only a dated file may still show an undated entry that holds its own source.
+        const unconfirmed = !sourceDecoupled && storedMtime === undefined && freshMtime === 1234;
+        assert.equal((await checkCacheSource({ ...opts, fullSourceHash: undefined }, async () => A)).serve, unconfirmed);
+      });
+    }
+  }
+
+  it('leaves two known equal dates to the background check', async () => {
+    const identity = async () => assert.fail('no hash before display');
+    assert.deepEqual(await checkCacheSource({ sourceDecoupled: true, storedMtime: 1, freshMtime: 1, fullSourceHash: A }, identity),
+      { serve: true, revalidateAgainst: A });
   });
 });

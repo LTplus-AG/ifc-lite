@@ -18,6 +18,7 @@ import { CopyValueButton } from './CopyValueButton';
 import { PersistentCollapsible } from './PersistentCollapsible';
 import { UnitDisplayControl } from './UnitDisplayControl';
 import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
+import { followSelection } from './selection-back';
 import { summarizeSelection, type SummaryRow } from './selectionSummary';
 import { selectOnlyEntity } from './useSelectAssembly';
 
@@ -159,7 +160,7 @@ export function SelectionSummaryPanel({ models, ifcDataStore }: { models: Map<st
               key={`${element.ref.modelId}:${element.ref.expressId}`}
               aria-label={t('properties.summary.selectOnly', { name: element.name })}
               className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm hover:bg-muted/50"
-              onClick={() => selectOnlyEntity(element.ref)}
+              onClick={() => followSelection(() => selectOnlyEntity(element.ref))}
             >
               <span className="truncate font-medium">{element.name}</span>
               <span className="shrink-0 font-mono text-xs text-muted-foreground">{element.className}</span>

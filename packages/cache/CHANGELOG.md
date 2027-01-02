@@ -1,5 +1,30 @@
 # @ifc-lite/cache
 
+## 3.9.5
+
+### Patch Changes
+
+- [#15783](https://github.com/LTplus-AG/ifc-lite/pull/15783) [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93) Thanks [@louistrue](https://github.com/louistrue)! - Avoid allocating relationship metadata when querying target IDs or checking membership in a cached model.
+
+- [#15783](https://github.com/LTplus-AG/ifc-lite/pull/15783) [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93) Thanks [@louistrue](https://github.com/louistrue)! - Restore instanced geometry shards from the binary cache with one payload copy per shard. Each shard still owns a separate transferable buffer.
+
+- [#15783](https://github.com/LTplus-AG/ifc-lite/pull/15783) [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93) Thanks [@louistrue](https://github.com/louistrue)! - Reuse UTF-8 codecs across length-prefixed strings in each binary cache reader and writer, including the IFC type stored with each mesh.
+
+- [#15865](https://github.com/LTplus-AG/ifc-lite/pull/15865) [`58ef165`](https://github.com/LTplus-AG/ifc-lite/commit/58ef16544f60e9087c0c0f8f6816e83a175c0176) Thanks [@louistrue](https://github.com/louistrue)! - Harden `@ifc-lite/cache` and `@ifc-lite/export` against malformed inputs, decompression/amplification bombs, infinite loops, stack overflows, and non-finite geometry or metadata corruption.
+
+- [#15864](https://github.com/LTplus-AG/ifc-lite/pull/15864) [`cefcef7`](https://github.com/LTplus-AG/ifc-lite/commit/cefcef7a9abc53562170a967fce9d1296cbc9d9b) Thanks [@louistrue](https://github.com/louistrue)! - Harden `@ifc-lite/parser` against malformed-input crashes, exponential hangs, stack overflows, silent type-index truncation, invalid derived unit scales, and unbounded deflate block expansion.
+
+- [#15675](https://github.com/LTplus-AG/ifc-lite/pull/15675) [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f) Thanks [@louistrue](https://github.com/louistrue)! - A number property without a value now reads as `null` instead of 0, so a filter for 0 no longer finds it. In a restored table that stores a name more than once, lookups, filters and sums by that name now find all of its properties and quantities.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Keep exact IfcNumericMeasure digits alongside finite rounded values in Parquet and BOS, including after edits. Preserve bounded display text through property tables and cache reads. Bounded displays and numbers outside the finite double range leave ValueReal null.
+
+- [#15544](https://github.com/LTplus-AG/ifc-lite/pull/15544) [`f536402`](https://github.com/LTplus-AG/ifc-lite/commit/f5364020035d89d9ea068fb479110ec631aafb4f) Thanks [@louistrue](https://github.com/louistrue)! - Keep the original STEP Description for non-relationship entities in IFCX and Parquet exports, including after a Name edit. Relationship records (`IfcRel*`) still export an empty Description. Older viewer caches refresh once to populate the missing values.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Preserve exact integer digits through property storage and cache.
+- Updated dependencies [[`0ef32f2`](https://github.com/LTplus-AG/ifc-lite/commit/0ef32f220278ab7708e82c0297989ff4c69cb952), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`76f7732`](https://github.com/LTplus-AG/ifc-lite/commit/76f7732f5f9f6ac408734c05c88c67b9240e7775), [`88486bc`](https://github.com/LTplus-AG/ifc-lite/commit/88486bca5fe153a8e966958a069b3d76a69c995a), [`c68f392`](https://github.com/LTplus-AG/ifc-lite/commit/c68f392a8b26f8ba6cbfcc1acdcad891e99375db), [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31), [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`e0f84fc`](https://github.com/LTplus-AG/ifc-lite/commit/e0f84fc3fb350affde38dfdf44b328fa88f10753), [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/geometry@12.1.2
+  - @ifc-lite/data@7.6.0
+
 ## 3.9.4
 
 ### Patch Changes

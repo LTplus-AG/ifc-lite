@@ -45,6 +45,11 @@ describe('LcaWhatIfEditor (#13356)', () => {
     registerLocale('de', lcaPanelDe);
     setLocale('de');
     const { calls, factor, button } = mount({ initialCode: '01.002' });
+    for (const bad of ['1.5', '1..5']) {
+      type(factor, bad);
+      assert.equal(button('Anwenden')!.disabled, true, bad);
+      assert.equal(factor.getAttribute('aria-invalid'), 'true');
+    }
     type(factor, '1,5');
     click(button('Anwenden')!);
     type(factor, '0');

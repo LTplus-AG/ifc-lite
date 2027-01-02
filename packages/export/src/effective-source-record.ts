@@ -18,7 +18,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { serializeAttributeSlot, serializeEntityArgs } from './attribute-real-slots.js';
 import { noteSlot, refuseUnwritable, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
-import { retypeArgTokens } from './retype.js';
+import { namedAfterRetype, positionalsAfterRetype, retypeArgTokens } from './retype.js';
 import { applyOverlayEntityOverrides } from './step-overlay-attribute-overrides.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
@@ -90,7 +90,7 @@ export function effectiveCreatedRecord(
   if (!created) return null;
   const schema = (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
   const named = new Map(view.getAttributeMutationsForEntity(expressId).map(({ name, value }) => [name, value]));
-  const positional = typeof view.getPositionalMutationsForEntity === 'function'
+  let positional = typeof view.getPositionalMutationsForEntity === 'function'
     ? view.getPositionalMutationsForEntity(expressId)
     : null;
   const retype = view.getEntityTypeMutation(expressId);
@@ -105,16 +105,19 @@ export function effectiveCreatedRecord(
     const slots = created.attributes.map(
       (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(created.type, i, value, schema, note, undefined, reportRejected)),
     );
-    args = retypeArgTokens(slots, created.type, type, retype.predefinedType, schema).tokens.join(',');
+    args = retypeArgTokens(slots, created.type, type, retype.predefinedType, schema, reportRejected).tokens.join(',');
     rounded = retypeRoundedSlots(rounded, created.type, type, schema);
+    positional = positionalsAfterRetype(positional, retype.newType, schema, reportRejected);
   } else {
     args = serializeEntityArgs(created.type, created.attributes, schema, rounded, undefined, reportRejected);
   }
   if (named.size > 0 || (positional && positional.size > 0)) {
     args = applyOverlayEntityOverrides(
-      args, type, named, positional, schema,
+      args, type, retype ? namedAfterRetype(named, retype, schema, reportRejected) : named, positional, schema,
       reportRejected,
       rounded,
+      undefined,
+      { view, id: expressId },
     );
   }
   refuseUnwritable(rounded);

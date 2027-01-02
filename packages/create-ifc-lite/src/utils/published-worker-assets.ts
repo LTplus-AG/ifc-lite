@@ -12,18 +12,32 @@ import { resolveNpmCommand, isMissingNpmArtifact } from './npm-command.js';
 
 const valueOf = (token: Token): unknown => 'value' in token ? token.value : undefined;
 
+const workerUrlPattern = ['new', 'name', '(', 'string', ',', 'import', '.', 'name', '.', 'name', ')'];
+
 function literalWorkerUrls(source: string): string[] {
   if (!source.includes('worker.')) return [];
-  const recent: Token[] = [];
   const found: string[] = [];
+  let next = 0;
+  let specifier: unknown;
   for (const token of tokenizer(source, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true })) {
-    recent.push(token);
-    if (recent.length > 11) recent.shift();
-    if (recent.length !== 11) continue;
-    const labels = recent.map(item => item.type.label).join(' ');
-    if (labels !== 'new name ( string , import . name . name )' ||
-        valueOf(recent[1]) !== 'URL' || valueOf(recent[7]) !== 'meta' || valueOf(recent[9]) !== 'url') continue;
-    const specifier = valueOf(recent[3]);
+    const label = token.type.label;
+    // Only the first position accepts "new", so a nested constructor always starts a fresh candidate.
+    if (label === 'new') {
+      next = 1;
+      continue;
+    }
+    if (next === 0) continue;
+    if (label !== workerUrlPattern[next] ||
+        (next === 1 && valueOf(token) !== 'URL') ||
+        (next === 7 && valueOf(token) !== 'meta') ||
+        (next === 9 && valueOf(token) !== 'url')) {
+      next = 0;
+      continue;
+    }
+    if (next === 3) specifier = valueOf(token);
+    next++;
+    if (next !== workerUrlPattern.length) continue;
+    next = 0;
     if (typeof specifier === 'string' && specifier.startsWith('.') && /worker\.[cm]?[jt]s(?:[?#]|$)/.test(specifier)) found.push(specifier);
   }
   return found;

@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { createContext, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMountedRef } from '@/hooks/useMountedRef';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
@@ -46,13 +47,12 @@ export function PersistentToolHosts({ children }: { children: ReactNode }) {
   /** The dialog the derivation shows while its chunk loads, or when it fails to. */
   const derivationShell = (children: ReactNode) => <AuthorLoadDialog open={derivation.open} onOpenChange={setDerivationOpen}
     onCloseAutoFocus={restoreDerivation} title={t('commandPalette.tool.deriveStructural.label')}>{children}</AuthorLoadDialog>;
-  const alive = useRef(true);
+  const alive = useMountedRef();
   const bulkLauncher = useRef<HTMLElement | null>(null);
   const dataLauncher = useRef<HTMLElement | null>(null);
   const restoreBulk = (event: Event) => { event.preventDefault(); if (bulkLauncher.current?.isConnected) bulkLauncher.current.focus(); };
   const restoreData = (event: Event) => { event.preventDefault(); if (dataLauncher.current?.isConnected) dataLauncher.current.focus(); };
   const classLauncher = useRef<HTMLElement | null>(null);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const context = useMemo<ToolContext>(() => {
     const canOpenAuthor = () => {
       const s = useViewerStore.getState();
@@ -72,7 +72,7 @@ export function PersistentToolHosts({ children }: { children: ReactNode }) {
         setClasses(true);
       } },
     };
-  }, []);
+  }, [alive]);
   return <ToolHosts.Provider value={{ ...context, ...sectionHost }}>
     {children}
     {/* Latch the first eligible request; closing must retain each tool's drafts (#8947). */}

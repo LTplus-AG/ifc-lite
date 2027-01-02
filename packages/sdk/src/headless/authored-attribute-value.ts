@@ -21,9 +21,11 @@ export function sealMark(value: unknown): unknown {
 /** The attributes of an `IfcRoot` that only hold text. */
 const TEXT_ATTRIBUTES = new Set(['GlobalId', 'Name', 'Description']);
 
-/** Mark an edit by attribute name as text where a reader would take it for a token or strip its quotes: the export writes the text as it is. */
+/** Mark an edit by attribute name as text where a reader would take it for a token or strip its quotes (`$` still clears). */
 export function sealNamedText(attribute: string, value: unknown): unknown {
-  return typeof value === 'string' && TEXT_ATTRIBUTES.has(attribute) && /^\s*[#$*.']/.test(value) ? new SealedText(value) : value;
+  return typeof value === 'string' && TEXT_ATTRIBUTES.has(attribute) && value !== '$' && /^\s*[#$*.']/.test(value)
+    ? new SealedText(value)
+    : value;
 }
 
 /** Take a value out of the wrapper of {@link sealMark} again. */

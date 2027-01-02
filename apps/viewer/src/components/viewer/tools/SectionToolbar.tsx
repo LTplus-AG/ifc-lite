@@ -24,7 +24,8 @@
  * places it (top-center, order 0); this component never positions itself.
  */
 
-import { Scissors, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { Section } from '@/icons';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -64,8 +65,8 @@ export function SectionToolbar() {
   const { count, atLimit } = useSectionPlaneSet();
 
   const caption = (
-    <span className="flex items-center gap-1 whitespace-nowrap px-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-      <Scissors aria-hidden className="h-3.5 w-3.5 text-overlay-accent" />
+    <span className="flex items-center gap-1 whitespace-nowrap px-1 text-xs font-semibold text-foreground">
+      <Section aria-hidden className="h-4 w-4" />
       {t('sectionTool.heading')}
     </span>
   );
@@ -90,12 +91,14 @@ export function SectionToolbar() {
 
   // With no plane, row 1 holds only the heading, Views and close, so it never needs to step down.
   const row1 = (withCaption: boolean, compact: boolean) => (
-    <span className={GROUP}>
-      {(withCaption || empty) && caption}
-      {withCaption && !empty && <HudDivider />}
-      {planes}
-      {close(compact && !empty)}
-    </span>
+    <>
+      <span className={GROUP}>
+        {(withCaption || empty) && caption}
+        {withCaption && !empty && <HudDivider />}
+        {planes}
+      </span>
+      <span className={GROUP}>{close(compact && !empty)}</span>
+    </>
   );
   /** One offscreen copy of the whole bar in a given form, to measure how wide that form is. */
   const measured = (form: number, withCaption: boolean) => (

@@ -99,3 +99,26 @@ it('model_convert reports what the target schema could not take, after the lost 
     ctx.registry.remove('x');
   }
 });
+
+const TWO_PROJECTS = FILE.replace('ENDSEC;\nEND-ISO', `#30=IFCPROJECT('0YvCT2_$X3_xJG3rzD8L_9',$,'Annex',$,$,$,$,$,#31);
+#31=IFCUNITASSIGNMENT((#32));
+#32=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#33=IFCSITE('0SiteGlobalId000000033',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#34=IFCRELAGGREGATES('0RelGlobalId0000000034',$,$,$,#30,(#33));
+ENDSEC;
+END-ISO`);
+const LEFT_BEHIND = 'IfcProject #30 "Annex" was deleted, but its elements stay in the file. Their numbers are in mm and are now read in m, '
+  + 'so they have 1000 times their real size (elements affected: 1).';
+
+it.each(['export_ifc', 'model_save'])('%s says what a deleted project leaves in another length unit (#16082)', async (name) => {
+  const model = await loadIfcModelFromBytes(new TextEncoder().encode(TWO_PROJECTS), 'two.ifc', 'two');
+  ctx.registry.add(model);
+  try {
+    model.bim.store.removeEntity({ modelId: 'two', expressId: 30 });
+    const result = await call(name, { model_id: 'two' });
+    expect(result.warnings).toContain(LEFT_BEHIND);
+    expect(result.text).toContain(LEFT_BEHIND);
+  } finally {
+    ctx.registry.remove('two');
+  }
+});

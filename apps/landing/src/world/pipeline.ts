@@ -108,6 +108,11 @@ export class Pipeline {
     return this.ready.has(this.mergeQuad, RANK.merge, (card) => this.mergeQuad.draw(card, this.merged));
   }
 
+  /** Whether that will never be so, because its shaders failed. */
+  get neverJoins(): boolean {
+    return this.ready.hasFailed(this.mergeQuad);
+  }
+
   private get canBloom(): boolean {
     return this.ready.has(this.bloom, RANK.bloom, (card) => this.bloom.render(card, this.layers[0]));
   }
@@ -254,7 +259,9 @@ export class Pipeline {
 
   private present(moment: Moment | null): void {
     const { renderer, kept, finishQuad: { uniforms } } = this;
-    const over = kept && moment ? this.life.draw(renderer, kept.layer, kept.depth, this.size, moment) : null;
+    let over: Texture | null = null;
+    if (kept && moment) over = this.life.draw(renderer, kept.layer, kept.depth, this.size, moment);
+    else this.life.hide();
     uniforms.life.value = over;
     uniforms.lifeOn.value = over ? 1 : 0;
     this.toScreen(renderer, this.smooth);

@@ -11,6 +11,9 @@ use crate::mesh::Mesh;
 use crate::router::GeometryRouter;
 use nalgebra::{Point2, Point3, Vector3};
 
+#[path = "coaxial_union_budget_tests.rs"]
+mod budget_tests;
+
 impl GeometryRouter {
     /// Test entry to the owned execution's coaxial prism builder.
     fn build_coaxial_prisms(
@@ -543,7 +546,8 @@ fn accept_cut_reads_before_and_after_about_one_point_on_an_open_far_host_4632() 
 
     let run = |max_removed: f64| {
         let mut result = host.clone();
-        accept_cut(&mut result, cut.clone(), max_removed)
+        let tri_before = result.triangle_count();
+        accept_cut(&mut result, cut.clone(), tri_before, max_removed)
     };
     assert!(run(rod_volume * (1.0 + 1e-6)), "a bound just above the rod's volume admits the cut");
     assert!(!run(rod_volume * (1.0 - 1e-3)), "a bound just below the rod's volume refuses it");
@@ -777,7 +781,8 @@ fn cut_cluster(host: &Mesh, cands: &[UnionCand]) -> (Mesh, Vec<bool>, bool, Clip
     let clipper = ClippingProcessor::new();
     let (mut result, mut consumed, mut mutated) = (host.clone(), vec![false; cands.len()], false);
     let members: Vec<usize> = (0..cands.len()).collect();
-    execution.cut_overlapping_cluster(&mut result, cands, &members, &mut consumed, &mut mutated, &clipper);
+    let tri_before = result.triangle_count();
+    execution.cut_overlapping_cluster(&mut result, cands, &members, &mut consumed, &mut mutated, tri_before, &clipper);
     (result, consumed, mutated, clipper)
 }
 
@@ -815,3 +820,6 @@ fn refused_union3d_cluster_leaves_no_phantom_failures_14048() {
     assert_eq!(result.positions, host.positions);
     assert_eq!(clipper.failure_count(), 0, "{:?}", clipper.take_failures());
 }
+
+#[path = "coaxial_union_grid_tests.rs"]
+mod issue_14136;

@@ -19,7 +19,10 @@ import { isPageQuoteOperand } from './step-lexing.js';
 import { StepTokenizer } from './tokenizer.js';
 
 export { IfcInputError, type IfcInputErrorCode };
+export { assertParsedEntities } from './empty-step-input.js';
 
+// Fall back to the full parser before reaching V8's Set limit on unordered input.
+const MAX_TRACKED_IDS = 16_777_215;
 const LATIN1 = new TextDecoder('latin1');
 const STEP_START = new RegExp(`^${STEP_TRIVIA}ISO-10303-21${STEP_TRIVIA};`);
 
@@ -95,7 +98,24 @@ export async function plainStepModelBytes(input: Uint8Array | ArrayBuffer): Prom
   if (readHeader(bytes) === 'damaged' || !namesPlainSchema(bytes)) return undefined;
   const tokenizer = new StepTokenizer(bytes);
   let start = -1;
-  for (const { offset } of tokenizer.scanEntitiesFast()) {
+  let prevId = -1;
+  let seenIds: Set<number> | undefined;
+  for (const { expressId, offset } of tokenizer.scanEntitiesFast()) {
+    if (seenIds === undefined && expressId <= prevId) {
+      if (expressId === prevId) return undefined;
+      seenIds = new Set<number>();
+      for (const prior of new StepTokenizer(bytes).scanEntitiesFast()) {
+        if (prior.offset >= offset) break;
+        if (seenIds.size >= MAX_TRACKED_IDS) return undefined;
+        seenIds.add(prior.expressId);
+      }
+    }
+    if (seenIds !== undefined) {
+      if (seenIds.size >= MAX_TRACKED_IDS || seenIds.has(expressId)) return undefined;
+      seenIds.add(expressId);
+    } else {
+      prevId = expressId;
+    }
     if (start >= 0 && mayBeRefused(bytes, start, offset)) return undefined;
     start = offset;
   }
@@ -151,30 +171,4 @@ function mayBeRefused(bytes: Uint8Array, start: number, end: number): boolean {
     before = c;
   }
   return true;
-}
-
-/**
- * Refuse a store parsed from `bytes` whose DATA section has content but no
- * entity. The tolerant parser skips records it cannot read, so a DATA section
- * of only `#1=garbage;` or a stray line parses to an empty store with no
- * diagnostic. An empty DATA section stays valid: an empty model (for example a
- * delta export with no changes) has nothing to misread. The byte walk runs only
- * for a store with no entity.
- */
-export function assertParsedEntities(
-  store: { entityCount: number },
-  bytes: Uint8Array,
-  label = 'input',
-): void {
-  if (store.entityCount !== 0) return;
-  const envelope = inspectStepEnvelope(bytes);
-  // A caller without validateStepInput's footer check (parseAuto, the delivery loader) can hold a file cut
-  // off inside DATA, say mid-comment: it is not an empty model either.
-  if (!envelope.footer) {
-    throw new IfcInputError('TRUNCATED_STEP', `${label} is truncated: it has no END-ISO-10303-21; terminator, and no IFC entity was read from it.`);
-  }
-  if (!envelope.data) throw new IfcInputError('MISSING_DATA', `${label} has no DATA section, so it contains no IFC entities.`);
-  if (envelope.dataContent) {
-    throw new IfcInputError('MISSING_DATA', `${label} has no record the parser can read in its DATA section, so it contains no IFC entities.`);
-  }
 }

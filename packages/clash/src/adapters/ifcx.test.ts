@@ -414,26 +414,27 @@ function nonFiniteIfcxFile() {
       },
       {
         path: 'Project/WallBad',
-        attributes: { 'bsi::ifc::class': ifcClass('IfcWall') },
+        attributes: {
+          'bsi::ifc::class': ifcClass('IfcWall'),
+          // Valid finite mesh translated by a Float32-overflowing xformop so
+          // every transformed vertex has non-finite X when reaching
+          // `elementsFromIfcx`'s `fromPositions` guard (#4254), even though
+          // raw non-finite mesh points are filtered earlier by `parseIfcx`.
+          'usd::xformop': {
+            transform: [
+              [1, 0, 0, 0],
+              [0, 1, 0, 0],
+              [0, 0, 1, 0],
+              ['__INF__', 0, 0, 1],
+            ],
+          },
+        },
         children: { Body: 'Project/WallBad/Body' },
       },
       {
         path: 'Project/WallBad/Body',
         attributes: {
-          'usd::usdgeom::mesh': {
-            // Every point has a non-finite x; y/z are fine — matches the
-            // #4254 repro (`fromPositions([NaN,1,1, NaN,2,2])`). Plain JSON
-            // cannot encode a literal NaN/Infinity token (`JSON.stringify`
-            // turns both into `null`), so `__INF__` below is substituted
-            // with the numeric literal `1e400` AFTER stringifying — that is
-            // syntactically an ordinary (very large) JSON number, and
-            // `JSON.parse` rounds it to `Infinity` per IEEE 754, which is
-            // just as non-finite as NaN for this guard.
-            points: [
-              ['__INF__', 0, 0], ['__INF__', 0, 0], ['__INF__', 1, 0],
-            ],
-            faceVertexIndices: [0, 1, 2],
-          },
+          'usd::usdgeom::mesh': cubeMesh(0, 0, 0, 1),
         },
       },
       {

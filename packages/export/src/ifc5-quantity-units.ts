@@ -104,9 +104,9 @@ export class Ifc5QuantityUnits {
 
   /** Whether an edit changed a unit the session measures with, or left it open. */
   private isChanged(si: SiUnit): boolean {
-    if (!this.isTouched(si)) return false;
+    if (!this.canDiffer(si)) return false;
     const before = this.units.unitOfProject(this.measuredIn, si.unitType, true), after = this.units.unitOfProject(this.measuredIn, si.unitType);
-    return after === null || before === null || ownScale(before) !== ownScale(after);
+    return after === null || before === null || before.siScale !== after.siScale;
   }
 
   /**
@@ -118,23 +118,31 @@ export class Ifc5QuantityUnits {
     return others.every((other) => other === scale) ? scale : null;
   }
 
+  /** The unit of a number of the file that names none itself; `null` where it is not known, or where the kind has none. */
+  inheritedUnit(type: QuantityType, entityId: number): ProjectUnit | null {
+    const si = SI_UNITS[type];
+    if (!si) return null;
+    if (this.tabularLength !== undefined) {
+      const siScale = this.tabularScale(this.tabularLength, si, 'file');
+      return siScale === null ? null : { siScale };
+    }
+    // What no edit touched is as in the file, which reads some units that an edited assignment refuses.
+    return this.units.unitOf(entityId, si.unitType, scaleOfUnit, !this.canDiffer(si));
+  }
+
   private scaleFrom({ type, explicitUnitSiScale, explicitUnitUnresolved }: Quantity, origin: QuantityOrigin, entityId: number): number | null {
     const si = SI_UNITS[type];
     if (explicitUnitUnresolved || !si) return explicitUnitUnresolved ? null : 1;
     if (explicitUnitSiScale !== undefined) return Number.isFinite(explicitUnitSiScale) ? explicitUnitSiScale : null;
+    if (origin === 'file') return this.inheritedUnit(type, entityId)?.siScale ?? null;
     if (this.tabularLength !== undefined) return this.tabularScale(this.tabularLength, si, origin);
-    // What no edit touched is as in the file, which reads some units that an edited assignment refuses.
-    if (origin === 'file') return this.units.unitOf(entityId, si.unitType, scaleOfUnit, !this.canDiffer(si))?.siScale ?? null;
     if (si === LENGTH || si.lengthPower === undefined) return this.units.unitOfProject(this.measuredIn, si.unitType, !this.isTouched(si))?.siScale ?? null;
-    // A session gives an area or a volume it measured in the unit the file declares for it, else in m² or m³: never in
-    // powers of the length unit. It measures with the units of the file, so an edit of one of the two leaves the size open.
+    // A session measures areas and volumes in the first project's unit, deriving omitted ones from its length unit (#14995).
+    // An edit of either unit leaves a measured value's size open.
     if (origin === 'derived' && (this.isChanged(si) || this.isChanged(LENGTH))) return null;
-    const unit = this.units.unitOfProject(this.measuredIn, si.unitType, !this.isTouched(si));
-    return unit && (ownScale(unit) ?? 1);
+    return this.units.unitOfProject(this.measuredIn, si.unitType, !this.canDiffer(si))?.siScale ?? null;
   }
 }
 
 /** What a unit does to a number, for elements that belong to none of several projects. */
 const scaleOfUnit = ({ siScale }: ProjectUnit): number => siScale;
-/** The size of a unit the project names itself; `undefined` for one that only follows from its length unit. */
-const ownScale = ({ symbol, siScale }: ProjectUnit): number | undefined => (symbol === undefined ? undefined : siScale);

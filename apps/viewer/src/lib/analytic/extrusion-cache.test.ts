@@ -67,6 +67,27 @@ it('keeps direct and mapped extrusion occurrences distinct by full source key (#
   } finally { release(); }
 });
 
+it('states the length unit of the product\'s own project (#14634)', async () => {
+  // The result's own scale is the first project's; the source keys carry each product's.
+  const bitsOf = (value: number) => new BigUint64Array(Float64Array.of(value).buffer)[0].toString(16).padStart(16, '0');
+  class TwoProjects extends ExtrusionCache {
+    protected override async extract(): Promise<ExtrusionDefinitions> {
+      const keyed = (scale: number) => ({ ...direct, length_unit_scale_bits: bitsOf(scale) });
+      return {
+        up_axis: 'Z', source_units: 'ifc_file_length_units', world_units: 'm',
+        coordinate_space: 'absolute_ifc_world', model_sha256: 'sha', schema: 'IFC4', length_unit_scale: 1, sources: [],
+        instances: { 7: [instance(keyed(1), 0)], 8: [instance(keyed(0.001), 0)] }, diagnostics: [],
+      };
+    }
+  }
+  const cache = new TwoProjects();
+  const release = cache.retain();
+  try {
+    const products = await cache.get({ id: 'merged', ifcDataStore: null, sourceFile: new File(['ISO-10303-21'], 'merged.ifc') }, [7, 8, 9]);
+    assert.deepEqual([7, 8, 9].map((id) => products.get(id)?.lengthUnitScale), [1, 0.001, 1]);
+  } finally { release(); }
+});
+
 it('discards cached products after the model source changes (#6432)', async () => {
   const cache = new ControlledCache();
   const release = cache.retain();

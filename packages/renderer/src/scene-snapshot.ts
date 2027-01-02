@@ -170,6 +170,7 @@ export function decodeSceneSnapshot(input: ArrayBuffer | Uint8Array): SceneSnaps
   try {
     table = JSON.parse(new TextDecoder().decode(tableView)) as SnapshotTable;
   } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
     console.warn('[Scene] snapshot table did not parse', err);
     return null;
   }

@@ -26,6 +26,15 @@ function snapshot(): SceneSnapshot {
 const encoded = async (s = snapshot()) => encodeSceneSnapshot(s).arrayBuffer();
 
 describe('scene snapshot format', () => {
+  it('#15335 propagates allocation failures while decoding a valid snapshot table', async ({ mock }) => {
+    const buffer = await encoded();
+    const failure = mock.method(TextDecoder.prototype, 'decode', () => { throw new RangeError('Array buffer allocation failed'); });
+    try {
+      assert.throws(() => decodeSceneSnapshot(buffer), /Array buffer allocation failed/);
+    } finally { failure.mock.restore(); }
+    assert.equal(decodeSceneSnapshot(buffer)?.pieceCount, 2);
+  });
+
   it('round-trips every field', async () => {
     assert.deepStrictEqual(decodeSceneSnapshot(await encoded()), snapshot());
   });

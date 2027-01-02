@@ -52,7 +52,7 @@
 import { assertActivitySchema } from './_structural-activity.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { toNativePoint3, type SpatialAnchor } from './anchor.js';
-import { emitLocalPlacement, ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { emitLocalPlacement, ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 
 /**
  * `true` = fixed, `false` = free; a number supplies spring stiffness, written
@@ -117,7 +117,7 @@ export function addStructuralPointConnectionToStore(
   };
   // Resolved before any entity is emitted, so a refused value leaves the store untouched.
   const bc = params.BoundaryCondition;
-  const conditionAttrs: Parameters<StoreEditor['addEntity']>[1] | undefined = bc ? [bc.Name ?? null, ...STIFFNESS_KEYS.map((key) => stiffness(key, bc[key]))] : undefined;
+  const conditionAttrs: Parameters<StoreEditor['addEntity']>[1] | undefined = bc ? [stepText(bc.Name), ...STIFFNESS_KEYS.map((key) => stiffness(key, bc[key]))] : undefined;
   if (bc?.WarpingStiffness !== undefined) {
     const value = bc.WarpingStiffness;
     if (typeof value !== 'boolean' && (typeof value !== 'number' || !Number.isFinite(value))) throw new Error('addStructuralPointConnectionToStore: WarpingStiffness must be finite or boolean');
@@ -132,9 +132,9 @@ export function addStructuralPointConnectionToStore(
   const connectionId = editor.addEntity('IfcStructuralPointConnection', [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name ?? 'Structural Point Connection',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Structural Point Connection'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     null, // Representation — see module doc
     boundaryConditionId === undefined ? null : `#${boundaryConditionId}`,

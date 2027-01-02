@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { isTypedPropertyValue } from './types.js';
+import { isTypedPropertyValue, parseV5aKey } from './types.js';
 
 /**
  * `isTypedPropertyValue` is the strict shape test that disambiguates a
@@ -49,5 +49,22 @@ describe('isTypedPropertyValue — extra-key strict rejection', () => {
       isTypedPropertyValue({ type: 'IfcReal', value: 42, extraKey: 'oops' }),
       false
     );
+  });
+});
+
+describe('parseV5aKey: colons where the set name meets the member name (#15608)', () => {
+  const split = (rest: string) => parseV5aKey(`bsi::ifc::v5a::${rest}`);
+
+  it('reads a leading "::" as a set name that ends in ":"', () => {
+    assert.deepEqual(split('::Cost::Rate'), { setName: 'Cost:', name: 'Rate' });
+    assert.deepEqual(split('::Cost:::Rate'), { setName: 'Cost:', name: ':Rate' });
+    assert.deepEqual(split('::::Rate'), { setName: ':', name: 'Rate' });
+  });
+
+  it('reads every key without it as before', () => {
+    assert.deepEqual(split('Pset_WallCommon::FireRating'), { setName: 'Pset_WallCommon', name: 'FireRating' });
+    assert.deepEqual(split('Cost:::Rate'), { setName: 'Cost', name: ':Rate' });
+    assert.deepEqual(split('Q:X::a:b:'), { setName: 'Q:X', name: 'a:b:' });
+    for (const rest of ['', 'Cost', 'Cost::', '::', '::Cost', '::Cost::', '::::']) assert.equal(split(rest), null, rest);
   });
 });

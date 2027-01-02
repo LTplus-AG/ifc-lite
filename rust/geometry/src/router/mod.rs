@@ -190,6 +190,8 @@ pub struct GeometryRouter {
     /// [`Self::take_host_opening_diagnostics`].
     host_opening_diagnostics: RefCell<FxHashMap<u32, HostOpeningDiagnostic>>,
     unchanged_rectangular_cuts: RefCell<FxHashMap<u32, bool>>,
+    /// Accepted parts without a reliable closed volume, drained per router.
+    unchecked_opening_volumes: std::cell::Cell<u64>,
     /// REQUEST-LOCAL rect_fast fast-path engagement counters. Accumulated per-cut
     /// by [`Self::record_rect_fast`] into THIS router (not a process-global), so a
     /// native server running concurrent geometry passes — each with its own router

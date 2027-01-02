@@ -5,7 +5,8 @@
 //! Length-unit admission for the router (#7678, CORE-15).
 //!
 //! A declared conversion-based length unit whose factor is not a positive
-//! finite number (`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),…)`) has no
+//! finite number (`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),…)`), or is
+//! given in a unit that cannot be followed to metres (#15458), has no
 //! right metre scale: meshing against `1.0` draws the model at the wrong size
 //! with nothing to show for it, and against `inf` draws non-finite vertices.
 //! The router refuses instead. A refused router hands out no processor, so
@@ -73,19 +74,14 @@ impl GeometryRouter {
     /// declared factor answers `NaN`, which [`Self::set_unit_scale`] refuses,
     /// and a strict (geometry) decoder counts it.
     pub(super) fn project_unit_scale(decoder: &mut EntityDecoder) -> f64 {
-        if let Some(id) = decoder.project_id() {
-            if let Ok(unit) = ifc_lite_core::resolve_length_unit(decoder, id) {
-                return match unit.unusable_factor {
-                    Some(factor) => {
-                        if decoder.strict_reals() {
-                            let _counted = decoder.refuse_record(factor);
-                        }
-                        f64::NAN
-                    }
-                    None => unit.scale,
-                };
+        let Some(id) = decoder.project_id() else { return 1.0 };
+        let unit = ifc_lite_core::LengthUnit::resolve_or_refuse(decoder, id);
+        if let Some(record) = unit.unusable_factor {
+            if decoder.strict_reals() {
+                let _counted = decoder.refuse_record(record);
             }
+            return f64::NAN;
         }
-        1.0
+        unit.scale
     }
 }

@@ -1,0 +1,1720 @@
+{
+  "source": "LTplus-AG/ifcx-param@d3a2340af246220a0402fdd0401f35ed6aa606c5/spec/vectors/hashes.json",
+  "portsDigest": [
+    {
+      "name": "basin B600 (catalog-products.ifcx)",
+      "record": {
+        "ports": {
+          "waste": {
+            "frame": {
+              "origin": [
+                0,
+                -0.225,
+                -0.45999999999999996
+              ],
+              "axis": [
+                0,
+                0,
+                -1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SOURCE",
+            "system": "DRAINAGE",
+            "code": "1",
+            "nominalSize": "1 1/4 inch",
+            "size": 0.032
+          },
+          "supply": {
+            "frame": {
+              "origin": [
+                0,
+                -0.06,
+                -0.16
+              ],
+              "axis": [
+                0,
+                0,
+                -1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "system": "DOMESTICCOLDWATER",
+            "nominalSize": "1/2 inch",
+            "size": 0.015
+          }
+        },
+        "portsDigest": "sha256-e256c60e4574b42ab1202a67f2a24b2e880c68c3f5dfc29c212f23b3e1c2b222"
+      }
+    },
+    {
+      "name": "elbow (catalog-products.ifcx)",
+      "record": {
+        "ports": {
+          "p1": {
+            "frame": {
+              "origin": [
+                0,
+                -0.041999999999999996,
+                0
+              ],
+              "axis": [
+                0,
+                -1,
+                0
+              ],
+              "refDirection": [
+                0,
+                0,
+                1
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SOURCEANDSINK",
+            "code": "1",
+            "connectionTypes": [
+              "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000017"
+            ],
+            "nominalSize": "28 mm",
+            "size": 0.025
+          },
+          "p2": {
+            "frame": {
+              "origin": [
+                -0.042,
+                6.938893903907228e-18,
+                0
+              ],
+              "axis": [
+                -1,
+                6.123233995736766e-17,
+                0
+              ],
+              "refDirection": [
+                0,
+                0,
+                1
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SOURCEANDSINK",
+            "code": "2",
+            "connectionTypes": [
+              "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000017"
+            ],
+            "nominalSize": "28 mm",
+            "size": 0.025
+          }
+        },
+        "portsDigest": "sha256-8d647f324a51336e5d61eec4075177efa66353b81a913151aee04eb332413ec0"
+      }
+    },
+    {
+      "name": "every port absent",
+      "record": {
+        "ports": {},
+        "portsDigest": "sha256-fdcc5e6cb419c56605f25aaf0e45e9cd2a7224b8960a9068a30f2d82b12c6632"
+      }
+    },
+    {
+      "name": "a port with every cable field",
+      "record": {
+        "ports": {
+          "mains": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK",
+            "system": "ELECTRICAL",
+            "voltage": 230,
+            "voltageType": "ACDC",
+            "phases": 3,
+            "crossSection": 1.6e-05,
+            "size": 0.01
+          }
+        },
+        "portsDigest": "sha256-6de7e1b0bfe0cf2cefcf76195fa550a5858f7cfc7ffe86afef84695cc0cfe107"
+      }
+    },
+    {
+      "name": "a rectangular port, and the smallest CABLE port",
+      "record": {
+        "ports": {
+          "air": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "DUCT",
+            "flow": "SINK",
+            "size": 0.4,
+            "height": 0.2
+          },
+          "earth": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK"
+          }
+        },
+        "portsDigest": "sha256-78bd4e8141b5dc53911eaab164bb1f8ee5b629d78231b683f5bd148621d8a8b2"
+      }
+    },
+    {
+      "name": "ports that are a list",
+      "record": {
+        "ports": [],
+        "portsDigest": "sha256-c8fde3f88e3e4f2ae57b41dbe6013034dcc380c356f9cfbba87d4e68a74c6456"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports"
+      }
+    },
+    {
+      "name": "a port that is null",
+      "record": {
+        "ports": {
+          "a": null
+        },
+        "portsDigest": "sha256-715370a805ea4b5ad282d76e6be4b03b33c22a6ab369e93b4295948c6d5b91d8"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a"
+      }
+    },
+    {
+      "name": "a port without flow",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-eb1a65ac7a108e9d978462142bd4e369da000f1496fb002cbc32b4b63aa1bccd"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/flow"
+      }
+    },
+    {
+      "name": "a port without a frame",
+      "record": {
+        "ports": {
+          "a": {
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-8c58fcafc59120c1b3e07377c7e502fce1ceee74e6952fc2dbb37cdfad5b6bcf"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame without axes: the record states them",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-08162659745f9ed487b1427d5fdc8ab0814330a89b65a7b657b49d4b9535d1da"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame with an axis of two numbers",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-4261266391e466e71d64333f97f1d4c89de8ce6832d2e8002159afa380fe708f"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a domain outside its set",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "WIRELESS",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-c1684fe1ee67b7ad6750aa00c6c473a8fe09162bf5130ad9572352b8d25bb85e"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/domain"
+      }
+    },
+    {
+      "name": "a flow outside its set",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "NOTDEFINED",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-565cfc12f2856c2e706de0d0ac2ba7f5ac6d97ace4fe94dcbacbed6668e1b102"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/flow"
+      }
+    },
+    {
+      "name": "an empty system",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "system": ""
+          }
+        },
+        "portsDigest": "sha256-317169e86aad2cfe01e227d4bad3d02794d0f2ae48c3e2bea7ca78d4adef4516"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/system"
+      }
+    },
+    {
+      "name": "a voltageType outside its set",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK",
+            "voltageType": "AC/DC"
+          }
+        },
+        "portsDigest": "sha256-4e846c496ae542db2607626d4af8e5d09702df7f66aef9f1c321bffed40beb7e"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/voltageType"
+      }
+    },
+    {
+      "name": "a size of zero",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0
+          }
+        },
+        "portsDigest": "sha256-8e5a7a547a6e061b5ca58b66dcb651db5c3fe20fc468225af138ce07ffe69049"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/size"
+      }
+    },
+    {
+      "name": "a height below zero",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "height": -0.2
+          }
+        },
+        "portsDigest": "sha256-ba7992e0bc9f0497eb1c2cf84d53364c5f17530c436c4b48adf77f071a780ef9"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/height"
+      }
+    },
+    {
+      "name": "a PIPE port without a size",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK"
+          }
+        },
+        "portsDigest": "sha256-14ddb79b2e64c9bcbefba251bd43485cccaad224cf402cea53bf9dacf9b410d7"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/size"
+      }
+    },
+    {
+      "name": "a CABLE port with a height and no size",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK",
+            "height": 0.1
+          }
+        },
+        "portsDigest": "sha256-aa06b1e253f36d805ef3a45071127f4072c9f9c85aa74c8a11418a19b55fad32"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/size"
+      }
+    },
+    {
+      "name": "a voltage on a PIPE port",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "voltage": 230
+          }
+        },
+        "portsDigest": "sha256-0d0f6898185e1c84b958649b1de77e97fb7ed92d9675d51065aa436cf5cdf37a"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/voltage"
+      }
+    },
+    {
+      "name": "a voltage that is a string",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK",
+            "voltage": "230"
+          }
+        },
+        "portsDigest": "sha256-28086bd8508d24b09060e2378c7742eb4634c45803b51a37aa7c3db1c716a998"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/voltage"
+      }
+    },
+    {
+      "name": "four phases",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK",
+            "phases": 4
+          }
+        },
+        "portsDigest": "sha256-b7289f500a626283c37d6090f026e5e7b3deb0cd50bc75879d64a291da29eeb7"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/phases"
+      }
+    },
+    {
+      "name": "a connection type that is a number",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "connectionTypes": [
+              "https://example.org/ct",
+              1
+            ]
+          }
+        },
+        "portsDigest": "sha256-15d326114826058b929ac7d6f7d33e0005b19cca258a55cbf407766e59cc4b2d"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/connectionTypes"
+      }
+    },
+    {
+      "name": "a member no port has",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "when": true
+          }
+        },
+        "portsDigest": "sha256-798c41c9b1717720076b8bb8554dac2aaba01671a76c7328a797daa92e558e23"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/when"
+      }
+    },
+    {
+      "name": "a crossSection on a PIPE port",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "crossSection": 1.6e-05
+          }
+        },
+        "portsDigest": "sha256-abdcdc57753af09f79416b8bfecab19c7a371da858ef8988cfa32e46a541573c"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/crossSection"
+      }
+    },
+    {
+      "name": "phases on a PIPE port",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "phases": 3
+          }
+        },
+        "portsDigest": "sha256-698c2ece90b1063cc61530a0473f625c64ddb9c810f5b6198ceff617fbc63dc2"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/phases"
+      }
+    },
+    {
+      "name": "a voltageType on a PIPE port",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "voltageType": "AC"
+          }
+        },
+        "portsDigest": "sha256-959f85dd18e0232bf10e58c98d600dc1096fc84697f28e5bbb0954420b3bc80a"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/voltageType"
+      }
+    },
+    {
+      "name": "a crossSection that is a string",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK",
+            "crossSection": "0.000016"
+          }
+        },
+        "portsDigest": "sha256-fef81374a2bac6a85e0a93d6169e2e11ce2ceda4f0a8070bb99fb3bbf344e15a"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/crossSection"
+      }
+    },
+    {
+      "name": "zero phases",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK",
+            "phases": 0
+          }
+        },
+        "portsDigest": "sha256-782246436eddb86855485a037869fe75f50083197bef343884da5c854157110b"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/phases"
+      }
+    },
+    {
+      "name": "one and a half phases",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "CABLE",
+            "flow": "SINK",
+            "phases": 1.5
+          }
+        },
+        "portsDigest": "sha256-afee158189f30dd87d92d81a682450cc910e1342e15285968ca0df99e75b9c8a"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/phases"
+      }
+    },
+    {
+      "name": "a code that is a number",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "code": 1
+          }
+        },
+        "portsDigest": "sha256-fd99b749c19876cda04be1d11c6e4f88d8c899befd010a4bfeef54c38eed3181"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/code"
+      }
+    },
+    {
+      "name": "a nominalSize that is a number",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "nominalSize": 28
+          }
+        },
+        "portsDigest": "sha256-9ef1284e7671eb2b5c48d32690401ebcc88be148f385576a6a4f01f664423e5f"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/nominalSize"
+      }
+    },
+    {
+      "name": "connectionTypes that are a string",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "connectionTypes": "https://example.org/ct"
+          }
+        },
+        "portsDigest": "sha256-cae9d8248f4e9e536431d897f7dda3e607b90de9462b1239906411d65687ce5d"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/connectionTypes"
+      }
+    },
+    {
+      "name": "a height that is a string",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "height": "0.2"
+          }
+        },
+        "portsDigest": "sha256-a25c38fa443763b579dc05ac6588c0f42c8846fc375d92170f85f6e4d8cb940c"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/height"
+      }
+    },
+    {
+      "name": "a port without a domain",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-8cec65f01351df78f635e9deafa4b4197db286c92727c1abe9b66b6286edfa70"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/domain"
+      }
+    },
+    {
+      "name": "a frame with a fourth member",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ],
+              "rotate": [
+                0,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-7cb55bf6314ff033c63dd4090501d48b24c0748f855cee1e80b9b450f3273972"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame with a string among its numbers",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                "0",
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-f680eddad0650ab8b448ac7983390bcac9b40d5b729aa0e5253aabe828190b86"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame with an origin of two numbers",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-4e323196553458ae0c8b62ae8243634813348e9a30cd6bfdaa8073dff67d2966"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame whose origin has another name",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ],
+              "location": [
+                0,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-ad7a028000bab581f68e8595ef5067ade09d5fe757019060f2392588c1616081"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame with one member named after two",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "axis,origin": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-27a7b996f0b277b1bcef91d43a7b894c3c5e5803054658d868fa045c47f30b77"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame whose axis has no length",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                0
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-298a6f2eb696d408c52feb8eb845722d86fbb6e0a163905e18b6079f6b601a9c"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame whose refDirection has no length",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                0,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-77ce9d1a52075cfa11c571ef9ef8580a90ecf435f9cf47148989cfcf3555cbd7"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a frame whose directions are not at right angles",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                1
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-9b5379ac85e055c32299eda7a589a6a5694d2ea6b6badb197f7c4d3677e64b5e"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/frame"
+      }
+    },
+    {
+      "name": "a member name is escaped in the pointer",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "b/c~d": 1
+          }
+        },
+        "portsDigest": "sha256-5c8cfe6716b6783882daeaabab21a74a02dba7342e02305863369a802996f38c"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/b~1c~0d"
+      }
+    },
+    {
+      "name": "two ports with two faults each: the first port by id, its first member by name, a missing one in its place",
+      "record": {
+        "ports": {
+          "b": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032,
+            "code": 1
+          },
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "size": 0.032,
+            "system": "x"
+          }
+        },
+        "portsDigest": "sha256-d668beb1255488198570759b88b37d9e2eb836c5a85434f2179be0a1c69772f9"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/flow"
+      }
+    },
+    {
+      "name": "a port id is escaped in the pointer",
+      "record": {
+        "ports": {
+          "a/b~c": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0
+          }
+        },
+        "portsDigest": "sha256-2f6da558c22344fc471d27c7e70332b05a87caa9efd398ea5f3228b7a0d19138"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a~1b~0c/size"
+      }
+    },
+    {
+      "name": "a shape fault is reported before a digest that differs",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0
+          }
+        },
+        "portsDigest": "sha256-0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expect": {
+        "code": "portShape",
+        "pointer": "/ports/a/size"
+      }
+    },
+    {
+      "name": "a port edited after the digest was written",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.04
+          }
+        },
+        "portsDigest": "sha256-33e3e63e84fe636f65ae064351f2dc35940971f0493c4a37a9278e2dfcd33a1e"
+      },
+      "expect": {
+        "code": "portDigest",
+        "pointer": "/portsDigest"
+      }
+    },
+    {
+      "name": "the digest of the ports without the version tag",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        },
+        "portsDigest": "sha256-7d6446a816cf29f4253167d1c6f9c5ad50c1a01fd56e711dfcd3f91ccb32eb58"
+      },
+      "expect": {
+        "code": "portDigest",
+        "pointer": "/portsDigest"
+      }
+    },
+    {
+      "name": "ports without a digest",
+      "record": {
+        "ports": {
+          "a": {
+            "frame": {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "refDirection": [
+                1,
+                0,
+                0
+              ]
+            },
+            "domain": "PIPE",
+            "flow": "SINK",
+            "size": 0.032
+          }
+        }
+      },
+      "expect": {
+        "code": "portDigest",
+        "pointer": "/portsDigest"
+      }
+    },
+    {
+      "name": "a digest without ports",
+      "record": {
+        "portsDigest": "sha256-fdcc5e6cb419c56605f25aaf0e45e9cd2a7224b8960a9068a30f2d82b12c6632"
+      },
+      "expect": {
+        "code": "portDigest",
+        "pointer": "/portsDigest"
+      }
+    }
+  ]
+}

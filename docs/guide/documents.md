@@ -6,6 +6,19 @@ Use **Page heading** and **Page footer** to set the text, standard font, text si
 
 The shared composer reserves the measured bands before laying out body blocks. Preview and PDF repeat the same text, logo and truthful counters on explicit page breaks and pages created by text or tables overflowing. If an enlarged block heading cannot fit between the bands, reduce the band height or block size before exporting.
 
+## Print a model summary
+
+1. Load one IFC file and open **Analyze → Document**. In the document
+   selector choose **New from preset → Blank page**.
+2. Keep the `{IfcProject.Name}` title. In the empty text block below it,
+   enter `File {Model.Name} ({Model.Schema}) · {Model.Elements} elements`.
+3. Check the file name, schema and count in the preview. If the project
+   has no name, replace the title with `{Model.Name}`. An unresolved field
+   prints its diagnostic in the PDF.
+4. Choose **Export PDF**. To reuse the layout with another revision,
+   also export the template from **⋯**. The PDF keeps the values you
+   printed and the template keeps the field expressions.
+
 ## Blocks
 
 Select blocks with the checkboxes in the editor list or by clicking them on the page. Click again to deselect; Enter or Space toggles a focused page block. Selection is shared across every page fragment of a block and clears when you switch documents.
@@ -19,7 +32,7 @@ Use **Copy block** beside the move and remove buttons to place an independent co
 | **Text with fields** | `title`, `heading`, `subheading`, `body`, `small` or `caption` text; optional Helvetica, Times or Courier font and 6–48 pt size; free RGB text and background colours; `Full` or `Half` width. `{path}` placeholders resolve against the model (below). *Insert field* drops one at the caret: project, site, storeys, the selected element's attributes and property values. | Wrapped, paginated; a heading never sits alone at the bottom of a page |
 | **Image / logo** | A PNG or JPEG (≤ 1 MB, stored in the document so the file travels), height in points, alignment, caption, width (`Full` or `Half`) | At its aspect ratio |
 | **Chart** | A copy of a chart from one of your dashboards (see [Charts](./charts.md)), optionally with a 3D snapshot of its largest bucket, height in points (120-600, default 220), width (`Full` or `Half`), and text size (6–24, default 12) | The same vector chart the coordination report prints, with a legend that wraps and truncates instead of clipping |
-| **BCF topic** | A topic by GUID — status, type, priority, assignee, dates, description — optionally with its first viewpoint snapshot | Text and image side by side |
+| **Issue** (BCF topic) | A topic by GUID — status, type, priority, assignee, dates, description — optionally with its first viewpoint snapshot | Text and image side by side |
 | **Spacer** | Blank vertical space, height in points | Advances the page by its height; no other content |
 | **Page break** | Starts the following content on a new page | Separates full-width content and half-width rows; leading, trailing and repeated breaks do not create empty pages |
 | **Table** | A copy of a [list](./lists.md) — entity types, conditions, columns, grouping — re-run on the loaded models whenever the document is shown or printed; a title (the list's name by default), a caption, and how many rows to print (50 by default, up to 500) | Head + rows, the way the list's own export prints them: unit-converted cells with the unit in the column label, group rows with count and sums or the schedule view, a totals row when something is summed. A longer table continues on the next page with the head repeated; past the row cap it ends with `… n more rows` |
@@ -64,7 +77,7 @@ Model-qualified fields use the exact model name, so they survive a reload with t
 | `{Model["Architecture.ifc"].Name}` … `.Schema` `.Elements` `.Count` | Model metadata scoped to that model (`Count` is 1) |
 | `{Today}` | The date |
 
-A binding the model cannot answer is never printed as an empty string: the preview marks it and the PDF prints `[path: reason]` — `no IfcBuildingStorey "Roof"`, `no element with GlobalId …`, `no Pset_WallCommon.LoadBearing on this element` — and the export toast counts them. Elements and topics are addressed by GlobalId, which is what survives a new IFC revision; a topic block over a BCF file that is not loaded says so in place.
+A binding the model cannot answer is never printed as an empty string: the preview marks it and the PDF prints `[path: reason]` — `no IfcBuildingStorey "Roof"`, `no element with GlobalId …`, `no Pset_WallCommon.LoadBearing on this element` — and the export toast counts them. Element bindings use the IFC `GlobalId`. If a revision regenerated it, select the replacement element and insert its field again. BCF blocks use the topic GUID and report a missing topic in place. Check that the matching BCF file is loaded.
 
 ## Templates
 

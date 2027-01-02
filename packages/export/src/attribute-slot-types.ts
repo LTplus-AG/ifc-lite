@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Schema-aware detection of ENUMERATION- and STRING-typed STEP attribute slots.
+ * Schema-aware detection of aggregate, ENUMERATION and STRING attribute slots.
  *
  * `serializeAttributeValue` infers a named attribute's STEP form from the token
  * it is replacing. That works while there IS a token to read — a current
@@ -34,14 +34,9 @@
  * `getAttributeNamesForSchema`. The rest of this comment is about the lookup
  * without a schema, or for a class the schema does not have.
  *
- * The one remaining gap is a leaf-declared, non-PredefinedType enum on a class
- * the pin does not carry. `IfcEntityInfo` records attribute NAMES only —
- * "types/optional flags are out of scope for the auditor (and not exposed by
- * the upstream SchemaInfo data)" — so those types do not exist in this repo to
- * be read, in the generated tables or anywhere else; closing that would take a
- * codegen change to `@ifc-lite/data`. Everything reachable without one is
- * covered: inherited slots via the nearest pinned ancestor, PredefinedType via
- * the declared domain.
+ * For classes outside the pin, use the declaring schema's aggregate metadata
+ * at the slot with the same name. Scalar classification keeps the inherited
+ * IFC4 types and leaf PredefinedType domain used by cross-schema exports.
  */
 
 import {
@@ -52,6 +47,7 @@ import {
   type SchemaRegistry,
 } from '@ifc-lite/parser';
 import { IFC_ENTITY_NAMES, getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, type IfcEntityInfo } from '@ifc-lite/data';
+import { getSelectMembers } from './select-qualification.js';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { escapeStepString, resolveExpressBase, TextEditValue } from './step-serialization.js';
@@ -74,9 +70,15 @@ function getUnionByUpper(): Map<string, IfcEntityInfo> {
 /** The declared-type classification of one class's positional slots. */
 interface SlotTypes {
   /** Slots whose declared type is an EXPRESS ENUMERATION. */
-  readonly enums: ReadonlySet<number>;
+  readonly enums: Set<number>;
   /** Slots whose declared type bottoms out in EXPRESS STRING. */
-  readonly strings: ReadonlySet<number>;
+  readonly strings: Set<number>;
+  /** Includes defined aggregates such as IfcCompoundPlaneAngleMeasure. */
+  readonly aggregates: Set<number>;
+  readonly optionalLists: Set<number>;
+  readonly nonemptyLists: Set<number>;
+  /** One-dimensional aggregates admitting references, including mixed SELECTs. */
+  readonly refLists: Set<number>;
 }
 
 const slotTypeCache = new Map<string, SlotTypes>();
@@ -91,7 +93,7 @@ const slotTypeCache = new Map<string, SlotTypes>();
  * classes either (IfcRoad → IfcFacility → IfcSpatialStructureElement: only the
  * last is pinned).
  */
-function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, string> | null {
+function pinnedAncestorAttributeTypes(info: IfcEntityInfo) {
   const seen = new Set<string>();
   let cursor: IfcEntityInfo | undefined = info.parent
     ? getUnionByUpper().get(info.parent.toUpperCase())
@@ -100,19 +102,35 @@ function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, string> 
     seen.add(cursor.name);
     const attributes = getAllAttributesForEntity(cursor.name);
     if (attributes.length > 0) {
-      return new Map(attributes.map((a) => [a.name, a.type]));
+      return new Map(attributes.map(a => [a.name, a]));
     }
     cursor = cursor.parent ? getUnionByUpper().get(cursor.parent.toUpperCase()) : undefined;
   }
   return null;
 }
 
+type Attribute = SchemaRegistry['entities'][string]['attributes'][number];
+
+function aggregate(a: Attribute, registry: SchemaRegistry): boolean {
+  return a.isList || a.isSet || a.isArray || /^(LIST|SET|ARRAY)\b/.test(registry.types[a.type] ?? '');
+}
+
 /** Classify one slot by its declared EXPRESS type. */
-function classify(declaredType: string, index: number, enums: Set<number>, strings: Set<number>, registry: SchemaRegistry = ifc4Registry()): void {
-  if (registry.enums[declaredType]) {
-    enums.add(index);
+function classify(a: Attribute, index: number, slots: SlotTypes, registry: SchemaRegistry = ifc4Registry()): void {
+  const declaredType = a.type;
+  if (aggregate(a, registry)) {
+    slots.aggregates.add(index);
+    if (a.optional) slots.optionalLists.add(index);
+    if ((a.arrayBounds?.[0] ?? 0) > 0) slots.nonemptyLists.add(index);
+    // A mixed SELECT can admit both a reference and a typed value. A nested
+    // element (e.g. IfcCartesianPoint[]) admits neither as a whole row.
+    if (registry.entities[declaredType] || getSelectMembers(declaredType, registry).some(m => registry.entities[m])) {
+      slots.refLists.add(index);
+    }
+  } else if (registry.enums[declaredType]) {
+    slots.enums.add(index);
   } else if (resolveExpressBase(declaredType, registry) === 'STRING') {
-    strings.add(index);
+    slots.strings.add(index);
   }
 }
 
@@ -137,49 +155,65 @@ function getSlotTypes(entityType: string, version?: IfcSchemaVersion): SlotTypes
   const cached = slotTypeCache.get(key);
   if (cached) return cached;
 
-  const enums = new Set<number>();
-  const strings = new Set<number>();
+  const slots: SlotTypes = {
+    enums: new Set(), strings: new Set(), aggregates: new Set(), refLists: new Set(),
+    optionalLists: new Set(), nonemptyLists: new Set(),
+  };
   const registry = own && getSchemaRegistryForVersion(own);
   const declared = registry?.entities[IFC_ENTITY_NAMES[upper] ?? canonical]?.allAttributes;
   const pinned = getAllAttributesForEntity(canonical);
   if (declared) {
-    declared.forEach(({ type }, i) => classify(type, i, enums, strings, registry));
+    declared.forEach((a, i) => classify(a, i, slots, registry));
   } else if (pinned.length > 0) {
-    for (let i = 0; i < pinned.length; i++) classify(pinned[i].type, i, enums, strings);
+    pinned.forEach((a, i) => classify(a, i, slots));
   } else {
     const info = getUnionByUpper().get(upper);
     if (info) {
-      // Inherited slots: take the declared type from the nearest pinned
-      // ancestor, matched BY NAME against this class's own attribute list.
-      //
-      // Not by index. The ancestor's list is not always a prefix of the leaf's
-      // (measured: 30 of the 169 classes with a pinned ancestor), and reusing
-      // its indices would classify the wrong slot — e.g. on
-      // IfcStructuralLinearActionVarying index 10 is `ProjectedOrTrue` in the
-      // ancestor and `CausedBy` in the leaf, so an edit to a reference slot
-      // would be written as `.SOMETHING.`. Name matching places
-      // `ProjectedOrTrue` at the leaf's index 11, where it belongs.
       const names = getAttributeNamesAcrossSchemas(canonical);
+      // Match inherited slots by name. An ancestor's attributes need not
+      // be a prefix: ProjectedOrTrue moves from index 10 to 11 on
+      // IfcStructuralLinearActionVarying, whose slot 10 is CausedBy.
       const ancestorTypes = pinnedAncestorAttributeTypes(info);
-      if (ancestorTypes) {
-        for (let i = 0; i < names.length; i++) {
-          const declared = ancestorTypes.get(names[i]);
-          if (declared) classify(declared, i, enums, strings);
-        }
+      // IFC4X1 and IFC4X2 load as IFC4, but can use newer entities. The
+      // union above prefers IFC4X3 over IFC2X3 when both carry the class.
+      const newer = getSchemaRegistryForVersion('IFC4X3');
+      const fallback = newer.entities[info.name] ? newer : getSchemaRegistryForVersion('IFC2X3');
+      const attrs = fallback.entities[info.name]?.allAttributes;
+      for (const [i, name] of names.entries()) {
+        const ownAttr = attrs?.find(a => a.name === name);
+        const inherited = ancestorTypes?.get(name);
+        if (ownAttr && aggregate(ownAttr, fallback)) classify(ownAttr, i, slots, fallback);
+        else if (inherited) classify(inherited, i, slots);
       }
-      // Leaf-declared PredefinedType: no ancestor declares it, and its enum
-      // type name is not in the union data — but a non-empty domain says the
-      // slot is an enumeration, which is all this needs to know.
+      // A leaf's PredefinedType has no inherited declaration. Its nonempty
+      // domain tells us it is an enum even without the type name.
       if (info.predefinedTypes.length > 0) {
         const index = names.indexOf('PredefinedType');
-        if (index >= 0) enums.add(index);
+        if (index >= 0) slots.enums.add(index);
       }
     }
   }
 
-  const resolved: SlotTypes = { enums, strings };
-  slotTypeCache.set(key, resolved);
-  return resolved;
+  slotTypeCache.set(key, slots);
+  return slots;
+}
+
+/** Aggregate slots must never reach scalar inference, even when the source is absent. */
+export function getAggregateSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
+  return getSlotTypes(entityType, version).aggregates;
+}
+
+export function getOptionalListSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
+  return getSlotTypes(entityType, version).optionalLists;
+}
+
+export function getNonemptyListSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
+  return getSlotTypes(entityType, version).nonemptyLists;
+}
+
+/** One-dimensional aggregates with an entity or an entity-bearing SELECT as element. */
+export function getRefListTypedSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
+  return getSlotTypes(entityType, version).refLists;
 }
 
 /**

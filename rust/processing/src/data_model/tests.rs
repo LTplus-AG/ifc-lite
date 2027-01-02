@@ -2435,6 +2435,20 @@ fn material_layer_thickness_uses_owning_project_units_5296() {
     assert!((same_unit_type.thickness.unwrap() - 0.2).abs() < 1e-9);
 }
 
+#[test]
+fn material_layer_inherits_first_project_scale_when_later_units_are_absent_15025() {
+    // Remove #101's assignment, leaving the orphan #102 in the file.
+    let (before, after) = MIXED_PROJECT_MATERIAL_UNITS_IFC
+        .split_once(",#102);")
+        .expect("second project's UnitsInContext");
+    let ifc = format!("{before},$);{after}")
+        .replace("#3=IFCSIUNIT(*,.LENGTHUNIT.,$,", "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,");
+    let dm = extract_data_model_checked(&ifc);
+    let wall = dm.materials.iter().find(|m| m.element_id == 111).expect("second wall material");
+    assert!((wall.thickness.expect("inherited length unit") - 0.3).abs() < 1e-9,
+        "the second project's 300 mm layer must inherit the first project's millimetres");
+}
+
 /// The second project's unit has an unknown prefix. That is not the first
 /// project's millimetre either, so its 300 stays unconverted.
 #[test]

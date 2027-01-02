@@ -8,8 +8,7 @@
  * here, and each nested member is decoded back through it.
  */
 
-import type { MetadataReadView } from './effective-metadata-record.js';
-import { propertyRecord, propertyReference } from './current-property-record.js';
+import { propertyRecord, propertyReference, type PropertyRecordView } from './current-property-record.js';
 import type { IfcEntity } from './types.js';
 import type { EntityExtractor } from './entity-extractor.js';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -217,7 +216,7 @@ export function resolveComplexPropertyValue(
     store: IfcDataStore,
     extractor: EntityExtractor,
     propEntity: IfcEntity,
-    budget: ComplexPropertyBudget = ComplexPropertyBudget.forInput(store.source?.length ?? 0), view?: MetadataReadView
+    budget: ComplexPropertyBudget = ComplexPropertyBudget.forInput(store.source?.length ?? 0), view?: PropertyRecordView
 ): ParsedIfcPropertyValue {
     budget.startProperty();
     return resolveComplex(store, extractor, propEntity, 0, budget, view);
@@ -228,7 +227,7 @@ function resolveComplex(
     extractor: EntityExtractor,
     propEntity: IfcEntity,
     depth: number,
-    budget: ComplexPropertyBudget, view?: MetadataReadView
+    budget: ComplexPropertyBudget, view?: PropertyRecordView
 ): ParsedIfcPropertyValue {
     const attrs = propEntity.attributes || [];
     const usageName = typeof attrs[2] === 'string' ? attrs[2] : '';
@@ -269,7 +268,8 @@ function resolveComplex(
             ? resolveComplex(store, extractor, nestedEntity, depth + 1, budget, view)
             : parsePropertyValueWithComplex(store, extractor, nestedEntity, budget, view);
         if (nestedName) {
-            const unit = resolvePropertyUnit(store, extractor, nestedEntity.type, nestedAttrs, nestedParsed.dataType, view);
+            const unit = resolvePropertyUnit(store, extractor, nestedEntity.type, nestedAttrs, nestedParsed.dataType,
+                typeof view === 'function' ? undefined : view, typeof view === 'function' ? view : undefined);
             members.push({
                 name: nestedName,
                 ...nestedParsed,

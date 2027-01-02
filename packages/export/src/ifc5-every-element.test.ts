@@ -278,15 +278,15 @@ describe('IFC5 export writes or names every element (#14869)', () => {
     expect(stated.flatMap((boundary) => boundary?.relatedelement.ref ?? [])).toEqual(bounding);
   });
 
-  it('param-slice.ifcx: both elements are written, and their parametric data is reported', async () => {
+  it('param-slice.ifcx: both elements are written, with their parametric data', async () => {
     const store = await readIfcx(readFileSync(new URL('../../../apps/viewer/public/samples/param-slice.ifcx', import.meta.url), 'utf8'));
     const { content, stats } = new Ifc5Exporter(store).export();
-    const file = await readBack(content);
-    expect(file.classes).toMatchObject({ basin: 'IfcSanitaryTerminal', handle: 'IfcDiscreteAccessory' });
-    expect(file.parents).toEqual({ IfcProject: null, basin: 'IfcProject', handle: 'IfcProject' }); // the project has no name: the reader shows its class
+    const file = await readIfcx(content);
+    expect(['basin', 'handle'].map((name) => file.entities.getTypeName(idOf(file, name)))).toEqual(['IfcSanitaryTerminal', 'IfcDiscreteAccessory']);
+    expect(parentsOf(file)).toMatchObject({ IfcProject: null, basin: 'IfcProject', handle: 'IfcProject' }); // the project has no name: the reader shows its class
     expect(content).not.toContain('"bsi::ifc::prop::Name": "IfcProject"');
     expect(stats.leftOutElements).toEqual([]);
-    expect(stats.parametricDataLeftOut.map((element) => element.name).sort()).toEqual(['basin', 'handle']);
+    expect(stats.parametricDataLeftOut).toEqual([]);
   });
 
   describe('a changes-only file is laid over its source', () => {

@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Skipping atomic TIN sample commit must fail the Prague DTM rasterization tests.",
+  "key": "packages/site-context/src/providers/prague/dtm.ts",
+  "mutation": "tests/evidence/14522-prague-dtm-commit/regression.oracle.patch",
+  "test": "packages/site-context/test/prague.test.ts"
+}

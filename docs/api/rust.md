@@ -6,21 +6,23 @@ API documentation for the Rust crates.
 
 ## Workspace
 
-All crates live in one Cargo workspace (versioned together, MPL-2.0 licensed):
+These crates share the workspace version and MPL-2.0 licence. The Python wheel builds separately.
 
 | Crate | Path | Rustdoc | Description |
 |-------|------|---------|-------------|
-| `ifc-lite-core` | `rust/core` | [docs.rs](https://docs.rs/ifc-lite-core) | High-performance IFC/STEP parser for building data |
+| `ifc-lite-core` | `rust/core` | [docs.rs](https://docs.rs/ifc-lite-core) | IFC/STEP parser for building data |
+| `ifc-lite-clash` | `rust/clash` | [docs.rs](https://docs.rs/ifc-lite-clash) | Geometry kernel for IFC clash detection |
 | `ifc-lite-geometry` | `rust/geometry` | [docs.rs](https://docs.rs/ifc-lite-geometry) | Geometry processing and mesh generation for IFC models |
 | `ifc-lite-processing` | `rust/processing` | [docs.rs](https://docs.rs/ifc-lite-processing) | Shared IFC processing pipeline and types used by server and FFI |
-| `ifc-lite-export` | `rust/export` | local `cargo doc` | Domain-format exporters (HBJSON, OBJ, glTF/GLB, CSV, JSON, JSON-LD, STEP/IFC, IFC5/IFCX, Merged, Parquet/.bos) |
-| `ifc-lite-clash` | `rust/clash` | [docs.rs](https://docs.rs/ifc-lite-clash) | High-performance geometry kernel for IFC clash detection |
-| `ifc-lite-ffi` | `rust/ffi` | [docs.rs](https://docs.rs/ifc-lite-ffi) | C FFI bindings: native cdylib for in-process IFC parsing |
-| `ifc-lite-wasm` | `rust/wasm-bindings` | [docs.rs](https://docs.rs/ifc-lite-wasm) | WebAssembly bindings for IFC-Lite |
 | `ifc-lite-landxml` | `rust/landxml` | [docs.rs](https://docs.rs/ifc-lite-landxml) | Bounded pull-parser ingestion for LandXML terrain sources |
+| `ifc-lite-export` | `rust/export` | [docs.rs](https://docs.rs/ifc-lite-export) | Domain-format exporters (HBJSON, OBJ, glTF/GLB, CSV, JSON, JSON-LD, STEP/IFC, IFC5/IFCX, Merged, Parquet/.bos) |
+| `ifc-lite-ffi` | `rust/ffi` | [docs.rs](https://docs.rs/ifc-lite-ffi) | C FFI bindings: native cdylib for in-process IFC parsing |
+| `ifc-lite-ifcx-kernel` | `rust/ifcx-kernel` | [docs.rs](https://docs.rs/ifc-lite-ifcx-kernel) | IFCX parametric solid evaluation (`ifcx-param` + boolean kernel) |
+| `ifc-lite-city-model` | `rust/city-model` | [docs.rs](https://docs.rs/ifc-lite-city-model) | CityJSON, CityGML, and height-grid ingestion into bounded intermediate geometry |
+| `ifc-lite-wasm` | `rust/wasm-bindings` | [docs.rs](https://docs.rs/ifc-lite-wasm) | WebAssembly bindings for IFC-Lite |
 | `ifc-lite-geometry-runtime` | `rust/geometry-runtime` | [docs.rs](https://docs.rs/ifc-lite-geometry-runtime) | Explicit isolated native geometry worker client (opt-in, source-only) |
 
-The crates above are the ones `pnpm release:crates` publishes (`scripts/lib/crates-io.mjs`). The workspace also holds `apps/server` (`ifc-lite-server`) and crates that are not published to crates.io: `ifc-lite-cache`, `ifc-lite-diff`, `ifc-lite-diff-wasm`, `ifc-lite-rhino-wasm`, `ifc-lite-git`, `ifc-lite-cloud-import`, `ifc-lite-imported-geometry`, `ifc-lite-retained-native` and `ifc-lite-testkit`.
+The 11 crates above are the ones `pnpm release:crates` publishes (`scripts/lib/crates-io.mjs`). The workspace also holds `apps/server` (`ifc-lite-server`) and crates that are not published to crates.io: `ifc-lite-cache`, `ifc-lite-context`, `ifc-lite-solar`, `ifc-lite-diff`, `ifc-lite-diff-wasm`, `ifc-lite-rhino-wasm`, `ifc-lite-geoparquet-wasm`, `ifc-lite-semantic-wasm`, `ifc-lite-render-optics-wasm`, `ifc-lite-git`, `ifc-lite-cloud-import`, `ifc-lite-imported-geometry`, `ifc-lite-retained-native` and `ifc-lite-testkit`.
 
 The Python bindings (`rust/python`, PyPI package `ifclite-geom`) are excluded from the workspace and documented on the [Python API page](python.md).
 
@@ -447,6 +449,8 @@ impl<'a> EntityDecoder<'a> {
     pub fn with_arc_columnar_index<T>(content: &'a T, index: Arc<ColumnarEntityIndex>) -> Self;
     /// Install a direct-address index for a source with u32 byte offsets
     pub fn set_dense_index(&mut self, index: Arc<DenseEntityIndex>);
+    /// Native only: install a bitmap index for ids with gaps
+    pub fn set_rank_index(&mut self, index: Arc<RankEntityIndex>);
 
     /// Decode an entity by express id (cached)
     pub fn decode_by_id(&mut self, entity_id: u32) -> Result<DecodedEntity>;
@@ -474,8 +478,16 @@ refusals in `refused_records()`.
 IDs and `u32` span columns. It returns `None` if the columns disagree or direct
 addressing would allocate more than compact columns. `lookup(id)` preserves
 missing IDs and empty spans. Install an index only on a decoder for the same
-source. Native loading selects this representation when suitable, uses compact
-sorted columns for sparse IDs, and retains the hash-index path for sources whose
+source.
+
+`RankEntityIndex::try_from_sorted_rows(&[(id, start, length)])` (native only) is
+the constant-time lookup for IDs with gaps: one bit per ID and one span per
+entity, with the spans found by counting bits. It returns `None` for unsorted or
+duplicate rows, and for IDs so sparse that the bitmap would take more memory than
+the columns do.
+
+Native loading uses the direct index for dense IDs, the bitmap index for IDs with
+gaps and compact sorted columns for the rest. It retains the hash-index path for sources whose
 offsets exceed `u32`. Caller-supplied `Arc<EntityIndex>` values remain supported.
 Compact staging has a source-based row budget; denser record streams switch to
 hash indexing during the scan, coalescing duplicate IDs as they arrive.
@@ -615,7 +627,7 @@ pub enum Error {
     #[error("Entity #{0} is malformed geometry input; refused")]
     MalformedRecord(u32),
 
-    #[error("Length unit factor #{factor} is not a positive finite number; geometry refused")]
+    #[error("Length unit factor #{factor} gives no positive finite size in metres; geometry refused")]
     UnusableUnitFactor { factor: u32, overflowed: bool },
 }
 
@@ -627,6 +639,19 @@ pub type Result<T> = std::result::Result<T, Error>;
 ## ifc-lite-geometry
 
 Geometry processing and mesh generation. CSG (void cutting, boolean clipping) runs on the in-tree pure-Rust exact mesh-arrangement kernel (`src/kernel/`) on every target, native and wasm32 alike.
+
+`ifc_lite_geometry::sample_alignment_axes` reports an invalid axis when a
+clothoid exceeds the integration limit for one segment or the file. It never
+substitutes a chord for that segment. When reading multiple axes manually,
+wrap the synchronous loop in `ifc_lite_geometry::with_alignment_sampling_budget(|| ...)`
+to share the file allowance. Nested calls on the same thread share that
+allowance. Independent calls start fresh.
+
+The sampler keeps the same stations in file units. It computes Simpson
+subdivisions at a target spacing of 0.25 metres in the declared length unit.
+A segment can use up to 4,194,304 subdivisions and a scan up to 33,554,432,
+including validation, initial offsets and repeated segments. In non-metre
+files the last digits of the integrated coordinates can change.
 
 `ifc_lite_geometry::extract_swept_disk(entity, decoder)` reads an authored
 `IfcSweptDiskSolid` into `AnalyticSweptDisk`, with an ordered `segments` list of
@@ -998,6 +1023,8 @@ pub use georeferencing::{
 pub use processor::{BuildingStorey, ModelStructure};
 // `.ifcZIP` input (default `ifczip` feature, native only)
 pub use ifczip::{unwrap_ifczip, IfcZipError, IFCZIP_MAX_MODEL_BYTES};
+// Open from a path without a heap copy of the file (native only, `unsafe`)
+pub use mapped_source::{process_path, MappedSource};
 pub use ifc_lite_geometry::TessellationQuality;
 pub use style::{default_color_for_type, Rgba};
 pub use types::mesh::{InstanceRecord, MeshData, RawInstanceOccurrence};
@@ -1039,6 +1066,25 @@ use ifc_lite_processing::{process, Batching, ProcessingRequest, TessellationQual
 let request = ProcessingRequest::full_pass().quality(TessellationQuality::High);
 let result = process(&bytes, &request, &mut ());
 ```
+
+### Low-memory loading from a path
+
+`ProcessingRequest::streaming()` (native only) is `default()` with `retain_meshes(false)`: each
+50-job chunk goes to the sink and is dropped, and the result's `meshes` stay
+empty. Use it whenever the sink writes the meshes out itself.
+
+`MappedSource::open(path)` maps the file read-only instead of copying it onto the
+heap, and dereferences to `&[u8]` for every call that takes the source bytes.
+`process_path(path, &request, &mut sink)` is `process` over such a mapping. Pipes,
+empty files and platforms other than Unix are read into memory instead, with the
+same bytes. This removes an anonymous allocation the size of the file. The pages
+that are read still count in peak RSS, but they are clean file pages the system
+can drop without swapping.
+
+Both are `unsafe`, because no file lock enforces their contract: nobody may
+truncate or write the file from the moment it is opened until the mapping is gone. Truncation raises `SIGBUS`, which
+ends the process. For files other programs may change, use `std::fs::read` and
+`process`.
 
 ### One pass, plus a symbolic walk for grids
 
@@ -1820,6 +1866,7 @@ opening-perf-trace = [...] # opt-in route-work diagnostic
 
 `--no-default-features --features core,tools,appearance,console_error_panic_hook` builds the geometry-core bundle (`@ifc-lite/wasm/core`):
 parsing, mesh streaming, styles, appearance tools, and 2D/grid/alignment helpers.
+For JavaScript and TypeScript use the default `@ifc-lite/wasm` entry point.
 Rust consumers using `default-features = false` keep the geometry, appearance, and authoring APIs, including `MeshCollection`.
 The default shipped package builds `pkg/` (`--no-default-features --features core,console_error_panic_hook`) plus the lazy secondary `pkg-extras/` (`--no-default-features --features extras,console_error_panic_hook`).
 

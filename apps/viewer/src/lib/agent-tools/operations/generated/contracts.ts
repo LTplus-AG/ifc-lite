@@ -228,6 +228,7 @@ const s108 = () => obj({
   indicator: str(),
   coloursShown: bool(),
   overrideCount: int(),
+  assumedEqualShares: int(),
   canUndo: bool(),
   canRedo: bool(),
   totals: s28(),
@@ -1254,11 +1255,12 @@ export const operationContracts: readonly OperationContract[] = [
     ["lens.delete", "lens", "Delete a saved native lens with explicit persistence-failure reporting.", ["configuration","view"], s18(), s36()],
   ]),
   ...group("analytics-lca", "analyticsLcaOperations", [
-    ["lca.assess", "lca", "Price the loaded models against the pinned KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.", ["read"], s1(), obj({
+    ["lca.assess", "lca", "Price the loaded models against the pinned KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts, uncalculated shares by reason and assumedEqualShares (calculated shares with assumed equal proportions).", ["read"], s1(), obj({
       dataset: s28(),
       indicator: str(),
       coloursShown: bool(),
       overrideCount: int(),
+      assumedEqualShares: int(),
       canUndo: bool(),
       canRedo: bool(),
       totals: s28(),
@@ -1534,7 +1536,10 @@ export const operationContracts: readonly OperationContract[] = [
         description: "Matches to skip. Numbers and numeric strings are truncated and clamped to a nonnegative safe integer. Other values use 0."
       }
     }, []), s147(), {"needs":"model","implementation":"sdk"}],
-    ["entities.count", "lists", "Group counts by type, storey, or material — histogram form, not the full set.", ["read"], obj({ group_by: en("type", "storey", "material") }, []), s147(), {"needs":"model","implementation":"sdk"}],
+    ["entities.count", "lists", "Group counts by type, storey, or material — histogram form, not the full set.", ["read"], obj({
+      group_by: en("type", "storey", "material"),
+      type: { type: "string", description: "Restrict the count to one IFC type." }
+    }, []), s147(), {"needs":"model","implementation":"sdk"}],
     ["entity.inspect", "properties", "Full attributes + property sets for one entity by GlobalId or expressId.", ["read"], s148(), s147(), {"needs":"model","implementation":"sdk"}],
     ["entities.inspect", "properties", "Batched get_entity for up to 200 ids at once.", ["read"], obj({ global_ids: s51() }), s147(), {"needs":"model","implementation":"sdk"}],
     ["hierarchy.tree", "hierarchy", "Project → site → building → storey → space tree, with element counts at each node.", ["read"], s1(), s147(), {"needs":"model","implementation":"sdk"}],

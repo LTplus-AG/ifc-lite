@@ -16,18 +16,19 @@
  * solid cubes over meshed sibling geometry.
  *
  * Products without a known position share tiles in file order, marked `unplaced`.
+ * Products drawn far from their placement come in ready groups (`addGroup`).
  */
 
 import type { UnboundedTileMeta } from './tile-codec.js';
 
 const MAX_ACTIVE_CELLS = 40_000;
-const PRODUCT_HALF_EXTENT_M = 1.5;
+export const PRODUCT_HALF_EXTENT_M = 1.5;
 
 export class SpatialTileBinner {
   private readonly all: UnboundedTileMeta[] = [];
   private activeCellToTile = new Map<string, UnboundedTileMeta | null>();
   private tileCellMetres: number;
-  private readonly maxProductsPerTile: number;
+  readonly maxProductsPerTile: number;
   private suppressPostCapHlod = false;
   private gMinX = Infinity;
   private gMinY = Infinity;
@@ -159,6 +160,17 @@ export class SpatialTileBinner {
 
     this.totalProductsCount += prodN;
     return { tileKeys, tileProductIds };
+  }
+
+  /** Add one tile with these products, which are drawn in `box` and not at their placements. Returns its number. */
+  addGroup(productIds: Uint32Array, rgba8: number, { min, max }: Pick<UnboundedTileMeta, 'min' | 'max'>): number {
+    const tileId = this.all.length + 1;
+    // One solid box over a whole neighbourhood would hide what stands there.
+    this.all.push({ tileId, min: [...min], max: [...max], productCount: productIds.length, rgba8, sampleProductId: productIds[0]!, suppressHlod: true });
+    this.totalProductsCount += productIds.length;
+    this.gMinX = Math.min(this.gMinX, min[0]); this.gMinY = Math.min(this.gMinY, min[1]); this.gMinZ = Math.min(this.gMinZ, min[2]);
+    this.gMaxX = Math.max(this.gMaxX, max[0]); this.gMaxY = Math.max(this.gMaxY, max[1]); this.gMaxZ = Math.max(this.gMaxZ, max[2]);
+    return tileId;
   }
 
   /**

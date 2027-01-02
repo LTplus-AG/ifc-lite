@@ -147,51 +147,38 @@ export function sortEntities<T extends CliEntityLike>(
   descending: boolean,
   bim: CliPropertyQuantityBim,
 ): T[] {
-  const ATTR_KEYS = ['name', 'type', 'globalId', 'globalid', 'description', 'objectType', 'objecttype'];
-  const isAttr = ATTR_KEYS.includes(sortBy) || ATTR_KEYS.includes(sortBy.toLowerCase());
-  const isDotted = sortBy.includes('.');
+  if (entities.length < 2) return entities.slice();
 
-  return entities.slice().sort((a, b) => {
-    let valA: unknown;
-    let valB: unknown;
-
-    if (isAttr) {
-      // Sort by entity attribute (alphabetical)
-      const lower = sortBy.toLowerCase();
-      const key: keyof Pick<CliEntityLike, 'name' | 'type' | 'globalId' | 'description' | 'objectType'> =
-        lower === 'globalid' ? 'globalId'
-          : lower === 'objecttype' ? 'objectType'
-          : lower === 'type' ? 'type'
-          : lower === 'description' ? 'description'
-          : 'name';
-      valA = a[key] ?? '';
-      valB = b[key] ?? '';
-      const cmp = String(valA).localeCompare(String(valB));
+  const lower = sortBy.toLowerCase();
+  if (['name', 'type', 'globalid', 'description', 'objecttype'].includes(lower)) {
+    const key = lower === 'globalid' ? 'globalId'
+      : lower === 'objecttype' ? 'objectType'
+      : lower === 'type' ? 'type'
+      : lower === 'description' ? 'description'
+      : 'name';
+    return entities.slice().sort((a, b) => {
+      const cmp = String(a[key] ?? '').localeCompare(String(b[key] ?? ''));
       return descending ? -cmp : cmp;
-    } else if (isDotted) {
-      // Sort by PsetName.PropName
-      const [psetName, propName] = sortBy.split('.', 2);
-      const getVal = (e: T): unknown => {
-        const props = bim.properties(e.ref);
-        const prop = findPropertyInSets<CliPropertyItem>(props, psetName, propName);
-        if (prop?.value != null) return prop.value;
-        // Also check quantity sets
-        const qsets = bim.quantities(e.ref);
-        const qty = findQuantityInSets<CliQuantityItem>(qsets, psetName, propName);
-        return qty?.value ?? null;
-      };
-      valA = getVal(a);
-      valB = getVal(b);
-      if (typeof valA === 'number' && typeof valB === 'number') {
-        return descending ? valB - valA : valA - valB;
+    });
+  }
+
+  // BIM reads can materialize entire sets. Keep just the sort value per row
+  // for this call, so later sorts still see any intervening edits.
+  const [setName, itemName] = sortBy.split('.', 2);
+  const sortValue = (entity: T): unknown => {
+    if (itemName === undefined) return getQuantityValue(bim, entity.ref, sortBy) ?? 0;
+    const prop = findPropertyInSets<CliPropertyItem>(bim.properties(entity.ref), setName, itemName);
+    if (prop?.value != null) return prop.value;
+    const qty = findQuantityInSets<CliQuantityItem>(bim.quantities(entity.ref), setName, itemName);
+    return qty?.value ?? null;
+  };
+  return entities.map(entity => ({ entity, value: sortValue(entity) }))
+    .sort(({ value: a }, { value: b }) => {
+      if (typeof a === 'number' && typeof b === 'number') {
+        return descending ? b - a : a - b;
       }
-      const cmp = String(valA ?? '').localeCompare(String(valB ?? ''));
+      const cmp = String(a ?? '').localeCompare(String(b ?? ''));
       return descending ? -cmp : cmp;
-    } else {
-      // Sort by quantity name (numeric)
-      const numA = getQuantityValue(bim, a.ref, sortBy) ?? 0;
-      const numB = getQuantityValue(bim, b.ref, sortBy) ?? 0;
-      return descending ? numB - numA : numA - numB;
-    }
-  });
+    })
+    .map(row => row.entity);
 }

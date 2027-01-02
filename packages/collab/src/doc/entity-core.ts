@@ -16,6 +16,8 @@ import {
   type PropertyValue,
 } from './schema.js';
 
+export const SPACE_QUANTITIES = 'Qto_SpaceBaseQuantities';
+
 /** Options for `createEntity`. */
 export interface CreateEntityOptions {
   ifcClass?: string;
@@ -150,6 +152,15 @@ export function createEntity(
       }
       quantities.set(qsetName, qset);
     }
+  }
+  // Integrate the set with the space, before any peer can edit it. Two
+  // offline first writers otherwise compete for one Y.Map key and Yjs
+  // discards all the losing map's members, even for distinct names.
+  const attr = options.attributes?.[ATTR.CLASS];
+  const code = attr && typeof attr === 'object' && 'code' in attr ? attr.code : options.ifcClass ?? options.meta?.ifcClass;
+  if (typeof code === 'string' && code.toUpperCase() === 'IFCSPACE'
+    && !Object.hasOwn(options.quantities ?? {}, SPACE_QUANTITIES)) {
+    quantities.set(SPACE_QUANTITIES, new Y.Map<number>());
   }
   entity.set(ENTITY_KEY.QUANTITIES, quantities);
 

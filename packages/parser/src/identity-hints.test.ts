@@ -55,6 +55,18 @@ async function load() {
   return new IfcParser().parseColumnar(buffer, {});
 }
 
+/** A type and its wall list the same set; the type also has one by relationship. */
+async function loadSharedTypeSet(relationship: boolean) {
+  const rows = [
+    "#73= IFCWALLTYPE('I000000000000000000000',$,'Type',$,$,(#90),$,'T',$,.STANDARD.);",
+    "#97= IFCPROPERTYSINGLEVALUE('AssetId',$,IFCLABEL('TYPE-REL'),$);",
+    "#98= IFCPROPERTYSET('J000000000000000000000',$,'Pset_Asset',$,(#97));",
+    ...(relationship ? ["#99= IFCRELDEFINESBYPROPERTIES('K000000000000000000000',$,$,$,(#73),#98);"] : []),
+  ].join('\n');
+  const step = MODEL.replace('ENDSEC;\nEND-ISO', `${rows}\nENDSEC;\nEND-ISO`);
+  return new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer, {});
+}
+
 describe('spatialContainerPath', () => {
   it('names the path from the project to the finest container; an unnamed node is its class, never its express id', async () => {
     // The building carries no Name: an express id there would change on every
@@ -124,6 +136,14 @@ describe('authoredKeyValue', () => {
     expect(authoredKeyValue(store, 70, parseAuthoredKeySpec('Pset_Asset.Blank')!)).toBeUndefined();
     expect(authoredKeyValue(store, 70, parseAuthoredKeySpec('Pset_Asset.Missing')!)).toBeUndefined();
     expect(authoredKeyValue(store, 71, parseAuthoredKeySpec('Pset_Asset.AssetId')!)).toBeUndefined();
+  });
+
+  it('does not key a type object on its own HasPropertySets (#15360)', async () => {
+    const spec = parseAuthoredKeySpec('Pset_Asset.AssetId')!;
+    const own = await loadSharedTypeSet(false);
+    expect(authoredKeyValue(own, 73, spec), 'the wall alone owns the shared value').toBeUndefined();
+    expect(authoredKeyValue(own, 70, spec)).toBe('AST-0042');
+    expect(authoredKeyValue(await loadSharedTypeSet(true), 73, spec), 'a related set still names the type').toBe('TYPE-REL');
   });
 
   it('reads from the second of two same-named property sets (#5005 review)', async () => {

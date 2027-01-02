@@ -61,7 +61,7 @@ function box(key: string, ref: number, tag: string, min: [number, number, number
 describe('chart source adapters over real producers (#3944)', () => {
   beforeEach(async () => {
     const model = await parsed();
-    useViewerStore.setState({ models: new Map([[model.id, model]]), activeModelId: model.id, ifcDataStore: null });
+    useViewerStore.setState({ models: new Map([[model.id, model]]), activeModelId: model.id, ifcDataStore: null, mutationViews: new Map(), mutationVersion: 0 });
   });
 
   it('elements: live deletion, class and Name edits, and a created represented wall reach chart rows (#5249)', async () => {

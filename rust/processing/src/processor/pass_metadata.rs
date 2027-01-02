@@ -99,15 +99,20 @@ pub(super) fn replay_deferred_styles(
     indexed_colour_index: &FxHashMap<u32, [f32; 4]>,
     refusals: &mut Vec<u32>,
 ) {
-    let mut style_decoder = ctx.entity_index.decoder(ctx.content).with_strict_reals();
-    let mut rebuilt_styles = crate::prepass::resolve_styled_item_spans(
-        deferred_styled_item_positions,
-        &mut style_decoder,
-    );
-    refusals.extend(style_decoder.refused_record_ids());
-    crate::prepass::merge_indexed_colours(&mut rebuilt_styles, indexed_colour_index);
-    ctx.geometry_style_index = std::sync::Arc::new(rebuilt_styles);
-    ctx.run.replace_styles(&ctx.geometry_style_index);
+    if !deferred_styled_item_positions.is_empty() || !indexed_colour_index.is_empty() {
+        let mut style_decoder = ctx.entity_index.decoder(ctx.content).with_strict_reals();
+        let mut rebuilt_styles = crate::prepass::resolve_styled_item_spans(
+            deferred_styled_item_positions,
+            &mut style_decoder,
+        );
+        refusals.extend(style_decoder.refused_record_ids());
+        crate::prepass::merge_indexed_colours(&mut rebuilt_styles, indexed_colour_index);
+        ctx.geometry_style_index = std::sync::Arc::new(rebuilt_styles);
+        ctx.run.replace_styles(&ctx.geometry_style_index);
+    }
+    if meshed_jobs.is_empty() {
+        return;
+    }
     let deferred_color_updates = build_color_updates_for_jobs(
         meshed_jobs,
         &ctx.geometry_style_index,

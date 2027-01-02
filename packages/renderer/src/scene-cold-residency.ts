@@ -92,26 +92,49 @@ export function evictColdBuckets(
   }
   const evictKeys = deps.selectEvictions(shells, residentBytes, budget, host.residencyFrame);
   let evictedBytes = 0, evicted = false;
-  for (const key of evictKeys) {
-    const bucket = host.buckets.get(key);
-    if (!bucket || bucket.meshData.length === 0) continue;
-    bucket.coldMembers = new ColdPieceMembership(bucket.meshData.map(m => host.modelTranslations.sourceMesh(m)), deps.hashGeometry);
-    for (const md of bucket.meshData) {
-      evictedBytes += md.positions.byteLength + md.normals.byteLength + md.indices.byteLength;
-      host.meshDataBucket.delete(md);
-      // Remove THIS object from the entity's piece list (identity match:
-      // other pieces of the entity may live in other, still-warm buckets).
-      const pieces = host.meshDataMap.get(md.expressId);
-      if (pieces) {
-        const idx = pieces.indexOf(md);
-        if (idx >= 0) pieces.splice(idx, 1);
-        if (pieces.length === 0) host.meshDataMap.delete(md.expressId);
+  // One entity can span many evicted buckets. Compact its list once across
+  // the entire eviction pass instead of shifting the tail for every piece.
+  const pending = new Map<number, Map<MeshData, number>>();
+  try {
+    for (const key of evictKeys) {
+      const bucket = host.buckets.get(key);
+      if (!bucket || bucket.meshData.length === 0) continue;
+      bucket.coldMembers = new ColdPieceMembership(bucket.meshData.map(m => host.modelTranslations.sourceMesh(m)), deps.hashGeometry);
+      for (const md of bucket.meshData) {
+        evictedBytes += md.positions.byteLength + md.normals.byteLength + md.indices.byteLength;
+        host.meshDataBucket.delete(md);
+        const pieces = host.meshDataMap.get(md.expressId);
+        if (!pieces) continue;
+        if (pieces.length <= 8) {
+          // Avoid building a removal index for the usual short piece lists.
+          const idx = pieces.indexOf(md);
+          if (idx >= 0) pieces.splice(idx, 1);
+          if (pieces.length === 0) host.meshDataMap.delete(md.expressId);
+        } else {
+          let counts = pending.get(md.expressId);
+          if (!counts) pending.set(md.expressId, counts = new Map());
+          counts.set(md, (counts.get(md) ?? 0) + 1);
+        }
       }
+      bucket.meshData = []; // keeps the pick-geometry revision: these buckets no recent frame recorded drawing (#8998)
+      bucket.vertexBytes = 0;
+      host.coldBuckets.add(key);
+      evicted = true;
     }
-    bucket.meshData = []; // keeps the pick-geometry revision: these buckets no recent frame recorded drawing (#8998)
-    bucket.vertexBytes = 0;
-    host.coldBuckets.add(key);
-    evicted = true;
+  } finally {
+    // Finish already evicted buckets even if hashing a later bucket fails.
+    for (const [id, counts] of pending) {
+      const pieces = host.meshDataMap.get(id)!;
+      let write = 0;
+      for (const piece of pieces) {
+        const count = counts.get(piece);
+        // Like indexOf + splice, remove the first occurrence per eviction.
+        if (count) counts.set(piece, count - 1);
+        else pieces[write++] = piece;
+      }
+      pieces.length = write;
+      if (write === 0) host.meshDataMap.delete(id);
+    }
   }
   if (evicted) for (const listener of host.hostEvictionListeners) listener();
   if (residentBytes - evictedBytes > budget && !warning.emitted) {

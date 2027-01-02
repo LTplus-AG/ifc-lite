@@ -28,6 +28,8 @@ import { dataMutationPermission, type MutationDenialReason } from '@/store/mutat
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { installProductLayers, productRecovery } from '../product/install.js';
+import { extractStackState } from '@ifc-lite/merge';
+import { publishCollabDraft } from './publish.js';
 import { pendingCompositionMutations } from './pending.js';
 import { publishLocalLayerDraft } from './draft-workflow.js';
 import { DEFAULT_LOCAL_REF, getBrowserLayerStore } from './browser-store.js';
@@ -217,6 +219,56 @@ async function composeWall(seed = true): Promise<{ modelId: string; wall: number
   getOrCreateMutationView(useViewerStore, modelId); // as the property editor does before its first edit
   if (seed) assert.ok(useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'FireRating', 'REI90'), 'precondition: the wall takes a native edit');
   return { modelId, wall };
+}
+
+// #14827: undo is local even when the layer reached the ref before reload failed.
+for (const failure of ['unreadable', 'busy'] as const) {
+  it(`#14827 local undo leaves the stored edit and a later peer edit intact after a ${failure} reload`, async (t: TestContext) => {
+    const { modelId, wall } = await composeWall(false);
+    const view = getOrCreateMutationView(useViewerStore, modelId);
+    assert.ok(view);
+    const mark = () => view.getForEntity(wall).find(set => set.name === 'Pset_FireSafety')
+      ?.properties.find(row => row.name === 'Mark')?.value;
+    const store = await getBrowserLayerStore();
+    const layers = () => store.getRef(DEFAULT_LOCAL_REF)?.layers ?? [];
+    const start = layers().length;
+    const base = useViewerStore.getState().layerStack.map(entry => entry.file);
+    assert.ok(useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'Mark', 'A'));
+    assert.equal(mark(), 'A');
+    if (failure === 'unreadable') failPreflightRead(t);
+    else onPreflightRead(t, () => {
+      const run = startWorkflowRun();
+      cleanups.push(() => run.release());
+    });
+    await act(async () => assert.rejects(
+      publishLocalLayerDraft('viewer', 'add mark', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }),
+      /Undo in this session does not remove edits from the stored layer/,
+    ));
+    if (failure === 'busy') cleanups.pop()!();
+    assert.equal(layers().length, start + 1);
+    assert.equal(pendingCompositionMutations().length, 1);
+    const stored = store.loadLayer(layers()[start]!);
+    const key = 'bsi::ifc::v5a::Pset_FireSafety::Mark';
+    const label = { type: 'IfcLabel', value: 'A' };
+    const component = (files: typeof base) => extractStackState(files).get('wall-guid-1')?.components.get('pset:Pset_FireSafety');
+    assert.deepEqual(component([...base, stored])?.[key], label);
+
+    session = await createCollabSession({ roomId: 'stored-undo', user: { id: 'u2', name: 'bob' }, provider: 'memory' });
+    createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
+    const baseline = session.captureDocState();
+    setAttribute(session.doc, 'wall-guid-1', LATE_FIRE, 'REI120');
+    await publishCollabDraft({ store, doc: session.doc, baseline, stackFiles: [...base, stored],
+      intent: 'peer rating', authorPrincipal: 'bob', hybrid: false, refName: DEFAULT_LOCAL_REF });
+
+    await act(async () => { useViewerStore.getState().undo(modelId); });
+    assert.equal(mark(), undefined);
+    assert.equal(pendingCompositionMutations().length, 0);
+    const appended = layers().slice(start).map(id => store.loadLayer(id));
+    assert.equal(appended.length, 2);
+    const saved = component([...base, ...appended]);
+    assert.deepEqual(saved?.[key], label);
+    assert.equal(saved?.[LATE_FIRE], 'REI120');
+  });
 }
 
 let denial: MutationDenialReason | null | undefined;

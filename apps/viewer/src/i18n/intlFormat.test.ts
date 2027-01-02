@@ -31,6 +31,22 @@ test('parses localized decimal separators, grouping and digits as one complete n
   assert.equal(parseLocaleNumber('de-DE', '1234,5 trailing'), null);
 });
 
+test('only the integer part may contain complete groups in the active locale', () => {
+  for (const input of [',123', '123,', '1,,234', '1,2,3', '1234,567', '1.2,345', '1e1,000', '1,234.5,678']) {
+    assert.equal(parseLocaleNumber('en', input), null, input);
+  }
+  for (const input of ['1.5', '1..5', '1.234,5.678', '1.234e1.2']) {
+    assert.equal(parseLocaleNumber('de', input), null, input);
+  }
+  assert.equal(parseLocaleNumber('fr', '12\u202f34,5'), null);
+  assert.equal(parseLocaleNumber('ar-EG', '١٬٢٣٫٥'), null);
+  assert.equal(parseLocaleNumber('en-IN', '123,456.5'), null);
+  assert.equal(parseLocaleNumber('en-IN', '+12,34,567.5e-1'), 123456.75);
+  assert.equal(parseLocaleNumber('de', '-1.234.567,5E+1'), -12345675);
+  assert.equal(parseLocaleNumber('de', '1234567,5'), 1234567.5);
+  assert.equal(parseLocaleNumber('ar-EG', '\u061c-١٬٢٣٤٫٥e٢'), -123450);
+});
+
 test('lists a vector\'s components without a conjunction, never ambiguous with a decimal comma (#9668)', () => {
   assert.equal(formatLocaleValueList('en', ['1.5', '0', '-1']), '1.5, 0, -1');
   for (const locale of ['de', 'fr', 'it']) {

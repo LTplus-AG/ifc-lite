@@ -8,6 +8,8 @@ TypeScript SDK for the IFClite server. Handles content-addressable caching (skip
 npm install @ifc-lite/server-client
 # Parquet/Arrow decoding (parseParquet, parseParquetStream, decodeParquetGeometry)
 npm install parquet-wasm apache-arrow
+# To draw the parts in a browser (the streaming example below)
+npm install @ifc-lite/geometry @ifc-lite/renderer
 ```
 
 `parquet-wasm` and `apache-arrow` are optional peer dependencies, loaded with a
@@ -38,7 +40,11 @@ parse and cache routes reject unauthenticated calls.
 
 ## Stream a large file
 
+`client` is the one from above, and `renderer` a `Renderer` from
+`@ifc-lite/renderer` after `init()`.
+
 ```typescript
+import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import type { MeshData as ServerMeshData } from '@ifc-lite/server-client';
 import type { MeshData } from '@ifc-lite/geometry';
 
@@ -63,6 +69,12 @@ function convertServerMesh(m: ServerMeshData): MeshData {
   };
 }
 
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+const isBuilt = (m: ServerMeshData) =>
+  isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
+
 for await (const event of client.parseStream(file)) {
   switch (event.type) {
     case 'progress':
@@ -70,7 +82,7 @@ for await (const event of client.parseStream(file)) {
       break;
     case 'batch':
       renderer.addMeshes(
-        event.meshes.map(convertServerMesh),
+        event.meshes.filter(isBuilt).map(convertServerMesh),
         true, // streaming: throttle batch rebuilds
       );
       break;

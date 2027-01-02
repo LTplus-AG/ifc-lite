@@ -81,21 +81,50 @@ separate `@ifc-lite/flow-nodes/ai` entry (see below).
 
 ## The document
 
+Save this complete, read-only graph as `count.flow.json`. It is the viewer’s
+**Count elements** example. The Player input changes which IFC class the
+first node reads. The second node counts the returned list.
+
 ```json
 {
-  "flowVersion": 1,
-  "id": "fire-rating-audit",
-  "name": "Fire rating audit",
-  "capabilities": ["model.read", "viewer.colorize", "model.mutate:Pset_WallCommon"],
-  "inputs": [{ "nodeId": "rating", "param": "value", "label": "Default fire rating", "kind": "scalar" }],
-  "outputs": [{ "nodeId": "missingCount", "port": "count", "label": "Walls without FireRating" }],
-  "nodes": [
-    { "id": "walls", "type": "model.select", "params": { "selector": "IfcWall" } },
-    { "id": "fr", "type": "model.property", "params": { "pset": "Pset_WallCommon", "property": "FireRating" } }
+  "flowVersion": 2,
+  "id": "example-count-elements",
+  "name": "1 · Count elements",
+  "description": "The smallest graph that does something: pick an IFC class, count what the model holds. The class is a Player input, so it can be changed without touching the graph.",
+  "capabilities": ["model.read"],
+  "inputs": [
+    { "nodeId": "elements", "param": "type", "label": "IFC class", "kind": "scalar" }
   ],
-  "edges": [{ "from": ["walls", "entities"], "to": ["fr", "entity"] }]
+  "outputs": [
+    { "nodeId": "howMany", "port": "count", "label": "Elements found" }
+  ],
+  "nodes": [
+    { "id": "elements", "type": "model.byType", "params": { "type": "IfcWall" }, "pos": [0, 0] },
+    { "id": "howMany", "type": "core.count", "pos": [300, 0] }
+  ],
+  "edges": [
+    { "from": ["elements", "entities"], "to": ["howMany", "items"] }
+  ]
 }
 ```
+
+With the CLI installed, run these commands in the directory containing the
+graph. Replace `model.ifc` with the path to your file.
+
+```sh
+ifc-lite flow describe count.flow.json --json
+ifc-lite flow validate count.flow.json --json
+ifc-lite flow run count.flow.json model.ifc --input elements.type=IfcDoor --json
+```
+
+`describe` lists the input key `elements.type` and the output key
+`howMany.count`. Use the key with `--input`, even if you rename the label in
+Player. If validation reports `ok: false`, check `wiring` for a missing node
+or port and `nodes` for an unavailable node before running the graph.
+
+On a successful run, find `howMany.count` in `outputs` and read its
+`data.value`. Zero means the query returned no doors. Omit `--input` to
+count walls with the saved default. Neither run edits the model.
 
 - `capabilities` use the [extension grammar](extension-authoring.md#capabilities). The
   viewer gates every node against the grants the user accepted; a write node checks the
@@ -106,11 +135,12 @@ separate `@ifc-lite/flow-nodes/ai` entry (see below).
 - `lacing`, `tracking` and `trackingKey` are per node. Positions (`pos`) live in the file;
   tracked element sets do not.
 - The current `flowVersion` is 2. The parser migrates version-1 documents before
-  validating them. This abbreviated excerpt omits nodes required by its input and
-  output declarations. Input `kind` is one of `scalar`, `enum`, `entitySet`,
+  validating them. Input `kind` is one of `scalar`, `enum`, `entitySet`,
   `storey`, `file`, `files` or `table`.
 
-The full document is `apps/viewer/src/lib/flow/examples/05-fire-rating-audit.flow.json` — the panel’s example 5, which the CLI test runs end to end.
+For a graph that **writes** properties, see example 5,
+`apps/viewer/src/lib/flow/examples/05-fire-rating-audit.flow.json`. It fills
+missing wall fire ratings. Review the default rating before running it.
 
 Assistant new-graph proposals can declare explicit native Player `inputs` bound to
 existing node parameters. Review shows their labels, bindings, kinds, enum choices
@@ -129,7 +159,7 @@ until explicit recovery. The stored intent contains no bearer token. Known
 credentials accidentally used in payload text are refused before storage or
 sending, including resolved Player token inputs.
 
-Use the [CLI recovery commands](cli.md) to
+Use the [CLI recovery commands](cli.md#flow-run-a-node-graph-headlessly) to
 list intents, check the original target with fresh permissions, and select a
 real matching GUID. Trim-equivalent free text remains a manual candidate;
 rewritten or omitted fields leave the check unavailable. Only a complete empty enumeration with an explicit full-read-visibility assertion proves absence. The assertion means the authorized read sees the full target collection under the same access scope as the original write; token presence alone is not proof. Without it, empty checks remain unavailable. Anonymous public servers remain supported. Older markerless proofs cannot authorize a release. A complete absent check needs a separate confirmation
@@ -417,7 +447,7 @@ without duplicating the entire inventory into a provider enum.
 
 In a real host the transitions go through `updateCheckpoint` with a durable
 store; the CLI's `flow run --checkpoint` / `flow review` / `flow resume`
-(see the [CLI guide](cli.md)) and the viewer's Flow
+(see the [CLI guide](cli.md#flow-run-a-node-graph-headlessly)) and the viewer's Flow
 panel do exactly that. MCP uses the same opt-in provider environment as the CLI.
 `run_flow` requires a new allowed `checkpoint_path` for review-capable graphs
 and returns a `pending` artifact with its exact approval digest. A separate
@@ -434,6 +464,49 @@ Pass the effective node registry when creating a checkpoint and computing its
 claim digest so a changed review policy refuses the resume. Graph identities, names and node labels also bind the digest,
 because they determine default write tracking keys. Cached proposals still pause
 for review on every new run; only an approved checkpoint restores them for resume.
+
+AI review checkpoints require an explicit `network.ai` grant, including trusted
+CLI runs. Selected source columns are sent inside each row’s `values` object;
+the outer `key` is the host-assigned review identity. A summary stopped by the
+shared budget remains a reviewable empty draft with all rows counted as not
+sent. Extraction replies without the required `records` array count as failed
+passages and emit a warning; they never count as a successful empty extraction.
+
+CLI approval also binds the effective tracking sidecar and its canonical
+destination. Changing that sidecar, selecting another tracking file or disabling
+tracking refuses resume before consuming approval. The CLI refuses to save or
+display a checkpoint if any restored output contains a declared secret. It
+checks the next checkpoint destination before consuming approval, validates
+pause output requirements before flushing tracking, and completes the previous
+checkpoint only after saving a subsequent proposal. A persistence failure after
+a claim is recorded as partially committed. `ifc-lite flow review <checkpoint>
+--json` includes the exact proposal values by review node and output port,
+alongside their approval digest.
+
+CLI checkpoint, next-checkpoint, output and tracking destinations must be
+distinct. Checkpoint file locks are never reclaimed automatically based on age.
+If a process crashes while holding a `.lock`, confirm that its writer has
+stopped before removing that lock and retrying; an old lock alone does not
+establish that a writer stopped. Checkpoint compatibility uses the executed
+graph, including resolved secret parameters; the checkpoint stores its digest,
+not those credentials. Changing the execution parameters requires a new run and
+review.
+
+`propose_flow` lets a read-only MCP caller run a native read/AI-only graph to a
+pending artifact. It rejects declared or node-defined effects and permits only
+`model.read` and `network.ai`. The current read scope and model allowlist still
+apply; the separate `resume_flow` requires current mutate authorization. MCP
+responses and checkpoint budgets include provider usage receipts without
+prompts, replies or credentials; receipt history survives subsequent pauses.
+
+Native `ai.classify`, `ai.extract`, `ai.summarize` and `ai.propose` producers
+declare their prompt version to viewer, CLI and MCP request hosts. The shared
+core records the actual dispatched output-token grant after route and
+resumed-root-budget clamping, effective parent deadline, safe terminal reason
+and versioned logical-input/output-text digests. Generic host calls without a
+declared prompt version remain unknown. These digests supplement generation
+audit metadata; they do not replace the graph, source or reviewed-proposal
+digests that authorize checkpoint continuation.
 
 ## Programmatic use
 
@@ -806,7 +879,7 @@ model through the `IfcGUID` that Revit's IFC exporter writes:
 
 ```json
 {
-  "flowVersion": 1,
+  "flowVersion": 2,
   "id": "aps-join",
   "name": "Revit properties onto IFC walls",
   "capabilities": [
@@ -949,9 +1022,9 @@ In the viewer's Flow panel:
 The panel's **Examples…** menu ships a ladder of runnable examples, from a
 two-node count to a tracked column grid, plus a reviewed AI classification
 (example 10) and the **Coordination session report**, under
-`apps/viewer/src/lib/flow/examples/`. They open
-as an editable copy, and because they are ordinary `*.flow.json` documents
-they also run headlessly:
+`apps/viewer/src/lib/flow/examples/`. They open as editable copies.
+To run the portable quantity takeoff example headlessly, use the following
+command from the repository root.
 
 ```sh
 ifc-lite flow run apps/viewer/src/lib/flow/examples/03-quantity-takeoff.flow.json model.ifc --json
@@ -1116,71 +1189,46 @@ only services actually supplied. Files, native report bodies and PDF blobs stay
 outside persistable graph values. PDF generation produces a session artifact;
 Download can be retried without rerunning checks while that artifact is valid.
 
-AI review checkpoints require an explicit `network.ai` grant, including trusted CLI runs. Selected source columns are sent inside each row’s `values` object; the outer `key` is the host-assigned review identity. A summary stopped by the shared budget remains a reviewable empty draft with all rows counted as not sent.
-
-CLI approval also binds the effective tracking sidecar and its canonical destination. Changing that sidecar, selecting another tracking file or disabling tracking refuses resume before consuming approval. The CLI refuses to save or display a checkpoint if any restored output contains a declared secret. It checks the next checkpoint destination before consuming approval, validates pause output requirements before flushing tracking, and completes the previous checkpoint only after saving a subsequent proposal. A persistence failure after a claim is recorded as partially committed.
-
-`ifc-lite flow review <checkpoint> --json` includes the exact proposal values by review node and output port, alongside their approval digest. Extraction replies without the required `records` array count as failed passages and emit a warning; they never count as a successful empty extraction.
-
-CLI checkpoint, next-checkpoint, output and tracking destinations must be distinct.
-Checkpoint file locks are never reclaimed automatically based on age. If a process
-crashes while holding a `.lock`, confirm that its writer has stopped before removing
-that lock and retrying; an old lock alone does not establish that a writer stopped.
-Checkpoint compatibility uses the executed graph, including resolved secret parameters;
-the checkpoint stores its digest, not those credentials. Changing the execution parameters
-requires a new run and review.
-
-`propose_flow` lets a read-only MCP caller run a native read/AI-only graph to
-a pending artifact. It rejects declared or node-defined effects and permits
-only `model.read` and `network.ai`. The current read scope and model allowlist
-still apply; the separate `resume_flow` requires current mutate authorization.
-MCP responses and checkpoint budgets include provider usage receipts without
-prompts, replies or credentials; receipt history survives subsequent pauses.
-
-Native `ai.classify`, `ai.extract`, `ai.summarize` and `ai.propose` producers declare their prompt version to viewer, CLI and MCP request hosts. The shared core records the actual dispatched output-token grant after route and resumed-root-budget clamping, effective parent deadline, safe terminal reason and versioned logical-input/output-text digests. Generic host calls without a declared prompt version remain unknown. These digests supplement generation audit metadata; they do not replace the graph, source or reviewed-proposal digests that authorize checkpoint continuation.
-
 ## Reading captured native Review
 
-`review.snapshot` reads a host's actual captured Review facts with `model.read`.
+`review.snapshot` reads a host's captured Review facts with `model.read`.
 Its parameters are `sources`, optional `modelIds`, and `maxFindings` (default 128,
 maximum 512); its `snapshot` output includes native findings, cards, producer
 provenance, specification coverage, explicit source availability and output
 bounds. An optional `after` input can sequence the read after a native analysis
 node. The node is volatile so a captured-result change is never hidden by a
-memoized read.
+memoized read. Every Review read requires `model.read`; it never reruns an
+analysis or creates an editor/artifact.
 
-Native hosts can provide this service using the SDK Review capture API. Flow
-`ids.validate` calls the optional host capture service before the native engine
-runs, settles actual reports on success, and abandons its reservation on producer
-failure or cancellation. Hosts without a `review` service report the backend
-capability unavailable instead of synthesizing findings. The MCP `run_flow` and
-`propose_flow` host provides this service; see [captured native Review reads](mcp.md#captured-native-review-reads).
-CLI and viewer hosts support supplied historical inputs as described below;
-native session capture reads remain unavailable there. See [the capture and retention contract](scripting-sdk.md#native-review-capture-lifecycle).
-Remaining native session bindings stay under #7372.
+`review.snapshot` supports two modes depending on its parameters:
 
-
-`review.snapshot` accepts optional JSON params `savedAnalysisRuns` and
-`savedValidationReports`, preserving the portable saved wire contracts across
-export/import and a model reload. Supplied evidence is historical, not an
-attested execution; missing full-source/identity proof stays not evaluated and
-native coverage is incomplete. MCP's existing captured mode remains available
-when both params are omitted. CLI and viewer hosts explicitly support supplied
-historical inputs only. Every Review read still requires `model.read`; it never
-reruns an analysis or creates an editor/artifact.
+- **Native session captures** (both `savedAnalysisRuns` and
+  `savedValidationReports` omitted): reads live session captures from the host's
+  SDK Review capture service (`review.native` + `review`). Flow `ids.validate`
+  calls the optional host capture service before the native engine runs, settles
+  actual reports on success, and abandons its reservation on producer failure or
+  cancellation. Hosts without a `review` service report the backend capability
+  unavailable instead of synthesizing findings. MCP's `run_flow` and
+  `propose_flow` hosts provide this service; see
+  [captured native Review reads](mcp.md#captured-native-review-reads) and
+  [the capture and retention contract](scripting-sdk.md#native-review-capture-lifecycle).
+- **Supplied historical inputs** (optional JSON params `savedAnalysisRuns` and
+  `savedValidationReports`): preserves the portable saved wire contracts across
+  export/import and a model reload. Supplied evidence is historical, not an
+  attested execution; missing full-source/identity proof stays not evaluated and
+  native coverage is incomplete. CLI and viewer hosts support supplied
+  historical inputs only (remaining native session bindings stay under #7372).
 
 ### Parameter-dependent host prerequisites
 
-Supplied historical `review.snapshot` inputs work in CLI and viewer Flow.
-An instance with neither `savedAnalysisRuns` nor `savedValidationReports`
-requests native session captures, which those hosts do not support. They refuse
-that graph before earlier model writes or publications; MCP supports native
-session reads. External hosts providing native Review must advertise
-`review.native` alongside `review`; historical-only hosts need only `review`.
-Declared Player overrides and parameter defaults choose the same
-mode at preflight and execution. An explicit empty or null historical value
-stays in historical mode and is validated by the reader, never silently changed
-to a native request.
+An instance of `review.snapshot` with neither `savedAnalysisRuns` nor
+`savedValidationReports` requests native session captures, which CLI and viewer
+hosts refuse before earlier model writes or publications. External hosts
+providing native Review must advertise `review.native` alongside `review`;
+historical-only hosts need only `review`. Declared Player overrides and
+parameter defaults choose the same mode at preflight and execution. An explicit
+empty or null historical value stays in historical mode and is validated by the
+reader, never silently changed to a native request.
 
 For node authors, optional pure `NodeDef.requiresForParams` returns additional
 host requirements from resolved parameters; these are combined with static

@@ -74,6 +74,7 @@ export const pack09En = {
   'lists.panel.editConfiguration': 'Edit configuration',
   'lists.panel.backToLists': 'Back to lists',
   'lists.panel.copyName': '{name} (Copy)',
+  'lists.panel.zoneGeometryChanged': 'Something moved while the list was running. Run the list again.',
   // ListLibrary
   'lists.library.newList': 'New list',
   'lists.library.import': 'Import',
@@ -130,6 +131,7 @@ export const pack09En = {
   'lists.resultsTable.exportAriaLabel': 'Export',
   'lists.resultsTable.exportEllipsis': 'Export…',
   'lists.resultsTable.exportFailed': 'Export failed: {message}',
+  'lists.resultsTable.saved': 'Saved: {file}',
   'lists.resultsTable.groupedAriaLabel': 'grouped',
   'lists.resultsTable.groupingLevelAriaLabel': 'grouping level {level}',
   'lists.resultsTable.expandGroupAriaLabel': 'Expand {name}',

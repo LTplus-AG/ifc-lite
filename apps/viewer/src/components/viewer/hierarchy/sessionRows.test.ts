@@ -182,7 +182,7 @@ it('every storey eye and the basket of a solo storey cover its rooms and assembl
   const rows = buildTreeData(models, null, { has: () => true }, true, unified, undefined, undefined, undefined, undefined, overlay);
   const eyeOf = createNodeElementsResolver(models, null, unified, level => getUnifiedStoreyElements(level, models), (_modelId, ids) => ids, new Map([['m', view]]));
   const storeyRows = rows.filter(row => row.expressIds[0] === STOREY_2);
-  assert.deepEqual(storeyRows.map(row => row.type), ['unified-storey', 'model-header']);
+  assert.deepEqual(storeyRows.map(row => row.type), ['unified-storey', 'model-header', 'IfcBuildingStorey']);
   for (const row of storeyRows) assert.deepEqual(sorted(eyeOf(row)), contents, row.type);
   assert.deepEqual(eye(treeRows().find(row => row.expressIds[0] === STOREY_2)!), contents);
   assert.deepEqual(isolate(STOREY_2), contents);

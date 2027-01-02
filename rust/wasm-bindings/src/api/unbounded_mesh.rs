@@ -21,7 +21,7 @@ use super::unbounded_mesh_pack::{
 };
 use super::unbounded_mesh_wire::{tile_mesh_to_js, PackedInstancedGroup, PackedTileMesh};
 use super::IfcAPI;
-use ifc_lite_core::{EntityDecoder, EntityScanner};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, EntityScanner};
 use ifc_lite_geometry::{
     GeometryRouter, MappedInstancePlan, RouterConfig, SharedMappedItemCache,
 };
@@ -285,12 +285,19 @@ impl IfcAPI {
                 continue;
             };
             let (produced, _, _) = produced.into_parts();
+            let triangles_before = flat.flat_triangles;
+            let instanced = !produced.instance_occurrences.is_empty();
             raw_occurrences.extend(produced.instance_occurrences);
             for mesh in produced.meshes {
                 flat.append_mesh(
                     mesh.express_id, mesh.color, &mesh.positions, &mesh.normals,
                     &mesh.indices, mesh.origin, tile_origin_yup, &mut bounds,
                 );
+            }
+            if !instanced && flat.flat_triangles == triangles_before
+                && empty_product_failed(&entity, &mut decoder)
+            {
+                failed_product_ids.push(span.id);
             }
         }
 
@@ -303,6 +310,21 @@ impl IfcAPI {
             missing_product_ids: Vec::new(), failed_product_ids, new_protos, inst_groups,
             bounds, flat_triangles: flat.flat_triangles, instance_count,
         }
+    }
+}
+
+/// A placement refusal can leave an otherwise successful production empty.
+/// An absent placement is legal, as is a readable box-only shape (#14994).
+fn empty_product_failed(entity: &DecodedEntity, decoder: &mut EntityDecoder<'_>) -> bool {
+    use ifc_lite_geometry::representation::{product_shape, rep_items};
+
+    match ifc_lite_geometry::placement::resolve_object_placement(entity, decoder) {
+        Err(_) => true,
+        Ok(_) => match product_shape(entity, decoder) {
+            Err(_) => true,
+            Ok(None) => false,
+            Ok(Some(shape)) => shape.representations().iter().any(|rep| rep_items(rep, decoder).is_err()),
+        },
     }
 }
 
@@ -321,7 +343,8 @@ fn pack_tile_instances(
         .map(|p| u64::from(p[0]) | (u64::from(p[1]) << 32))
         .collect();
     let (mut new_protos, mut group_bounds, mut inst_groups) = (Vec::new(), Vec::new(), Vec::new());
-    let mut rep_to_group: FxHashMap<u32, u32> = FxHashMap::default();
+    // A mirrored copy needs a prototype with reversed triangles (#14582).
+    let mut rep_to_group: FxHashMap<(u32, bool), u32> = FxHashMap::default();
     let mut instance_count: u32 = 0;
 
     let guard = mapped_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -329,10 +352,16 @@ fn pack_tile_instances(
         let rep_id = occ.rep_identity as u32;
         let Some(src_mesh) = guard.get(&rep_id) else { continue; };
         if src_mesh.positions.is_empty() || src_mesh.indices.is_empty() { continue; }
-        let grp_idx = match rep_to_group.get(&rep_id) {
+        let rows = zup_world_to_yup_tile_rows(&occ.world_transform, src_mesh.origin, eff_rtc, tile_origin_yup);
+        // The renderer places by the stored f32 rows, so the side is theirs.
+        let stored = ifc_lite_geometry::Matrix4::from_fn(|r, c| rows.get(r * 4 + c).map_or(0.0, |&v| f64::from(v)));
+        let side = (rep_id, ifc_lite_geometry::is_mirroring(&stored));
+        let grp_idx = match rep_to_group.get(&side) {
             Some(&idx) => idx as usize,
             None => {
-                let packed = pack_canonical_prototype(rep_id, &src_mesh.positions, &src_mesh.normals, &src_mesh.indices);
+                let mut indices = src_mesh.indices.clone();
+                ifc_lite_geometry::rewind_if_mirrored(&mut indices, &stored);
+                let packed = pack_canonical_prototype(rep_id, &src_mesh.positions, &src_mesh.normals, &indices);
                 let hash64 = u64::from(packed.content_hash_lo) | (u64::from(packed.content_hash_hi) << 32);
                 let idx = inst_groups.len();
                 group_bounds.push((packed.local_min, packed.local_max));
@@ -340,12 +369,11 @@ fn pack_tile_instances(
                     rep_map_id: rep_id, content_hash_lo: packed.content_hash_lo,
                     content_hash_hi: packed.content_hash_hi, instances: Vec::new(),
                 });
-                rep_to_group.insert(rep_id, idx as u32);
+                rep_to_group.insert(side, idx as u32);
                 if seen_hashes.insert(hash64) { new_protos.push(packed); }
                 idx
             }
         };
-        let rows = zup_world_to_yup_tile_rows(&occ.world_transform, src_mesh.origin, eff_rtc, tile_origin_yup);
         let (lmin, lmax) = group_bounds[grp_idx];
         bounds.expand_transformed_box(&rows, tile_origin_yup, lmin, lmax);
         append_instance_record(&mut inst_groups[grp_idx].instances, &rows, pack_rgba8(occ.color), occ.express_id);

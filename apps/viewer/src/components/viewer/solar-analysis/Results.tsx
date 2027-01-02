@@ -6,11 +6,12 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { CompactSelect } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useAnalysisHost } from '@/lib/solar-analysis/host';
-import { activeFace, area, domain, equivalent, mean, units, yieldAc } from '@/lib/solar-analysis/metrics';
+import { activeFace, area, domain, equivalent, mean, solarLegendGradient, units, yieldAc } from '@/lib/solar-analysis/metrics';
 import { patch, showMap, updateStudy, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Metric, Study } from '@/lib/solar-analysis/types';
 import { ResultView } from '../result/ResultView';
@@ -20,7 +21,7 @@ export function Legend({study,range}:{study:Study;range:[number,number]}) {
   const {t,locale}=useTranslation();
   return <div className="flex items-center gap-2 text-xs tabular-nums">
     <span>{range[0].toLocaleString(locale)}</span>
-    <span className="h-2 min-w-16 flex-1 rounded" style={{background:'linear-gradient(90deg,#283663,#287a98,#54bda0,#f3d867,#e27a32)'}}/>
+    <span className="h-2 min-w-16 flex-1 rounded" style={{background: solarLegendGradient}}/>
     <span>{range[1].toLocaleString(locale)} {units[study.metric]}</span>
     <span className="sr-only">{t(`solarAnalysis.${study.metric}`)}</span>
   </div>;
@@ -44,10 +45,12 @@ export function Results({study,stale}:{study:Study;stale:boolean}) {
   const previous=other && (cell===null ? mean(other,metric) : other.values[metric]?.[cell]);
   const controls=<div className="space-y-2 py-2">
     <div className="flex flex-wrap items-center gap-1">
-      <select className="min-w-0 flex-1 rounded border bg-background p-1" aria-label={t('solarAnalysis.results')}
-        value={metric} onChange={e=>updateStudy({metric:e.target.value as Metric})}>
-        {(Object.keys(units) as Metric[]).filter(m=>face.values[m]).map(m=><option key={m} value={m}>{t(`solarAnalysis.${m}`)}</option>)}
-      </select>
+      <CompactSelect<Metric> className="w-auto flex-1" aria-label={t('solarAnalysis.results')}
+        value={metric} onValueChange={next => updateStudy({ metric: next })}
+        options={(Object.keys(units) as Metric[]).filter(m => face.values[m]).map(m => ({
+          value: m, label: t(`solarAnalysis.${m}`),
+        }))}
+      />
       <Button size="segment" variant="outline" disabled={stale} onClick={()=>showMap(!showing)}>
         {t(showing?'solarAnalysis.hide':'solarAnalysis.map')}
       </Button>

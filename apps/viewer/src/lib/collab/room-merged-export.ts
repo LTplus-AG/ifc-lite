@@ -6,7 +6,7 @@ import type { MergeModelInput } from '@ifc-lite/export';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { omittedQuantitiesWarning } from './room-export-quantities';
-import type { RoomStepExportSource } from './room-step-export';
+import { omittedPropertiesWarning, type RoomStepExportSource } from './room-step-export';
 import { stepExportSource } from '@/lib/export/step-records';
 
 export function roomMergeInput(options: {
@@ -26,17 +26,40 @@ export function roomMergeInput(options: {
       id: options.id,
       name: options.name,
       dataStore: portable?.dataStore ?? options.store,
-      mutationView: options.applyMutations ? (portable?.mutationView ?? options.roomView) : undefined,
+      // When all edits were omitted, the portable view is empty. Replaying
+      // the room view would restore those edits under the wrong owner IDs.
+      mutationView: options.applyMutations ? (portable ? portable.mutationView : options.roomView) : undefined,
       georefMutations: options.applyMutations ? options.georefMutations : undefined,
     },
     // Without the edits the file is written as it was shared, so nothing is missing in it.
-    portable: portable && !options.applyMutations ? { ...portable, omittedQuantities: [] } : portable ?? undefined,
+    portable: portable && !options.applyMutations ? {
+      ...portable, omittedPlacements: [], stayedFollowers: [], omittedProperties: [],
+      omittedQuantities: [], quantityGroups: [], attributeWarnings: [], attributeOmissions: [],
+    } : portable ?? undefined,
   };
 }
 
-/** Every quantity that the models of a merged export have in their room, but not in the file. */
-export const mergedOmissions = (portableByModel: ReadonlyMap<string, RoomStepExportSource>): string[] =>
-  [...portableByModel.values()].flatMap(({ omittedQuantities }) => omittedQuantitiesWarning(omittedQuantities));
+/** Report property, quantity and attribute omissions separately in merged exports. */
+export function mergedOmissionDetails(portableByModel: ReadonlyMap<string, RoomStepExportSource>) {
+  const properties: string[] = [];
+  const quantities: string[] = [];
+  const attributes: string[] = [];
+  for (const [model, source] of portableByModel) {
+    properties.push(...omittedPropertiesWarning(source.omittedProperties));
+    quantities.push(...omittedQuantitiesWarning(source.omittedQuantities));
+    for (const warning of source.attributeWarnings) attributes.push(`${model}: ${warning}`);
+  }
+  return {
+    omitted_properties: properties.length ? properties : undefined,
+    omitted_quantities: quantities,
+    omitted_attributes: attributes.length ? attributes : undefined,
+  };
+}
+
+export function mergedOmissions(portableByModel: ReadonlyMap<string, RoomStepExportSource>): string[] {
+  const details = mergedOmissionDetails(portableByModel);
+  return [...(details.omitted_properties ?? []), ...details.omitted_quantities, ...(details.omitted_attributes ?? [])];
+}
 
 export function roomMergeVisibility(
   modelIds: Iterable<string>,

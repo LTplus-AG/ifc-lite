@@ -50,7 +50,7 @@ impl IfcAPI {
 
         let mut decoder = self.batch_decoder(content, unit_scale, plane_angle_to_radians);
 
-        let caches = self.batch_caches();
+        let caches = self.batch_caches_for_units(unit_scale, decoder.plane_angle_to_radians());
         let mapped_item_cache = caches.mapped_items.clone();
 
         // Only partitioned output can recover sub-threshold don't-bake meshes.

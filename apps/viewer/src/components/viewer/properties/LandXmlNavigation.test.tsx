@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, click, render, type } from '@/test/render.js';
 import type { LandXmlSourceRef, LandXmlTinDocument } from '@/hooks/ingest/landXmlSemantics.js';
+import { registerLocale, setLocale } from '@/i18n/registry.js';
 import { LandXmlModelSourceNavigation } from './LandXmlModelSourceNavigation.js';
 import { LandXmlSourceInspector } from './LandXmlSourceInspector.js';
 
@@ -83,4 +84,32 @@ test('#13381 LandXML alignment keeps independent numeric probes and a native mod
   act(() => { mode.value = 'distance'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
   assert.equal(numberField('Geometric distance').value, '12.5');
   assert.equal(numberField('Right offset').value, '-2');
+});
+
+test('#14777 the LandXML surface state follows the locale in navigation and inspection', async () => {
+  const document = survey();
+  const selected = { modelId: 'survey', sourceId: 'landxml:surface:1' };
+  document.surfaces = (['rendered', 'preserved_only', 'unsupported'] as const).map((renderState, i) => ({
+    sourceId: `landxml:surface:${i + 1}`, ordinal: i, sourcePath: '/LandXML/Surfaces/Surface',
+    name: `Surface ${i + 1}`, kind: 'tin', renderState, properties: {}, definitionProperties: {},
+    points: [], sourceDataPoints: [], faces: [], faceSourceIds: [], faceVisibility: [],
+    hiddenFaceCount: 0, boundaries: [], breaklines: [], contours: [],
+  }));
+  const models = new Map([['survey', { landXmlDocument: document }]]);
+  const labels = { en: 'Displayed', de: 'Dargestellt', fr: 'Affichée', it: 'Visualizzata', ru: 'Отображается' };
+  for (const tag of ['de', 'fr', 'it', 'ru'] as const) {
+    registerLocale(tag, (await import(`../../../i18n/locales/${tag}.ts`)).default);
+  }
+  const nav = render(<LandXmlModelSourceNavigation modelId="survey" document={document} selected={selected} onSelect={() => undefined} />);
+  const inspector = render(<LandXmlSourceInspector models={models} selected={selected} onSelect={() => undefined} />);
+  try {
+    for (const tag of ['en', 'de', 'fr', 'it', 'ru'] as const) {
+      act(() => setLocale(tag));
+      assert.ok(nav.textContent?.includes(labels[tag]), tag);
+      assert.ok(inspector.textContent?.includes(labels[tag]), tag);
+      assert.doesNotMatch(nav.textContent ?? '', /preserved_only|unsupported|rendered/);
+    }
+  } finally {
+    act(() => setLocale('en'));
+  }
 });

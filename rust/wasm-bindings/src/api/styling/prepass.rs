@@ -15,8 +15,8 @@ pub(crate) struct PrePassData {
     /// #5582 authored finish per styled representation item, from the same
     /// styled-item spans (`resolve_geometry_finishes`); feeds `styleFinishes`.
     pub geometry_finishes: rustc_hash::FxHashMap<u32, ifc_lite_processing::style::SpecularMaterial>,
-    /// IfcProject entity ID (for unit extraction)
-    pub project_id: Option<u32>,
+    /// All IfcProject entity IDs in file order, for unit extraction (#14634)
+    pub project_ids: Vec<u32>,
     /// IfcSite entity position (id, start, end) — for building rotation extraction
     pub site_position: Option<(u32, usize, usize)>,
     /// Simple geometry jobs (walls, slabs …) — processed first for fast first frame
@@ -33,10 +33,12 @@ pub(crate) struct PrePassData {
     pub type_candidate_spans: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     /// Whether any `IfcMaterialLayerSet` entity was seen during the scan.
     pub has_layer_set: bool,
+    /// Whether any `IfcBlobTexture` entity was seen during the scan.
+    pub has_blob_texture: bool,
 }
 
 struct PrePassScan {
-    project_id: Option<u32>,
+    project_ids: Vec<u32>,
     site_position: Option<(u32, usize, usize)>,
     simple_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     complex_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
@@ -44,6 +46,7 @@ struct PrePassScan {
     mapped_item_spans: Vec<(u32, usize, usize)>,
     type_candidate_spans: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     has_layer_set: bool,
+    has_blob_texture: bool,
     index: Option<std::sync::Arc<ifc_lite_core::ColumnarEntityIndex>>,
 }
 
@@ -70,6 +73,7 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
     let mut mapped_item_spans = Vec::new();
     let mut type_candidate_spans = Vec::new();
     let mut has_layer_set = false;
+    let mut has_blob_texture = false;
 
     let mut scanner = EntityScanner::new(content);
 
@@ -86,6 +90,9 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
         }
         if class == ifc_lite_processing::scan::ScanClass::MaterialLayerSet {
             has_layer_set = true;
+        }
+        if class == ifc_lite_processing::scan::ScanClass::BlobTexture {
+            has_blob_texture = true;
         }
         if class == ifc_lite_processing::scan::ScanClass::MappedItem {
             mapped_item_spans.push((id, start, end));
@@ -114,7 +121,7 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
         None
     };
     PrePassScan {
-        project_id: discovery.project_id,
+        project_ids: discovery.project_ids,
         site_position,
         simple_jobs,
         complex_jobs,
@@ -122,6 +129,7 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
         mapped_item_spans,
         type_candidate_spans,
         has_layer_set,
+        has_blob_texture,
         index,
     }
 }
@@ -141,7 +149,7 @@ fn finish_pre_pass(scan: PrePassScan, decoder: &mut ifc_lite_core::EntityDecoder
     PrePassData {
         resolved,
         geometry_finishes,
-        project_id: scan.project_id,
+        project_ids: scan.project_ids,
         site_position: scan.site_position,
         simple_jobs: scan.simple_jobs,
         complex_jobs: scan.complex_jobs,
@@ -149,6 +157,7 @@ fn finish_pre_pass(scan: PrePassScan, decoder: &mut ifc_lite_core::EntityDecoder
         mapped_item_spans: scan.mapped_item_spans,
         type_candidate_spans: scan.type_candidate_spans,
         has_layer_set: scan.has_layer_set,
+        has_blob_texture: scan.has_blob_texture,
     }
 }
 

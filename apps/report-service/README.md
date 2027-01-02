@@ -1,5 +1,7 @@
 # Reviewed model report service
 
+> **For maintainers and operators.** Private backend service for reviewed viewer error reports.
+
 A separate Node service for user-reviewed GitHub reports and optional confidential model uploads. It uses PostgreSQL for sessions, admission quotas, reports, agreements, multipart ownership, audit events and the GitHub outbox. S3 stores private model objects; model bytes travel directly from the browser to storage in 16 MiB parts. It does not reuse cloud-account tokens or collaboration room storage.
 
 ## Deployment

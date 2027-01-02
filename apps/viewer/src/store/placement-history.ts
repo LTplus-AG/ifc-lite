@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { StateCreator } from 'zustand';
 import type { ViewerState } from './index.js';
-import { recordOperation } from '../lib/model-placement/operation-order';
+import { isCarried, recordOperation } from '../lib/model-placement/operation-order';
 
 type HistoryState = Pick<ViewerState, 'modelPlacement' | 'undoStacks' | 'redoStacks'>
   & Partial<Pick<ViewerState, 'referenceUndo' | 'referenceRedo'>>;
@@ -30,7 +30,7 @@ export function invalidatePlacementHistoryBranch<T extends HistoryState>(state: 
   if (patch.undoStacks && (state.modelPlacement.redo.length > 0 || state.referenceRedo?.length)) {
     for (const [id, stack] of patch.undoStacks) {
       const command = stack.at(-1);
-      if (command && !(state.undoStacks.get(id) ?? []).includes(command) && !(state.redoStacks.get(id) ?? []).includes(command)) {
+      if (command && !isCarried(command) && !(state.undoStacks.get(id) ?? []).includes(command) && !(state.redoStacks.get(id) ?? []).includes(command)) {
         return { ...patch, modelPlacement: { ...(placement ?? state.modelPlacement), redo: [] },
           ...(state.referenceRedo ? { referenceRedo: [] } : {}) };
       }

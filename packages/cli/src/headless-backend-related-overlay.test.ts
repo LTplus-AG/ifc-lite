@@ -173,9 +173,14 @@ describe('HeadlessBackend query.related() overlay visibility', () => {
     expect(rows.some((edge) => edge.relationshipId === relationship.expressId
       && edge.entity.id === replacementChild.ref.expressId)).toBe(true);
 
-    // Export applies positional overrides after named overrides. Readback must
-    // describe that same eventual file even when the named write happened last.
+    // Newest edit wins across named and positional spellings (#15337), matching STEP export.
     backend.mutate.setAttribute(relationship, 'RelatedObjects', `#${originalChild.ref.expressId}`);
+    expect(backend.query.related(parent.ref, 'IfcRelAggregates', 'forward'))
+      .toContainEqual(originalChild.ref);
+    expect(backend.query.related(parent.ref, 'IfcRelAggregates', 'forward'))
+      .not.toContainEqual(replacementChild.ref);
+
+    backend.store.setPositionalAttribute(relationship, 5, [`#${replacementChild.ref.expressId}`]);
     expect(backend.query.related(parent.ref, 'IfcRelAggregates', 'forward'))
       .not.toContainEqual(originalChild.ref);
     expect(backend.query.related(parent.ref, 'IfcRelAggregates', 'forward'))
@@ -258,6 +263,13 @@ describe('HeadlessBackend query.related() overlay visibility', () => {
     backend.mutate.setAttribute(group, 'Name', 'Later named edit');
     expect(backend.query.relationships(member.ref).groups).toContainEqual({
       id: group.expressId,
+      name: 'Later named edit',
+      type: 'IfcGroup',
+    });
+
+    backend.store.setPositionalAttribute(group, 2, "'Renamed group'");
+    expect(backend.query.relationships(member.ref).groups).toContainEqual({
+      id: group.expressId,
       name: 'Renamed group',
       type: 'IfcGroup',
     });
@@ -279,6 +291,11 @@ describe('HeadlessBackend query.related() overlay visibility', () => {
 
     backend.store.setPositionalAttribute(child.ref, 2, "'Positional endpoint'");
     backend.mutate.setAttribute(child.ref, 'Name', 'Later named endpoint');
+    expect(backend.query.relationships(parent.ref).relations).toContainEqual(expect.objectContaining({
+      entity: expect.objectContaining({ id: child.ref.expressId, name: 'Later named endpoint' }),
+    }));
+
+    backend.store.setPositionalAttribute(child.ref, 2, "'Positional endpoint'");
     expect(backend.query.relationships(parent.ref).relations).toContainEqual(expect.objectContaining({
       entity: expect.objectContaining({ id: child.ref.expressId, name: 'Positional endpoint' }),
     }));

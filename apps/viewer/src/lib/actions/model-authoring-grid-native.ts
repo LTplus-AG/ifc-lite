@@ -8,6 +8,7 @@ import { AnchorEntityReader } from '../../../../../packages/create/src/in-store/
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
 import { applyFrame, placementRelativeTo, refId } from '../../../../../packages/create/src/in-store/host-geometry-frame.js';
 import { readGridAxisEnds } from '../../../../../packages/create/src/in-store/extract-grids.js';
+import type { FederatedModel } from '@/store/types';
 import { ensureStoreyPlacement } from '@/store/slices/storeyPlacement';
 import type { ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { nativeLengthUnitAvailable } from './model-authoring-read-target';
@@ -95,8 +96,8 @@ export function gridBindingForDraft(store: IfcDataStore, draft: StoreEditor, op:
   }) as [number, number];
   return { GridId, IntersectingAxes };
 }
-export function writeGridCreation(store: IfcDataStore, draft: StoreEditor, batch: ModelAuthoringBatch, op: ReviewedGridOp, storey: number, grid: ElementId | undefined, refs: ReadonlyMap<string, number>): number {
-  ensureStoreyPlacement(store, draft, storey);
+export function writeGridCreation(store: IfcDataStore, draft: StoreEditor, batch: ModelAuthoringBatch, op: ReviewedGridOp, storey: number, grid: ElementId | undefined, refs: ReadonlyMap<string, number>, model: FederatedModel | undefined): number {
+  ensureStoreyPlacement(store, draft, storey, model);
   const anchor = resolveSpatialAnchor(store, storey, draft.getMutationView());
   if (op.op === 'grid.create') return addGridToStore(draft, anchor, gridParamsInMetres(op.params, batch.units)).gridId;
   if (!grid) throw new Error('The bound column has no resolved native grid');

@@ -7,6 +7,8 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import { countOverlayRestores } from './overlay-restores.js';
 import { restoreRows, snapshotRows } from './overlay-snapshot-state.js';
+import { settleSnapshotAttributes } from './overlay-snapshot-attributes.js';
+import { alignLegacyProperties } from './legacy-created-properties.js';
 import { settleStoredRows } from './stored-set-rows.js';
 import { record, validateSnapshot, validateJsonGraph, validateHistory } from './overlay-snapshot-validate.js';
 import type { OverlayRestoreOptions, OverlayRestoreResult, OverlaySnapshotOptions, OverlaySnapshotV1 } from './overlay-snapshot-types.js';
@@ -75,10 +77,21 @@ export function restoreOverlay(view: MutablePropertyView, json: string, options:
     catch (error) { result.historyDroppedReason = error instanceof Error ? error.message : String(error); }
   }
   settleStoredRows(parsed);
+  if (parsed.state.propertyRows === undefined) alignLegacyProperties(parsed);
   const empty = cooperativeOverlay(new MutablePropertyView(null, access.modelId)).capture();
   empty.nextAllocatedId = original.nextAllocatedId;
-  const restored = access.rebuild(restoreRows(parsed, empty));
+  const restored = restoreRows(parsed, empty);
+  const legacy = parsed.state.attributeRows === 'effective' ? null : parsed.history === undefined ? 'reconcile' : 'retain';
+  const attributes = settleSnapshotAttributes(
+    restored, () => access.draft(restored, 'trial'), access.attributeLayout, parsed.source.schema, result.history, legacy,
+  );
+  if (attributes.invalidHistory) {
+    delete result.history;
+    result.historyDroppedReason = 'An overlay snapshot has an invalid displaced attribute in its undo history.';
+  }
+  const rebuilt = access.rebuild(restored);
   countOverlayRestores(view);
-  access.publish(restored);
+  access.publish(rebuilt);
+  if (attributes.retainedLegacy) console.warn('Overlay restore retained legacy attribute rows because their edit order could not be safely reconciled.');
   return result;
 }

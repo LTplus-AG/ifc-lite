@@ -8,6 +8,7 @@ import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { wallBaseSolid, ROOF_ATTACHMENT } from './edit/wall-base-solid.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { axis2d, axis3d, applyFrame, composeFrame, inverseFrame, placementInAncestor, pointOf, refId, type Vec3 } from './host-geometry-frame.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { readFootprintRoofInStore, planFootprintRoofNative, emitFootprintRoofBody } from './roof-footprint.js';
 import { heightAt, type PlanPoint } from './roof-footprint-plan.js';
 
@@ -99,6 +100,7 @@ function removeCuts(target: EditTarget, root: number, base: number): void {
 }
 /** Caller owns an atomic edit. The cutters start exactly on the shared roof underside. */
 export function clipWallToRoof(target: EditTarget, wallId: number, roofId: number): void {
+  assertElementUnit(target.dataStore, target.view, [wallId, roofId]);
   const definition = readFootprintRoofInStore(target.dataStore, roofId, target.view);
   // A roof without a footprint has a planar underside: drop any earlier roof's cut.
   if (!definition) { clearWallRoofClip(target, wallId); return; }

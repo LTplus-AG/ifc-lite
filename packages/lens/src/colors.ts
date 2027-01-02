@@ -11,6 +11,14 @@ const HEX3 = /^[0-9a-f]{3}$/i;
 const HEX6 = /^[0-9a-f]{6}$/i;
 const HEX8 = /^[0-9a-f]{8}$/i;
 
+/** Decode a single ASCII hex digit to 0–15, or -1 if invalid. */
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 65 && code <= 70) return code - 55;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
+
 /**
  * Parse hex color string to RGBA tuple (0–1 range).
  *
@@ -36,6 +44,31 @@ const HEX8 = /^[0-9a-f]{8}$/i;
  * @param alpha - Alpha value in 0–1 range
  */
 export function hexToRgba(hex: string, alpha: number): RGBAColor {
+  // Fast path for the common canonical "#RRGGBB" / "RRGGBB" inputs: zero regex,
+  // zero substring allocations, bit-identical to parseInt(h.substring(..), 16).
+  const len = hex.length;
+  if (len === 7 && hex.charCodeAt(0) === 35) {
+    const r1 = hexNibble(hex.charCodeAt(1));
+    const r2 = hexNibble(hex.charCodeAt(2));
+    const g1 = hexNibble(hex.charCodeAt(3));
+    const g2 = hexNibble(hex.charCodeAt(4));
+    const b1 = hexNibble(hex.charCodeAt(5));
+    const b2 = hexNibble(hex.charCodeAt(6));
+    if ((r1 | r2 | g1 | g2 | b1 | b2) >= 0) {
+      return [((r1 << 4) | r2) / 255, ((g1 << 4) | g2) / 255, ((b1 << 4) | b2) / 255, alpha];
+    }
+  } else if (len === 6) {
+    const r1 = hexNibble(hex.charCodeAt(0));
+    const r2 = hexNibble(hex.charCodeAt(1));
+    const g1 = hexNibble(hex.charCodeAt(2));
+    const g2 = hexNibble(hex.charCodeAt(3));
+    const b1 = hexNibble(hex.charCodeAt(4));
+    const b2 = hexNibble(hex.charCodeAt(5));
+    if ((r1 | r2 | g1 | g2 | b1 | b2) >= 0) {
+      return [((r1 << 4) | r2) / 255, ((g1 << 4) | g2) / 255, ((b1 << 4) | b2) / 255, alpha];
+    }
+  }
+
   let h = hex.trim().replace('#', '');
   if (HEX3.test(h)) {
     h = h.split('').map((c) => c + c).join('');
@@ -126,10 +159,11 @@ function hslToHex(h: number, s: number, l: number): string {
  * possible beyond ~1.8k distinct values (the first occurs at i=1842,
  * which matches i=12) because the output is quantized to 6-digit hex.
  */
+const LIGHTNESS_LEVELS = [0.45, 0.55, 0.35] as const;
+
 export function uniqueColor(i: number): string {
   const hue = (i * GOLDEN_ANGLE) % 360;
   const saturation = i % 2 === 0 ? 0.65 : 0.80;
-  const lightnessLevels = [0.45, 0.55, 0.35];
-  const lightness = lightnessLevels[i % 3];
+  const lightness = LIGHTNESS_LEVELS[i % 3];
   return hslToHex(hue, saturation, lightness);
 }

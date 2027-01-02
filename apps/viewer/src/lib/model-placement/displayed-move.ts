@@ -26,9 +26,9 @@ export function alignedMove(state: Pick<ViewerState, 'models'>, modelId: string,
 
 type AxesState = Pick<ViewerState, 'models' | 'modelPlacement' | 'mutationViews'>;
 
-/** How a move along the axes an element is stored in (IFC, Z-up) shows in the scene. */
+/** How a move along the axes an element is edited in (IFC, Z-up) shows in the scene. */
 function displayedFileMove(state: AxesState, modelId: string, expressId: number, move: Move): [number, number, number] {
-  return displayedMove(state, modelId, moveInModelAxes(state, modelId, expressId, move));
+  return displayedMove(state, modelId, moveInModelAxes(state, modelId, expressId, move, true));
 }
 
 /** Whether the axes an element is stored in are not the scene's: its model, or a placement above it, is turned. */

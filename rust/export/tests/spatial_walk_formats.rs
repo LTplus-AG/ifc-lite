@@ -39,10 +39,14 @@ fn csv_lists_source_order_and_the_first_parent_owns_the_shared_wall() {
 fn ifcx_lists_the_same_order() {
     let doc: serde_json::Value = serde_json::from_str(&export_ifc5(FILE.as_bytes(), &Ifc5Options::default())).unwrap();
     let paths: Vec<&str> = doc["data"].as_array().unwrap().iter().map(|n| n["path"].as_str().unwrap()).collect();
-    // The project's path is generated; every other node is its GlobalId.
+    // Every node's path is its GlobalId.
     assert_eq!(paths.len(), 6, "{paths:?}");
-    let tail: Vec<&str> = paths[1..].iter().map(|p| &p[..8]).collect();
-    assert_eq!(tail, ["0Site000", "0Bldg000", "0Wall000", "0Bldg000", "0Wall000"], "{paths:?}");
+    let heads: Vec<&str> = paths.iter().map(|p| &p[..8]).collect();
+    assert_eq!(
+        heads,
+        ["0Project", "0Site000", "0Bldg000", "0Wall000", "0Bldg000", "0Wall000"],
+        "{paths:?}"
+    );
     assert_eq!(paths[2..].iter().map(|p| p.chars().last().unwrap()).collect::<String>(), "3546");
 }
 

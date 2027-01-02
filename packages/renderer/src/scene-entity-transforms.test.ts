@@ -8,6 +8,7 @@ import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { BATCH_CONSTANTS } from './constants.js';
 import { INSTANCE_FLAGS_OFFSET, INSTANCE_FLAG_HIDDEN, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import type { RenderPipeline } from './pipeline.js';
+import { registerGpuBatchSpanMeta } from './scene-gpu-batches.js';
 import { Scene } from './scene.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
@@ -202,6 +203,9 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     const b1 = scene.meshDataBucket.get(scene.meshDataMap.get(51)![0]!)!;
     b0.frameOrigin = [1, 2, 3];
     b1.frameOrigin = [10, 20, 30];
+    scene.setModelTranslation(1, [2 ** 54, 0, 0]);
+    scene.setModelTranslation(1, [0, 0, 0]);
+    assert.deepEqual(b1.frameOrigin, [10, 20, 30], '#14787 routing frame survives a large round trip');
 
     assert.equal(scene.setModelTranslation(1, [5, -1, 2]), true);
     assert.deepEqual(b1.frameOrigin, [15, 19, 32]);
@@ -257,6 +261,52 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     liveScene.pendingBatchKeys.clear();
     assert.equal(liveScene.removeMeshesForEntity(90), true);
     assert.equal(liveScene.pendingBatchKeys.size, 0, 'replaced meshDataBucket must not mark old bucket pending');
+  });
+
+  it('#14787 restores a rotated piece, normal and spatial bucket when the next write fails', () => {
+    const scene = new Scene(), { device, pipeline } = makeMockDevice();
+    scene.setSpatialChunking({ cellSize: 10 });
+    const pieces = [1, 2].map(id => makeMesh(id, [22, 0, 1, 23, 0, 1, 22, 1, 1]));
+    scene.appendToBatches(pieces, device, pipeline);
+    const before = [...scene.buckets].map(([key, bucket]) => [key, bucket.vertexBytes, bucket.meshData.map(m => m.expressId)]);
+    const updates = new Map(pieces.map(m => [m.expressId, { angle: Math.PI / 2, pivot: [0, 0, 0] as [number, number, number] }]));
+    assert.throws(() => scene.rotateMeshesForEntities(updates, mesh => {
+      if (mesh.expressId === 2) throw new RangeError('second write');
+    }), /second write/);
+    assert.deepEqual([...scene.buckets].map(([key, bucket]) => [key, bucket.vertexBytes, bucket.meshData.map(m => m.expressId)]), before);
+    assert.equal(scene.rotateMeshesForEntities(updates), 2);
+    for (const m of pieces) {
+      assert.equal(m.positions[2], -22);
+      assert.equal(m.normals[0], 1);
+    }
+  });
+
+  it('#14787 submits additive GPU span edits only after every span is ready', () => {
+    Object.assign(globalThis, { GPUShaderStage: { COMPUTE: 4 } });
+    const scene = new Scene(), { device, pipeline } = makeMockDevice();
+    let prepared = 0, submitted = 0, fail = true;
+    Object.assign(device, {
+      createShaderModule: () => ({}), createComputePipeline: () => ({}), createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}),
+      createCommandEncoder: () => ({
+        beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }),
+        finish() { if (++prepared === 2 && fail) throw new RangeError('second span'); return {}; },
+      }),
+    });
+    device.queue.submit = commands => { submitted += [...commands].length; };
+    for (const id of [1, 2]) {
+      scene.appendToBatches([makeMesh(id, [0, 0, 0, 1, 0, 0, 0, 1, 0])], device, pipeline);
+      const batch = { ...scene.getBatchedMeshes()[0], expressIds: [id], modelIndices: [0] };
+      registerGpuBatchSpanMeta(batch, device, new Map([[id, [{ vertexOffset: 0, vertexCount: 3, indexOffset: 0, indexCount: 3 }]]]), new Map());
+      scene.addGpuTessellatedBatch(batch);
+    }
+    const moves = new Map<number, [number, number, number]>([[1, [7, 0, 0]], [2, [7, 0, 0]]]);
+    assert.throws(() => scene.translateMeshesForEntities(moves), /second span/);
+    assert.equal(submitted, 0);
+    assert.equal(scene.getGpuTessellatedEntityBounds(1)?.min.x, 0);
+    fail = false;
+    assert.equal(scene.translateMeshesForEntities(moves), 2);
+    assert.equal(submitted, 2);
+    for (const id of moves.keys()) assert.equal(scene.getGpuTessellatedEntityBounds(id)?.min.x, 7);
   });
 
   it('preserves Scene subclass override polymorphism across bulk and single-entity dispatch', () => {

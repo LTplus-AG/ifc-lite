@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isNoRenderGeometryError } from '@ifc-lite/geometry';
-import { readFile } from 'node:fs/promises';
+import { rereadModelSource } from '../loaded-source.js';
 import { resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 
@@ -33,11 +33,7 @@ export async function withIfcBytes<T>(
     return fn(typeof content === 'string' ? new TextEncoder().encode(content) : content, warnings);
   }
   if (m.store.source.byteLength > 0) return m.store.source.withMaterializedAsync(bytes => fn(bytes, []));
-  if (m.filePath) return fn(await readFile(m.filePath), []);
-  throw new ToolExecutionError({
-    code: ToolErrorCode.UNSUPPORTED_OPERATION,
-    message: 'Model has no in-memory source bytes and no file path to re-read for export.',
-  });
+  return fn(await rereadModelSource(m, 'export'), []);
 }
 
 /** The export's warnings as a file-writing tool returns them, in its text and its structured result; nothing without any. */

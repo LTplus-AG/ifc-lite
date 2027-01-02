@@ -7,7 +7,18 @@
 //! module-size ratchet.
 
 use crate::{Error, Point3, Result};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder};
+
+/// Read a whole row or reject it. Dropping one value would shift the
+/// remaining knots, multiplicities or weights to different control points.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn numbers<T>(row: &[AttributeValue], read: fn(&AttributeValue) -> Option<T>) -> Option<Vec<T>> {
+    let mut values = Vec::new();
+    for entry in row {
+        values.push(read(entry)?);
+    }
+    Some(values)
+}
 
 /// Parse rational weights from IfcRationalBSplineSurfaceWithKnots.
 /// Attribute 12: WeightsData (LIST of LIST of REAL), mandatory.
@@ -47,20 +58,19 @@ pub(super) fn check_weights_match(weights: &[Vec<f64>], control_points: &[Vec<Po
 
 /// A list attribute of numbers, refusing any entry that is not one: dropping
 /// it would shift every later knot or multiplicity (#7687, PROC-S21).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn numeric_list<T>(
     bspline: &DecodedEntity,
     index: usize,
     what: &str,
-    read: impl Fn(&ifc_lite_core::AttributeValue) -> Option<T>,
+    read: fn(&AttributeValue) -> Option<T>,
 ) -> Result<Vec<T>> {
-    bspline
+    let row = bspline
         .get(index)
         .ok_or_else(|| Error::geometry(format!("BSplineSurface missing {what}")))?
         .as_list()
-        .ok_or_else(|| Error::geometry(format!("Expected {what} list")))?
-        .iter()
-        .map(|v| read(v).ok_or_else(|| Error::geometry(format!("BSplineSurface {what} entry is not a number"))))
-        .collect()
+        .ok_or_else(|| Error::geometry(format!("Expected {what} list")))?;
+    numbers(row, read).ok_or_else(|| Error::geometry(format!("BSplineSurface {what} entry is not a number")))
 }
 
 /// Read the `ControlPointsList` grid's `(row_count, max_row_len)` straight
@@ -80,7 +90,9 @@ pub(super) fn control_point_grid_dims(bspline: &DecodedEntity) -> (usize, usize)
     (rows.len(), max_row_len)
 }
 
-/// Parse control points from B-spline surface entity
+/// Parse control points from B-spline surface entity. An empty net, or a row
+/// with no points, refuses the surface: samples it should shape were drawn at
+/// the origin or pulled towards it (#13373).
 pub(super) fn parse_control_points(
     bspline: &DecodedEntity,
     decoder: &mut EntityDecoder,
@@ -93,6 +105,9 @@ pub(super) fn parse_control_points(
     let rows = cp_list_attr
         .as_list()
         .ok_or_else(|| Error::geometry("Expected control point list".to_string()))?;
+    if rows.is_empty() || rows.iter().any(|row| matches!(row.as_list(), Some([]))) {
+        return Err(Error::geometry("BSplineSurface ControlPointsList or one of its rows is empty"));
+    }
 
     let mut result = Vec::with_capacity(rows.len());
 
@@ -101,21 +116,25 @@ pub(super) fn parse_control_points(
             .as_list()
             .ok_or_else(|| Error::geometry("Expected control point row".to_string()))?;
 
-        let mut row_points = Vec::with_capacity(cols.len());
-        for col in cols {
-            // A grid entry that is not a point reference used to be skipped,
-            // leaving a ragged row whose later points sat against the wrong
-            // knots and weights (#7687, PROC-S21); refuse the surface.
-            let point_id = col.as_entity_ref().ok_or_else(|| {
-                Error::geometry("BSplineSurface control point is not a reference".to_string())
-            })?;
-            let [x, y, z] = decoder.point3(point_id)?;
-            row_points.push(Point3::new(x, y, z));
-        }
-        result.push(row_points);
+        result.push(point_row(cols, decoder)?);
     }
 
     Ok(result)
+}
+
+/// A B-spline curve and one row of a surface both require a point at
+/// every position. A missing reference would misalign knots and weights.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn point_row(cols: &[AttributeValue], decoder: &mut EntityDecoder) -> Result<Vec<Point3<f64>>> {
+    let mut points = Vec::with_capacity(cols.len());
+    for col in cols {
+        let id = col.as_entity_ref().ok_or_else(|| {
+            Error::geometry("BSplineSurface control point is not a reference".to_string())
+        })?;
+        let [x, y, z] = decoder.point3(id)?;
+        points.push(Point3::new(x, y, z));
+    }
+    Ok(points)
 }
 
 /// Per-knot multiplicity ceiling. Real knot multiplicities are bounded by
@@ -163,10 +182,10 @@ pub(super) fn parse_knot_vectors(bspline: &DecodedEntity) -> Result<(Vec<f64>, V
     // 10: VKnots (LIST of REAL)
     // 11: KnotSpec
 
-    let u_mults = numeric_list(bspline, slot::IfcBSplineSurfaceWithKnots::U_MULTIPLICITIES.index(), "UMultiplicities", |v| v.as_int())?;
-    let v_mults = numeric_list(bspline, slot::IfcBSplineSurfaceWithKnots::V_MULTIPLICITIES.index(), "VMultiplicities", |v| v.as_int())?;
-    let u_knot_values = numeric_list(bspline, slot::IfcBSplineSurfaceWithKnots::U_KNOTS.index(), "UKnots", |v| v.as_float())?;
-    let v_knot_values = numeric_list(bspline, slot::IfcBSplineSurfaceWithKnots::V_KNOTS.index(), "VKnots", |v| v.as_float())?;
+    let u_mults = numeric_list(bspline, slot::IfcBSplineSurfaceWithKnots::U_MULTIPLICITIES.index(), "UMultiplicities", AttributeValue::as_int)?;
+    let v_mults = numeric_list(bspline, slot::IfcBSplineSurfaceWithKnots::V_MULTIPLICITIES.index(), "VMultiplicities", AttributeValue::as_int)?;
+    let u_knot_values = numeric_list(bspline, slot::IfcBSplineSurfaceWithKnots::U_KNOTS.index(), "UKnots", AttributeValue::as_float)?;
+    let v_knot_values = numeric_list(bspline, slot::IfcBSplineSurfaceWithKnots::V_KNOTS.index(), "VKnots", AttributeValue::as_float)?;
 
     // Expand knot vectors with multiplicities
     let u_knots = expand_knots(&u_knot_values, &u_mults);

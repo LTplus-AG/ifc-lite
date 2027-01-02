@@ -26,14 +26,15 @@ export function writeInstancedShards(
   }
 }
 
+// BufferReader.readBytes slices into fresh storage. An override can instead
+// lend us a view, even one that covers its entire backing buffer.
+const ownedRead = BufferReader.prototype.readBytes;
+
 export function readInstancedShards(reader: BufferReader): ArrayBuffer[] {
   const count = reader.readUint32();
   const out: ArrayBuffer[] = [];
   for (let i = 0; i < count; i++) {
-    // readBytes() uses Uint8Array.slice(), which silently clamps to the buffer
-    // end on a truncated cache — returning a short shard the decoder would then
-    // mis-parse. Validate length against the bytes actually remaining so a
-    // corrupt/truncated section fails fast instead of dropping geometry. (#1238)
+    // Keep the shard-specific diagnostics for truncated cache sections (#1238).
     if (reader.remaining < 4) {
       throw new Error(`Truncated InstancedShards: missing length for shard ${i}/${count}`);
     }
@@ -43,10 +44,15 @@ export function readInstancedShards(reader: BufferReader): ArrayBuffer[] {
         `Truncated InstancedShards: shard ${i} declares ${len} bytes but only ${reader.remaining} remain`,
       );
     }
-    const bytes = reader.readBytes(len);
-    // readBytes may return a view into the larger cache buffer; copy out the exact
-    // bytes so the shard is a standalone ArrayBuffer the decoder can own/transfer.
-    out.push(bytes.slice().buffer as ArrayBuffer);
+    const readBytes = reader.readBytes;
+    const bytes = Reflect.apply(readBytes, reader, [len]);
+    if (readBytes === ownedRead && bytes.buffer instanceof ArrayBuffer
+      && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+      out.push(bytes.buffer);
+    } else {
+      // Node Buffer.slice() aliases the source. Copy only the borrowed span.
+      out.push(new Uint8Array(bytes).buffer);
+    }
   }
   return out;
 }

@@ -28,6 +28,9 @@ export interface SceneInstancedAppearanceState {
   readonly instancedTemplates: readonly (InstancedTemplateGPU | undefined)[];
   readonly instancedTemplateCpu: readonly (InstancedTemplateCpu | undefined)[];
   readonly instancedEntityMap: ReadonlyMap<number, InstancedOccurrence[]>;
+  readonly instancedEntityRevision: number;
+  /** Last plain X-Ray plan. No caller sets or occurrence buffers retained. */
+  uniformGhost: { revision: number; alpha: number } | null;
   readonly instancedDevice: GPUDevice | undefined;
   readonly instancePool: SceneInstancePool;
   readonly instanceSuppression: InstanceSuppression;
@@ -276,6 +279,36 @@ export function setInstancedColorOverrides(
   state.instancedGhostDirty = true;
 }
 
+/**
+ * A plain X-Ray pass fades exactly the instanced ids outside the union of
+ * the two exemptions. At the same entity revision every previously faded
+ * id is still instanced. If none is now exempt and the counts match, the
+ * two faded sets are equal. Read the live sets even when mutated in place.
+ */
+function sameGhostComplement(
+  state: SceneInstancedAppearanceState,
+  except: ReadonlySet<number>,
+  selected: ReadonlySet<number> | null | undefined,
+): boolean {
+  const entities = state.instancedEntityMap;
+  const faded = state.instancedGhosted;
+  // A large flat selection can dwarf the instanced part of the scene.
+  if (except.size + (selected?.size ?? 0) > entities.size) return false;
+  let solid = 0;
+  for (const id of except) {
+    if (faded.has(id)) return false;
+    if (entities.has(id)) solid++;
+  }
+  if (selected) {
+    for (const id of selected) {
+      if (except.has(id)) continue;
+      if (faded.has(id)) return false;
+      if (entities.has(id)) solid++;
+    }
+  }
+  return faded.size === entities.size - solid;
+}
+
 export function setInstancedGhosting(
   state: SceneInstancedAppearanceState,
   ghostExceptIds: ReadonlySet<number> | null | undefined,
@@ -285,6 +318,14 @@ export function setInstancedGhosting(
 ): void {
   const device = state.instancedDevice;
   if (!device || state.instancedTemplates.length === 0) return;
+
+  // New occurrences of an existing id leave the revision unchanged but
+  // dirty the colour bytes. They must still take the full re-apply path.
+  const plain = ghostExceptIds != null && ghostAlpha < OPAQUE_ALPHA_CUTOFF
+    && !overrides?.size && !state.instancedOverrideColors?.size;
+  const last = state.uniformGhost;
+  if (plain && !state.instancedGhostDirty && last && last.revision === state.instancedEntityRevision
+    && last.alpha === ghostAlpha && sameGhostComplement(state, ghostExceptIds, selectedIds)) return;
 
   const { next, toFade, toRestore, changed } = planInstancedGhosting({
     ghostExceptIds,
@@ -296,8 +337,13 @@ export function setInstancedGhosting(
     ghostAlpha,
     dirty: state.instancedGhostDirty,
   });
-  if (!changed) return;
+  const uniform = plain ? { revision: state.instancedEntityRevision, alpha: ghostAlpha } : null;
+  if (!changed) {
+    state.uniformGhost = uniform;
+    return;
+  }
 
+  state.uniformGhost = null;
   const writer = createOccurrenceWriter(state);
   for (const eid of toRestore) {
     const override = state.instancedOverrideColors?.get(eid);
@@ -315,4 +361,5 @@ export function setInstancedGhosting(
   state.instancedGhosted = next;
   state.instancedGhostDirty = false;
   state.instancedGhostTransparent = next.size > 0;
+  state.uniformGhost = uniform;
 }

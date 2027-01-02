@@ -20,6 +20,7 @@ type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
   isInUse: { inUse: boolean };
+  beginCold: Result<'beginCold'>;
   lookupGuid: { ids: number[] };
   lookupEntityRels: Result<'lookupEntityRels'>;
   readTileProducts: { productIds: Uint32Array };
@@ -111,11 +112,11 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       const { id, ok, error, name, folder, ...payload } = data;
       const request = this.pending.get(id);
       if (!request) return;
-      this.pending.delete(id);
-      this.rest();
+      this.pending.delete(id); this.rest();
       const { command } = request;
       if (!ok) return request.reject(new OpfsRequestError(error ?? 'OPFS worker request failed', command.kind, name));
       if (command.kind === 'checkWarm') this.index = { file: { ...command, folder }, complete: payload.hit === true };
+      else if (command.kind === 'beginCold') { if (this.index && folder) this.index.file.folder = folder; return request.resolve({ ...payload, folder }); }
       else if (command.kind === 'finalizeCold' && this.index) this.index.complete = true;
       request.resolve(payload);
     };
@@ -143,7 +144,6 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     return this.held !== undefined || (this.index?.complete === true && this.closing === undefined);
   }
 
-  /** The worker lives. While requests wait, its next sign is due within `limitMs`. */
   private heard(limitMs = this.started ? STEP_LIMIT_MS : SHORT_LIMIT_MS): void {
     this.count();
     this.silentMs = this.awakeMs = 0;
@@ -296,8 +296,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       if (!this.failure) console.warn('[opfs-storage] old folders not removed:', error);
     });
   }
-  async beginCold(key: string): Promise<void> {
-    await this.opening(key, this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes }), () => true);
+  beginCold(key: string) {
+    return this.opening(key, this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes }), () => true);
   }
   /** Noted from the request on: the worker holds the folder before it answers. */
   private async opening<T>(key: string, request: Promise<T>, opened: (reply: T) => boolean): Promise<T> {

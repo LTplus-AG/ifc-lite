@@ -74,6 +74,51 @@ test('ion dialog defaults to active IFC, uploads edited bytes, and forgets write
 });
 
 
+test('the token field also serves the 3D World, only when asked to', async () => {
+  useViewerStore.setState({ ...fixtureModels(fixtureModel('a.ifc')), cesiumIonToken: '', cesiumDataSource: 'osm-buildings' });
+  const kept = () => localStorage.getItem('ifc-lite:cesium-ion-token');
+  const field = () => document.querySelector<HTMLInputElement>('#ion-token')!;
+  render(<CesiumIonExportDialog surface="ribbon" />);
+  click(button('Upload to Cesium ion'));
+  const keep = () => document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  assert.ok(keep(), 'no way to keep the token');
+  type(field(), 'own-token');
+  assert.equal(kept(), null, 'typing a token must not keep it');
+  click(keep()!);
+  assert.deepEqual([kept(), useViewerStore.getState().cesiumIonToken], ['own-token', 'own-token']);
+  click(button('Close'));
+  click(button('Upload to Cesium ion'));
+  assert.equal(field().value, 'own-token');
+  useViewerStore.getState().setCesiumDataSource('google-photorealistic');
+  click(keep()!);
+  const { cesiumIonToken, cesiumDataSource } = useViewerStore.getState();
+  assert.deepEqual([kept(), cesiumIonToken, cesiumDataSource], [null, '', 'osm-buildings'], 'clearing the box must forget the token and what needs it');
+});
+
+test('a one-off upload token never overwrites a saved read-only token on blur or upload', async () => {
+  const model = { ...fixtureModel('one-off.ifc'), ifcDataStore: await parseFixtureModel(), schemaVersion: 'IFC4' as const };
+  useViewerStore.setState({ ...fixtureModels(model), cesiumIonToken: 'saved-read-token', cesiumDataSource: 'osm-buildings',
+    mutationViews: new Map(), georefMutations: new Map(), scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null });
+  localStorage.setItem('ifc-lite:cesium-ion-token', 'saved-read-token');
+  const used: string[] = [];
+  render(<CesiumIonExportDialog surface="ribbon" upload={async ({ token }) => { used.push(token); return { assetId: 99, status: 'COMPLETE' }; }} />);
+  click(button('Upload to Cesium ion'));
+  const field = () => document.querySelector<HTMLInputElement>('#ion-token')!;
+  const keep = () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  assert.deepEqual([field().value, keep().checked], ['saved-read-token', true]);
+  type(field(), 'one-off-write-token');
+  field().dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+  assert.deepEqual([keep().checked, localStorage.getItem('ifc-lite:cesium-ion-token'), useViewerStore.getState().cesiumIonToken],
+    [false, 'saved-read-token', 'saved-read-token'], 'blur must never persist a changed token');
+  click(button('Upload'));
+  await waitFor(() => used.length === 1, 'upload ran with temporary token');
+  assert.deepEqual([used, localStorage.getItem('ifc-lite:cesium-ion-token'), useViewerStore.getState().cesiumIonToken],
+    [['one-off-write-token'], 'saved-read-token', 'saved-read-token']);
+  click(button('Close'));
+  click(button('Upload to Cesium ion'));
+  assert.deepEqual([field().value, keep().checked], ['saved-read-token', true]);
+});
+
 test('ion refuses image-bearing IFC before creating a remote asset (#6587)', async () => {
   const model = { ...fixtureModel('textured.ifc'), ifcDataStore: await parseFixtureModel(), schemaVersion: 'IFC4' as const };
   useViewerStore.setState({ ...fixtureModels(model), mutationViews: new Map(), georefMutations: new Map(),
@@ -129,8 +174,11 @@ test('#14672 a value saved without its unit is reported with the upload and does
   type(document.querySelector<HTMLInputElement>('#ion-token')!, 'private-test-token');
   click(button('Upload'));
   await waitFor(() => !!sent, 'the warning must not stop the upload');
-  await waitFor(() => !!document.body.textContent?.includes('The unit "furlong" could not be written for Pset_New.A of IfcWall'), 'the warning must be shown');
-  assert.ok(document.body.textContent?.includes('Submitted for tiling'));
+  await waitFor(() => !!document.querySelector('[data-export-dialog-shell]')?.textContent?.includes('Submitted for tiling'), 'the upload must succeed');
+  const warning = document.querySelector('[data-export-dialog-shell] details li')?.textContent ?? '';
+  assert.match(warning, /The unit "furlong" could not be written/);
+  assert.match(warning, /The project unit will apply/);
+  assert.match(warning, /Pset_New\.A .*IfcWall "Wall A" \(#\d+\)/);
 });
 
 test('#10647 georef notice cannot close the dialog while an upload runs', async () => {

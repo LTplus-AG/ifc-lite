@@ -25,6 +25,15 @@ describe('physical-to-analytical link IFC4 -> IFC2X3 #9668', () => {
     expect(result.stats.warnings.join('\n')).toContain('1 structural conversion record(s): IfcRelAssignsToProduct linking one structural member to its element is written as IfcRelConnectsStructuralElement');
   });
 
+  it('pairs counted conversion messages with their translation values (#14777)', async () => {
+    const { stats } = new StepExporter(await parse(IFC2X3)).export({ schema: 'IFC4' });
+    const mapping = stats.warnings.find(line => line.includes('IfcRelConnectsStructuralElement is mapped'));
+    expect(mapping).toBeDefined();
+    expect(stats.warningDetails).toContainEqual(expect.objectContaining({
+      message: mapping, code: 'structAssign', params: expect.objectContaining({ total: 1 }),
+    }));
+  });
+
   // #10248: a STEP comment in a link slot must not change which entity the link becomes.
   it('restores the IFC2X3 link when its slots carry STEP comments', async () => {
     const ifc4 = model('IFC4', `#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);

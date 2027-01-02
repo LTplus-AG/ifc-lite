@@ -6,6 +6,7 @@
  * shared and immutable; each representation receives its own mapping wrapper.
  * IFC mapping supports independent axis scales, including nested mappings:
  * https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcCartesianTransformationOperator3DnonUniform.htm */
+import { stepText } from './_emit-helpers.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { AnchorEntityReader } from './resolve-anchor.js';
@@ -74,12 +75,12 @@ export function scaleHostedShape(
     const item = editor.addEntity('IfcMappedItem', [ref(map), ref(target)]).expressId;
     const identifier = rep.attributes[1] ?? null;
     if (identifier !== null && typeof identifier !== 'string') throw new Error('An unreadable representation identifier is refused');
-    representations.push(ref(editor.addEntity('IfcShapeRepresentation', [ref(contextId), identifier, 'MappedRepresentation', [ref(item)]]).expressId));
+    representations.push(ref(editor.addEntity('IfcShapeRepresentation', [ref(contextId), stepText(identifier), 'MappedRepresentation', [ref(item)]]).expressId));
   }
-  const label = (value: unknown): string | null => {
+  const label = (value: unknown) => {
     if (value === null || value === undefined) return null;
     if (typeof value !== 'string') throw new Error('An unreadable product shape label is refused');
-    return value;
+    return stepText(value);
   };
   const nextShape = editor.addEntity('IfcProductDefinitionShape', [label(shape.attributes[0]), label(shape.attributes[1]), representations]).expressId;
   editor.setPositionalAttribute(productId, 6, ref(nextShape));

@@ -2,12 +2,15 @@
 <footer id="index" class="index" aria-labelledby="index-h">
   <div class="index-head">
     <h2 id="index-h" tabindex="-1">Sheet index</h2>
+    <nav aria-label="Index sections">
+      <a href="#index">Sheets</a><a href="#guides">Docs</a><a href="#modules">Packages</a><a href="#results">Results</a><a href="#credits">Credits</a>
+    </nav>
     <button class="btn" type="button" data-close-index hidden>Close</button>
   </div>
   <div class="index-body">
     <nav aria-label="All sheets"><ol class="register"><!-- register --></ol></nav>
     <div class="index-side">
-      <section aria-labelledby="docs-h">
+      <section id="guides" aria-labelledby="docs-h">
         <h3 id="docs-h">Documentation</h3>
         <ul>
           <li><a href="/docs/">All documentation</a></li>
@@ -21,7 +24,7 @@
           <li><a href="/docs/guide/desktop/">Your own desktop app</a> <span class="fine">we ship none</span></li>
         </ul>
       </section>
-      <section aria-labelledby="pack-h">
+      <section id="modules" aria-labelledby="pack-h">
         <h3 id="pack-h">Packages</h3>
         <ul class="packs">
           <li><a href="https://www.npmjs.com/package/create-ifc-lite">create-ifc-lite</a><span>project templates</span></li>
@@ -52,16 +55,19 @@
       </section>
     </div>
     <section id="results" class="results" aria-labelledby="results-h">
-      <h3 id="results-h">Benchmark, all {{bench.models}} models</h3>
-      <p>Seconds to parse a file and turn it into triangles, read out in JavaScript for the two WebAssembly engines. IFClite {{bench.version}} and {{bench.webifc}} on {{bench.hardware}}. One cold run per file, {{bench.recorded}}. IFClite is at {{engine.version}} now, not measured here. IFClite cuts openings exactly, web-ifc approximates them, so the results differ in quality as well as time. <a href="https://github.com/louistrue/profiling/tree/apples-to-apples-with-native">Method and raw runs</a></p>
+      <h3 id="results-h">From file to first geometry</h3>
+      <p>The viewer draws geometry as it arrives. Here’s when the first part appeared and when the model finished loading in the same production viewer test.</p>
       <div class="scroll" tabindex="0" role="region" aria-labelledby="results-h">
         <table>
-          <thead><tr><th scope="col">Model</th><th scope="col">MB</th><th scope="col">Products</th><th scope="col">IFClite native<br>10 threads</th><th scope="col">IFClite WebAssembly<br>1 thread</th><th scope="col">web-ifc<br>1 thread</th></tr></thead>
+          <thead><tr><th scope="col">Model</th><th scope="col">Size</th><th scope="col">Meshes</th><th scope="col">First geometry</th><th scope="col">Total load</th></tr></thead>
           <tbody>
-<!-- bench-rows -->
+            <tr><th scope="row">FZK-Haus</th><td>{{house.size}} MiB</td><td>{{house.meshes}}</td><td><strong>{{house.first}} ms</strong></td><td>{{house.load}} s</td></tr>
+            <tr><th scope="row">Snowdon Towers · structural</th><td>{{tower.size}} MiB</td><td>{{tower.meshes}}</td><td><strong>{{tower.first}} ms</strong></td><td>{{tower.load}} s</td></tr>
           </tbody>
         </table>
       </div>
+      <p>One run on GitHub Actions, {{viewer.recorded}}. Headless Chrome used SwiftShader on Ubuntu. Times vary by machine and model.</p>
+      <p><a href="{{viewer.source}}">View CI run at {{viewer.commit}}</a> · <a href="/docs/guide/performance/#viewer-benchmark-reference">How we measure</a></p>
     </section>
   </div>
   <section id="credits" class="credits" aria-labelledby="credits-h">

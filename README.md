@@ -27,197 +27,177 @@ IFC data and geometry tools for developers.
 
 # IFClite
 
-Parse, view, query, edit, validate, and export IFC files, entirely client-side. A Rust core compiled to WASM does the parsing and geometry, a WebGPU renderer puts it on screen, and modular npm packages let you pick the pieces you need. Geometry runs on an exact-arithmetic CSG kernel, verified element-by-element against IfcOpenShell across the public benchmark corpus.
+Parse, view, query, edit, validate, and export IFC files, entirely client-side. A Rust core compiled to WASM does the parsing and geometry, a WebGPU renderer puts it on screen, and modular npm packages let you pick the pieces you need. Geometry uses an exact-arithmetic CSG kernel. CI compares selected fixtures with IfcOpenShell.
 
 Works with **IFC2X3**, **IFC4 / IFC4X3** and **IFC5 (IFCX)**. Beside IFC (including zipped `.ifczip`), the web viewer opens glTF/GLB, Rhino `.3dm`, LandXML, point clouds (LAS/LAZ, E57, PLY, PCD, PTS, XYZ), DXF reference underlays and [Gaussian splat captures](https://ifclite.dev/docs/guide/gaussian-captures/) (Gaussian PLY, `.splat`, glTF/GLB with `KHR_gaussian_splatting`). Live demo at [ifclite.com](https://www.ifclite.com/) and more info at [ifclite.dev](https://www.ifclite.dev/).
 
 ## Get Started
 
-For data automation, start with the headless SDK or CLI:
+Examples on this page were written for release 20.1.0 (`@ifc-lite/sdk` 16.0.0).
 
-```bash
-npm install @ifc-lite/sdk
-```
+| Task | Start here |
+|---|---|
+| List walls with values from the element and its type | [Wall script below](#parse-an-ifc-file) |
+| Edit a copy and verify the export | [Edit script](https://ifclite.dev/docs/guide/developer-workflows/#edit-a-copy-and-verify-it) |
+| Add up slab volumes | [Slab volume script](https://ifclite.dev/docs/guide/developer-workflows/#add-up-slab-volumes) |
+| Show a file, track progress, cancel, click and open another file | [WebGPU page with Vite](https://ifclite.dev/docs/guide/quickstart/#2-or-add-to-existing-project) |
+| Place several files in one scene | [Shared scene](https://ifclite.dev/docs/guide/federation/#draw-several-files-in-one-scene) |
 
-```typescript
-import { readFile } from 'node:fs/promises';
-import { openModel } from '@ifc-lite/sdk/headless';
-
-const model = await openModel(await readFile('model.ifc'));
-try {
-  if (model.report.completeness !== 'complete') throw new Error('Incomplete or unknown record coverage');
-  console.log(model.bim.query().byType('IfcDoor').count());
-} finally {
-  model.close();
-}
-```
-
-[Developer workflows](https://ifclite.dev/docs/guide/developer-workflows/) provides a reference model, runnable data/IDS/edit/export/geometry/service recipes, and expected results. For the terminal, run `npx @ifc-lite/cli info model.ifc --json`.
-
-To scaffold a rendering integration:
+To scaffold a ready-made starter:
 
 ```bash
 npx create-ifc-lite my-viewer --template react
 cd my-viewer && npm ci && npm run dev
 ```
 
-That gets you a working WebGPU IFC viewer with drag-and-drop loading and orbit/pan/zoom. Other templates: `basic`, `threejs`, `babylonjs`, `server`, `server-native`.
+That gives you a WebGPU IFC viewer with drag-and-drop loading and orbit/pan/zoom.
+Other templates: `basic`, `threejs`, `babylonjs`, `server`, `server-native`.
 
-To add IFClite to an existing project:
+To add IFClite packages to an existing app:
 
 ```bash
 npm install @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
 ```
 
-Prefer the terminal? The whole toolkit is also a CLI:
+Prefer the terminal? Use the CLI directly (or see [Developer workflows](https://ifclite.dev/docs/guide/developer-workflows/) for runnable recipes and a reference model):
 
 ```bash
+npx @ifc-lite/cli info model.ifc --json
+# Or install globally:
 npm install -g @ifc-lite/cli
 ifc-lite info model.ifc
 ```
 
 ## Parse an IFC file
 
+For queries and edits, start with `openModel`. Install `npm install @ifc-lite/sdk`
+and run this as `walls.mts` with `npx tsx walls.mts model.ifc`. It prints each
+wall's **effective** `FireRating` and its source (`element`, `type`, `missing`,
+or `review`), not both values at once.
+
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { readFile } from 'node:fs/promises';
+import { openModel } from '@ifc-lite/sdk/headless';
 
-const parser = new IfcParser();
-const buffer = await fetch('model.ifc').then(r => r.arrayBuffer());
-const t0 = performance.now();
-const store = await parser.parseColumnar(buffer, {
-  onProgress: ({ phase, percent }) => console.log(`${phase}: ${percent}%`),
-});
-
-console.log(`${store.entityCount} entities, schema ${store.schemaVersion}`);
-console.log(`Parsed in ${(performance.now() - t0).toFixed(0)}ms`);
+const model = await openModel(await readFile(process.argv[2] ?? 'model.ifc'));
+try {
+  if (model.report.completeness !== 'complete') throw new Error('Incomplete or unknown scan');
+  const { bim } = model;
+  const ratings = (sets: ReturnType<typeof bim.properties>) =>
+    sets.filter(s => s.name === 'Pset_WallCommon')
+      .flatMap(s => s.properties.filter(p => p.name === 'FireRating'));
+  const rows = bim.query().byType('IfcWall').toArray().map(({ ref, globalId, name }) => {
+    const own = ratings(bim.properties(ref));
+    const hits = own.length ? own : ratings(bim.typeProperties(ref)?.properties ?? []);
+    const value = hits[0]?.value;
+    const valid = hits.length === 1 && typeof value === 'string' && value.trim() !== '';
+    return {
+      expressId: ref.expressId,
+      GlobalId: globalId,
+      Name: name || null,
+      FireRating: valid ? value : null,
+      source: !hits.length ? 'missing' : !valid ? 'review' : own.length ? 'element' : 'type',
+    };
+  });
+  console.table(rows);
+} finally {
+  model.close();
+}
 ```
+
+For a source-only `IfcDataStore` without an editing session, use
+[`parseModel`](https://ifclite.dev/docs/guide/parsing/#load-step-data-without-a-viewer).
+When piping JSON to another program, see
+[Developer workflows](https://ifclite.dev/docs/guide/developer-workflows/#first-useful-result)
+for keeping `IFC_DEBUG=true` logs off standard output.
 
 ## View in 3D
 
-```typescript
-import { IfcParser } from '@ifc-lite/parser';
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { Renderer } from '@ifc-lite/renderer';
+Start with the [complete Vite WebGPU page](https://ifclite.dev/docs/guide/quickstart/#2-or-add-to-existing-project).
+It checks record coverage, discards late results on cancel or file replacement,
+waits for the final upload before picking, and replaces the renderer for each
+new file. Three rules decide what you see:
 
-const parser = new IfcParser();
-const geometry = new GeometryProcessor();
-const renderer = new Renderer(canvas);
+- **Repeated parts:** pass `{ enableInstancing: false }` to `GeometryProcessor` when reading only `event.meshes`, otherwise larger files pack repeats into `event.instancedShards`.
+- **Type geometry:** use `isPlacedGeometryClass(geometryClassOf(m))` so unplaced type shapes never appear in a building (reserve `selectModelMeshes()` for a type-library browser).
+- **Rooms and openings:** leave out `IfcSpace`, `IfcSpatialZone`, `IfcOpeningElement`, `IfcOpeningStandardCase`, and `IfcVirtualElement` so they do not cover built parts.
 
-await Promise.all([geometry.init(), renderer.init()]);
-
-const arrayBuffer = await file.arrayBuffer();
-const store = await parser.parseColumnar(arrayBuffer);
-const meshes = [];
-for await (const event of geometry.processAdaptive(new Uint8Array(arrayBuffer))) {
-  if (event.type === 'batch') meshes.push(...event.meshes);
-}
-
-renderer.loadGeometry(meshes);
-renderer.render(); // draws one frame; call it again (e.g. per requestAnimationFrame) after camera changes
-
-// Pick an entity at (x, y) in canvas pixels
-const hit = await renderer.pick(120, 240);
-if (hit) console.log(`Picked expressId ${hit.expressId}`);
-```
-
-For Three.js or Babylon.js, parse and extract geometry the same way and feed `meshes` to your engine. See [Three.js integration](https://ifclite.dev/docs/tutorials/threejs-integration/) and [Babylon.js integration](https://ifclite.dev/docs/tutorials/babylonjs-integration/).
+For Three.js or Babylon.js, add `mesh.origin ?? [0, 0, 0]` to each part's
+vertices once. See [Three.js](https://ifclite.dev/docs/tutorials/threejs-integration/),
+[Babylon.js](https://ifclite.dev/docs/tutorials/babylonjs-integration/), and the
+[shared multi-file scene](https://ifclite.dev/docs/guide/federation/#draw-several-files-in-one-scene)
+(restoring render offsets alone cannot align different map conversions).
 
 ## Query entities
 
-```typescript
-import { IfcQuery } from '@ifc-lite/query';
+Use `bim.query().byType(...)` as the default: it includes subtypes automatically.
+Search **all** matching sets on the element before its type so you know whether
+each value came from the element or its type and can spot duplicate or
+conflicting entries. Use `bim.property` when you want occurrence values alone.
 
-const query = new IfcQuery(store);
-
-// All external load-bearing walls
-const walls = query
-  .ofType('IfcWall', 'IfcWallStandardCase')
-  .whereProperty('Pset_WallCommon', 'IsExternal', '=', true)
-  .whereProperty('Pset_WallCommon', 'LoadBearing', '=', true)
-  .execute();
-
-console.log(`${walls.length} external load-bearing walls`);
-
-for (const wall of walls) {
-  console.log(wall.name, wall.globalId);
-}
-```
-
-For more complex queries, use SQL via DuckDB-WASM:
-
-```typescript
-const result = await query.sql(`
-  SELECT type, COUNT(*) AS n FROM entities GROUP BY type ORDER BY n DESC LIMIT 10
-`);
-console.table(result.rows);
-```
+For fluent store-only filtering (`IfcQuery`, occurrence properties only, explicit
+concrete subtypes such as `IfcWallStandardCase` and `IfcWallElementedCase`), see
+the [Querying Guide](https://ifclite.dev/docs/guide/querying/). For browser-only
+analytics via `query.sql()`, see [SQL queries](https://ifclite.dev/docs/guide/querying/#sql-queries)
+(it loads DuckDB-WASM in a Web Worker from jsDelivr, needs a runtime import map
+for `@duckdb/duckdb-wasm` in bundlers such as Vite, and leaves the `properties`
+and `quantities` tables empty on a STEP parse).
 
 ## Validate against IDS
 
+Check `status`, applicability counts, `error`, `cardinalityResult`, and
+`targetScope` — this reports coverage and rule status, not a blanket pass
+verdict (see [What a check covers](https://ifclite.dev/docs/guide/developer-workflows/#what-a-check-covers)
+and the [IDS guide](https://ifclite.dev/docs/guide/ids/#quick-start)). Install
+`@ifc-lite/parser` and `@ifc-lite/ids` and run this as an `.mts` file next to
+`model.ifc` and `requirements.ids`.
+
 ```typescript
+import { readFile } from 'node:fs/promises';
+import { parseModel } from '@ifc-lite/parser';
 import { parseIDS, validateIDS, createTranslationService } from '@ifc-lite/ids';
 import { createDataAccessor } from '@ifc-lite/ids/bridge';
 
-const idsSpec = parseIDS(idsXmlContent);
-const accessor = createDataAccessor(store);
-const modelInfo = {
-  modelId: 'my-model',
-  schemaVersion: store.schemaVersion,
-  entityCount: store.entityCount,
-};
-const translator = createTranslationService('en');
-const report = await validateIDS(idsSpec, accessor, modelInfo, { translator });
+const { store, report: scan } = await parseModel(await readFile('model.ifc'));
+if (scan.completeness !== 'complete') throw new Error('Incomplete or unknown scan');
+const idsSpec = parseIDS(await readFile('requirements.ids', 'utf8'));
+const report = await validateIDS(
+  idsSpec,
+  createDataAccessor(store),
+  { modelId: 'model.ifc', schemaVersion: store.schemaVersion, entityCount: store.entityCount },
+  { translator: createTranslationService('en') },
+);
 
+if (report.targetScope) console.warn('Subset run:', report.targetScope.entityCount);
 for (const spec of report.specificationResults) {
-  console.log(`${spec.specification.name}: ${spec.passRate}% passed`);
+  const checked = spec.passedCount + spec.failedCount;
+  console.log(spec.specification.name, spec.status, `${checked}/${spec.applicableCount} checked`);
+  if (spec.error) console.error(spec.error);
+  if (spec.cardinalityResult?.passed === false) console.warn(spec.cardinalityResult.message);
 }
 ```
 
-## Edit properties (with undo)
+## Edit properties
 
-```typescript
-import { MutablePropertyView } from '@ifc-lite/mutations';
-import { PropertyValueType } from '@ifc-lite/data';
-
-const view = new MutablePropertyView(store.properties, 'my-model');
-
-view.setProperty(
-  wallExpressId,
-  'Pset_WallCommon',
-  'FireRating',
-  'REI 120',
-  PropertyValueType.Label,
-);
-
-console.log(view.getMutations()); // change history for undo / export
-```
+Use the [headless SDK](https://ifclite.dev/docs/guide/scripting-sdk/#open-a-headless-model)
+(`bim.mutate.setProperty`) in scripts. The
+[edit script](https://ifclite.dev/docs/guide/developer-workflows/#edit-a-copy-and-verify-it)
+skips walls with ambiguous values, edits only missing ratings, reopens the exported
+bytes to verify the values, and writes a new file with `{ flag: 'wx' }`
+so the input stays intact. For in-memory undo/redo history directly on an
+`IfcDataStore`, use `MutablePropertyView` from `@ifc-lite/mutations` (see
+[Property Editing](https://ifclite.dev/docs/guide/mutations/)).
 
 ## Export
 
-```typescript
-import { exportToStep, ParquetExporter, Ifc5Exporter } from '@ifc-lite/export';
-import { GeometryProcessor } from '@ifc-lite/geometry';
-
-// Assumes the earlier parse/geometry steps: `store` (parsed IfcDataStore),
-// `bytes` (raw IFC Uint8Array), `meshes` + `geometryResult` (from geometry).
-
-// IFC STEP, applies any pending mutations
-const stepText = exportToStep(store, { schema: 'IFC4', applyMutations: true });
-
-// glTF / GLB, CSV and JSON-LD are assembled in Rust (ifc-lite-export)
-// via the GeometryProcessor
-const gp = new GeometryProcessor();
-await gp.init();
-const glb = gp.exportGlbFromMeshes(meshes);  // Uint8Array (no re-mesh)
-const csv = gp.exportCsv(bytes, 'entities', ',', /* includeProperties */ true);
-const jsonld = gp.exportJsonld(bytes);
-
-// Parquet: columnar, queryable from DuckDB / Polars
-const parquet = await new ParquetExporter(store).exportTable('entities');
-
-// IFC5 / IFCX: JSON + USD geometry
-const ifcx = new Ifc5Exporter(store, geometryResult).export({ includeGeometry: true });
-```
+For STEP exports in scripts, use `bim.export.ifc` with `onWarnings` and create
+new files exclusively (`{ flag: 'wx' }`). For slab volume totals, use the
+[slab volume script](https://ifclite.dev/docs/guide/developer-workflows/#add-up-slab-volumes)
+(see [What the total covers](https://ifclite.dev/docs/guide/developer-workflows/#what-the-total-covers)).
+For other formats — GLB (`GeometryProcessor.exportGlbFromMeshes`), CSV
+(`exportCsv`), JSON-LD (`exportJsonld`), Parquet (`ParquetExporter`), and
+IFC5/IFCX (`Ifc5Exporter`) — see the
+[Exporting Guide](https://ifclite.dev/docs/guide/exporting/).
 
 ## Work from the terminal
 
@@ -272,7 +252,7 @@ Not sure? Start with the browser setup. You can add a server or switch engines l
 | Script models with the `bim.*` API | + `@ifc-lite/sdk` |
 | Real-time collaboration (CRDT on IFCX) | + `@ifc-lite/collab` + `@ifc-lite/collab-server` |
 | Embed the viewer in any page (iframe) | + `@ifc-lite/embed-sdk` |
-| Connect to a server backend | + `@ifc-lite/server-client` |
+| Connect to a server backend | + `@ifc-lite/server-client` (+ `parquet-wasm` + `apache-arrow` for Parquet) |
 | Give AI agents BIM access (MCP) | + `@ifc-lite/mcp` |
 
 Full list: [API Reference](https://ifclite.dev/docs/api/typescript/) (npm packages, Rust crates, and the `ifclite-geom` Python wheel).
@@ -280,11 +260,11 @@ Full list: [API Reference](https://ifclite.dev/docs/api/typescript/) (npm packag
 ## Performance
 
 - **Streaming first render:** geometry is processed in batches, so the first triangles are on screen while the rest of the file is still parsing.
-- **Geometry correctness:** exact-arithmetic boolean kernel — every opening is cut exactly, and the output is verified element-by-element against IfcOpenShell on the public benchmark corpus. Engines with approximate booleans are faster on boolean-heavy models; that trade is deliberate.
-- **Geometry speed:** native (server/CLI, multi-threaded) beats `web-ifc` on most of the benchmark corpus; in the browser the viewer streams geometry across workers so the first triangles render long before the file finishes processing.
-- **Parse speed:** a fast STEP tokenizer feeds a columnar parse; see the [performance guide](https://ifclite.dev/docs/guide/performance/) for measured throughput.
+- **Geometry checks** compare selected models against IfcOpenShell reference outputs. The [parity workflow](https://github.com/LTplus-AG/ifc-lite/blob/main/.github/workflows/ifcopenshell-parity.yml) lists the pull request and nightly fixtures and applies an allowlist for known differences.
+- **Geometry processing** uses multiple threads in the native engine. The browser viewer streams batches from workers so rendering can begin while processing continues.
+- **Parse speed:** a fast STEP tokenizer feeds a columnar parse; see the [performance guide](https://ifclite.dev/docs/guide/performance/) for viewer load times and test conditions.
 - **Schema coverage:** 100% of IFC4 (776 entities) and IFC4X3 (876 entities).
-- **Footprint:** one lazily fetched engine WASM module plus small per-package JS wrappers; the Rhino `.3dm` and CityJSON exporters fetch a second module (`@ifc-lite/wasm/rhino`) only when used, and GeoParquet export its own (`@ifc-lite/wasm/geoparquet`). The performance guide records the engine size.
+- **Footprint:** one lazily fetched engine WASM module plus small per-package JS wrappers; the Rhino `.3dm` and CityJSON exporters fetch a second module (`@ifc-lite/wasm/rhino`) only when used, and GeoParquet export its own (`@ifc-lite/wasm/geoparquet`). See the [bundle budgets](https://github.com/LTplus-AG/ifc-lite/blob/main/tests/perf-ratchets/bundle.json) for the enforced size limits.
 
 See [benchmarks](https://ifclite.dev/docs/guide/performance/) for full numbers across model sizes and hardware.
 

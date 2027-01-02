@@ -14,7 +14,9 @@ import type { CellValue, ColumnDefinition } from '@ifc-lite/lists';
 import type { CapturedEntityScope } from '@ifc-lite/rules';
 import type { ViewerState } from '@/store';
 import { prepareListProviders } from '@/lib/lists/prepare-providers';
+import { listReadsZoneVolumes } from '@/lib/lists/list-condition-fields';
 import { runListFederated } from '@/lib/lists/run-list';
+import { apportionmentDrainStateKey, ListZoneGeometryChangedError } from '@/lib/zones/scene-drain-state';
 import { resolveListColumnUnits } from '@/lib/units/list-column-units';
 import { evaluatorModelsFromState } from '@/lib/model-tags/evaluator-models';
 import { resolveRenderFrame } from '@/hooks/useRenderFrameOffsets';
@@ -33,7 +35,12 @@ function cellText(value: CellValue, unit: string | null): string {
 export async function previewList(proposal: ListProposal, state: ViewerState, signal?: AbortSignal, capturedScope?: CapturedEntityScope): Promise<ArtifactPreview> {
   const definition = { ...toListDefinition(proposal.list, crypto.randomUUID(), Date.now()), ...(capturedScope ? { capturedScope } : {}) };
   const { pairs, modelUnits } = prepareListProviders(state, resolveRenderFrame(state.models, state.geometryResult));
+  const tracksZoneVolumes = listReadsZoneVolumes(definition);
+  const drainKeyBefore = tracksZoneVolumes ? apportionmentDrainStateKey() : null;
   const result = await runListFederated(definition, pairs, state, { evaluatorModels: evaluatorModelsFromState(state), signal });
+  if (tracksZoneVolumes && apportionmentDrainStateKey() !== drainKeyBefore) {
+    throw new ListZoneGeometryChangedError();
+  }
   const units = resolveListColumnUnits(result.columns, modelUnits, state.unitDisplayOverrides);
   const measures: MeasureSummary[] = [];
   result.columns.forEach((column, index) => {

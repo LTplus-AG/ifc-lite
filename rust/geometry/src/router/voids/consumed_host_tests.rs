@@ -135,6 +135,29 @@ fn a_host_its_openings_miss_is_not_consumed() {
     }
 }
 
+/// #15296: an opening that reaches past the wall on every side, with a notch of 0.6 m up to
+/// half the wall's thickness. The piece in the notch is a plain box, with far fewer
+/// triangles than the wall with its four windows.
+#[test]
+fn a_notched_opening_leaves_its_piece_of_a_wall_with_windows() {
+    let window = |x: f64, z: f64| rect([x, -0.3, z], [x + 0.5, 0.3, z + 0.6]);
+    let windows = context(vec![window(-1.5, 0.4), window(1.0, 0.4), window(-1.5, 1.8), window(1.0, 1.8)], None);
+    let router = GeometryRouter::new();
+    let host = router.apply_void_context(wall(), &windows, ID);
+    assert!(host.triangle_count() > 48, "premise: a quarter of them is more than a box has");
+
+    let ring = [[-2.5, -0.3], [0.3, -0.3], [0.3, 0.0], [0.9, 0.0], [0.9, -0.3], [2.5, -0.3], [2.5, 0.3], [-2.5, 0.3]];
+    let profile = crate::Profile2D::new(ring.map(|[x, y]| crate::Point2::new(x, y)).to_vec());
+    let up = nalgebra::Matrix4::new_translation(&Vector3::new(0.0, 0.0, -0.5));
+    let notched = crate::extrusion::extrude_profile(&profile, 4.0, Some(up)).expect("notched opening");
+    let (min, max) = (Point3::new(-2.5, -0.3, -0.5), Point3::new(2.5, 0.3, 3.5));
+    let opening = context(vec![CutterKind::NonRectangular(notched, min, max, Some(Vector3::z()))], None);
+    let router = GeometryRouter::new();
+    let left = crate::mesh_check::signed_volume(&router.apply_void_context(host, &opening, ID)).abs();
+    assert!((left - 0.6 * 0.1 * 3.0).abs() < 0.001, "{left} m3 left");
+    assert!(!router.host_consumed_by_void(ID));
+}
+
 // A thin web between two through-openings (#7942 stopped merging them) must
 // survive the analytic cut closed: consolidation's size rules used to drop its
 // rim faces and open the mesh. Both cellular-cut paths are exercised.
@@ -477,4 +500,85 @@ fn param_rect_reconciles_the_host_position_not_only_its_extent() {
         let out = router.try_param_rect_cut(&wall(), &context(vec![], Some(param)));
         assert_eq!(out.is_some(), cuts, "host shifted {shift} m along the run");
     }
+}
+
+/// A flush full-depth overhanging door whose wall thickness carries ~1e-15 m
+/// export fuzz must not slip past the short-opening guard into `ParamRect`,
+/// while genuine overhanging short through-openings (11 um / 2 mm inside both
+/// faces) still pass (#14570).
+#[test]
+fn param_rect_defers_flush_overhanging_door_with_f64_fuzz_14570() {
+    let host = param_box([0.0, 0.0, 1.5], [2.0, 1.5, 0.1 + 1.0e-15]);
+    let router = GeometryRouter::new();
+    // Overhangs 30 mm below the wall bottom (Z in [-0.03, 2.25]), full 0.2 m depth.
+    let flush_door = ParamRectCut {
+        host,
+        openings: vec![param_box([0.0, 0.0, 1.11], [0.6, 1.14, 0.1])],
+    };
+    assert!(
+        router.try_param_rect_cut(&wall(), &context(vec![], Some(flush_door))).is_none(),
+        "flush overhanging door with 1e-15 m wall fuzz must defer out of ParamRect"
+    );
+    // Genuine overhanging short through-openings (2 mm and 11 um inside both faces) still cut.
+    for inset in [2.0e-3, 1.1e-5] {
+        let short_through = ParamRectCut {
+            host,
+            openings: vec![param_box([0.0, 0.0, 1.11], [0.6, 1.14, 0.1 - inset])],
+        };
+        assert!(
+            router.try_param_rect_cut(&wall(), &context(vec![], Some(short_through))).is_some(),
+            "overhanging short through-opening ({inset} m inset) must cut in ParamRect"
+        );
+    }
+}
+
+const SECOND_END: f64 = 2.0 - 4e-6;
+
+fn successive_openings_14988() -> VoidContext {
+    let lower = boxed([-3.0, -1.0, -1.0], [3.0, 1.0, 1.0]);
+    let left = boxed([-3.0, -1.0, -1.0], [SECOND_END, 1.0, 4.0]);
+    context(vec![lower, left], None)
+}
+
+// Overlapping boxes can be fused before either sequential cut. Exercise
+// both the ordinary route and the second cut on an already mutated host.
+fn second_opening_cuts(host: &Mesh, ctx: &VoidContext) -> [Mesh; 2] {
+    let bounds = world_host_bounds(host);
+    let cut = || GeometryRouter::new().cut_in_frame(host.clone(), ctx, ID, bounds, true);
+    let ordinary = cut();
+    coaxial_union::set_enabled_override(Some(false));
+    let sequential = cut();
+    coaxial_union::set_enabled_override(None);
+    [ordinary, sequential]
+}
+
+#[test]
+fn near_total_second_opening_does_not_restore_the_first_cut_14988() {
+    // First remove the bottom metre. A retry against the original wall
+    // would bring that metre back in the 4 µm strip at the right end.
+    for out in second_opening_cuts(&wall(), &successive_openings_14988()) {
+        assert!(crate::exact_topology::strict_closed_mesh(&out));
+        let (lo, hi) = out.bounds();
+        assert!((lo.z - 1.0).abs() < 1e-6 && (hi.z - 3.0).abs() < 1e-6);
+        assert!((hi.x - 2.0).abs() < 1e-6 && (hi.x - lo.x - 4e-6).abs() < 0.25e-6);
+    }
+}
+
+#[test]
+fn flush_second_opening_consumes_the_host_after_the_first_cut_14988() {
+    // The same cuts now meet the authored end exactly. The first cut snaps
+    // that end to 2 m, so the apparent strip in the remaining mesh is spurious.
+    let host = GeometryRouter::make_box_mesh(
+        Point3::new(-2.0, -0.1, 0.0),
+        Point3::new(SECOND_END, 0.1, 3.0),
+    );
+    let ctx = successive_openings_14988();
+    for out in second_opening_cuts(&host, &ctx) {
+        assert!(out.is_empty(), "the exact path left a strip outside the authored wall");
+    }
+
+    // Only the owned execution publishes the consumed flag for an empty cut.
+    let router = GeometryRouter::new();
+    assert!(router.apply_void_context(host, &ctx, ID).is_empty());
+    assert!(router.host_consumed_by_void(ID));
 }

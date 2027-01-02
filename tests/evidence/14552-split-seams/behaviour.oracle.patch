@@ -1,0 +1,13 @@
+diff --git a/rust/geometry/src/router/voids/prism_cut/tjunction_close.rs b/rust/geometry/src/router/voids/prism_cut/tjunction_close.rs
+index d0ce60b75c..36df9b1025 100644
+--- a/rust/geometry/src/router/voids/prism_cut/tjunction_close.rs
++++ b/rust/geometry/src/router/voids/prism_cut/tjunction_close.rs
+@@ -37,7 +37,7 @@ pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
+         // an interface never pass that, whichever frame they are stored in (#14569).
+         close_welded_seams(cut, host).or_else(|| close_material_seams(cut, host))
+     };
+-    closed.or_else(|| close_split_seams(cut, host).filter(|_| false))
++    closed.or_else(|| close_split_seams(cut, host))
+ }
+ 
+ /// A cut with no surplus edge use, whose faces only split shared lines at

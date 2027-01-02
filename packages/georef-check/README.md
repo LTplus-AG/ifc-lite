@@ -1,6 +1,6 @@
 # @ifc-lite/georef-check
 
-Say what is wrong with an IFC model's georeferencing, and how to fix it.
+Say what is wrong with an IFC model's georeferencing, and how to fix it. Run `ifc-lite georef check model.ifc` or `await bim.georef.check()` (from [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk)).
 
 Most real-world georeferencing problems leave the model in the wrong place: thousands of kilometres off, 1000× too big, or turned. This package turns a model's georeferencing facts into a report. The report gives the Levels of Georeferencing (LoGeoRef) the file contains and a list of findings. Each finding has:
 
@@ -21,15 +21,16 @@ npm install @ifc-lite/georef-check @ifc-lite/parser
 
 ```ts
 import { readFileSync } from 'node:fs';
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 import { collectGeorefFacts, diagnoseGeoreference } from '@ifc-lite/georef-check';
 
-const store = await new IfcParser().parseColumnar(new Uint8Array(readFileSync('model.ifc')).buffer);
+const { store, report: scan } = await parseModel(new Uint8Array(readFileSync('model.ifc')));
+if (scan.completeness !== 'complete') throw new Error(`Incomplete record scan: ${scan.completeness}`);
 const facts = collectGeorefFacts(store);
-if (facts) {
-  const report = diagnoseGeoreference(facts);
-  for (const finding of report.findings) console.log(finding.severity, finding.code, finding.message);
-}
+if (!facts) throw new Error('No georeferencing facts');
+const report = diagnoseGeoreference(facts);
+console.log(report.findings.length, 'findings');
+for (const finding of report.findings) console.log(finding.severity, finding.code, finding.message);
 ```
 
 ## Input contract
@@ -69,7 +70,7 @@ interface CrsCatalog {
 }
 ```
 
-A check that needs a capability the caller did not inject is listed in `report.skipped` with the reason. It is never guessed. Without either capability, UTM zones and the Swiss LV03/LV95 grids still get extent checks, because those extents follow from the CRS definitions.
+A check that needs a capability the caller did not inject is listed in `report.skipped` with the reason. It is never guessed. The checks read one length unit for the whole file: when the georeference belongs to a later project in another length unit, or to one whose units cannot be read (`facts.georeferenceLengthUnitScale`), the report has no findings and says why in `report.notJudged`. Without either capability, UTM zones and the Swiss LV03/LV95 grids still get extent checks, because those extents follow from the CRS definitions.
 
 **Wiring a real reprojector.** The diagnosis is synchronous; CRS resolution (for example `@ifc-lite/geo`'s `resolveCrs`, whose transformers take projected metres, easting first) is not. `crsRequirements(facts, { crsCatalog })` lists the EPSG codes, with the CRS name and WKT, the diagnosis will reproject from, so a caller resolves them first and hands in a lookup:
 

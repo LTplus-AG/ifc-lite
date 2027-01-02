@@ -117,26 +117,31 @@ export async function resolveTransformOperation(
   return {
     kind: 'supported', operation,
     transform([a, b, z]) {
-      if (![a, b].every(Number.isFinite) || (z !== undefined && !Number.isFinite(z))) return null;
-      const [x, y] = s.axisOrder === 'north-east' ? [b * source.scale, a * source.scale] : [a * source.scale, b * source.scale];
-      let output: readonly [number, number] | readonly [number, number, number];
+      if (!Number.isFinite(a) || !Number.isFinite(b) || (z !== undefined && !Number.isFinite(z))) return null;
+      const swapSource = s.axisOrder === 'north-east';
+      const x = (swapSource ? b : a) * source.scale;
+      const y = (swapSource ? a : b) * source.scale;
+      let outputX = x, outputY = y;
       let wgs84: readonly [number, number] | readonly [number, number, number] | null = null;
       if (sameCrs) {
         if (s.areaOfUse || t.areaOfUse || source.transformer.kind === 'geographic' || (verticalGridApplied && z !== undefined)) {
           wgs84 = source.transformer.toWgs84([x, y]);
           if (!wgs84 || !within(s.areaOfUse, wgs84[0], wgs84[1]) || !within(t.areaOfUse, wgs84[0], wgs84[1])) return null;
         }
-        output = [x, y];
       } else {
         wgs84 = source.transformer.toWgs84([x, y]);
         if (!wgs84 || !within(s.areaOfUse, wgs84[0], wgs84[1]) || !within(t.areaOfUse, wgs84[0], wgs84[1])) return null;
         const projected = target.transformer.fromWgs84(wgs84);
         if (!projected) return null;
-        output = projected;
+        outputX = projected[0];
+        outputY = projected[1];
       }
-      const [east, north] = [output[0] / target.scale, output[1] / target.scale];
-      if (![east, north].every(Number.isFinite)) return null;
-      const [first, second] = t.axisOrder === 'north-east' ? [north, east] : [east, north];
+      const east = outputX / target.scale;
+      const north = outputY / target.scale;
+      if (!Number.isFinite(east) || !Number.isFinite(north)) return null;
+      const swapTarget = t.axisOrder === 'north-east';
+      const first = swapTarget ? north : east;
+      const second = swapTarget ? east : north;
       if (z === undefined) return [first, second];
       if (verticalGridApplied) {
         if (!wgs84) return null;

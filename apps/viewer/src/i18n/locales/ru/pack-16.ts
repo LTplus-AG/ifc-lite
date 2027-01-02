@@ -224,6 +224,7 @@ export const pack16Ru = {
   "exportDialog.ifcxGeoref.invalid": "Файл IFCX не получит геопривязку: Scale должен быть больше 0, ни один коэффициент не может быть равен 0, ось X должна иметь направление, а каждое значение должно быть числом.",
   "exportDialog.ifcxGeoref.factors": "Файл IFCX не получит геопривязку: в формате один масштаб, а коэффициенты по осям различаются.",
   "exportDialog.ifcxGeoref.recordEdits": "Файл IFCX не получит геопривязку: её записи IFC были изменены напрямую. Измените геопривязку на панели свойств.",
+  "exportDialog.ifcxGeoref.unusedRecords": "В файл IFCX не включены изменения неиспользуемых записей геопривязки.",
   "exportDialog.georefNotWrittenNote": "Не все изменения геопривязки можно записать в файл.",
   "exportDialog.progressCount": "сущности {processed} / {total}",
   "exportDialog.resultSuccessTitle": "Успешно",

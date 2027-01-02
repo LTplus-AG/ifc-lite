@@ -93,7 +93,10 @@ export function fetchPrState(opts) {
     lanes: rollup
       .map((c) => ({
         name: c.name ?? c.context ?? '',
-        state: String(c.conclusion ?? c.state ?? c.status ?? '').toLowerCase(),
+        // `||`, not `??`: a check run that has not finished carries `conclusion: ""`.
+        state: String(c.conclusion || c.state || c.status || '').toLowerCase(),
+        workflow: c.workflowName,
+        runId: Number(/\/actions\/runs\/(\d+)\//.exec(c.detailsUrl ?? '')?.[1]),
       }))
       .filter((c) => c.name !== opts.selfName),
   };

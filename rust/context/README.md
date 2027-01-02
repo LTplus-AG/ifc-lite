@@ -1,5 +1,7 @@
 # Shared context metadata
 
+> **Internal crate for maintainers (not published to crates.io).** Powers [`@ifc-lite/tiles3d`](../../packages/tiles3d/README.md) metadata and context processing.
+
 `ifc-lite-context` owns numerical/string `EXT_structural_metadata` property-table
 interpretation for native and browser hosts. It depends on serde/serde_json and an
 optional wasm-bindgen facade, without IFC geometry/processing dependencies.

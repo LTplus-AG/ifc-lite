@@ -1,6 +1,13 @@
 # Configuring the Viewer for a Deployment
 
-A host that embeds or deploys the viewer for its users can choose which features those users see. One organisation wants view and inspect only, another adds checking or AI later. The host hands the stock viewer a configuration at start. No fork and no build per organisation.
+A host that embeds or deploys the full WebGPU viewer (`apps/viewer`) for its users can choose which features those users see. One organisation wants view and inspect only, another adds checking or AI later. The host hands the stock viewer a configuration at start. No fork and no build per organisation.
+
+| What you need | Package / entry | Guide |
+|---|---|---|
+| Full configurable WebGPU viewer in your app | `@ifc-lite/host-protocol` (`apps/viewer`) | **This page** |
+| Small read-only viewer embedded in your page | `@ifc-lite/embed-sdk` (`apps/viewer-embed`) | [Embedding the Viewer](embedding.md) |
+| Build your own WebGPU viewer | `@ifc-lite/renderer` | [Rendering](rendering.md) |
+| Lightweight WebGL 2 viewer opened from the CLI | `@ifc-lite/viewer-core` (`ifc-lite view`) | [3D Viewer & Analysis](viewer-api.md) |
 
 !!! warning "Presentation, not protection"
     A feature that is switched off is not rendered or started. Its code still ships in the bundle, and a person with the browser's developer tools can reach it. Whatever must not happen (reading a model, writing one, calling a paid service) has to be refused by the server that owns it.
@@ -182,7 +189,7 @@ The request starts before the viewer's code has loaded, so the two overlap. If i
 
 ### Your own entry: an object
 
-A host that builds the viewer from source with its own entry file passes the same object. It goes through the same check as a fetched one: an invalid configuration throws instead of starting with everything on.
+A host that builds `apps/viewer` **from source** with its own entry file passes the same object. `@/bootstrap` is an internal Vite path alias inside `apps/viewer` (`apps/viewer/src/bootstrap.tsx`), not a published npm package; stock deployments should use `VITE_VIEWER_CONFIG_URL` and `@ifc-lite/host-protocol` above instead. An invalid configuration throws instead of starting with everything on.
 
 ```ts
 import { mountViewer } from '@/bootstrap';
@@ -213,7 +220,7 @@ The embed viewer (`apps/viewer-embed`) does not take a configuration yet: it sta
 - Turning off `files.oci-registry` or `files.sources` hides the OCI Registry setting and blocks registry links in the viewer. Where both are available, users can turn on OCI Registry in **Settings → Feature Flags**.
 - `edit.placement` moves whole models and edits their georeferencing. Georeferencing is model data, so its editing also needs `edit.model`; repositioning a model does not.
 - Disable `promo.year-one-film` to hide the birthday film on the empty start screen. It also requires `help.product-links` and `privacy.third-party`. The viewer contacts Vercel Blob only when someone plays the film.
-- `privacy.third-party` off stops the hosted icon font (the model tree then shows one generic icon per class), map tiles, bSDD (the Properties tab, the semantic profile search and the AI agent's bSDD tools), the 3D world context, the Swiss site context and surface runoff sections of the Georeference panel (they fetch from geo.admin.ch), the [worldwide surroundings](site-context.md#worldwide-surroundings) of the same section (see [Privacy](privacy.md#what-flows-over-the-network) for the services), the projection lookups that ask epsg.io and cdn.proj.org, and the ground heights read from Mapterhorn.
+- `privacy.third-party` off stops the hosted icon font (the model tree then shows one generic icon per class), map tiles, bSDD (the Properties tab, the semantic profile search and the AI agent's bSDD tools), the 3D world context and the **Layers** and **Base map** tabs of the [Site panel](web-viewer-controls.md#the-site-panel). This covers [Site context](site-context.md#in-the-viewer) in Switzerland and worldwide and the Swiss surface runoff check, also where the Properties panel shows them (see [Privacy](privacy.md#what-flows-over-the-network) for the services). It also stops the projection lookups that ask epsg.io and cdn.proj.org, and the ground heights read from Mapterhorn.
 - `export.files` covers saving the model as a file, including script and extension downloads. Reports and other files that panels save (lists, BCF, IDS reports, drawings) are not covered yet.
 - `files.samples` off also removes the guided tours that load the sample project when no model is open. The ribbon tour needs no model and stays.
 - `files.local` off leaves models to arrive through the host: the `?model=` URL parameter keeps working, since the host controls the URL it links to. When there is no other way to open a model on the page (`files.samples`, `files.sources` and `files.federation-setup` off too, and no blank model because `edit.model` is off), the start screen shows **No model open** and asks the user to open a model from the page that brought them here.

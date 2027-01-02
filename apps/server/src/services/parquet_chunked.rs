@@ -8,6 +8,7 @@
 //! before it is allocated, footers included. Past the budget a write fails,
 //! and the fill is dropped (#13710).
 
+use super::parquet::{check_u32_len, ParquetError};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -61,7 +62,6 @@ impl ChunkedBuf {
     }
 
     /// The bytes written.
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.chunks.iter().map(Vec::len).sum()
     }
@@ -101,6 +101,62 @@ impl Write for ChunkedBuf {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+/// The combined geometry-only frame. The leading geometry and first table
+/// lengths share one prefix so a cache write can send them together.
+pub(super) struct CombinedFrame {
+    first: [u8; 8],
+    next: [[u8; 4]; 2],
+    pub(super) len: usize,
+}
+
+impl CombinedFrame {
+    pub(super) fn new(lens: [usize; 3]) -> Result<Self, ParquetError> {
+        for (name, len) in ["mesh", "vertex", "index"].into_iter().zip(lens) {
+            check_u32_len(name, len)?;
+        }
+        let geometry_len = lens.into_iter().try_fold(12usize, usize::checked_add)
+            .ok_or_else(|| ParquetError::Overflow("geometry section does not fit usize".into()))?;
+        check_u32_len("geometry", geometry_len)?;
+        let len = geometry_len.checked_add(8)
+            .ok_or_else(|| ParquetError::Overflow("combined frame does not fit usize".into()))?;
+        let mut first = [0; 8];
+        first[..4].copy_from_slice(&(geometry_len as u32).to_le_bytes());
+        first[4..].copy_from_slice(&(lens[0] as u32).to_le_bytes());
+        Ok(Self { first, next: [(lens[1] as u32).to_le_bytes(), (lens[2] as u32).to_le_bytes()], len })
+    }
+
+    pub(super) fn segments<'a, I>(&'a self, tables: [I; 3]) -> impl Iterator<Item = &'a [u8]>
+    where
+        I: IntoIterator<Item = &'a [u8]>,
+    {
+        let prefixes = [self.first.as_slice(), &self.next[0], &self.next[1]];
+        prefixes.into_iter().zip(tables)
+            .flat_map(|(prefix, table)| std::iter::once(prefix).chain(table))
+            .chain(std::iter::once(&[0u8; 4][..]))
+    }
+}
+
+/// Owns the finalized Parquet chunks until the cache write is done.
+pub(crate) struct FinalizedParquet {
+    frame: CombinedFrame,
+    tables: [ChunkedBuf; 3],
+}
+
+impl FinalizedParquet {
+    pub(super) fn new(tables: [ChunkedBuf; 3]) -> Result<Self, ParquetError> {
+        let frame = CombinedFrame::new(tables.each_ref().map(ChunkedBuf::len))?;
+        Ok(Self { frame, tables })
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.frame.len
+    }
+
+    pub(crate) fn segments(&self) -> impl Iterator<Item = &[u8]> {
+        self.frame.segments(self.tables.each_ref().map(ChunkedBuf::chunks))
     }
 }
 

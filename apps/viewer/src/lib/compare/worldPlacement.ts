@@ -45,7 +45,7 @@
  * viewer's compare lets a user pair any two loaded models — including a base
  * and head exported with different length-unit presets, which is a routine
  * re-export change and not a same-pair guarantee. `worldPlacementFingerprint`
- * therefore scales each translation by `store.lengthUnitScale` before
+ * therefore scales each translation by the product's own length unit before
  * quantising, the same normalisation `describeChange.ts` / `geometrySummary.ts`
  * already apply when turning a displacement into the metres the panel shows —
  * so two fingerprints agree on a real-world-identical placement regardless of
@@ -64,6 +64,7 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { stableHash } from '@ifc-lite/diff';
 import { walkPlacementChain } from '@ifc-lite/data';
+import { entityLengthScale } from '../units/entity-owner-units.js';
 import { asRef, attributesOf, axisPlacementMatrix, entityOf, multiply } from './worldPlacementAxis.js';
 
 /**
@@ -218,11 +219,11 @@ export function worldPlacementFingerprint(
   // The viewer's compare can pair two models loaded with different length
   // units (a routine unit-preset change on re-export, or two models from
   // different tools) — see the module note above. Translations are scaled to
-  // metres by the same `lengthUnitScale` `geometrySummary.ts` already applies
+  // metres by the same `entityLengthScale` `geometrySummary.ts` applies
   // before quantising, so two fingerprints from the same real-world placement
   // agree regardless of which file's native unit produced the raw value.
   // Basis entries are direction cosines and are unit-independent.
-  const unitScale = store.lengthUnitScale ?? 1;
+  const unitScale = entityLengthScale(store, localId);
   const quantised: number[] = [];
   for (let row = 0; row < 3; row++) {
     for (let column = 0; column < 4; column++) {

@@ -52,7 +52,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     if meshes.len() == 1 {
         return (meshes[0].to_vec(), true);
     }
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap;
     let arr = arrange_many(meshes);
     if super::super::budget::tripped() {
         return (Vec::new(), false);
@@ -67,7 +67,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     let bands: Vec<_> = meshes.iter().map(|m| NearBand::from_tris(m)).collect();
     // Owner map: oriented (winding-preserving) Vid key → lowest mesh index that
     // KEEPS that face. A later mesh's identical co-oriented copy is dropped.
-    let mut owner: HashMap<[Vid; 3], usize> = HashMap::new();
+    let mut owner: FxHashMap<[Vid; 3], usize> = FxHashMap::default();
     // First pass: decide keep per sub-triangle (boundary of the union), recording
     // the canonical owner of each kept oriented face.
     let mut keep: Vec<Vec<bool>> = Vec::with_capacity(meshes.len());
@@ -132,6 +132,11 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
             }
         }
     }
+    if conforming {
+        if let Some(repaired) = super::box_union::repair(meshes, &aabbs, &out) {
+            return (repaired, true);
+        }
+    }
     (out, conforming)
 }
 
@@ -185,7 +190,7 @@ fn point_via_interner_cached(it: &Interner, v: Vid, cache: &mut [Option<[f64; 3]
     }
     // Cache the same quotient as the original union path. A cached lambda
     // has a canonical positive denominator, which can change the sign of zero.
-    let p = super::super::fixed::point_to_f64(pt).unwrap_or_else(|| {
+    let p = it.f64_image(v).unwrap_or_else(|| {
         let q = point_of(pt);
         // `point_of` never divides by zero, and a finite ratio always converts.
         [q[0].to_f64().unwrap(), q[1].to_f64().unwrap(), q[2].to_f64().unwrap()]
@@ -256,18 +261,7 @@ pub fn difference_all(a: &[Tri], comps: &[&[Tri]]) -> Option<(Vec<Tri>, bool)> {
     if comps.is_empty() {
         return Some((a.to_vec(), false));
     }
-    let arr = super::binary::arrange_components(a, comps);
-    // Hard conformity gate (unlike the binary `boolean`'s graceful degrade):
-    // an unrecovered constraint means some sub-triangle STRADDLES a cutter
-    // boundary and its centroid classification can silently over/under-cut
-    // (the #559171 batched-door family: the jamb never carved into the back
-    // face ⇒ −0.43 m³ and an open rim). The caller (`subtract_many`) then either
-    // accepts the volume-safe lenient batch or falls back to sequential.
-    if arr.unrecovered > 0 {
-        return None;
-    }
-    let result = classify_difference(&arr, a, comps);
-    (!super::super::budget::tripped()).then_some(result)
+    difference_capped(a, a.len(), comps)
 }
 
 /// Like [`difference_all`] but WITHOUT the conformity gate — returns the batched
@@ -294,6 +288,25 @@ pub fn difference_all_lenient_with_conformity(a: &[Tri], comps: &[&[Tri]]) -> (V
     let arr = super::binary::arrange_components(a, comps);
     let (tris, changed) = classify_difference(&arr, a, comps);
     (tris, changed, arr.unrecovered == 0 && !super::super::budget::tripped())
+}
+
+/// [`difference_all`] for an operand whose surface can be open: `a` is its `owned`
+/// triangles followed by the caps that close it, if any. The caps decide what is inside
+/// and end the cutter faces where the solid ends, but none of them is returned,
+/// so the result is open where the operand was.
+pub(crate) fn difference_capped(a: &[Tri], owned: usize, comps: &[&[Tri]]) -> Option<(Vec<Tri>, bool)> {
+    let arr = super::binary::arrange_capped(a, owned, comps);
+    // Hard conformity gate (unlike the binary `boolean`'s graceful degrade):
+    // an unrecovered constraint means some sub-triangle STRADDLES a cutter
+    // boundary and its centroid classification can silently over/under-cut
+    // (the #559171 batched-door family: the jamb never carved into the back
+    // face ⇒ −0.43 m³ and an open rim). The caller (`subtract_many`) then either
+    // accepts the volume-safe lenient batch or falls back to sequential.
+    if arr.unrecovered > 0 {
+        return None;
+    }
+    let result = classify_difference(&arr, a, comps);
+    (!super::super::budget::tripped()).then_some(result)
 }
 
 /// The shared tail of [`difference_all`] and [`difference_all_lenient`]:
@@ -330,6 +343,7 @@ pub fn boolean_topology_hash(a: &[Tri], b: &[Tri], op: BoolOp) -> u64 {
 }
 
 /// Axis-aligned box `[lo,hi]` as 12 outward-wound triangles.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn box_mesh(lo: [f64; 3], hi: [f64; 3]) -> Vec<Tri> {
     let p = [
         [lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], hi[1], lo[2]], [lo[0], hi[1], lo[2]],

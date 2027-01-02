@@ -18,8 +18,7 @@ import { useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
-import { startTour } from '@/lib/tours/controller';
-import { getTour } from '@/lib/tours/registry';
+import { startTourLazy, WELCOME_TOUR_VERSION } from '@/lib/tours/tour-meta';
 import { dismissInvite, isInviteDismissed, isTourCompleted } from '@/lib/tours/storage';
 import { trackUiEvent } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
@@ -27,10 +26,9 @@ import { useViewerStore } from '@/store';
 export function TourInvite({ leading, prompt }: { leading?: ReactNode; prompt?: ReactNode } = {}) {
   const { t } = useTranslation();
   const isMobile = useViewerStore((s) => s.isMobile);
-  const [hidden, setHidden] = useState(() => {
-    const welcome = getTour('welcome');
-    return isInviteDismissed() || (welcome ? isTourCompleted(welcome.id, welcome.version) : true);
-  });
+  const [hidden, setHidden] = useState(() => (
+    isInviteDismissed() || isTourCompleted('welcome', WELCOME_TOUR_VERSION)
+  ));
 
   if (hidden || isMobile) return null;
 
@@ -46,7 +44,7 @@ export function TourInvite({ leading, prompt }: { leading?: ReactNode; prompt?: 
         className="relative font-medium text-primary underline-offset-2 hover:underline after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-['']"
         onClick={() => {
           trackUiEvent('onboarding_surface', { surface: 'tour_invite', action: 'start_tour' });
-          startTour('welcome', 'invite');
+          void startTourLazy('welcome', 'invite');
         }}
       >
         {t('tours.tourInvite.start')}

@@ -298,7 +298,8 @@ it('a move by hand goes neither through the meshes of the models nor through the
   await change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, 0.5, 0]]])));
   const byHand = walks;
   await h.show('stacked');
-  assert.deepEqual([byHand, walks > 0], [0, true]);
+  assert.deepEqual([byHand, walks > 0], [0, true], 'the unrelated model is only walked for the level change (#14992)');
+  assert.deepEqual(await h.at(), H(0.5), 'the owning model still received the manual translation');
 });
 
 const geometry = () => state().models.get('m')!.geometryResult!;

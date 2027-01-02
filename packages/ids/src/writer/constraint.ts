@@ -8,6 +8,7 @@
  */
 
 import type { IDSConstraint } from '../types.js';
+import { isIntegerBase } from '../constraints/xsd-order.js';
 import type { XmlLines } from './xml-lines.js';
 
 type RestrictionFamily = Exclude<IDSConstraint, { type: 'simpleValue' }>;
@@ -55,6 +56,9 @@ const EXPONENT_BASES = new Set(['xs:double', 'xs:float']);
  */
 function boundLexical(facet: string, value: number, base: string): string {
   if (!Number.isFinite(value)) throw new Error(`writeIdsXml: ${facet} must be a finite number, got ${value}`);
+  if (isIntegerBase(base) && !Number.isSafeInteger(value)) {
+    throw new Error(`writeIdsXml: ${facet} must be a safe integer for ${base}, got ${value}`);
+  }
   const text = String(value);
   if (EXPONENT_BASES.has(base) || !/e/i.test(text)) return text;
   return expandExponent(text);

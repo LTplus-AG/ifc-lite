@@ -25,9 +25,10 @@
  * that a remaining node uses, since that node still refers to it.
  */
 
-import { ATTR, type ComposedNode, type IfcClass } from './types.js';
-import { isMaterialEdge, materialDefinitions } from './definitions.js';
+import { type ComposedNode } from './types.js';
+import { ifcClassCode, isMaterialEdge, materialDefinitions } from './definitions.js';
 import { nameStarts, slashNodes, type NameStart } from './child-names.js';
+import { missingReferences, removedNodes } from './param/carrier.js';
 import { isOccurrenceOf, typeNodes } from './param/type-node.js';
 
 export interface LostEdges {
@@ -57,6 +58,19 @@ function noteLostChild(lost: LostEdges, child: string, holder: string, name: str
   names.set(name, byNull);
 }
 
+function defineOwnEdge(
+  target: Record<string, string | null>,
+  name: string,
+  value: string | null,
+): void {
+  Object.defineProperty(target, name, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 /** Lay stronger child opinions over a node's weaker ones and note every edge a child loses. */
 export function mergeChildren(
   node: Pick<AuthoredNode, 'path' | 'children'>,
@@ -64,9 +78,10 @@ export function mergeChildren(
   lost: LostEdges,
 ): void {
   for (const [name, child] of Object.entries(stronger)) {
+    if (child !== null && typeof child !== 'string') continue;
     const previous = Object.hasOwn(node.children, name) ? node.children[name] : null;
     if (typeof previous === 'string' && previous !== child) noteLostChild(lost, previous, node.path, name, child === null);
-    node.children[name] = child;
+    defineOwnEdge(node.children, name, child);
   }
 }
 
@@ -77,6 +92,7 @@ export function mergeInherits(
   lost: LostEdges,
 ): void {
   for (const [name, target] of Object.entries(stronger)) {
+    if (target !== null && typeof target !== 'string') continue;
     const previous = Object.hasOwn(node.inherits, name) ? node.inherits[name] : null;
     if (typeof previous === 'string' && previous !== target) {
       const former = lost.inherits.get(node.path);
@@ -84,7 +100,7 @@ export function mergeInherits(
       else lost.inherits.set(node.path, new Set([previous]));
     }
     if (target === null) delete node.inherits[name];
-    else node.inherits[name] = target;
+    else defineOwnEdge(node.inherits, name, target);
   }
 }
 
@@ -262,7 +278,7 @@ function definitionUse(composed: ReadonlyMap<string, ComposedNode>) {
     if (isMaterialEdge(edge) && materials.has(target)) return true;
     if (!types.has(target)) return false;
     // A node of a type class (`IfcWallType`) is a type under any edge; `typeNodes` gives it its own class.
-    const own = (composed.get(target)?.attributes.get(ATTR.CLASS) as IfcClass | undefined)?.code;
+    const own = ifcClassCode(composed.get(target));
     return (own !== undefined && types.get(target) === own) || isOccurrenceOf(node, target);
   };
 }
@@ -341,5 +357,11 @@ export function dropRemovedChildren(composed: Map<string, ComposedNode>, { child
       .map(([, target]) => target);
     return [...childrenOf(path), ...definitions];
   });
-  for (const path of composed.keys()) if (!kept.has(path)) composed.delete(path);
+  const held = new Set<string>();
+  for (const [path, node] of composed) {
+    if (kept.has(path)) continue;
+    composed.delete(path);
+    if (!missingReferences.has(node)) held.add(path);
+  }
+  removedNodes.set(composed, held);
 }

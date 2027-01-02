@@ -96,7 +96,7 @@ export const createSplitActions = (set: MutationSet, get: MutationGet, api: Muta
 
   readLinearElementSplitProjection: (modelId, expressId, cursorStoreyLocal) => {
     const ctx = resolveEditReadContext(get, set, modelId);
-    const chain = ctx && resolveLinearElementChain(ctx.dataStore, ctx.view, ctx.editor, expressId, ctx.scale);
+    const chain = ctx && resolveLinearElementChain(ctx.dataStore, ctx.view, ctx.editor, expressId, ctx.scale, { allowTapered: true });
     if (!chain) return null;
     const distance = projectOntoLinearAxis(chain, cursorStoreyLocal);
     const cutPoint = alongAxis(chain.startCoordinates, chain.axisDirection, distance);

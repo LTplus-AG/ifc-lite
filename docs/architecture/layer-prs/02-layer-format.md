@@ -36,7 +36,7 @@ A tombstone is an opinion at the entity (or component/relation) path:
 { "path": "</project/storey-EG/wall-3fA...>", "attributes": { "ifclite::deleted": true } }
 ```
 
-Composition rule (extends `ifcx/composition.ts`): a tombstone at strength *s* shadows **all** opinions at strengths weaker than *s* for that path, including child paths for entity tombstones. A stronger layer may resurrect by setting `ifclite::deleted: false` (this is how a revert layer undoes a deletion).
+Composition rule (extends `ifcx/composition.ts`): a tombstone at strength *s* shadows **all** opinions at strengths weaker than *s* for that path, including child paths for entity tombstones. A stronger layer may resurrect by setting `ifclite::deleted: false` (this is how a revert layer undoes a deletion). Neither opinion is inherited: deleting a node that others reach through `inherits`, such as a type, leaves those others in place.
 
 Conformance note: tools unaware of `ifclite::deleted` will compose the entity as present. Until deletion overlays are standardized upstream (11 §11.2), the CLI offers `ifc-lite layer bake <ref> -o <out.ifcx>` to materialize a stack into a tombstone-free document for foreign tools (`packages/cli/src/commands/layer-history.ts`).
 

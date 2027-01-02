@@ -8,7 +8,16 @@
  */
 
 import { IfcTypeEnumToString, IfcTypeEnumFromString } from '@ifc-lite/data';
+import { V5A_ATTR_PREFIX } from '@ifc-lite/ifcx';
 import { normalizeIfcTypeName } from '@ifc-lite/parser';
+
+/**
+ * The key `parseV5aKey` splits into `setName` and `name`. `Cost:::Rate` is the member ":Rate" of "Cost", so a set
+ * name that ends in ":" is written without it, after a leading `::`: `::Cost::Rate` is "Rate" of "Cost:".
+ */
+export function setMemberKey(setName: string, name: string): string {
+  return `${V5A_ATTR_PREFIX}${setName.endsWith(':') ? `::${setName.slice(0, -1)}` : setName}::${name}`;
+}
 
 /**
  * Property names that have official IFC5 schema definitions in prop@v5a.ifcx.

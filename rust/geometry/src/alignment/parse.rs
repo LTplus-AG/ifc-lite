@@ -41,7 +41,7 @@ pub(super) fn parse_horizontal(
 ) -> Result<(Vec<HSeg>, f64)> {
     let h_entity = decoder.decode_by_id(h_id)?;
     if h_entity.ifc_type != t_alignment_2d_horizontal() {
-        return Err(Error::geometry(format!(
+        return Err(Error::geometry_fmt(format_args!(
             "AlignmentCurve.Horizontal #{} is not IfcAlignment2DHorizontal",
             h_id,
         )));
@@ -86,7 +86,7 @@ fn parse_horizontal_segment(
 ) -> Result<(HSeg, f64)> {
     let seg = decoder.decode_by_id(seg_id)?;
     if seg.ifc_type != t_alignment_2d_horizontal_segment() {
-        return Err(Error::geometry(format!(
+        return Err(Error::geometry_fmt(format_args!(
             "#{} is not IfcAlignment2DHorizontalSegment",
             seg_id,
         )));
@@ -94,7 +94,7 @@ fn parse_horizontal_segment(
     let curve_id = seg
         .ref_at(slot::IfcAlignment2DHorizontalSegment::CURVE_GEOMETRY)
         .ok_or_else(|| {
-            Error::geometry(format!(
+            Error::geometry_fmt(format_args!(
                 "IfcAlignment2DHorizontalSegment #{} missing CurveGeometry",
                 seg_id,
             ))
@@ -104,7 +104,7 @@ fn parse_horizontal_segment(
         && curve.ifc_type != t_circular_arc_segment_2d()
         && curve.ifc_type != t_transition_curve_segment_2d()
     {
-        return Err(Error::geometry(format!(
+        return Err(Error::geometry_fmt(format_args!(
             "Unsupported horizontal curve geometry at #{}: {}",
             curve_id, curve.ifc_type,
         )));
@@ -112,7 +112,7 @@ fn parse_horizontal_segment(
 
     let sp_id = curve
         .ref_at(slot::IfcCurveSegment2D::START_POINT)
-        .ok_or_else(|| Error::geometry(format!("CurveSegment #{} missing StartPoint", curve_id)))?;
+        .ok_or_else(|| Error::geometry_fmt(format_args!("CurveSegment #{} missing StartPoint", curve_id)))?;
     let [sx, sy, _] = decoder.point3(sp_id)?;
     // Canonical admission counts malformed leaves before the stricter 2D policy.
     let start = decoder.decode_by_id(sp_id)?;
@@ -128,7 +128,7 @@ fn parse_horizontal_segment(
     let heading_raw = curve
         .real_at(slot::IfcCurveSegment2D::START_DIRECTION)
         .ok_or_else(|| {
-            Error::geometry(format!(
+            Error::geometry_fmt(format_args!(
                 "CurveSegment #{} missing StartDirection",
                 curve_id,
             ))
@@ -140,10 +140,10 @@ fn parse_horizontal_segment(
     let length = curve
         .real_at(slot::IfcCurveSegment2D::SEGMENT_LENGTH)
         .ok_or_else(|| {
-            Error::geometry(format!("CurveSegment #{} missing SegmentLength", curve_id))
+            Error::geometry_fmt(format_args!("CurveSegment #{} missing SegmentLength", curve_id))
         })?;
     if !length.is_finite() || length < 0.0 {
-        return Err(Error::geometry(format!(
+        return Err(Error::geometry_fmt(format_args!(
             "CurveSegment #{} has negative/non-finite SegmentLength {}",
             curve_id, length
         )));
@@ -176,9 +176,9 @@ fn parse_circular_arc_segment(
 ) -> Result<HSeg> {
     let radius = curve
         .real_at(slot::IfcCircularArcSegment2D::RADIUS)
-        .ok_or_else(|| Error::geometry(format!("CircularArcSegment2D #{} missing Radius", curve_id)))?;
+        .ok_or_else(|| Error::geometry_fmt(format_args!("CircularArcSegment2D #{} missing Radius", curve_id)))?;
     if radius < 1e-12 {
-        return Err(Error::geometry(format!(
+        return Err(Error::geometry_fmt(format_args!(
             "CircularArcSegment2D #{} has non-positive radius {}",
             curve_id, radius,
         )));
@@ -251,7 +251,7 @@ pub(super) fn parse_vertical(
 ) -> Result<Vec<VSeg>> {
     let v_entity = decoder.decode_by_id(v_id)?;
     if v_entity.ifc_type != t_alignment_2d_vertical() {
-        return Err(Error::geometry(format!(
+        return Err(Error::geometry_fmt(format_args!(
             "AlignmentCurve.Vertical #{} is not IfcAlignment2DVertical",
             v_id,
         )));
@@ -284,7 +284,7 @@ fn parse_vertical_segment(
     let start = seg
         .real_at(slot::IfcAlignment2DVerticalSegment::START_DIST_ALONG.index())
         .ok_or_else(|| {
-            Error::geometry(format!(
+            Error::geometry_fmt(format_args!(
                 "VerticalSegment #{} missing StartDistAlong",
                 seg_id,
             ))
@@ -293,24 +293,24 @@ fn parse_vertical_segment(
     let length = seg
         .real_at(slot::IfcAlignment2DVerticalSegment::HORIZONTAL_LENGTH.index())
         .ok_or_else(|| {
-            Error::geometry(format!(
+            Error::geometry_fmt(format_args!(
                 "VerticalSegment #{} missing HorizontalLength",
                 seg_id,
             ))
         })?;
     if !length.is_finite() || length < 0.0 {
-        return Err(Error::geometry(format!(
+        return Err(Error::geometry_fmt(format_args!(
             "VerticalSegment #{} has negative/non-finite HorizontalLength {}",
             seg_id, length
         )));
     }
     let h0 = seg
         .real_at(slot::IfcAlignment2DVerticalSegment::START_HEIGHT.index())
-        .ok_or_else(|| Error::geometry(format!("VerticalSegment #{} missing StartHeight", seg_id)))?;
+        .ok_or_else(|| Error::geometry_fmt(format_args!("VerticalSegment #{} missing StartHeight", seg_id)))?;
     let g0 = seg
         .real_at(slot::IfcAlignment2DVerticalSegment::START_GRADIENT.index())
         .ok_or_else(|| {
-            Error::geometry(format!(
+            Error::geometry_fmt(format_args!(
                 "VerticalSegment #{} missing StartGradient",
                 seg_id,
             ))
@@ -322,13 +322,13 @@ fn parse_vertical_segment(
         let parabola_constant = seg
             .real_at(slot::IfcAlignment2DVerSegParabolicArc::PARABOLA_CONSTANT)
             .ok_or_else(|| {
-                Error::geometry(format!(
+                Error::geometry_fmt(format_args!(
                     "ParabolicVerSeg #{} missing ParabolaConstant",
                     seg_id,
                 ))
             })?;
         if strict && (!parabola_constant.is_finite() || parabola_constant <= 0.0) {
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "ParabolicVerSeg #{} has invalid ParabolaConstant",
                 seg_id
             )));
@@ -338,15 +338,15 @@ fn parse_vertical_segment(
     } else if seg.ifc_type == t_ver_seg_circular() {
         let radius = seg
             .real_at(slot::IfcAlignment2DVerSegCircularArc::RADIUS)
-            .ok_or_else(|| Error::geometry(format!("CircularVerSeg #{} missing Radius", seg_id)))?;
+            .ok_or_else(|| Error::geometry_fmt(format_args!("CircularVerSeg #{} missing Radius", seg_id)))?;
         if strict && (!radius.is_finite() || radius <= 0.0) {
-            return Err(Error::geometry(format!("CircularVerSeg #{} has invalid Radius", seg_id)));
+            return Err(Error::geometry_fmt(format_args!("CircularVerSeg #{} has invalid Radius", seg_id)));
         }
         let is_convex = seg.logical_at(slot::IfcAlignment2DVerSegCircularArc::IS_CONVEX).unwrap_or(false);
         Ok(VSeg::CircularArc { start, length, h0, g0, radius, is_convex })
     } else {
         if strict {
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "Unsupported vertical segment #{}: {}",
                 seg_id, seg.ifc_type
             )));

@@ -25,6 +25,8 @@ self.onmessage = (event: MessageEvent<SourceCompressionRequest>) => {
     // in which case the owned buffer is transferred instead of cloned.
     const transfer: Transferable[] = [payload.index.buffer, payload.storedMask.buffer];
     if (payload.blocks.buffer instanceof ArrayBuffer) transfer.push(payload.blocks.buffer);
+    const filter = payload.refBloom?.bytes.buffer;
+    if (filter instanceof ArrayBuffer) transfer.push(filter);
     post({ id, ok: true, payload }, transfer);
   } catch (error) {
     post({ id, ok: false, message: error instanceof Error ? error.message : String(error) });

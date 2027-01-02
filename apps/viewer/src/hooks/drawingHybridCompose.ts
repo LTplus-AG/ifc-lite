@@ -142,8 +142,26 @@ export function composeHybridDrawing({
 
   // Build per-entity bounding boxes for symbolic
   const symbolicBounds = new Map<number, { minX: number; minY: number; maxX: number; maxY: number }>();
+  const centredWindows = new Set<number>();
   for (const line of relevantSymbolicLines) {
     if (line.entityId === undefined) continue;
+    // A window can have a centre stroke and a one-sided opening tick. When
+    // the stroke already bisects the cut, recentering their combined bounds
+    // would move the frame off its opening (#14913).
+    const cut = sectionCutBounds.get(line.entityId);
+    if (cut && /^ifcwindow(standardcase)?$/i.test(line.ifcType ?? '')) {
+      const { start, end } = line.line;
+      const dx = end.x - start.x, dy = end.y - start.y;
+      const tolerance = 1e-5;
+      const width = cut.maxX - cut.minX, height = cut.maxY - cut.minY;
+      const span = width >= height ? Math.abs(dx) : Math.abs(dy);
+      if (span > tolerance
+        && Math.abs(start.x + end.x - cut.minX - cut.maxX) <= tolerance
+        && Math.abs(start.y + end.y - cut.minY - cut.maxY) <= tolerance
+        && Math.abs(span - Math.max(width, height)) <= tolerance) {
+        centredWindows.add(line.entityId);
+      }
+    }
     const bounds = symbolicBounds.get(line.entityId) ?? { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
     bounds.minX = Math.min(bounds.minX, line.line.start.x, line.line.end.x);
     bounds.minY = Math.min(bounds.minY, line.line.start.y, line.line.end.y);
@@ -157,7 +175,7 @@ export function composeHybridDrawing({
   for (const entityId of entitiesWithRelevantSymbols) {
     const scBounds = sectionCutBounds.get(entityId);
     const symBounds = symbolicBounds.get(entityId);
-    if (scBounds && symBounds) {
+    if (scBounds && symBounds && !centredWindows.has(entityId)) {
       const scCenterX = (scBounds.minX + scBounds.maxX) / 2;
       const scCenterY = (scBounds.minY + scBounds.maxY) / 2;
       const symCenterX = (symBounds.minX + symBounds.maxX) / 2;

@@ -32,20 +32,29 @@ import { useSectionViewpointCapture } from '@/hooks/bcf/useSectionViewpointCaptu
 import { BCFAuthorDialog } from './bcf/BCFAuthorDialog';
 import { BcfAutosaveNotice } from './bcf/BcfAutosaveNotice';
 import { BCFTopicList } from './bcf/BCFTopicList';
+import { TopicSyncMark } from './bcf/BCFTopicSync';
+import { useBcfPanelSync } from './bcf/useBcfPanelSync';
 import { BCFTopicDetail } from './bcf/BCFTopicDetail';
 import { BCFCreateTopicForm } from './bcf/BCFCreateTopicForm';
 import { useBcfServerActions } from './bcf/BCFServerControl';
+import { useAssistantAction } from './assistant/AssistantAction';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
+import { registerIssueNumberBinding } from '@/lib/bcf-publication/issue-number-binding';
 import { useBcfArchiveActions } from './bcf/useBcfArchiveActions';
 import { useTopicViewpointCapture } from './bcf/useTopicViewpointCapture';
 import { countSelectedEntities, useBcfTopicLifecycle } from './bcf/useBcfTopicLifecycle';
+
+registerIssueNumberBinding();
 
 interface BCFPanelProps {
   onClose: () => void;
 }
 
 export function BCFPanel({ onClose }: BCFPanelProps) {
+  const assistant = useAssistantAction();
   const { t } = useTranslation();
+  const source = useViewerStore(s => s.bcfServerSource);
+  const sync = useBcfPanelSync();
   const bcfOverlayVisible = useViewerStore((s) => s.bcfOverlayVisible);
   const toggleBcfOverlay = useViewerStore((s) => s.toggleBcfOverlay);
   const bcfServer = useBcfServerActions();
@@ -103,6 +112,8 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
   });
 
   const [statusFilter, setStatusFilter] = useState('all');
+  // Held here, like the status filter, so it survives opening a topic and going back.
+  const [topicSearch, setTopicSearch] = useState('');
   const [showAuthorDialog, setShowAuthorDialog] = useState(false);
   const [tempAuthor, setTempAuthor] = useState(bcfAuthor);
 
@@ -120,6 +131,7 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
 
   return (
     <AnalysisPanel
+      assistant={assistant}
       icon={<MessageSquare />}
       title={t('bcf.panel.title')}
       badge={topics.length > 0 && (
@@ -168,6 +180,7 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
           // Scroll the form — the full field set + snapshot can exceed the panel.
           <div className="h-full overflow-auto">
             <BCFCreateTopicForm
+              extensions={source ? bcfProject?.extensions ?? {} : undefined}
               onSubmit={handleCreateTopic}
               onCancel={() => setShowCreateForm(false)}
               author={bcfAuthor}
@@ -182,6 +195,7 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
           // viewpoints are managed from the detail view. (#1461)
           <div className="h-full overflow-auto">
             <BCFCreateTopicForm
+              extensions={source ? bcfProject?.extensions ?? {} : undefined}
               key={activeTopic.guid}
               onSubmit={handleEditTopic}
               onCancel={() => setShowEditForm(false)}
@@ -194,8 +208,10 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
         ) : activeTopic ? (
           // Remounts per topic: an open delete question or a typed comment belongs to the topic it was started on.
           <BCFTopicDetail
+            serverStatuses={source ? bcfProject?.extensions?.topicStatuses : undefined}
             key={activeTopic.guid}
             topic={activeTopic}
+            syncMark={<TopicSyncMark status={sync?.statuses.get(activeTopic.guid)} />}
             onBack={() => setActiveTopic(null)}
             onEditTopic={() => setShowEditForm(true)}
             onAddComment={handleAddComment}
@@ -215,12 +231,15 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
           />
         ) : (
           <BCFTopicList
+            sync={sync}
             projectName={bcfProject?.name}
             topics={topics}
             onSelectTopic={setActiveTopic}
             onCreateTopic={() => setShowCreateForm(true)}
             statusFilter={statusFilter}
             onStatusFilterChange={setStatusFilter}
+            search={topicSearch}
+            onSearchChange={setTopicSearch}
             author={bcfAuthor}
             onSetAuthor={setBcfAuthor}
           />

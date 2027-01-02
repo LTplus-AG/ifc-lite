@@ -115,7 +115,13 @@ class SectionExclusions {
     ] });
   }
   update(ids?: ReadonlySet<number> | null): void {
-    if (this.snapshot.size === (ids?.size ?? 0) && [...this.snapshot].every(id => ids?.has(id))) return;
+    if (this.snapshot.size === (ids?.size ?? 0)) {
+      let same = true;
+      for (const id of this.snapshot) {
+        if (!ids!.has(id)) { same = false; break; }
+      }
+      if (same) return;
+    }
     const image = sectionExclusionImage(ids);
     if (image.byteLength > this.limit) throw new RangeError('Section exclusions exceed the GPU storage buffer limit');
     if (image.byteLength > this.bytes) {

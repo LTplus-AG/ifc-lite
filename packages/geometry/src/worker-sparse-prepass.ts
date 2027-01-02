@@ -12,6 +12,7 @@
  */
 
 import type { IfcAPI } from '@ifc-lite/wasm';
+import { checkEmptyGeometryInput } from './empty-geometry-input.js';
 import { byteSourceFromBacking, type SharedSourceBacking } from './blocked-source.js';
 import {
   createSparseInstallScratch, ensureSparseClosure, findIndexRow, installSparseIds,
@@ -135,7 +136,7 @@ export function runSparsePrepass(
   const styledIds: number[] = [], colourMapIds: number[] = [], materialDefIds: number[] = [];
   const relMaterialIds: number[] = [], voidIds: number[] = [], fillsIds: number[] = [];
   const aggregateIds: number[] = [], mappedItemIds: number[] = [], definesByTypeIds: number[] = [];
-  const mappedItemRows: number[] = [], shapeRepRows: number[] = [], pdsRows: number[] = [], geomJobRows: number[] = [], typeCandidateIds: number[] = [];
+  const laterProjectIds: number[] = [], mappedItemRows: number[] = [], shapeRepRows: number[] = [], pdsRows: number[] = [], geomJobRows: number[] = [], typeCandidateIds: number[] = [];
 
   for (let i = 0; i < n; i++) {
     const id = fileIds[i], start = fileStarts[i], cls = fileClasses[i], code = cls & CLASS_CODE_MASK, ti = fileTypeIndices[i];
@@ -149,7 +150,7 @@ export function runSparsePrepass(
     if (isPdsType[ti]) pdsRows.push(i);
 
     switch (code) {
-      case CLASS_PROJECT: if (projectId === undefined) projectId = id; break;
+      case CLASS_PROJECT: if (projectId === undefined) projectId = id; else laterProjectIds.push(id); break; // Rust refuses other units (#14634)
       case CLASS_SITE:
         if (siteId === undefined) siteId = id;
         // Rust's shard classifier (`shard_classes.rs`) emits bare PREPASS_CLASS_SITE (3)
@@ -260,7 +261,7 @@ export function runSparsePrepass(
         projectId !== undefined ? 1 : 0, projectId ?? 0,
         siteId !== undefined ? 1 : 0, siteId ?? 0,
         msg.totalRecords, msg.sortedIds.length,
-        allowPlacementFallback ? 1 : 0,
+        allowPlacementFallback ? 1 : 0, ...laterProjectIds,
       );
       metaResult = api.sparsePrepass(
         1,
@@ -388,9 +389,10 @@ export function runSparsePrepass(
       }
       if (written > 0) {
         totalJobs += written;
-        emit({ type: 'jobs', jobs: written === typeJobIds.length ? jobs : jobs.subarray(0, written * 3) });
+        emit({ type: 'jobs', jobs: written === typeJobIds.length ? jobs : jobs.slice(0, written * 3) });
       }
     }
+    if (!totalJobs) checkEmptyGeometryInput(source);
     emit({ type: 'complete', totalJobs, omittedTypeRecords });
   } finally {
     api.sparseEnd();

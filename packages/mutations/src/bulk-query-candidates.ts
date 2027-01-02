@@ -39,11 +39,52 @@ export function effectiveBulkCandidates(
   rows: ReadonlyMap<number, number>,
   view: MutablePropertyView,
   entityTypes?: readonly number[],
+  expressIds?: readonly number[],
 ): number[] {
   const wantedEnums = entityTypes && entityTypes.length > 0 ? new Set(entityTypes) : null;
   const wantedNames = wantedEnums
     ? new Set(Array.from(wantedEnums, (e) => (IfcTypeEnum[e] ?? '').toUpperCase()).filter(Boolean))
     : null;
+  // Direct lookup for narrow expressId selections: preserves exact table-row
+  // order followed by overlay creation order without scanning all N entities.
+  if (
+    expressIds && expressIds.length > 0 && rows.size > expressIds.length * 4
+    && typeof view.isDeleted === 'function'
+    && typeof view.hasNewEntity === 'function'
+    && typeof view.getNewEntityType === 'function'
+    && typeof view.getNewEntityCreationOrder === 'function'
+    && typeof view.getEntityTypeMutation === 'function'
+  ) {
+    const sourceMatches: Array<{ id: number; row: number }> = [];
+    const createdMatches: Array<{ id: number; order: number }> = [];
+    for (const id of new Set(expressIds)) {
+      if (view.isDeleted(id)) continue;
+      if (view.hasNewEntity(id)) {
+        const retype = view.getEntityTypeMutation(id);
+        const type = (retype?.newType ?? view.getNewEntityType(id) ?? '').toUpperCase();
+        if (wantedNames && !wantedNames.has(type)) continue;
+        createdMatches.push({ id, order: view.getNewEntityCreationOrder(id) ?? Infinity });
+        continue;
+      }
+      if (id === 0) continue;
+      const row = rows.get(id);
+      if (row === undefined) continue;
+      if (wantedEnums) {
+        const retype = view.getEntityTypeMutation(id);
+        const matches = retype
+          ? wantedNames!.has(retype.newType.toUpperCase())
+          : wantedEnums.has(entities.typeEnum[row]);
+        if (!matches) continue;
+      }
+      sourceMatches.push({ id, row });
+    }
+    sourceMatches.sort((a, b) => a.row - b.row);
+    createdMatches.sort((a, b) => a.order - b.order);
+    const ids: number[] = new Array(sourceMatches.length + createdMatches.length);
+    for (let i = 0; i < sourceMatches.length; i++) ids[i] = sourceMatches[i].id;
+    for (let i = 0; i < createdMatches.length; i++) ids[sourceMatches.length + i] = createdMatches[i].id;
+    return ids;
+  }
   const retypes = view.getTypeMutations();
   // The rows ARE the source domain. A row's class is its enum name, so the
   // iterator can apply a retype over it; the enum is what a row is matched on.
@@ -86,7 +127,9 @@ export function effectiveRootAttribute(
   attribute: 'GlobalId' | 'Name',
   schema?: ModelSchema,
 ): string {
-  const created = row === undefined ? view.getNewEntity(expressId) : null;
+  const created = row === undefined
+    ? (typeof view.readNewEntity === 'function' ? view.readNewEntity(expressId) : view.getNewEntity(expressId))
+    : null;
   if (created) return createdEntityStringAttribute(view, created, attribute, schema);
   if (row === undefined) return '';
   const baseValue = strings.get(attribute === 'GlobalId' ? entities.globalId[row] : entities.name[row]);

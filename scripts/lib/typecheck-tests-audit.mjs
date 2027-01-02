@@ -32,6 +32,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import {
   findTestFiles,
@@ -198,6 +199,8 @@ export async function audit({
   scanRoot = REPO_ROOT,
   packagesFloor = AUDITED_PACKAGES_FLOOR,
   testFilesFloor = TEST_FILES_FLOOR,
+  concurrency = Math.min(availableParallelism(), 8),
+  runTsc = tsc,
 } = {}) {
   const rows = [];
   const problems = [];
@@ -237,54 +240,75 @@ export async function audit({
     );
   }
 
+  const audited = [];
   for (const dir of dirs) {
     const rel = toPosix(path.relative(scanRoot, dir));
     const onDisk = findTestFiles(dir).sort();
     if (onDisk.length === 0) continue;
+    audited.push({ dir, rel, onDisk });
+  }
 
-    const pkgJson = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    const typecheckScript = pkgJson.scripts?.typecheck;
-    if (!typecheckScript) {
-      problems.push(
-        `${rel}: ${onDisk.length} test file(s) on disk but no "typecheck" script, so turbo never checks them. ` +
-          `Add "typecheck": "node ../../scripts/typecheck-tests.mjs".`,
-      );
-    } else if (rel.startsWith('packages/') && !typecheckScript.includes(SCRIPT_NAME)) {
-      // Existence is not enough. Below, this audit validates a program it
-      // GENERATES ITSELF from the same enumeration — so a package whose script
-      // is `echo ok`, or a bare `tsc --noEmit` against the emit config that
-      // excludes tests, passes both `turbo typecheck` and this gate while its
-      // tests go unchecked. That is the exact rot this audit exists to stop,
-      // reproduced one level up, so the script's CONTENT has to be asserted.
-      problems.push(
-        `${rel}: "typecheck" is ${JSON.stringify(typecheckScript)}, which does not run ${SCRIPT_NAME}. ` +
-          `turbo would report it green while this package's ${onDisk.length} test file(s) go unchecked. ` +
-          `Use "typecheck": "node ../../scripts/${SCRIPT_NAME}".`,
-      );
-    }
+  const slotResults = new Array(audited.length);
+  const workers = Math.max(1, Math.min(concurrency, audited.length || 1));
+  let next = 0;
+  const worker = async () => {
+    while (next < audited.length) {
+      const index = next++;
+      const { dir, rel, onDisk } = audited[index];
+      const pkgProblems = [];
 
-    // Which project is supposed to cover this package's tests? Packages use
-    // the generated test program; apps and examples typecheck their own
-    // tsconfig. That is right for examples/*: unlike packages/*, their
-    // tsconfigs are standalone (no `extends` of the root config), so they
-    // never inherit the `**/*.test.ts` exclude that makes the generated
-    // program necessary — `"include": ["src"]` already reaches their tests.
-    const generated = rel.startsWith('packages/') ? writeTestProgram(dir) : null;
-    const project = generated?.config ?? path.join(dir, 'tsconfig.json');
+      const pkgJson = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      const typecheckScript = pkgJson.scripts?.typecheck;
+      if (!typecheckScript) {
+        pkgProblems.push(
+          `${rel}: ${onDisk.length} test file(s) on disk but no "typecheck" script, so turbo never checks them. ` +
+            `Add "typecheck": "node ../../scripts/typecheck-tests.mjs".`,
+        );
+      } else if (rel.startsWith('packages/') && !typecheckScript.includes(SCRIPT_NAME)) {
+        // Existence is not enough. Below, this audit validates a program it
+        // GENERATES ITSELF from the same enumeration — so a package whose script
+        // is `echo ok`, or a bare `tsc --noEmit` against the emit config that
+        // excludes tests, passes both `turbo typecheck` and this gate while its
+        // tests go unchecked. That is the exact rot this audit exists to stop,
+        // reproduced one level up, so the script's CONTENT has to be asserted.
+        pkgProblems.push(
+          `${rel}: "typecheck" is ${JSON.stringify(typecheckScript)}, which does not run ${SCRIPT_NAME}. ` +
+            `turbo would report it green while this package's ${onDisk.length} test file(s) go unchecked. ` +
+            `Use "typecheck": "node ../../scripts/${SCRIPT_NAME}".`,
+        );
+      }
 
-    const { output } = await tsc(['-p', project, '--showConfig']);
-    let rootFiles = [];
-    try {
-      rootFiles = (JSON.parse(output).files ?? []).map((f) => path.resolve(dir, f));
-    } catch {
-      problems.push(`${rel}: could not read the resolved config for ${toPosix(path.relative(scanRoot, project))}: ${output.trim().split('\n')[0]}`);
+      // Which project is supposed to cover this package's tests? Packages use
+      // the generated test program; apps and examples typecheck their own
+      // tsconfig. That is right for examples/*: unlike packages/*, their
+      // tsconfigs are standalone (no `extends` of the root config), so they
+      // never inherit the `**/*.test.ts` exclude that makes the generated
+      // program necessary — `"include": ["src"]` already reaches their tests.
+      const generated = rel.startsWith('packages/') ? writeTestProgram(dir) : null;
+      const project = generated?.config ?? path.join(dir, 'tsconfig.json');
+
+      const { output } = await runTsc(['-p', project, '--showConfig']);
+      let rootFiles = [];
+      try {
+        rootFiles = (JSON.parse(output).files ?? []).map((f) => path.resolve(dir, f));
+      } catch {
+        pkgProblems.push(`${rel}: could not read the resolved config for ${toPosix(path.relative(scanRoot, project))}: ${output.trim().split('\n')[0]}`);
+      }
+      const covered = new Set(rootFiles.filter((f) => TEST_FILE_RE.test(f)));
+      const missing = onDisk.filter((f) => !covered.has(f));
+      for (const f of missing) {
+        pkgProblems.push(`${toPosix(path.relative(scanRoot, f))} is in no typecheck program`);
+      }
+      slotResults[index] = {
+        row: { pkg: rel, inProgram: onDisk.length - missing.length, onDisk: onDisk.length },
+        problems: pkgProblems,
+      };
     }
-    const covered = new Set(rootFiles.filter((f) => TEST_FILE_RE.test(f)));
-    const missing = onDisk.filter((f) => !covered.has(f));
-    for (const f of missing) {
-      problems.push(`${toPosix(path.relative(scanRoot, f))} is in no typecheck program`);
-    }
-    rows.push({ pkg: rel, inProgram: onDisk.length - missing.length, onDisk: onDisk.length });
+  };
+  if (audited.length > 0) await Promise.all(Array.from({ length: workers }, worker));
+  for (const { row, problems: pkgProblems } of slotResults) {
+    rows.push(row);
+    problems.push(...pkgProblems);
   }
 
   // No rows means nothing was measured, so there is no table to print and

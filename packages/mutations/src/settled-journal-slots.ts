@@ -30,7 +30,12 @@ export interface Write { slot: Slot; before: State | undefined; after: State; fi
 
 /** `shown` and `quantities`: what was read before or after one write, since many edits ask for the same. `quantities`
  * gives all of the element, for the edits of a whole set; without them a single one is read. */
-export type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & { shown?: Map<string, State>; quantities?: () => QuantitySet[] | undefined };
+export type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & {
+  /** Attribute names of the class now, or of `type`. `null` names the class without a class change. */
+  attributeLayout(entityId: number, type?: string | null): readonly string[] | undefined;
+  shown?: Map<string, State>;
+  quantities?: () => QuantitySet[] | undefined;
+};
 
 const NONE: State = { row: 'none' };
 const ABSENT: State = { row: 'absent' };
@@ -85,22 +90,27 @@ function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: str
 }
 
 /** Whether the set is masked, and which members the created set of its name has. */
-function setState(masked: boolean, created: { properties: { name: string }[] } | { quantities: { name: string }[] } | null | undefined): State {
+function setState(
+  masked: boolean,
+  created: { properties: { name: string }[] } | { quantities: { name: string }[] } | null | undefined,
+  deletedRecordIds?: Iterable<number>,
+): State {
   const members = !created ? null : 'properties' in created ? created.properties : created.quantities;
-  return set([masked, members && members.map(member => member.name)]);
+  const ids = deletedRecordIds ? [...deletedRecordIds].sort((a, b) => a - b) : [];
+  return set([masked, members && members.map(member => member.name), ids.length ? ids : null]);
 }
 
 /** A whole-set edit writes every row of its set, also those it leaves as they are. */
 function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['setOverlay']>): Write[] {
   const { kind, entityId, setName } = after;
   const maskKey = `${entityId}:${setName}`;
-  const own = { before: setState(before.masked, before.created), after: setState(after.masked, after.created) };
+  const own = { before: setState(before.masked, before.created, before.deletedRecordIds), after: setState(after.masked, after.created, after.deletedRecordIds) };
   const writes: Write[] = [{
     slot: {
       key: '\0set', // no member has this name
       row: () => kind === 'property'
-        ? setState(overlay.deletedPsets.has(maskKey), overlay.newPsets.get(entityId)?.get(setName))
-        : setState(overlay.deletedQsets.has(maskKey), overlay.newQsets.get(entityId)?.get(setName)),
+        ? setState(overlay.deletedPsets.has(maskKey), overlay.newPsets.get(entityId)?.get(setName), overlay.deletedPsetRecords?.get(entityId)?.get(setName))
+        : setState(overlay.deletedQsets.has(maskKey), overlay.newQsets.get(entityId)?.get(setName), overlay.deletedQsetRecords?.get(entityId)?.get(setName)),
     },
     ...own,
   }];
@@ -125,16 +135,28 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
       const retype = overlay.typeMutations.get(entityId);
       return retype ? set(retype.newType, retype.predefinedType ?? null) : NONE;
     };
-    return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null) }];
+    // Undo of the first retype restores an empty class slot even when the
+    // host supplied the original class in oldValue. Redo can start there.
+    return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null),
+      file: record.predefinedBefore?.type === null ? true : undefined }];
   }
   if (attributeName !== undefined && (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE')) {
+    const layout = overlay.attributeLayout(entityId);
+    const positional = type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+    const index = positional ? Number(attributeName.slice(1)) : layout?.indexOf(attributeName) ?? -1;
+    const name = positional ? layout?.[index] : attributeName;
     const row = () => {
-      const index = Number(attributeName.slice(1)), slots = overlay.positionalAttrMutations.get(entityId);
-      if (type === 'UPDATE_POSITIONAL_ATTRIBUTE') return slots?.has(index) ? set(slots.get(index)) : NONE;
-      const override = overlay.attributeMutations.get(attributeKey(entityId, attributeName));
-      return override ? set(override.value) : NONE;
+      const slots = overlay.positionalAttrMutations.get(entityId);
+      if (slots?.has(index)) return set(slots.get(index), 'positional');
+      const override = name === undefined ? undefined : overlay.attributeMutations.get(attributeKey(entityId, name));
+      return override ? set(override.value, 'named') : NONE;
     };
-    return [{ slot: { key: '', row }, before: earlier, after: set(newValue) }];
+    const spelling = positional ? 'positional' : 'named';
+    const displaced = record.displacedAttribute;
+    const before = displaced ? set(displaced.value, 'index' in displaced ? 'positional' : 'named')
+      : record.oldValueCleared ? set(null, 'positional')
+      : earlier ? set(oldValue, spelling) : undefined;
+    return [{ slot: { key: '', row }, before, after: set(newValue, spelling), file: record.oldFromFile }];
   }
   if (psetName === undefined || propName === undefined) return [];
   const kind = type.endsWith('_QUANTITY') ? 'quantity' : 'property';
@@ -150,7 +172,7 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
         : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnitFromFile ? undefined : record.oldUnit ?? undefined, taken(record.oldUnitRemoved)),
     after: type.startsWith('DELETE') ? ABSENT
       : kind === 'quantity' ? set(newValue, record.quantityType, record.unitFromFile ? undefined : record.unit, taken(record.unitRemoved))
-        : set(newValue ?? null, record.valueType, record.unit, record.dataType),
+        : set(newValue ?? null, record.valueType, record.unitFromFile ? undefined : record.unit, record.dataType),
     file: record.oldFromFile,
     ...(rows && { rows: { before: propertyState(rows.before ?? undefined), after: propertyState(rows.after ?? undefined) } }),
   }];

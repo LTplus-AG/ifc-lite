@@ -1,6 +1,6 @@
 # Georeferencing
 
-A georeferenced IFC model says where on Earth it is. In IFC4 and IFC4X3 that is an `IfcMapConversion` (where the project origin lies on the map, how the model is turned and scaled) onto an `IfcProjectedCRS` (which map: an EPSG code and its unit). IFC2X3 has neither entity; the buildingSMART convention puts the same values in two property sets, `ePSet_MapConversion` and `ePSet_ProjectedCRS`. ifc-lite reads those sets on the IfcSite, IfcProject or IfcBuilding and writes new ones on the IfcSite. It also reads the IFC4X3 operations carried the same way in IFC2X3 and IFC4 files, with the entity attribute names as property names: `ePSet_MapConversionScaled` (FactorX/Y/Z, beside or instead of `ePSet_MapConversion`), `ePSet_RigidOperation` (FirstCoordinate, SecondCoordinate, Height; read only when there is no conversion set) and `ePSet_GeographicCRS` (lon/lat, with an `AngleUnit` label; read only for an `ePSet_RigidOperation` and when there is no `ePSet_ProjectedCRS`). Any casing of the set names is accepted. These sets are read, not written: `update` refuses beside the ones the reader uses, and `remove` or `set` with `replace` deletes every copy. A model can also carry an approximate site point, IfcSite `RefLatitude` / `RefLongitude` / `RefElevation`; it may be missing, as may the IfcSite itself.
+A georeferenced IFC model says where on Earth it is. In IFC4 and IFC4X3 that is an `IfcMapConversion` (where the project origin lies on the map, how the model is turned and scaled) onto an `IfcProjectedCRS` (which map: an EPSG code and its unit). IFC2X3 has neither entity; the buildingSMART convention puts the same values in two property sets, `ePSet_MapConversion` and `ePSet_ProjectedCRS`. ifc-lite reads those sets on the IfcSite, IfcProject or IfcBuilding and writes new ones on the IfcSite. It also reads the IFC4X3 operations carried the same way in IFC2X3 and IFC4 files, with the entity attribute names as property names: `ePSet_MapConversionScaled` (FactorX/Y/Z, beside or instead of `ePSet_MapConversion`), `ePSet_RigidOperation` (FirstCoordinate, SecondCoordinate, Height; read only when there is no conversion set) and `ePSet_GeographicCRS` (lon/lat, with an `AngleUnit` label; read only for an `ePSet_RigidOperation` and when there is no `ePSet_ProjectedCRS`). Any casing of the set names is accepted. These sets are read, not written: `update` refuses beside the ones the reader uses, and `remove` or `set` with `replace` deletes every copy. When an export writes `IfcMapConversion` / `IfcProjectedCRS` for a georeferencing edit in a file that also has `ePSet_MapConversion` / `ePSet_ProjectedCRS`, those existing sets take the same values; none is created. The export keeps the earlier values and warns if the sets cannot hold the new georeference, or if a georeferencing property uses a list or carries its own `Unit`. A model can also carry an approximate site point, IfcSite `RefLatitude` / `RefLongitude` / `RefElevation`; it may be missing, as may the IfcSite itself.
 
 For custom projected CRSs in IFC2X3, ifc-lite reads the IfcOpenShell convention where `ePSet_ProjectedCRS.Name` is `WKT` and `ePSet_ProjectedCRS.Description` contains the definition. The viewer uses the definition to place the model in World View.
 
@@ -15,15 +15,21 @@ ifc-lite reads, writes, checks and fixes all of these, from the CLI, the MCP ser
 
 ## Place a model in the viewer
 
-Open the model’s **Information** panel and choose **Location & context**. For a model without a position, choose **Add Georeferencing**. You can start in View mode.
+Open **View → Site**. The **Site** panel opens on its **Location** tab. For a model without a position, choose **Add Georeferencing**. You can start without opening the Model workspace first.
+
+The same controls are in the **Properties** panel: select the model and choose **Location & context**.
 
 1. Search for a city or a projected EPSG code. **Paris** previews the Eiffel Tower in Lambert-93. **Manhattan** previews Times Square in UTM zone 18N. Each shortcut shows its projected coordinate system.
-2. On the 3D globe, click a region to zoom in, then click the site to preview the **model centre**. Confirm with **Place and refine in 3D**. Close the globe to use a map or surveyed coordinates instead.
-3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter easting, northing and height in the displayed map unit. City pins offer the ground height for local Z = 0. Disable it to start at zero, which is also the start when there is no terrain data; the panel then says why. Check the height and vertical datum before using the placement for analysis.
-4. Confirm the position to enter Model mode. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
-5. Choose **Adjust placement in 3D** to move and rotate the model in World View. Refine the values in the Georeference tab and apply the adjustment.
+2. The 3D globe opens (**Place on 3D globe**). Click a region to zoom in, then click the site to preview the **model centre**. Confirm with **Place and refine in 3D**. Close the globe to use a map or surveyed coordinates instead.
+3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter **Easting**, **Northing** and **Elevation** in the displayed map unit. City pins offer the ground height for local Z = 0. Disable it to start at zero, which is also the start when there is no terrain data; the panel then says why. Check the height and vertical datum before using the placement for analysis.
+4. Confirm the position. This writes it to the open model and opens the Model workspace. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
+5. Choose **Adjust placement in 3D** to move and rotate the model in World View. From Site, the panel changes to its **Placement** tab. From Properties with Site closed, the standalone **Placement** panel opens on its **Georeference** tab. Refine the values under **Georeference** and choose **Set as georeference**.
 
-For an already positioned model, open **Site** from the View tab and choose **Layers**. If the model names no height reference, you can declare one, but only if it matches the model's existing heights: this does not convert elevations. **Regional coverage** lists the regions with detailed layers and the height reference they need. Check the available layers and radius before loading. Loading sends the area to the listed providers. Service configuration, coverage and height compatibility all affect availability. Expand the notes on a partial layer to see which source data was unavailable.
+In the open globe or the Location map search box, paste decimal degrees in **latitude, longitude** order and select the result. For example, `40.7128, -74.0060` places a pin in New York. The viewer resolves a complete pair locally. The map and terrain can still make network requests.
+
+To load terrain and neighbouring buildings around a positioned model, open **Site → Layers**. Loading sends a box around the site to the listed providers. See [Site Context](site-context.md) for the available data, its limits and the messages in the panel.
+
+If the model names no height reference, the panel can offer to declare one, for example **Declare EPSG:5709**. Do this only if the model's heights already use that reference. It writes the name of the height reference into the model. It converts no elevation and moves nothing. **Regional coverage** lists the regions with detailed layers and the height reference each one needs.
 
 If a source building overlaps the project, select it and choose **Hide context building** in Properties. **Restore hidden context buildings** in the Buildings layer brings back only those you hid this way.
 
@@ -38,6 +44,64 @@ IFClite does not convert the height to the model's vertical datum; national syst
 
 The 3D world does not wait for this height. The model is placed first, and the suggestion appears in the panel when the terrain service has answered. A height you entered in the meantime stays as it is. If the ground turns out to lie above the camera, the camera rises to it over one second. If you move the model, the old suggestion disappears and the height at the new place is read. After a move of less than about two kilometres, the 3D view keeps the ground it had until the new height arrives, also when the service gives none. That height is not offered as a suggestion. After a longer move, only the camera stays where it was until the new height arrives. If there is none, a camera that was raised goes down to its own height over one second.
 
+### Georeferencing rotation and scale
+
+The model information panel's **Location** pin and **Origin Lat/Lon** show
+the declared georeference origin: `IfcMapConversion.Eastings` and
+`Northings` transformed from `IfcProjectedCRS` to WGS84. Picking or searching
+for a new origin writes that position back to Eastings/Northings. The origin
+does not depend on the geometry bounds, RTC rebasing, model rotation, or Scale.
+For files whose geometry is already in absolute map coordinates, editing a
+nearby origin can leave the footprint stationary under the existing
+double-georeference correction; relocate that geometry through source placements.
+
+If terrain elevation is available for a picked origin, applying it also sets
+the model base at that sampled elevation. This derives `OrthogonalHeight`
+using the geometry elevation; the sampled height is not copied directly to
+`OrthogonalHeight`. The elevation label explains this behavior.
+
+The footprint, 3D world and geometry exports also apply the element placements
+and map conversion. They can differ from the declared origin. A geometry
+centre at least 100 km from the origin raises a distance message; check the
+source model's placements before treating a correct origin pin as evidence
+that the geometry itself is correctly georeferenced.
+
+For a model with one usable `IfcSite`, a Location warning reports disagreement
+between `RefLatitude`/`RefLongitude` and that site's placement origin transformed
+through `IfcMapConversion`. It allows five metres plus the rounding uncertainty
+of the authored angles; whole-second angles therefore have a larger tolerance
+than angles with millionths of a second. Neutral map conversions, zero-coordinate
+placeholders, ambiguous sites and unresolved placements are skipped. Omitted
+optional directions use IFC defaults; explicit unreadable or invalid directions
+make the comparison unavailable. Check the source coordinates and datum when this warning appears.
+
+The georeferencing field **Model rotation in map coordinates** is the
+counterclockwise angle from map East to the model's local X-axis, viewed from
+above in IFC's Z-up coordinates. Positive values rotate counterclockwise;
+negative values rotate clockwise. It is derived as
+`atan2(XAxisOrdinate, XAxisAbscissa)`, converted to degrees.
+
+`IfcMapConversion.XAxisAbscissa` and `XAxisOrdinate` store a direction vector,
+rather than an angle. Its length need not be 1: `(2, 2)` and `(1, 1)` both mean
+`+45°`. IFC-Lite uses the direction without adding scale from the vector's
+length. Editing the angle writes `XAxisAbscissa = cos(angle)` and
+`XAxisOrdinate = sin(angle)`. An omitted `Scale` has an effective value of 1;
+**Default: 1** distinguishes that default from an explicitly authored value.
+[IFC map conversion definition](https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcMapConversion.htm).
+
+When comparing with Bonsai/IfcOpenShell, check which direction the angle
+describes. IfcOpenShell's grid-north convention describes the inverse rotation,
+from project north to grid north, so its sign is opposite. For example,
+`XAxisAbscissa = 0.995644` and `XAxisOrdinate = +0.093239` give approximately
+`+5.35°` model rotation here and `−5.35°` under the grid-north convention.
+[IfcOpenShell angle convention](https://docs.ifcopenshell.org/autoapi/ifcopenshell/util/geolocation/index.html#ifcopenshell.util.geolocation.xaxis2angle).
+
+To validate georeferencing, compare transformed model points with independently
+known survey coordinates, including units and the complete placement chain.
+Cancellation between a placement rotation and a map-conversion rotation is
+only expected when the model's original map alignment is known; it is not a
+general validity requirement.
+
 ## Show
 
 ```bash
@@ -46,6 +110,8 @@ ifc-lite georef show model.ifc --json   # the bim.georef shape (EXPRESS attribut
 ```
 
 On IFC2X3, an omitted ePSet offset reads as zero. A missing or blank `ePSet_ProjectedCRS.Name` falls back to `ePSet_MapConversion.TargetCRS`. If both labels are absent and the offsets are zero, the site location applies when available. `bim.georef.get()` uses the same rules after editing the property sets.
+
+When converting IFC4 to IFC2X3, the exporter checks the name of a conversion-based map unit against its length before writing `ePSet_ProjectedCRS.MapUnit`. For example, Clarke's link is 0.201166195164 metres and a link is 0.201168 metres. The exporter refuses a file that names one and declares the length of the other. The project length unit stays unchanged.
 
 ## Set
 

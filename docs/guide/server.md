@@ -80,6 +80,9 @@ flowchart TB
       ghcr.io/ltplus-ag/ifc-lite-server
     ```
 
+    This runs `latest`, the newest release. See [Image tags](#image-tags) for
+    the others.
+
 === "Native Binary"
 
     ```bash
@@ -152,6 +155,42 @@ rotation, and a local→map 4×4 matrix) — matching `@ifc-lite/parser`. For th
 JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
 `X-IFC-Metadata` header.
 
+In a file with several projects, the georeference may belong to a later project
+with another length unit than `length_unit_scale`, the first project's. Then
+`metadata.georeferencing_length_unit_scale` states that project's unit: read the
+map conversion with it. When that project's units cannot be read,
+`metadata.georeferencing_units_refused` names it, and the coordinate operation is
+left out with only the CRS kept (for the `IfcSite` fallback, the elevation is
+left at 0).
+
+If the server cannot read the first `IfcProject` record or its unit assignment,
+it reports the project ID in `length_unit_refused`, omits the length scale
+and produces no geometry. The data model remains available. Affected
+elevations and layer thicknesses are empty. Each project reports its own
+unit status, and explicit property and quantity units still apply. A readable
+file with no length unit still uses metres.
+
+The same metadata also carries optional `area_unit_scale` / `area_unit_status`,
+`volume_unit_scale` / `volume_unit_status`, `time_unit_scale` / `time_unit_status`
+and `mass_unit_scale` / `mass_unit_status` for the first `IfcProject`, plus a
+`projects` array with each project's declared length, area and volume units.
+A status is `declared`, `undeclared`, `unreadable`, `not_convertible` or
+`unknown`. An
+undeclared unit has a status and no scale: the SI default is not sent as if the
+file declared it. A file that really declares square metres sends scale `1.0`
+with status `declared`. Quantity and property rows carry the same optional
+`unit_scale`, `unit_status` and `unit_symbol` columns. A value with its own
+compatible `Unit` uses that unit. An unreadable declaration or a unit of the
+wrong dimension has status `unreadable` and no scale. This includes a length
+unit on a ratio or count and an unnamed conversion unit inside a derived unit.
+Offset units and
+temperature units without a known zero point send the symbol with status
+`not_convertible` and no scale. A temperature in a derived unit represents a
+difference, so its scale contributes to that unit without an offset. Without an
+explicit unit, a row uses the context that declares its set or owns the
+elements using it. If those contexts disagree on the unit assignment or the
+owner cannot be resolved, the status is `unknown`.
+
 ### Cache Endpoints
 
 | Endpoint | Method | Description |
@@ -181,7 +220,7 @@ JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
     `layer_slicing=true`, e.g. `71c9…34c9-default` or `71c9…34c9-ignore_all-qhigh`.
     Both resolve it through the same function, so a key one accepts the other
     accepts, and anything else (a bare SHA-256, an internal storage key with a
-    `-json-v14` or `-parquet-v18` suffix) is a `400 BAD_REQUEST` from both.
+    `-json-v22` or `-parquet-v32` suffix) is a `400 BAD_REQUEST` from both.
     `GET` returns the entry for that exact variant. `DELETE` removes every
     variant of that source file (all opening filters, quality levels and
     transports), since they are all derived from one file. Before #5750
@@ -341,10 +380,11 @@ console.log(space, checked.mesh_coordinate_space, MESH_COORDINATE_SPACES);
 Progressive rendering for large files (>50MB).
 
 ```typescript
+import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import type { MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
-// Server meshes use snake_case fields (express_id); map them into the
-// renderer's camelCase MeshData shape before uploading.
+// Server meshes use snake_case fields; map them to the renderer's MeshData.
+// Keep `origin`: positions are relative to it (position in the mesh frame = origin + position).
 const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
@@ -352,21 +392,36 @@ const toRendererMesh = (m: ServerMeshData) => ({
   normals: m.normals,
   indices: m.indices,
   color: m.color,
+  origin: m.origin,
+  geometryClass: m.geometry_class,
+  geometryItemId: m.geometry_item_id,
+  materialId: m.material_id,
+  material: { metallic: m.metallic, roughness: m.roughness },
 });
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+const isBuilt = (m: ServerMeshData) =>
+  isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
 
 const streamResult = await client.parseParquetStream(file, (batch) => {
   // Called for each geometry batch
-  renderer.addMeshes(batch.meshes.map(toRendererMesh));
+  renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
 });
+```
 
-// Or use async iterator
+Or use `parseStream()` **instead** of that last call, with the same helpers. Both
+together would draw the building twice.
+
+```typescript
 for await (const event of client.parseStream(file)) {
   switch (event.type) {
     case 'start':
       console.log(`Processing ~${event.total_estimate} entities`);
       break;
     case 'batch':
-      renderer.addMeshes(event.meshes.map(toRendererMesh));
+      renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));
       break;
     case 'progress':
       console.log(`${event.processed}/${event.total}`);
@@ -525,8 +580,8 @@ the server's resident memory and finishes materially sooner than the default
 variant; the table it produces is the same one either way, byte for byte. The
 harness and the measured deltas are in `scripts/perf/README.md` under #9582.
 
-The two variants are separate cache entries (`-datamodel-v18` and
-`-datamodel-rooted-v18`), and each is served only to a request that names it, so
+The two variants are separate cache entries (`-datamodel-v26` and
+`-datamodel-rooted-v26`), and each is served only to a request that names it, so
 send the SAME value to the parse route, to `/cache/check`, and to
 `GET /api/v1/parse/data-model/{key}`. A rooted parse writes only the rooted
 table; fetching without the parameter afterwards asks for the full one and
@@ -765,7 +820,7 @@ Two further consequences:
   more out. Under `shared-shapes` it carries the placement of every shared shape.
 - **Send the same parameter to `/cache/check/{hash}` and
   `/cache/geometry/{hash}`.** The two layouts are cached separately
-  (`-parquet-v18` / `-parquet-v19`) and never cross-serve, so a check that omits
+  (`-parquet-v32` / `-parquet-v33`) and never cross-serve, so a check that omits
   it answers about the other entry. `@ifc-lite/server-client` does this for you.
 
 #### Sharing across stream batches (opt-in)
@@ -804,7 +859,7 @@ reordered batch.
 - **Requires `parquet_layout=shared-shapes`.** Without the rotation columns
   nothing can be placed, so `stream_shapes=cross-batch` on the default layout
   answers `400`. Every other route ignores the parameter.
-- **Cache.** Both stream modes fill the same `-parquet-v19` entry, a whole-model
+- **Cache.** Both stream modes fill the same `-parquet-v33` entry, a whole-model
   blob with one row group per batch, which `/cache/geometry/{hash}` serves and
   `decodeParquetGeometry` decodes either way. A cache hit replays to a
   cross-batch client batch by batch, bases included. A batch-local client
@@ -864,19 +919,20 @@ Cache keys are derived from file content:
 # {filter} is the opening filter (e.g. "default"); a non-default tessellation
 # quality appends a "-q{level}" suffix after it, and layer_slicing=true a
 # "-layers" suffix after that
-{SHA256}-{filter}-json-v14            # POST /parse JSON response
-{SHA256}-{filter}-parquet-v18         # Geometry (default layout)
-{SHA256}-{filter}-parquet-v19         # Geometry (parquet_layout=shared-shapes)
-{SHA256}-{filter}-parquet-metadata-v11 # Metadata header
-{SHA256}-{filter}-datamodel-v18       # Properties & hierarchy
-{SHA256}-{filter}-datamodel-rooted-v18 # Same, rooted-only entities table (data_model_entities=rooted)
-{SHA256}-{filter}-symbolic-v10        # 2D symbol stream
+{SHA256}-{filter}-json-v22            # POST /parse JSON response
+{SHA256}-{filter}-parquet-v32         # Geometry (default layout)
+{SHA256}-{filter}-parquet-v33         # Geometry (parquet_layout=shared-shapes)
+{SHA256}-{filter}-parquet-metadata-v19 # Metadata header
+{SHA256}-{filter}-parquet-progress-v13 # Stream progress checkpoints
+{SHA256}-{filter}-datamodel-v26       # Properties & hierarchy
+{SHA256}-{filter}-datamodel-rooted-v26 # Same, rooted-only entities table (data_model_entities=rooted)
+{SHA256}-{filter}-symbolic-v17        # 2D symbol stream
 
 # POST /parse/parquet/optimized has its own pair (issue #3889): the optimized
 # payload is quantized and deduplicated, so a hit on one route must never
 # satisfy the other. Both pairs are built from the same geometry pipeline, so
-# a bump of -parquet-v18 almost always needs a bump of -parquet-optimized-v8.
-# It shares the flat route's -datamodel-v18 above rather than having a data
+# a bump of -parquet-v32 almost always needs a bump of -parquet-optimized-v15.
+# It shares the flat route's -datamodel-v26 above rather than having a data
 # model of its own: since #5129 this route writes one too, gated on
 # has_current_data_model before a replay (the same #3869 rule the flat route
 # already applied, now also checked by the ?sha256= probe below) so a hit
@@ -884,11 +940,14 @@ Cache keys are derived from file content:
 # entry with no data model behind it.
 # The optimized key ignores parquet_layout: this route has only ever emitted
 # one payload shape, so there is no second namespace to select between.
-{SHA256}-{filter}-parquet-optimized-v8          # Optimized geometry
-{SHA256}-{filter}-parquet-optimized-metadata-v9 # Optimized metadata header (v3: data_model_stats, #5129; v4: header-only schema_version, #7691; v5 to v9: move with the geometry)
+{SHA256}-{filter}-parquet-optimized-v15           # Optimized geometry
+{SHA256}-{filter}-parquet-optimized-metadata-v17 # Optimized metadata header (v3: data_model_stats, #5129; v4: header-only schema_version, #7691; v5 to v10, v12 to v15 and v17: move with the geometry; v16: #14634; v11: #15311)
 ```
 
-The two geometry keys are LAYOUTS, not versions: they coexist, and a request
+Revision 18 retires meshes cached before the geometry fixes after 20.1.0.
+Upload the original file once to rebuild its cached entries before using a hash-only request.
+
+The two geometry keys coexist. A request
 reaches one or the other according to its `parquet_layout` parameter (below).
 They never cross-serve, because the shared-shape layout renders incorrectly on
 a client that does not know to apply its rotation columns.
@@ -996,6 +1055,20 @@ plus network transfer, so repeat loads are much faster than the first load.
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | 5 | Longest a queued request waits for a permit |
 | `IFC_MEM_SHED_PCT` | 85 | RSS percentage of the budget above which new parses are shed |
 | `IFC_METRICS_ENABLED` | false | Expose `GET /api/v1/metrics` |
+
+### Image tags
+
+The image is `ghcr.io/ltplus-ag/ifc-lite-server`.
+
+| Tag | Points to | Platforms |
+|-----|-----------|-----------|
+| `latest` | The newest `@ifc-lite/server-bin` release. It moves only when a new version is released | amd64, arm64 |
+| `<version>`, such as `2.0.1` | That release | amd64, arm64 |
+| `main` | The newest build of the `main` branch, not released yet | amd64 |
+| `<commit>`, the first 7 characters of the commit | The build of that commit | amd64; also arm64 for a release |
+
+Pin a version in production, so that an upgrade happens when you choose it. Use
+`main` only to try a change before its release.
 
 ### Docker Compose
 
@@ -1216,9 +1289,11 @@ where the server is served, with its token or the proxy in front of it.
 ### Client-Side Streaming
 
 ```typescript
+import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import type { MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
-// Server meshes use snake_case fields; map to the renderer's shape.
+// Server meshes use snake_case fields; map them to the renderer's MeshData.
+// Keep `origin`: positions are relative to it (position in the mesh frame = origin + position).
 const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
@@ -1226,18 +1301,32 @@ const toRendererMesh = (m: ServerMeshData) => ({
   normals: m.normals,
   indices: m.indices,
   color: m.color,
+  origin: m.origin,
+  geometryClass: m.geometry_class,
+  geometryItemId: m.geometry_item_id,
+  materialId: m.material_id,
+  material: { metallic: m.metallic, roughness: m.roughness },
 });
 
-// Using callback
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+const isBuilt = (m: ServerMeshData) =>
+  isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
+
 await client.parseParquetStream(file, (batch) => {
   // batch.meshes are already decoded server MeshData
-  renderer.addMeshes(batch.meshes.map(toRendererMesh));
+  renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
 });
+```
 
-// Using async iterator
+Or use the async iterator **instead** of the callback, with the same helpers. Both
+together would draw the building twice.
+
+```typescript
 for await (const event of client.parseStream(file)) {
   if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes.map(toRendererMesh));
+    renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));
   }
 }
 ```
@@ -1398,8 +1487,8 @@ try {
 - [API Reference](../api/typescript.md) - Complete API documentation
 - [Architecture](../architecture/overview.md) - System design details
 
-Symbolic sidecars are cached under `-symbolic-v10` and full JSON responses under
-`-json-v14`, which carry direct fill provenance, each fill's authored `style` and lower-first
+Symbolic sidecars are cached under `-symbolic-v17` and full JSON responses under
+`-json-v22`, which carry direct fill provenance, each fill's authored `style` and lower-first
 space/zone bounded ranges with labelled reference values (#13749). The Parquet geometry keys are versioned separately;
 a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.

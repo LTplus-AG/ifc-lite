@@ -24,9 +24,11 @@ import { readElementShape } from './structural-derive-shape.js';
 export function structuralPhysicalAxes(store: IfcDataStore): Map<number, StructuralLine> {
   if (store.schemaVersion === 'IFC5') throw new Error('structuralPhysicalAxes: IFC5 is not supported; use IFC2X3, IFC4 or IFC4X3');
   const view = new MutablePropertyView(null, '__structural-checks__');
-  const { reader, metres } = shapeReader(store, new StoreEditor(store, view), 'structuralPhysicalAxes');
+  const { reader, metresOf } = shapeReader(store, new StoreEditor(store, view), 'structuralPhysicalAxes');
   const axes = new Map<number, StructuralLine>();
   for (const { expressId } of iterateEffectiveEntityIds(store, view, expandTypes([...CURVE], store.schemaVersion))) {
+    const metres = metresOf(expressId);
+    if (metres === null) continue;
     const line = curveElementLine(readElementShape(reader, expressId, metres, true));
     if (!('issue' in line)) axes.set(expressId, [line.start, line.end]);
   }

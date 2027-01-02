@@ -37,7 +37,7 @@ impl SurfaceOfLinearExtrusionProcessor {
         } else if matches!(kind, IfcType::IfcArbitraryClosedProfileDef) {
             slot::IfcArbitraryClosedProfileDef::OUTER_CURVE
         } else {
-            let unsupported = || Error::geometry(format!("Unsupported SweptCurve profile {kind}"));
+            let unsupported = || Error::geometry_fmt(format_args!("Unsupported SweptCurve profile {kind}"));
             if !kind.is_subtype_of(IfcType::IfcParameterizedProfileDef)
                 || profile.enum_at(slot::IfcProfileDef::PROFILE_TYPE) != Some("CURVE")
             {
@@ -97,13 +97,13 @@ impl SurfaceOfLinearExtrusionProcessor {
         // empty cycle or depth-capped branch was a silently SHORTER curve
         // (#7688). Both still terminate; they now say so.
         if depth >= Self::MAX_CURVE_NESTING_DEPTH {
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "Curve nesting exceeds {} at #{curve_id}",
                 Self::MAX_CURVE_NESTING_DEPTH
             )));
         }
         if !walk.seen.insert(curve_id) {
-            return Err(Error::geometry(format!("Cyclic curve reference at #{curve_id}")));
+            return Err(Error::geometry_fmt(format_args!("Cyclic curve reference at #{curve_id}")));
         }
         walk.spend()?;
         let out = Self::curve_points_inner(curve_id, decoder, depth, walk);
@@ -140,13 +140,13 @@ impl SurfaceOfLinearExtrusionProcessor {
                 let mut points = Vec::with_capacity(point_ids.len());
                 for point_id in point_ids {
                     let (x, y, z) = decoder.get_cartesian_point_fast(point_id).ok_or_else(|| {
-                        Error::geometry(format!("Polyline point #{point_id} did not resolve"))
+                        Error::geometry_fmt(format_args!("Polyline point #{point_id} did not resolve"))
                     })?;
                     // The swept curve is a 2D profile curve. A point off its
                     // plane is refused, never flattened into a different
                     // curve (#7688 review).
                     if z != 0.0 {
-                        return Err(Error::geometry(format!(
+                        return Err(Error::geometry_fmt(format_args!(
                             "Polyline point #{point_id} lies off the profile plane (z = {z})"
                         )));
                     }
@@ -163,7 +163,7 @@ impl SurfaceOfLinearExtrusionProcessor {
             // B-spline's control polygon or a trimmed curve's Trim1 (#7688,
             // PROC-S1). Refused, the item stays visibly unmeshed, as it was
             // while this processor was not registered.
-            other => Err(Error::geometry(format!(
+            other => Err(Error::geometry_fmt(format_args!(
                 "SurfaceOfLinearExtrusion SweptCurve: unsupported curve {other}"
             ))),
         }
@@ -213,7 +213,7 @@ impl SurfaceOfLinearExtrusionProcessor {
                 .logical_at(slot::IfcCompositeCurveSegment::SAME_SENSE.index())
                 .ok_or_else(|| {
                     let _counted = decoder.refuse_malformed(segment.id);
-                    Error::geometry(format!("Invalid SameSense on IfcCompositeCurveSegment #{seg_id}"))
+                    Error::geometry_fmt(format_args!("Invalid SameSense on IfcCompositeCurveSegment #{seg_id}"))
                 })?;
 
             // The ParentCurve is a CURVE, not a profile. Routing it through the

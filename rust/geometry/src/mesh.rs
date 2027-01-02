@@ -10,6 +10,7 @@ use nalgebra::{Point3, Vector3};
 mod rebuild;
 
 mod cleanup;
+mod cleanup_peel;
 mod clipping;
 mod subdivision;
 mod submesh;
@@ -126,6 +127,10 @@ pub struct Mesh {
     /// `consolidate_coplanar`. `None` is always safe; callers fall back to the
     /// geometric re-derivation.
     pub plane_tags: Option<Vec<PlaneTag>>,
+    /// Triangle indices put back by `close_needle_gaps` (#14623). Empty unless
+    /// consolidation restored a needle; remapped across compaction/splitting
+    /// and cleared on final cleanup.
+    pub restored_needles: Vec<u32>,
 }
 
 impl Mesh {
@@ -142,6 +147,7 @@ impl Mesh {
             local_to_world: None,
             welded_in_object_frame: false,
             plane_tags: None,
+            restored_needles: Vec::new(),
         }
     }
 
@@ -158,6 +164,7 @@ impl Mesh {
             local_to_world: None,
             welded_in_object_frame: false,
             plane_tags: None,
+            restored_needles: Vec::new(),
         }
     }
 
@@ -169,17 +176,9 @@ impl Mesh {
         normal: &Vector3<f64>,
     ) -> Self {
         let mut mesh = Self::with_capacity(3, 3);
-        mesh.positions = vec![
-            v0.x as f32,
-            v0.y as f32,
-            v0.z as f32,
-            v1.x as f32,
-            v1.y as f32,
-            v1.z as f32,
-            v2.x as f32,
-            v2.y as f32,
-            v2.z as f32,
-        ];
+        for v in [v0, v1, v2] {
+            mesh.positions.extend_from_slice(&crate::scalar::narrow_added(*v));
+        }
         mesh.normals = vec![
             normal.x as f32,
             normal.y as f32,
@@ -196,15 +195,11 @@ impl Mesh {
     }
 
     /// Add a vertex with normal
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn add_vertex(&mut self, position: Point3<f64>, normal: Vector3<f64>) {
-        self.positions.push(position.x as f32);
-        self.positions.push(position.y as f32);
-        self.positions.push(position.z as f32);
-
-        self.normals.push(normal.x as f32);
-        self.normals.push(normal.y as f32);
-        self.normals.push(normal.z as f32);
+        self.positions.extend_from_slice(&crate::scalar::narrow_added(position));
+        self.normals.extend_from_slice(&[normal.x as f32, normal.y as f32, normal.z as f32]);
     }
 
     /// Add a triangle
@@ -223,7 +218,7 @@ impl Mesh {
     /// different non-zero origins, `other` is rebased into self's frame so the
     /// merged positions stay consistent (correct, though large-coordinate if the
     /// origins are far apart — which the pre-transform merge order avoids).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn merge(&mut self, other: &Mesh) {
         if other.is_empty() {
             return;
@@ -239,6 +234,8 @@ impl Mesh {
         ];
 
         let vertex_offset = (self.positions.len() / 3) as u32;
+        let triangle_offset = (self.indices.len() / 3) as u32;
+        let aligned = self.indices.len().is_multiple_of(3);
 
         // Pre-allocate for the incoming data
         self.positions.reserve(other.positions.len());
@@ -249,9 +246,8 @@ impl Mesh {
             self.positions.extend_from_slice(&other.positions);
         } else {
             for chunk in other.positions.chunks_exact(3) {
-                self.positions.push((chunk[0] as f64 + d[0]) as f32);
-                self.positions.push((chunk[1] as f64 + d[1]) as f32);
-                self.positions.push((chunk[2] as f64 + d[2]) as f32);
+                let p = [chunk[0] as f64 + d[0], chunk[1] as f64 + d[1], chunk[2] as f64 + d[2]];
+                self.positions.extend_from_slice(&crate::scalar::narrow_coords(p));
             }
         }
         self.normals.extend_from_slice(&other.normals);
@@ -264,10 +260,13 @@ impl Mesh {
         if other.rtc_applied {
             self.rtc_applied = true;
         }
+        if !other.restored_needles.is_empty() || (!aligned && !self.restored_needles.is_empty()) {
+            self.append_restored_needles(&other.restored_needles, triangle_offset, aligned);
+        }
     }
 
     /// Batch merge multiple meshes at once (more efficient than individual merges)
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn merge_all(&mut self, meshes: &[Mesh]) {
         // Calculate total size needed
         let total_positions: usize = meshes.iter().map(|m| m.positions.len()).sum();
@@ -305,7 +304,7 @@ impl Mesh {
     }
 
     /// Calculate bounds (min, max) - optimized with chunk iteration
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn bounds(&self) -> (Point3<f32>, Point3<f32>) {
         if self.is_empty() {
             return (Point3::origin(), Point3::origin());
@@ -330,7 +329,7 @@ impl Mesh {
 
     /// Calculate centroid in f64 precision (for RTC offset calculation)
     /// Returns the average of all vertex positions
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn centroid_f64(&self) -> Point3<f64> {
         if self.is_empty() {
             return Point3::origin();
@@ -366,6 +365,7 @@ impl Mesh {
         self.local_bounds = None;
         self.local_to_world = None;
         self.welded_in_object_frame = false;
+        self.restored_needles.clear();
     }
 }
 

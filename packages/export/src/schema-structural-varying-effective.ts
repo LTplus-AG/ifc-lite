@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 
+import { structuralLoss, type ExportWarningDetail } from './export-warning-details.js';
 import { StructuralCarriers } from './schema-converter-structural-carriers.js';
 import { unusableAppliedLoad } from './schema-structural-varying-constant.js';
 import { StructuralVarying, varyingTarget } from './schema-converter-structural-varying.js';
@@ -9,7 +10,7 @@ import { readStepSlots } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
-export function finishEffectiveVarying(lines: string[], includeRelationships: boolean, noteLoss: (message: string) => void, eligible?: ReadonlySet<number>): number {
+export function finishEffectiveVarying(lines: string[], includeRelationships: boolean, noteLoss: (loss: ExportWarningDetail) => void, eligible?: ReadonlySet<number>): number {
   // Most edited exports have no varying actions.
   if (!lines.some((line) => /IFCSTRUCTURAL(?:LINEAR|PLANAR)ACTIONVARYING/i.test(line))) return 0;
   const types = new Map<number, string>();
@@ -57,7 +58,7 @@ export function finishEffectiveVarying(lines: string[], includeRelationships: bo
     const present = (slot: string) => types.has(slotRef(slot) ?? 0);
     for (const slot of [1, 5, 6]) if (!present(args[slot])) args[slot] = '$';
     const cause = includeRelationships && next <= 0xffffffff ? carriers.noteCause(id, record.type, args, undefined) : null;
-    if (cause) noteLoss(cause.message);
+    if (cause) noteLoss(structuralLoss(cause.restored ? 'structCauseUp' : 'structCauseMany', cause.message));
     const carried = new Set(cause ? ['CausedBy'] : []);
     const restored = (next <= 0xffffffff ? plan.rewrite(id, record.type, args, carried) : undefined) ?? plan.constant(record.type, args, carried);
     if (restored?.unusableAppliedLoad) throw unusableAppliedLoad(id, record.type);

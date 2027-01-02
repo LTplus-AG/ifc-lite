@@ -27,9 +27,10 @@ import { effectiveReferencers } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { toNativeLength, type AuthoringGuidOptions, type SpatialAnchor } from './anchor.js';
-import { emitExtrudedSolid, emitPolygonProfile } from './_emit-helpers.js';
+import { emitExtrudedSolid, emitPolygonProfile, stepText } from './_emit-helpers.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { refId } from './host-geometry-frame.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { heightAt, openFootprint, planFootprintRoof, type FootprintRoofPlan, type RoofShapeType } from './roof-footprint-plan.js';
 
@@ -178,7 +179,7 @@ function carryPlaneStyles(store: IfcDataStore, draft: StoreEditor, replacements:
       const previous = written.get(item);
       if (previous !== undefined && previous !== style.key) throw new Error('Cannot merge roof planes with different styles');
       if (previous === undefined) {
-        draft.addEntity('IfcStyledItem', [`#${item}`, style.styles, style.name]);
+        draft.addEntity('IfcStyledItem', [`#${item}`, style.styles, stepText(style.name)]);
         written.set(item, style.key);
       }
     }
@@ -287,6 +288,7 @@ export function readFootprintRoofInStore(store: IfcDataStore, roofId: number, vi
 export function editFootprintRoofInStore(store: IfcDataStore, editor: StoreEditor, roofId: number, patch: RoofFootprintEdit, options: AuthoringGuidOptions = {}): FootprintRoofDefinition {
   return editor.runAtomic((draft) => {
     const view = draft.getMutationView();
+    assertElementUnit(store, view, roofId);
     const current = readFootprintRoofInStore(store, roofId, view);
     if (!current) throw new Error(`#${roofId} is not a roof by footprint (it has no ${ROOF_FOOTPRINT_PSET} definition)`);
     assertRoofEdit(patch);

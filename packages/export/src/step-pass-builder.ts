@@ -42,7 +42,6 @@ import { computeWithheldRefIds } from './schema-untranslatable.js';
 import { warnAboutRecords } from './record-warnings.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { prepareSourceConversion } from './step-pass-source-conversion.js';
-
 import { createRetypedAssignmentFilter } from './step-retype-type-link.js';
 
 /**
@@ -84,6 +83,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
 
   const effective = getEffectiveEntityIndex(dataStore, mutationView, applyMutations);
 
+  const warningDetails: ExportPass['warningDetails'] = [];
   const pass: ExportPass = {
     entities: [],
     newEntityCount: 0,
@@ -94,6 +94,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     sourceHeader,
     schemaToken,
     omittedTypeAssignments: new Set(),
+    withheldRecordIds: new Set(), sourceSplitIds: new Set(),
     filterRetypedAssignment: applyMutations && mutationView?.getTypeMutations?.().size
       ? createRetypedAssignmentFilter(sourceSchema, effective, dataStore.source)
       : undefined,
@@ -299,7 +300,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     // see `delta-modification-ledger.ts` for why the two are not the same event
     // in that mode, and why the pair is (entity, kind) rather than the entity
     // (#2462).
-    modifications: createModificationLedger(options.deltaOnly === true),
+    modifications: createModificationLedger(options.deltaOnly === true, warningDetails),
 
     /**
      * Hosts whose in-place named-attribute edits a FULL export may count, per
@@ -341,7 +342,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     // assembly, which is why they are pass state and not phase locals.
     newGeorefLines: [],
     warnings: [],
-    warningDetails: [],
+    warningDetails,
     georeferencingWarnings: [],
     changedValues: [],
     recordWarnings: [],

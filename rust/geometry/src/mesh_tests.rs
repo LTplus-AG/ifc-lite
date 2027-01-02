@@ -152,12 +152,7 @@ fn test_validate_indices_strips_out_of_bounds() {
             3, 4, 5, // invalid: all out of bounds
         ],
         rtc_applied: false,
-        origin: [0.0; 3],
-        instance_meta: None,
-        local_bounds: None,
-        local_to_world: None,
-        welded_in_object_frame: false,
-        plane_tags: None,
+        ..Default::default()
     };
     mesh.validate_indices();
     assert_eq!(mesh.indices, vec![0, 1, 2]);
@@ -170,12 +165,7 @@ fn test_validate_indices_empty_positions() {
         normals: vec![],
         indices: vec![0, 1, 2],
         rtc_applied: false,
-        origin: [0.0; 3],
-        instance_meta: None,
-        local_bounds: None,
-        local_to_world: None,
-        welded_in_object_frame: false,
-        plane_tags: None,
+        ..Default::default()
     };
     mesh.validate_indices();
     assert!(mesh.indices.is_empty());
@@ -188,12 +178,7 @@ fn test_validate_indices_incomplete_triangle() {
         normals: vec![],
         indices: vec![0, 1, 2, 0, 1], // trailing incomplete triangle
         rtc_applied: false,
-        origin: [0.0; 3],
-        instance_meta: None,
-        local_bounds: None,
-        local_to_world: None,
-        welded_in_object_frame: false,
-        plane_tags: None,
+        ..Default::default()
     };
     mesh.validate_indices();
     assert_eq!(mesh.indices, vec![0, 1, 2]);
@@ -364,12 +349,7 @@ fn test_validate_indices_all_valid() {
         normals: vec![],
         indices: vec![0, 1, 2, 1, 2, 3],
         rtc_applied: false,
-        origin: [0.0; 3],
-        instance_meta: None,
-        local_bounds: None,
-        local_to_world: None,
-        welded_in_object_frame: false,
-        plane_tags: None,
+        ..Default::default()
     };
     mesh.validate_indices();
     assert_eq!(mesh.indices, vec![0, 1, 2, 1, 2, 3]);
@@ -395,11 +375,8 @@ fn drop_thin_removes_collinear_sliver_keeps_real_triangle() {
         ],
         normals: vec![],
         indices: vec![0, 1, 2, 3, 4, 5],
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None };
+        ..Default::default()
+    };
     mesh.drop_thin_triangles(GRID);
     assert_eq!(mesh.indices, vec![3, 4, 5], "sliver dropped, real kept");
     // Positions/normals are never touched (orphan vertices are fine).
@@ -413,11 +390,8 @@ fn drop_thin_removes_coincident_pair_needle() {
         positions: vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         normals: vec![],
         indices: vec![0, 1, 2],
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None };
+        ..Default::default()
+    };
     mesh.drop_thin_triangles(GRID);
     assert!(mesh.indices.is_empty(), "coincident-pair needle dropped");
 }
@@ -429,11 +403,8 @@ fn drop_thin_keeps_thin_but_real_triangle_just_above_grid() {
         positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 30.0e-6, 0.0],
         normals: vec![],
         indices: vec![0, 1, 2],
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None };
+        ..Default::default()
+    };
     mesh.drop_thin_triangles(GRID);
     assert_eq!(mesh.indices, vec![0, 1, 2], "above-grid triangle kept");
 }
@@ -462,11 +433,8 @@ fn drop_thin_does_not_open_a_crack_in_a_closed_solid() {
             0, 1, 3, 0, 2, 3, 1, 2, 3, // (winding irrelevant for this test)
             0, 1, 4, // the degenerate sliver along edge 0→1
         ],
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None };
+        ..Default::default()
+    };
     mesh.drop_thin_triangles(GRID);
     assert_eq!(
         mesh.indices,
@@ -485,11 +453,8 @@ fn drop_thin_skips_oob_and_fully_collapsed_without_panic() {
             0, 1, 9, // out-of-bounds index → skipped
             0, 0, 0, // fully collapsed (longest == 0) → skipped
         ],
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None };
+        ..Default::default()
+    };
     mesh.drop_thin_triangles(GRID);
     assert_eq!(mesh.indices, vec![0, 1, 2]);
 }
@@ -506,13 +471,7 @@ fn drop_degenerate_skips_oob_index_without_panic() {
             0, 1, 2, // valid
             0, 1, 9, // out-of-bounds index → would panic in bits() pre-fix
         ],
-        rtc_applied: false,
-        origin: [0.0; 3],
-        instance_meta: None,
-        local_bounds: None,
-        local_to_world: None,
-        welded_in_object_frame: false,
-        plane_tags: None,
+        ..Default::default()
     };
     mesh.drop_degenerate_triangles();
     assert_eq!(mesh.indices, vec![0, 1, 2]);
@@ -527,11 +486,8 @@ fn drop_thin_is_idempotent() {
         ],
         normals: vec![],
         indices: vec![0, 1, 2, 3, 4, 5],
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None };
+        ..Default::default()
+    };
     mesh.drop_thin_triangles(GRID);
     let once = mesh.indices.clone();
     mesh.drop_thin_triangles(GRID);
@@ -549,11 +505,8 @@ fn clean_degenerate_uses_the_reconcile_grid() {
         ],
         normals: vec![],
         indices: vec![0, 1, 2, 3, 4, 5],
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None };
+        ..Default::default()
+    };
     mesh.clean_degenerate();
     assert_eq!(mesh.indices, vec![3, 4, 5]);
 }
@@ -1076,4 +1029,56 @@ fn subdivided_levels_compose_and_keep_the_frame_14048() {
     assert_eq!(two.indices.len(), 3 * 16);
     assert_eq!((&two.positions, &two.normals, &two.indices), (&one_one.positions, &one_one.normals, &one_one.indices));
     assert_eq!((two.origin, two.rtc_applied), ([10.0, 20.0, 30.0], true));
+}
+
+/// A chain of `N` degenerate needles where each shares a paired edge with the
+/// next peels layer by layer in linear time when one end is open, and stays
+/// intact when both ends are paired (even when another part of the mesh is open).
+#[test]
+fn degenerate_peeling_handles_a_long_chain_and_preserves_original_duplicates() {
+    const N: usize = 4_000;
+    let build = |close_start: bool| {
+        let mut m = Mesh::new();
+        // Vertex 0 = far apex C, vertex 1 = backing apex D, vertices 2..=N+2 = P_k.
+        m.positions.extend_from_slice(&[0.0, 0.0, 100.0, -10.0, 0.0, 0.0]);
+        for k in 0..=N {
+            m.positions.extend_from_slice(&[0.0, k as f32 * 5.0e-4, 0.0]);
+        }
+        let (c, d) = (0u32, 1u32);
+        let p = |k: usize| (2 + k) as u32;
+        for k in 0..N {
+            // Degenerate needle (100 m / 0.5 mm = 200,000 > 1e5).
+            m.indices.extend_from_slice(&[p(k), c, p(k + 1)]);
+            // Non-degenerate backing face (10 m / 0.5 mm = 20,000 < 1e5).
+            m.indices.extend_from_slice(&[p(k), p(k + 1), d]);
+        }
+        // Pair the far end edge (C, P_N).
+        m.indices.extend_from_slice(&[p(N), c, d]);
+        if close_start {
+            // Pair the near end edge (P_0, C), plus an unrelated loose triangle so
+            // `strict_closed_mesh` is false and the peeling pass actually runs.
+            m.indices.extend_from_slice(&[c, p(0), d]);
+            let loose = (m.positions.len() / 3) as u32;
+            m.positions.extend_from_slice(&[50.0, 0.0, 0.0, 51.0, 0.0, 0.0, 50.0, 1.0, 0.0]);
+            m.indices.extend_from_slice(&[loose, loose + 1, loose + 2]);
+        }
+        m
+    };
+
+    let mut open_chain = build(false);
+    open_chain.drop_degenerate_triangles_unless_closed();
+    assert_eq!(open_chain.triangle_count(), N + 1, "all {N} chained needles peel off");
+
+    let mut paired_band = build(true);
+    let expected = paired_band.triangle_count();
+    paired_band.drop_degenerate_triangles_unless_closed();
+    assert_eq!(paired_band.triangle_count(), expected, "paired band of {N} needles stays");
+
+    // Two identical ORIGINAL non-degenerate faces (including 40,000-aspect needles
+    // that were NOT put back by `close_needle_gaps`) must not be deduplicated.
+    let (a, b, c, d) = ([0.0f32, 0.0, 0.0], [0.0, 0.0001, 0.0], [0.0, 0.0, 4.0], [-0.25, 0.0, 0.0]);
+    let mut orig_dup = mesh_from_tris(&[[a, b, d], [b, c, d], [c, a, d], [a, c, b]]);
+    orig_dup.merge(&mesh_from_tris(&[[a, c, b]]));
+    orig_dup.drop_degenerate_triangles_unless_closed();
+    assert_eq!(orig_dup.triangle_count(), 5, "original duplicate faces are not deduplicated");
 }

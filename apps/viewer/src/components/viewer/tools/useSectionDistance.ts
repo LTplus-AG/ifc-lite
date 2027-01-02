@@ -24,7 +24,7 @@
 import { useCallback, useMemo } from 'react';
 import { useViewerStore } from '@/store';
 import { usePlacedSectionStoreys } from '@/hooks/usePlacementCoordinateInfo';
-import { setAlignmentDistance } from '@/lib/section/alignment-controller';
+import { setAlignmentDistanceLazy } from '@/lib/section/alignment-bridge';
 import {
   percentToWorld,
   clampSectionPercent,
@@ -90,7 +90,7 @@ export function useSectionDistance(): SectionDistance {
   if (custom) {
     if (custom.alignment) return {
       kind: 'alignment', value: custom.alignment.geometricHorizontalDistanceMeters,
-      onChange: next => { void setAlignmentDistance(next); },
+      onChange: next => { void setAlignmentDistanceLazy(next); },
       step: 0.1, min: 0, max: custom.alignment.geometricHorizontalLengthMeters,
       snaps: [], ...inputs,
     };

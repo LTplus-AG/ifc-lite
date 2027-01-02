@@ -38,7 +38,7 @@ impl BooleanClippingProcessor {
         // the first repeat WITHOUT capping legitimate deep-but-finite chains —
         // this walk was made iterative in #960 precisely to bypass
         // MAX_BOOLEAN_DEPTH for those, so a low depth cap would regress them.
-        let mut visited: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        let mut visited: rustc_hash::FxHashSet<u32> = rustc_hash::FxHashSet::default();
         loop {
             if !visited.insert(current.id) {
                 break;

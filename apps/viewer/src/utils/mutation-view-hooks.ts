@@ -15,6 +15,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 
 const baseStoreByView = new WeakMap<MutablePropertyView, IfcDataStore>();
 const inspectionSource = new WeakMap<MutablePropertyView, MutablePropertyView>();
+const configuredReaders = new WeakMap<MutablePropertyView, readonly unknown[]>();
 
 type MutationViewConfigurator = (mutationView: MutablePropertyView, dataStore: IfcDataStore) => void;
 let configurator: MutationViewConfigurator | null = null;
@@ -34,12 +35,30 @@ export function mutationViewBaseStore(view: MutablePropertyView): IfcDataStore |
   return baseStoreByView.get(view);
 }
 
+/** The readers of a view. A host can replace one at any time, and no revision of the view tells. */
+function readersOf(view: MutablePropertyView): readonly unknown[] {
+  return [view['onDemandExtractor'], view['namedExtractor'], view['quantityExtractor'], view['predefinedSetNames']];
+}
+
+/** Record that `view` now has the readers of its base store and no others. */
+export function setConfiguredReaders(view: MutablePropertyView): void {
+  configuredReaders.set(view, readersOf(view));
+}
+
+/** Whether `view`, apart from its edits, reads what every configured view of its base store reads. */
+export function hasConfiguredReaders(view: MutablePropertyView): boolean {
+  const configured = configuredReaders.get(view);
+  return configured !== undefined && readersOf(view).every((reader, index) => reader === configured[index]);
+}
+
 /** Preserve source ownership alongside the detached overlay and base readers. */
 export function snapshotMutationViewForInspection(view: MutablePropertyView): MutablePropertyView {
   const snapshot = view.snapshotForInspection();
   inspectionSource.set(snapshot, view);
   const base = baseStoreByView.get(view);
   if (base) baseStoreByView.set(snapshot, base);
+  const readers = configuredReaders.get(view);
+  if (readers) configuredReaders.set(snapshot, readers);
   return snapshot;
 }
 

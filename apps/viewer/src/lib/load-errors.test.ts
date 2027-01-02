@@ -12,6 +12,7 @@ import { RetainedStallError } from './retained/retainedGeometrySource.js';
 import { formatLoadError } from './load-error-message.js';
 import { resolve } from '../i18n/registry.js';
 import { scrubEvent } from './analytics-scrub.js';
+import { isStaleDeploymentError } from './stale-deployment.js';
 
 describe('classifyLoadError', () => {
   it('classifies the wasm-bindgen non-OK HTTP status as wasm_engine_load', () => {
@@ -979,6 +980,28 @@ describe('invalid .ifcZIP contents (#8258)', () => {
     }
   });
 
+  it('tells the user to fetch a damaged archive again, whatever its entry is called (#14998)', async () => {
+    for (const name of ['room.ifc', 'out of memory.ifc', 'Failed to fetch dynamically imported module.ifc']) {
+      const zip = new JSZip();
+      zip.file(name, 'ISO-10303-21; 4.125');
+      const bytes = await zip.generateAsync({ type: 'uint8array' });
+      bytes[new TextDecoder('latin1').decode(bytes).indexOf('4.125')] ^= 1;
+      const error = await unwrapIfcZipWithResources(bytes.slice().buffer).then(
+        () => { throw new Error('expected the parser to refuse the archive'); },
+        (refusal: unknown) => refusal,
+      );
+      assert.equal(classifyLoadError(error), 'invalid_archive', String(error));
+      assert.equal(isStaleDeploymentError(error), false, String(error));
+      const guidance = formatLoadError(error, 'bundle.ifczip');
+      assert.match(guidance, /"bundle\.ifczip".*is damaged/);
+      assert.match(guidance, /Copy or download the file again/);
+      assert.doesNotMatch(guidance, /closing other tabs|exactly one/);
+    }
+    const refusal = 'This .ifcZIP archive\'s extracted entry "a.ifc" is damaged: its content does not match its checksum. Copy or download the file again.';
+    assert.equal(classifyLoadError(`Upload failed: ${refusal}`), 'unknown');
+    assert.equal(classifyLoadError(`${refusal} Internal state corrupted.`), 'unknown');
+  });
+
   it('retains classification after analytics filename scrubbing, including the production form', () => {
     const stored = 'This [model] archive contains 2 model files ([file], ...) — expected exactly one.';
     assert.equal(classifyLoadError(stored), 'invalid_archive');
@@ -1088,6 +1111,9 @@ describe('invalid input content refusals', () => {
     'CSV: file does not look like ASCII point data',
     'Invalid IFCX file: JSON parse error - SyntaxError: unexpected token',
     'Invalid IFCX file "synthetic": missing or invalid header.ifcxVersion',
+    'Invalid IFCX file: a mesh has more than 1,000,000 points (limitMesh)',
+    'Invalid IFCX file "synthetic": the file is not valid UTF-8 (fileEncoding)',
+    'Invalid IFCX file "synthetic": an object has two members of the same name, at byte 12 (duplicateMember)',
     'Unknown file format. Expected IFC (STEP) or IFCX (JSON).',
   ];
   for (const message of messages) {
@@ -1114,6 +1140,21 @@ describe('invalid input content refusals', () => {
       assert.match(formatLoadError(new Error(message)), /file is invalid/);
     });
   }
+  it('says why a file with parametric data was refused', () => {
+    assert.match(
+      formatLoadError(new Error('Invalid IFCX file "a": a mesh has more than 1,000,000 points (limitMesh)')),
+      /file is invalid.* IFCX: a mesh has more than 1,000,000 points \(limitMesh\)\.$/,
+    );
+    assert.doesNotMatch(formatLoadError(new Error('Invalid IFCX file: missing or invalid header.ifcxVersion')), /IFCX:/);
+  });
+  it('#15852 keeps quoted IFCX file and overlay names out of the displayed refusal', () => {
+    const reason = 'an object has two members of the same name, at byte 16 (duplicateMember)';
+    for (const label of ['file "a"b.ifcx"', 'overlay "a": b.ifcx"']) {
+      const error = new Error('Invalid IFCX ' + label + ': ' + reason);
+      assert.equal(classifyLoadError(error), 'invalid_input');
+      assert.equal(formatLoadError(error).split(' IFCX: ')[1], reason + '.');
+    }
+  });
   it('uses stable STEP error codes without matching arbitrary parser prose', () => {
     for (const code of ['EMPTY_INPUT', 'INVALID_STEP', 'MISSING_DATA']) {
       assert.equal(classifyLoadError(Object.assign(new Error('synthetic'), { name: 'IfcInputError', code })), 'invalid_input');

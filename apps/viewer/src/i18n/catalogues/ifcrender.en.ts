@@ -23,7 +23,7 @@ export const ifcrenderEn = {
   "ifcrender.useLocalRender": "Use local Render",
   "ifcrender.currentView": "Current view",
   "ifcrender.moreContext": "More context",
-  "ifcrender.frameSelection": "Frame selection",
+  "ifcrender.frameSelection": "Zoom to the selection",
   "ifcrender.includeSelectionAsAFinish": "Include selection as a finish guide. AI can change other areas.",
   "ifcrender.selectionGuide": "Selection guide",
   "ifcrender.checkTheCropGroundContact": "Adjust the camera in the viewport and retake to update the image. Check framing and visible materials.",

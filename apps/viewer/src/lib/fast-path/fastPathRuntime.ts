@@ -29,6 +29,7 @@
 import type { GeometryMeshingSettings, StreamingGeometryEvent } from '@ifc-lite/geometry';
 import type { PickStartContext, PickStarter } from '@/hooks/ingest/pickStart';
 import { sameMeshingSettings, type FastClaim, type FastGeometryRun } from '@/hooks/ingest/fastPath';
+import type { RetainedEntityIndex } from '@/hooks/entityIndexHandoff';
 import { inSmallFileTier } from '@ifc-lite/geometry';
 import { CACHE_SIZE_THRESHOLD } from '@/utils/ifcConfig';
 
@@ -210,12 +211,14 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
     let ended = false;
     let failure: Error | null = null;
     let sawEvent = false;
+    let entityIndex: RetainedEntityIndex | null = null;
     let timer: unknown = null;
     const wake = () => { const w = waiter; waiter = null; w?.resolve(); };
     const finish = (err: Error | null) => {
       if (ended) return;
       ended = true;
       failure = err;
+      if (err) entityIndex = null; // nothing of a failed run is used: the parser scans the file itself
       if (timer !== null) { deps.clearTimer(timer); timer = null; }
       worker.onmessage = null;
       worker.onerror = null;
@@ -223,12 +226,13 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
       wake();
     };
     worker.onmessage = (event: MessageEvent) => {
-      const msg = event.data as { type?: string; event?: StreamingGeometryEvent; message?: string } | null;
+      const msg = event.data as { type?: string; event?: StreamingGeometryEvent; index?: RetainedEntityIndex; message?: string } | null;
       if (msg?.type === 'event' && msg.event) {
         if (!sawEvent) { sawEvent = true; if (timer !== null) { deps.clearTimer(timer); timer = null; } }
         queue.push(msg.event);
         wake();
-      } else if (msg?.type === 'end') finish(null);
+      } else if (msg?.type === 'entity-index') entityIndex = msg.index?.ids.length ? msg.index : null;
+      else if (msg?.type === 'end') finish(null);
       else if (msg?.type === 'error') finish(new Error(msg.message ?? 'fast-path worker error'));
     };
     worker.onerror = (e) => finish(new Error(e.message || 'fast-path worker failed'));
@@ -250,6 +254,11 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
     };
     return {
       file, settings, events,
+      takeEntityIndex: () => {
+        const index = entityIndex;
+        entityIndex = null;
+        return index;
+      },
       cancel: () => {
         if (ended) return;
         try { worker.postMessage({ type: 'cancel' }); } catch { /* swallow-ok: worker is terminated immediately below */ }

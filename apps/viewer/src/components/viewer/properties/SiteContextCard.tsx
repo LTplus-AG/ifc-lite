@@ -15,6 +15,7 @@ import { useState } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
+import { isFeatureEnabled } from '@/lib/features';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { SiteContextLayerKind } from '@ifc-lite/site-context';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
@@ -28,6 +29,7 @@ import { equalRotation, ZERO_ROTATION } from '@/lib/model-placement/rotation';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { canFreezeContextModel, downloadFrozenContextPackage } from '@/lib/site-context/site-context-freeze-export';
 import { shownIssue } from '@/lib/site-context/shown-issue';
+import { hasOwnImage } from '@/lib/terrain-imagery/official-imagery';
 import { RestoreContextBuildings } from '../site-context/ContextBuildingVisibility';
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -108,6 +110,20 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
       setDraping(false);
     }
   };
+  const showOfficialImages = async () => {
+    setDraping(true);
+    try {
+      const { applySiteContextVisualStyle, drapeWorldwideTerrainForStyle } = await import('@/lib/site-context/apply-lookdev-style');
+      // The images belong to the Natural style: it asks for them, credits them and takes them off again.
+      if (useViewerStore.getState().siteContextVisualStyle !== 'satellite-natural') applySiteContextVisualStyle('satellite-natural');
+      // The style can have put back images it still had.
+      if (!useViewerStore.getState().siteContextModels.get(model.id)?.imagery) await drapeWorldwideTerrainForStyle(model.id);
+    } finally {
+      setDraping(false);
+    }
+  };
+  const canShowOfficialImages = info.kind === 'terrain' && !info.planBox && !info.imagery && !hasOwnImage(model.terrainImagery)
+    && Boolean(model.spatialReference?.horizontal?.id) && isFeatureEnabled('privacy.third-party');
   // A style without images takes them off the meshes; `terrainImagery` still records what was draped.
   const showsTerrainImagery = model.geometryResult?.meshes.some((mesh) => mesh.textureRef) ?? false;
   // Ground that can carry an image: a skirt cannot, and a pad can cover all the rest.
@@ -144,10 +160,10 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
         {!info.imagery && model.terrainImagery && showsTerrainImagery && (
           <Row label={t('siteContext.card.imagery')} value={`${model.terrainImagery.sourceName} · ${t('siteContext.card.imageryGsd', { gsd: formatLocaleNumber(locale, model.terrainImagery.displayedGsd, { maximumFractionDigits: 2 }) })}`} />
         )}
-        {info.kind === 'terrain' && info.planBox && ground.length > 0 && (!info.imagery || lostImagery) && (
+        {(canShowOfficialImages || (info.kind === 'terrain' && info.planBox && ground.length > 0 && (!info.imagery || lostImagery))) && (
           <div className="px-3 py-2">
-            <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={draping} onClick={() => { void drape(); }}>
-              {t('siteContext.card.drape')}
+            <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={draping} onClick={() => { void (canShowOfficialImages ? showOfficialImages() : drape()); }}>
+              {t(canShowOfficialImages ? 'siteContext.card.drapeOfficial' : 'siteContext.card.drape')}
             </Button>
           </div>
         )}

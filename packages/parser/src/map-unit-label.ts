@@ -13,12 +13,8 @@
  * the shared vectors in rust/core/tests/fixtures/georef_vectors.json.
  */
 
+import { SURVEY_LENGTH_UNITS, foldUnitLabel } from './survey-length-units.js';
 import { CONVERSION_BASED_UNIT_FACTORS, SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
-
-/** Fold a free-text unit label to its alphanumerics, upper-cased. */
-function foldUnitLabel(label: string): string {
-  return label.toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
 
 /** Split a free-text unit label into upper-cased alphanumeric tokens. */
 function tokenizeUnitLabel(label: string): string[] {
@@ -32,7 +28,8 @@ const US_SURVEY_FOOT_SCALE = 1200 / 3937;
  * Exact-match table for an `ePSet_ProjectedCRS.MapUnit` free-text label,
  * DERIVED rather than hand-written: every member of the `IfcSIPrefix` EXPRESS
  * enumeration crossed with the METRE/METER spellings, the unprefixed base,
- * and the conversion-based length units from the shared table.
+ * the conversion-based length units from the shared table, and the EPSG
+ * survey units.
  *
  * A `Map` rather than an object literal so a label like `CONSTRUCTOR` cannot
  * resolve through `Object.prototype`.
@@ -48,6 +45,7 @@ const MAP_UNIT_LABEL_SCALE: Map<string, number> = (() => {
   for (const [name, factor] of Object.entries(CONVERSION_BASED_UNIT_FACTORS)) {
     table.set(foldUnitLabel(name), factor);
   }
+  for (const [name, metres] of SURVEY_LENGTH_UNITS) table.set(foldUnitLabel(name), metres);
   // The US survey foot is a different ratio from the international foot
   // (1200/3937 vs 0.3048) and is spelled several ways in the wild. These are
   // the accepted spellings, matched exactly rather than sniffed for.
@@ -93,6 +91,8 @@ function isUsSurveyFootTokens(tokens: string[]): boolean {
  *   sixteen `IfcSIPrefix` members (`MILLIMETRE` … `GIGAMETER`);
  * - the conversion-based length units of the shared table (`FOOT`, `FEET`,
  *   `INCH`, `YARD`, `MILE`);
+ * - the EPSG survey units by their full name (`Clarke's link`,
+ *   `British foot (Sears 1922)`, see `survey-length-units.ts`);
  * - one English plural suffix on any of the above, stripped once and then
  *   re-matched exactly: `METRES`, `KILOMETERS`, `MILLIMETRES`, `INCHES`,
  *   `MILES`;
@@ -139,4 +139,94 @@ export function inferMapUnitScaleFromLabel(mapUnit: string | undefined): number 
     if (singular !== undefined) return singular;
   }
   return undefined;
+}
+
+/**
+ * Exact-match table from a folded label to the canonical unit name the rest of
+ * this module compares against. DERIVED rather than hand-written: the two base
+ * spellings crossed with {@link SI_PREFIXES} — the same list {@link siPrefixOf}
+ * reads, so the two cannot drift — plus the foot spellings, the inch, yard and
+ * mile, and the EPSG survey units.
+ *
+ * A `Map` rather than an object literal so a label like `CONSTRUCTOR` cannot
+ * resolve through `Object.prototype`.
+ */
+const MAP_UNIT_CANONICAL_NAME: Map<string, string> = (() => {
+  const table = new Map<string, string>();
+  for (const spelling of ['METRE', 'METER']) {
+    table.set(spelling, 'METRE');
+    for (const prefix of Object.keys(SI_PREFIX_MULTIPLIERS)) table.set(`${prefix}${spelling}`, `${prefix}METRE`);
+  }
+  for (const foot of ['FOOT', 'FEET']) table.set(foot, 'FOOT');
+  for (const name of ['INCH', 'YARD', 'MILE', ...SURVEY_LENGTH_UNITS.map(([unit]) => unit)]) table.set(foldUnitLabel(name), name);
+  // The US survey foot is a different ratio from the international foot
+  // (1200/3937 vs 0.3048) and is spelled several ways in the wild. These are
+  // the accepted glued spellings, matched exactly rather than sniffed for; the
+  // separated ones go through {@link isUsSurveyFootTokens}.
+  for (const alias of ['USSURVEYFOOT', 'USSURVEYFEET', 'USSURVEYFT', 'USFOOT', 'USFEET', 'USFT', 'FTUS']) {
+    table.set(alias, 'US SURVEY FOOT');
+  }
+  return table;
+})();
+
+/**
+ * Canonicalize a map-unit label to the spelling the rest of this module
+ * compares against: American `METER` to `METRE`, the foot spellings to `FOOT`,
+ * the US survey foot to `US SURVEY FOOT`, and an SI prefix kept rather than
+ * swallowed. Anything not recognised is returned normalised-but-unchanged, for
+ * the caller to REFUSE rather than guess at.
+ *
+ * The label is NORMALISED and then matched EXACTLY — never substring-matched.
+ *
+ * What the normalisation accepts:
+ * - any case and any separators: `metres`, `Meters`, `MILLI-METRE`;
+ * - `METRE` and `METER`, each carrying any `IfcSIPrefix` member;
+ * - `FOOT` and `FEET`, `INCH`, `YARD`, `MILE`;
+ * - the EPSG survey units by their full name (`Clarke's link`);
+ * - one English plural suffix, stripped once and re-matched exactly;
+ * - the US survey foot, glued or separated in any word order.
+ *
+ * What it REFUSES, by leaving the label alone so `resolveMapUnitReference`
+ * returns `null` and `MapUnit` stays `$` with a warning:
+ * - a label that merely CONTAINS a unit. `MILLIMETRE`, `CENTIMETRE` and
+ *   `KILOMETRE` all contain `METRE`, and an `includes('METRE')` test wrote all
+ *   three into the file as a plain `.METRE.` — a silent 1000x error in the CRS
+ *   scale (#3274). The foot half of that same test was `includes('FOOT')`, and
+ *   it was satisfied by `FOOTCANDLE` (an illuminance), `FOOT-POUND` (an
+ *   energy), `FOOTPRINT`, and by `SQUARE FOOT` and `CUBIC FEET` — an area and
+ *   a volume written as a LENGTH unit, which is a wrong DIMENSION rather than
+ *   a wrong magnitude, and no scale factor can be right for it;
+ * - a survey foot that is not one of those: `SURVEY FOOT`, `INDIAN FOOT`,
+ *   `SEARS FOOT`, `BRITISH FOOT (1936)` have their own ratios, and
+ *   `includes('FOOT')` gave every one of them the international 0.3048;
+ * - anything else this exporter cannot express.
+ *
+ * Normalising a recognisable spelling onto a table entry is NOT that
+ * approximation: the answer is still one exact table hit, so `MILLIMETERS`
+ * resolves to `MILLIMETRE` and not to `METRE`.
+ *
+ * Sibling of `inferMapUnitScaleFromLabel` in
+ * packages/parser/src/map-unit-label.ts and `infer_map_unit_scale` in
+ * rust/core/src/unit_labels.rs, which apply these same rules on the reading
+ * side: no spelling may be accepted here that those refuse, or refused here
+ * that those accept as a length.
+ */
+export function normalizeMapUnitName(unitName: string): string {
+  const normalized = unitName.trim().toUpperCase().replace(/\s+/g, ' ');
+  const tokens = tokenizeUnitLabel(normalized);
+  if (tokens.length === 0) return normalized;
+  if (isUsSurveyFootTokens(tokens)) return 'US SURVEY FOOT';
+
+  const key = tokens.join('');
+  const exact = MAP_UNIT_CANONICAL_NAME.get(key);
+  if (exact !== undefined) return exact;
+
+  // One English plural suffix, removed once and re-matched exactly. `ES`
+  // covers spellings whose singular is not reachable by dropping a single `S`.
+  for (const suffix of ['S', 'ES']) {
+    if (!key.endsWith(suffix)) continue;
+    const singular = MAP_UNIT_CANONICAL_NAME.get(key.slice(0, -suffix.length));
+    if (singular !== undefined) return singular;
+  }
+  return normalized;
 }

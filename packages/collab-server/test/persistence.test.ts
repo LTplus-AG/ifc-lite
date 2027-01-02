@@ -84,6 +84,34 @@ describe('FilePersistence', () => {
     expect(replay(await p.load('room'))).toEqual([1, 2, 3, 4]);
   });
 
+  it('copies a large offset view synchronously on ordinary append and compaction (#13918)', async () => {
+    // Legacy migration can await a rename before copying. This room starts with no legacy log.
+    const dir = tmpDir();
+    const p = new FilePersistence({ dataDir: dir });
+    const doc = new Y.Doc();
+    doc.getMap('model').set('data', 'x'.repeat(256 * 1024));
+    const update = Y.encodeStateAsUpdate(doc);
+    doc.destroy();
+    const view = new Uint8Array(update.length + 16).subarray(8, 8 + update.length);
+    for (const op of ['append', 'compact'] as const) {
+      view.set(update);
+      const copies = vi.spyOn(Buffer, 'from');
+      let copyCount: number;
+      try {
+        const write = p[op]('room', view);
+        view.fill(0);
+        await write;
+        copyCount = copies.mock.calls.filter(args => Object.is(args[0], view)).length;
+      } finally {
+        copies.mockRestore();
+      }
+      const file = fs.readFileSync(path.join(dir, 'room.log'));
+      expect(file.readUInt32LE(0)).toBe(update.length);
+      expect(file.subarray(4).equals(update)).toBe(true);
+      expect(copyCount).toBe(0);
+    }
+  });
+
   it('does not collide distinct room ids that a lossy sanitizer would merge', async () => {
     const dir = tmpDir();
     const p = new FilePersistence({ dataDir: dir });

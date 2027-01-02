@@ -51,20 +51,53 @@ test('wheel zoom eases a notch, bounds a burst and reads line-mode wheels like p
       bubbles: true, cancelable: true,
     }));
     const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const nextFrameBefore = (deadline: number) => new Promise<boolean>((resolve) => {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) { resolve(false); return; }
+      let rafId = 0;
+      const timer = setTimeout(() => { cancelAnimationFrame(rafId); resolve(false); }, remaining);
+      rafId = requestAnimationFrame(() => { clearTimeout(timer); resolve(true); });
+    });
+    const STILL_FRAMES = 15;
+    const SETTLE_TIMEOUT_MS = 30_000;
     // Settled = the camera held still for 15 frames. Not a fixed wait: a slow
-    // software renderer (CI) draws few frames, and the ease counts a long
-    // frame as at most 50 ms, so it takes longer in wall time there.
-    const settle = async () => {
-      const deadline = performance.now() + 5000;
+    // software renderer (CI) draws few frames (2–3.4 s/frame under SwiftShader
+    // ReadPixels stalls), and the ease counts a long frame as at most 50 ms, so
+    // it takes longer in wall time there. The 30 s cap stays well below the test
+    // timeout and reports frames drawn and camera deltas so endless movement is
+    // distinct from a slow renderer.
+    const settle = async (phase: string) => {
+      const started = performance.now();
+      const deadline = started + SETTLE_TIMEOUT_MS;
       let still = 0;
+      let drawn = 0;
       let last = distance();
-      while (still < 15 && performance.now() < deadline) {
-        await nextFrame();
+      let lastDelta = 0;
+      let lastChange = 0;
+      let lastChangeFrame = 0;
+      while (still < STILL_FRAMES && performance.now() < deadline) {
+        if (!await nextFrameBefore(deadline)) break;
+        drawn += 1;
         const now = distance();
-        still = now === last ? still + 1 : 0;
+        lastDelta = now - last;
+        if (lastDelta === 0) {
+          still += 1;
+        } else {
+          still = 0;
+          lastChange = lastDelta;
+          lastChangeFrame = drawn;
+        }
         last = now;
       }
-      if (still < 15) throw new Error('the camera never settled');
+      if (still < STILL_FRAMES) {
+        const elapsedMs = Math.round(performance.now() - started);
+        throw new Error(
+          `the camera never settled after ${phase} within ${elapsedMs} ms `
+          + `(${drawn} frames drawn, ${still}/${STILL_FRAMES} still, `
+          + `last delta=${lastDelta.toExponential(3)}, `
+          + `last change=${lastChange.toExponential(3)} at frame ${lastChangeFrame})`,
+        );
+      }
     };
 
     // One notch, sampled every frame.
@@ -73,19 +106,19 @@ test('wheel zoom eases a notch, bounds a burst and reads line-mode wheels like p
     const inEvent = distance() / start;
     const frames: number[] = [];
     for (let i = 0; i < 20; i++) { await nextFrame(); frames.push(distance() / start); }
-    await settle();
+    await settle('notch');
     const notch = distance() / start;
 
     // A fast spin: twenty notches inside one task.
     const burstStart = distance();
     for (let i = 0; i < 20; i++) wheel(100);
-    await settle();
+    await settle('burst');
     const burst = distance() / burstStart;
 
     // Firefox line mode: three lines is one notch.
     const lineStart = distance();
     wheel(3, 1);
-    await settle();
+    await settle('line');
     const line = distance() / lineStart;
 
     return { inEvent, frames, notch, burst, line };

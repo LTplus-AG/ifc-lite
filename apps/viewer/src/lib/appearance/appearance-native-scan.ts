@@ -9,7 +9,8 @@ import { ScanValidationError } from '@/components/viewer/appearance/scan-validat
 export function appendNativeScanPair(
   pairs: readonly ScanPair[],
   pending: { point: ScanLandmark; partition: 'fit' | 'check' },
-  target: { point: ScanPoint; feature: string },
+  target: { point: ScanPoint; feature: string; retain?(beforeRetain?: () => void): void },
+  beforeRetain?: () => void,
 ): ScanPair[] {
   if (
     pairs.some(
@@ -32,7 +33,11 @@ export function appendNativeScanPair(
       target: target.point,
     },
   };
-  return [...pairs, row];
+  const next = [...pairs, row];
+  // Reject duplicates and full partitions before disturbing the preview.
+  if (target.retain) target.retain(beforeRetain);
+  else beforeRetain?.();
+  return next;
 }
 export async function registerNativeScanSession(
   session: ScanSession,

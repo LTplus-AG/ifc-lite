@@ -22,10 +22,10 @@ mod planar;
 mod quad;
 mod refined;
 
-pub(crate) use planar::corners_losing_an_edge;
 pub use planar::{
     calculate_polygon_normal, project_to_2d, project_to_2d_with_basis, triangulate_planar_face,
 };
+pub(crate) use planar::{corners_losing_an_edge, PlanarScratch};
 use quad::quad_indices;
 pub use quad::quad_split_3d;
 pub use refined::{triangulate_polygon_with_holes_refined_bounded, EARCUT_FALLBACK_MAX_VERTICES};
@@ -74,6 +74,7 @@ fn ear_clip(data: &[f64], hole_indices: &[usize]) -> std::result::Result<Vec<usi
     earcutr::earcut(data, hole_indices, 2).map_err(|e| format!("{e:?}"))
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn safe_earcut(
     data: &[f64],
     hole_indices: &[usize],
@@ -218,7 +219,8 @@ pub(crate) fn safe_earcut(
 }
 
 /// Check if a polygon is convex (all cross products have same sign)
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn is_convex(points: &[Point2<f64>]) -> bool {
     if points.len() < 3 {
         return false;
@@ -249,7 +251,8 @@ fn is_convex(points: &[Point2<f64>]) -> bool {
 }
 
 /// Simple fan triangulation for convex polygons
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn fan_triangulate(n: usize) -> Vec<usize> {
     let mut indices = Vec::with_capacity((n - 2) * 3);
     for i in 1..n - 1 {
@@ -262,8 +265,17 @@ fn fan_triangulate(n: usize) -> Vec<usize> {
 
 /// Triangulate a simple polygon (no holes)
 /// Returns triangle indices into the input points
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn triangulate_polygon(points: &[Point2<f64>]) -> Result<Vec<usize>> {
+    triangulate_polygon_using(points, &mut Vec::new())
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn triangulate_polygon_using(
+    points: &[Point2<f64>],
+    vertices: &mut Vec<f64>,
+) -> Result<Vec<usize>> {
     let n = points.len();
 
     if n < 3 {
@@ -292,19 +304,19 @@ pub fn triangulate_polygon(points: &[Point2<f64>]) -> Result<Vec<usize>> {
     // costs ~2x total CSG time on opening-heavy models. The quality CDT runs
     // only on the consolidate path via triangulate_polygon_with_holes_refined_bounded,
     // which is where the sliver-prone cut faces are re-triangulated.)
-    let mut vertices = Vec::with_capacity(n * 2);
+    vertices.clear();
+    vertices.reserve(n * 2);
     for p in points {
         vertices.push(p.x);
         vertices.push(p.y);
     }
-    let indices = safe_earcut(&vertices, &[], 2).map_err(Error::TriangulationError)?;
-
-    Ok(indices)
+    safe_earcut(vertices, &[], 2).map_err(Error::TriangulationError)
 }
 
 /// Triangulate a polygon with holes
 /// Returns triangle indices into the combined vertex array (outer + all holes)
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn triangulate_polygon_with_holes(
     outer: &[Point2<f64>],
     holes: &[Vec<Point2<f64>>],

@@ -108,7 +108,7 @@ Open **View → Sun study** or search for **Sun study** in the command palette. 
 
 1. Check the coordinates and clock. The viewer uses the projected model anchor first. Without one, it can use the anchor model’s `IfcSite.RefLatitude`, `IfcSite.RefLongitude` and `IfcGeometricRepresentationContext.TrueNorth`. If north is missing, check the assumed model +Y direction. You can enter a study location and the clockwise angle from +Y toward +X, or pick a point on the map when external maps are enabled. These settings leave the IFC file unchanged.
 2. Set the date and time to the minute or scrub the timeline. **Today** keeps the displayed time. **Now** jumps to the current instant. The seasonal shortcuts use approximate dates (20 March, 21 June, 22 September and 21 December). Sunrise, solar noon and sunset jump to calculated events for the displayed day.
-3. Enable **Shadows**. On a projected model, turn on **OSM Buildings** to include neighbouring buildings in the Cesium world view. **Dome** draws the daily arc, hourly paths across the year, and a live sun marker. A manual study location alone cannot align surrounding geometry.
+3. Enable **Shadows**. On a projected model, turn on the 3D World with **OSM Buildings** to include the neighbouring buildings within about 500 m. **Dome** draws the daily arc, hourly paths across the year, and a live sun marker. A manual study location alone cannot align surrounding geometry.
 4. Play **Day** to sweep the selected date or **Year** to compare dates at the selected clock time. Daylight-only playback skips darkness and may move the clock to sunrise. Editing a time pauses playback. Close the panel to keep using the compact controls, or turn the study off to restore normal lighting.
 
 ### Choose a clock
@@ -137,6 +137,9 @@ Open **Analyze → Solar analysis** with an IFC model loaded, or choose **Analys
 ### Buildings, ground and horizon
 
 The calculation uses a fixed scene in the solar WebAssembly worker. Moving the camera, hiding map layers or changing Cesium tile detail does not change it. For live shadow inspection, Cesium uses its own visible geometry and can look different.
+
+!!! note "Separate from Site Context and headless `--solar-shadow`"
+    Viewer Solar analysis loads its own surroundings directly from Overpass and Mapzen Terrarium, independent of the Mapterhorn, Overture, and national terrain/building layers in [Site Context](site-context.md). For headless CI or batch shadow-occlusion checks over explicit meshes, run `ifc-lite site-context --solar-shadow request.json --out report.json` (see [Site Context](site-context.md#additional-offline-analysis-replay-and-materialization-modes)).
 
 - **Load surroundings** sends the site coordinates and building radius to Overpass. Mapzen Terrarium requests to AWS reveal the tile area. No IFC file is sent. Alternatively, select a local OpenStreetMap JSON extract containing coordinates for all ways and relation members. Overpass JSON with `out geom` and OSM map JSON with referenced nodes are supported. Local building files still require terrain tiles. Verify the file covers the chosen radius.
 - If a provider fails, retry later or reuse the surroundings of a matching saved study. The calculation cannot proceed with a missing source. An empty OSM extract can mean there are no mapped buildings or that coverage is incomplete.

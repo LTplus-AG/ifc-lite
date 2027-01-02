@@ -11,6 +11,7 @@ import { mutationPermission, transientMutationDenialReason } from '@/store/mutat
 import { loadingPlacementRefusal } from '@/lib/model-placement/loading-refusal';
 import { disabled, invalidInput, stale, unavailable } from './refusals';
 import { mutationRefusal } from './mutation-refusal';
+import { commitPlacement } from './placement-commit';
 import { checkGeorefEditFields, georefEditSchema, parseGeorefEditInput, type GeorefEditInput } from './georef-edit-fields';
 
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
@@ -31,6 +32,8 @@ function refuseForeignPreview(c: OperationContext) {
   if (useViewerStore.getState().modelPlacement.preview?.modelIds.some(id => id !== c.model.id)) throw unavailable('Finish or cancel the reposition preview of another model first.');
 }
 function expected(value: number) { if (useViewerStore.getState().modelPlacement.revision !== value) throw stale('The placement revision changed. Inspect again.'); }
+/** Asked when a command is given and again directly before its commit, which may have had to wait for a reopened model's shapes. */
+const stillWanted = (i: { placement_revision: number }, c: OperationContext) => () => { gate(c); expected(i.placement_revision); refuseForeignPreview(c); };
 export const placementOperations = [
   operation({ ...meta('placement.read', 'Read native whole-model placements and the current numerical preview. Engineering coordinates are IFC Z-up metres; rotations are radians.'), effects: ['read'], capability: 'read' }, emptySchema, () => out(inspect())),
   operation<{ delta: [number, number, number]; model_ids?: string[] | null; placement_revision: number }>(meta('placement.translation.preview', 'Start an explicit native reposition session for the selected model or an explicit model_ids set and preview a numerical engineering Z-up metre translation. Refuses an existing interactive preview.'), {
@@ -40,11 +43,13 @@ export const placementOperations = [
   }),
   operation<{ placement_revision: number; action: 'apply' | 'cancel' | 'undo' | 'redo' | 'reset' }>(meta('placement.translation.action', 'Apply/cancel the exact current numerical preview, or use native placement undo/redo/reset. Preview must include the selected model. Undo/redo refuse history belonging to another model.'), {
     type: 'object', properties: { placement_revision: { type: 'integer', minimum: 0 }, action: { type: 'string', enum: ['apply', 'cancel', 'undo', 'redo', 'reset'] } }, required: ['placement_revision', 'action'], additionalProperties: false,
-  }, (i, c) => { gate(c); expected(i.placement_revision); return out(c.commit(() => {
+  }, async (i, c) => { gate(c); expected(i.placement_revision);
+    if (i.action === 'reset') return out(await commitPlacement(c, stillWanted(i, c), guard => useViewerStore.getState().resetModelTranslations([c.model.id], guard), inspect));
+    return out(c.commit(() => {
     const s = useViewerStore.getState(), preview = s.modelPlacement.preview;
     if ((i.action === 'apply' || i.action === 'cancel') && (!preview || !preview.modelIds.includes(c.model.id))) throw invalidInput('wrong-target', 'The current preview does not belong to this model.');
-    if (i.action === 'undo' || i.action === 'redo' || i.action === 'reset') refuseForeignPreview(c);
     if (i.action === 'undo' || i.action === 'redo') {
+      refuseForeignPreview(c);
       const denial = transientMutationDenialReason();
       if (denial) throw mutationRefusal(denial, undefined);
       const command = s.modelPlacement[i.action].at(-1);
@@ -52,11 +57,11 @@ export const placementOperations = [
       if (!command && !preview) throw unavailable(`Nothing to ${i.action} in native placement history.`);
       if (command && !command.before.has(c.model.id)) throw invalidInput('wrong-target', 'The latest native placement command belongs to another model.'); }
     if (i.action === 'apply') s.applyModelTranslation(); else if (i.action === 'cancel') s.closeReposition();
-    else if (i.action === 'undo') s.undoModelTranslation(); else if (i.action === 'redo') s.redoModelTranslation(); else s.resetModelTranslations([c.model.id]); return inspect();
+    else if (i.action === 'undo') s.undoModelTranslation(); else s.redoModelTranslation(); return inspect();
   })); }),
   operation<{ angle: number; pivot: [number, number, number]; placement_revision: number }>(meta('placement.rotation', 'Set absolute native whole-model yaw in radians about an explicit engineering Z-up metre pivot; preserves native geometry/rotation refusals and placement history.'), {
     type: 'object', properties: { angle: { type: 'number', minimum: -1000, maximum: 1000 }, pivot: pointSchema, placement_revision: { type: 'integer', minimum: 0 } }, required: ['angle', 'pivot', 'placement_revision'], additionalProperties: false,
-  }, (i, c) => { gate(c); expected(i.placement_revision); return out(c.commit(() => { refuseForeignPreview(c); useViewerStore.getState().setModelRotation([c.model.id], { angle: i.angle, pivot: i.pivot }); return inspect(); })); }),
+  }, async (i, c) => { return out(await commitPlacement(c, stillWanted(i, c), guard => useViewerStore.getState().setModelRotation([c.model.id], { angle: i.angle, pivot: i.pivot }, guard), inspect)); }),
   operation<{ locked: boolean; placement_revision: number }>(meta('placement.lock', 'Set the selected model’s native placement lock.'), {
     type: 'object', properties: { locked: { type: 'boolean' }, placement_revision: { type: 'integer', minimum: 0 } }, required: ['locked', 'placement_revision'], additionalProperties: false,
   }, (i, c) => { gate(c); expected(i.placement_revision); return out(c.commit(() => { useViewerStore.getState().setModelPositionLocked(c.model.id, i.locked); return inspect(); })); }),

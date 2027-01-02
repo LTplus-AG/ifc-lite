@@ -13,8 +13,8 @@ pub(crate) struct SourcePrecision([f64; 3]);
 
 #[derive(Debug)]
 pub(crate) struct PlaneBand {
-    width: f64,
-    limit: f64,
+    pub(crate) width: f64,
+    pub(crate) limit: f64,
 }
 
 impl fmt::Display for PlaneBand {
@@ -161,7 +161,7 @@ pub(crate) fn check_boundary_edges(
                 paired.insert(e);
             } else if paired.contains(&e) {
                 return Err(CityError::Invalid(
-                    "3DBAG tessellation repeats an edge".into(),
+                    "tessellation repeats an edge".into(),
                 ));
             } else {
                 interior.insert(e);
@@ -170,7 +170,7 @@ pub(crate) fn check_boundary_edges(
     }
     if !boundary.is_empty() || !interior.is_empty() {
         return Err(CityError::Invalid(
-            "3DBAG tessellation does not preserve ring edges".into(),
+            "tessellation does not preserve ring edges".into(),
         ));
     }
     Ok(())

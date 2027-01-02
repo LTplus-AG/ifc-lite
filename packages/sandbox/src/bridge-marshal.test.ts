@@ -116,12 +116,22 @@ describe('entityRefs argument unmarshalling', () => {
     expect(calls.csvRefs[0]).toEqual([{ modelId: 'm2', expressId: 3 }]);
   });
 
-  it('answers an empty list when the argument is omitted', async () => {
+  it('passes an empty entity list when the argument is omitted', async () => {
+    const seen: EntityRef[][] = [];
+    const { sdk } = stubSdk({ json: refs => { seen.push(refs); return []; } });
+    await withSandbox(sdk, run => run('bim.export.json()'));
+    expect(seen).toEqual([[]]);
+  });
+
+  it('explains the required CSV options before calling the SDK (#15257)', async () => {
     const { sdk, calls } = stubSdk({});
     await withSandbox(sdk, async (run) => {
-      await run(`bim.export.csv()`);
+      for (const args of ['', '[]', '[], undefined', '[], null', '[], {}', '[], { columns: [1] }']) {
+        await expect(run(`bim.export.csv(${args})`))
+          .rejects.toThrow('bim.export.csv requires options.columns to be an array of strings');
+      }
     });
-    expect(calls.csvRefs[0]).toEqual([]);
+    expect(calls.csvRefs).toEqual([]);
   });
 });
 
@@ -317,8 +327,8 @@ describe('marshalValue hostile typed-array inputs', () => {
  *
  * These run the real `ExportNamespace` behind the real bridge: only the
  * backend below it is a recorder, so the guard, the marshalling and the
- * generated parameter list are all the shipping ones. `bim.export.csv()`
- * keeps answering `[]` (pinned above), which is what bounds this change to
+ * generated parameter list are all the shipping ones. `bim.export.json()`
+ * keeps receiving `[]` (pinned above), which is what bounds this change to
  * the one method whose contract needs the distinction.
  */
 describe('an omitted entity list survives the bridge for export.ifc (#4738)', () => {

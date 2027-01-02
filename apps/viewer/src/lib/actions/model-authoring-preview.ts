@@ -24,6 +24,7 @@ import { mutationRefusal } from '@/store/mutation-permission';
 import { stairRailingRefusal } from '@/store/slices/mutation-stair-railing';
 import { materialsOf, typeOf } from '@/lib/commands/modeling/authored-kinds';
 import { copiedProductsInStore, createCopyContext, productStoreyOrigin, liveEntityConforms } from '@ifc-lite/create';
+import { roomCopyRefusal } from '@/lib/commands/modeling/room-copy-refusal';
 import { batchDigest } from './model-change-preview';
 import { isNewElement, toMetres, type AuthoringOp, type ElementTarget, type ExistingElement, type ModelAuthoringBatch } from './model-authoring';
 import type { ElementId } from './model-authoring-native';
@@ -191,7 +192,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
     case 'element.create': {
       const storey = locate(ctx, op.storey);
       join(row, storey.modelId);
-      if(op.op==='curtainWall.create'){const data=ctx.state.models.get(storey.modelId)?.ifcDataStore;if(!data?.source.byteLength||data.sourceKind==='tabular'||String(data.schemaVersion).toUpperCase()==='IFC5')throw new Refusal('unsupported','Curtain walls require a native IFC2X3, IFC4 or IFC4X3 source');}
+      if(op.op==='curtainWall.create'){const data=ctx.state.models.get(storey.modelId)?.ifcDataStore;if(!data?.sharedFile&&(!data?.source.byteLength||data.sourceKind==='tabular'||String(data.schemaVersion).toUpperCase()==='IFC5'))throw new Refusal('unsupported','Curtain walls require a native IFC2X3, IFC4 or IFC4X3 source');}
       if(op.op==='stair.create'||op.op==='railing.create'){const nativeRefusal=stairRailingRefusal(ctx.state,storey.modelId);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal);}
       const r = reader(ctx, storey.modelId);
       if (!liveEntityConforms(r.dataStore, storey.expressId, 'IfcBuildingStorey', r.view)) throw new Refusal('conflict', `${op.storey.globalId} is not an IfcBuildingStorey`);
@@ -219,6 +220,8 @@ function resolve(ctx: Context, row: AuthoringRow): void {
           row.expressId = row.resolved.subject.id;
           const r = reader(ctx, row.modelId!);
           const copyContext = createCopyContext(r.dataStore, r.editor);
+          const inRoom = roomCopyRefusal(ctx.state, copyContext, [row.expressId]);
+          if (inRoom) throw new Refusal('unsupported', inRoom);
           const population = new Set(copiedProductsInStore(copyContext, [row.expressId]));
           if (ctx.rows.slice(0, row.index).some(previous => previous.status === 'ready' && previous.modelId === row.modelId
             && previous.expressId !== null && population.has(previous.expressId)

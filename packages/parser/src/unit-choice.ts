@@ -15,6 +15,7 @@ import type { MetadataReadView } from './effective-metadata-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { findFileUnit, readFileUnits, standardUnit, type FileUnit, type StandardUnit } from './named-units.js';
+import { derivedLengthPowerUnit } from './project-units-symbols.js';
 import { extractProjectUnits, measureUnit } from './project-units.js';
 import { isLengthUnitNamed, normalizeMapUnitName } from './source-project-length-unit.js';
 
@@ -190,7 +191,22 @@ export function unitChoices(scope: UnitScope): UnitChoices {
     const kind = measure ? measureUnit(measure) : undefined;
     if (!kind || kind.kind === 'dimensionless') return { kind: 'unwritable' };
     const id = assignedUnits().find(each => fits(each, unitType, false));
-    if (states(id !== undefined ? readFileUnits(store, [id], view)[0] : kind.kind === 'typed' ? { symbol: kind.defaultSymbol, siScale: 1 } : null)) return { kind: 'project' };
+    let projectUnit: Pick<FileUnit, 'symbol' | 'siScale'> | null | undefined;
+    if (id !== undefined) {
+      projectUnit = readFileUnits(store, [id], view)[0];
+    } else if (kind.kind === 'typed') {
+      const power = kind.unitType === 'AREAUNIT' ? 2 : kind.unitType === 'VOLUMEUNIT' ? 3 : null;
+      const lengthId = power ? assignedUnits().find(each => fits(each, 'LENGTHUNIT', false)) : undefined;
+      if (power && lengthId !== undefined) {
+        const length = readFileUnits(store, [lengthId], view)[0];
+        projectUnit = length ? derivedLengthPowerUnit(length, power, kind.defaultSymbol) : null;
+      } else {
+        projectUnit = { symbol: kind.defaultSymbol, siScale: 1 };
+      }
+    } else {
+      projectUnit = null;
+    }
+    if (states(projectUnit)) return { kind: 'project' };
     formerUnits ??= extractProjectUnits(store.source, store.entityIndex);
     return { kind: 'unwritable', ...(states(formerUnits.unitForMeasure(measure!)) ? { reason: 'former project unit' } : {}) };
   };

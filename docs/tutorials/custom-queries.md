@@ -1,6 +1,8 @@
 # Custom Queries
 
-Learn to build powerful queries with IFClite.
+Learn to query IFC models with IFClite.
+
+In scripts and apps, start with `bim.query()` (from `openModel` in `@ifc-lite/sdk/headless`; `bim.query.byType()` is only inside the viewer sandbox). Use `IfcQuery` (this tutorial) when you already hold an `IfcDataStore` from `parseModel()`, and `@ifc-lite/rules` when you want reusable `.rules.json` checks.
 
 ## Query Basics
 
@@ -22,7 +24,7 @@ flowchart LR
 ```typescript
 import { IfcQuery } from '@ifc-lite/query';
 
-const query = new IfcQuery(store); // store from parseColumnar()
+const query = new IfcQuery(store); // store from parseModel()
 
 // Get all walls
 const walls = query.walls().execute();
@@ -107,11 +109,12 @@ const largeWalls = query
   .execute()
   .filter(w => (quantityValue(query, w.expressId, 'NetSideArea') ?? 0) > 20);
 
-// Thick slabs (>= 300mm)
+// Thick slabs (>= 300 mm in a model authored in metres: quantity values are in
+// the file's own length unit). `Qto_SlabBaseQuantities.Width` is the thickness.
 const thickSlabs = query
   .slabs()
   .execute()
-  .filter(s => (quantityValue(query, s.expressId, 'Thickness') ?? 0) >= 0.3);
+  .filter(s => (quantityValue(query, s.expressId, 'Width') ?? 0) >= 0.3);
 ```
 
 ### Spatial Queries
@@ -121,6 +124,9 @@ storey nodes (sorted by elevation), `onStorey(storeyId)` returns the elements
 contained on that storey, and `inBounds(aabb)` queries by a bounding box.
 
 ```typescript
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { buildSpatialIndex } from '@ifc-lite/spatial';
+
 // Get all elements on ground floor (find the storey node by name first)
 const groundFloor = query.storeys.find(s => s.name === 'Ground Floor');
 const groundFloorElements = groundFloor
@@ -129,17 +135,23 @@ const groundFloorElements = groundFloor
 
 // Get elements within a bounding box.
 // `inBounds` reads `store.spatialIndex`, which processing geometry does NOT
-// set on its own -- build it first (the viewer does this via
-// `buildSpatialIndexAsync`), or this throws
+// set on its own -- build it first from the processed meshes
+// (`npm install @ifc-lite/spatial`), or this throws
 // "Spatial index not available. Geometry must be processed first."
+// The box is in the mesh frame: Y-up, not the IFC file's Z-up.
+// selectModelMeshes leaves out type geometry: shapes of IFC type objects that
+// have no place in the building.
+store.spatialIndex = buildSpatialIndex(selectModelMeshes(geometryResult.meshes));
 const buildingElements = query
   .inBounds({ min: [0, 0, 0], max: [100, 100, 30] })
   .execute();
 
-// Get spaces on a specific storey (filter the results by type)
+// Get spaces on a specific storey. Spaces are spatial structure, so
+// `onStorey` does not return them: follow the storey's relationships instead
+// (usually IfcRelAggregates; some exporters use containment).
 const level1 = query.storeys.find(s => s.name === 'Level 1');
 const storeySpaces = level1
-  ? query.onStorey(level1.expressId).execute().filter(e => e.type === 'IfcSpace')
+  ? [...level1.decomposes(), ...level1.contains()].filter(e => e.type === 'IfcSpace')
   : [];
 ```
 
@@ -203,45 +215,82 @@ const structuralElements = [
 ### Exclusion Patterns
 
 ```typescript
-// All elements except spaces and openings
+import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+
+// `all()` also returns spatial containers, relationships, units and styles, so
+// keep the IfcElement subtypes, minus openings and other features
 const physicalElements = query
   .all()
   .execute()
-  .filter(e =>
-    e.type !== 'IfcSpace' &&
-    e.type !== 'IfcOpeningElement'
-  );
+  .filter(e => {
+    const chain = getInheritanceChainAcrossSchemas(e.type);
+    return chain.includes('IfcElement') && !chain.includes('IfcFeatureElement');
+  });
 ```
 
 ## SQL Queries
 
-For complex analytics, use SQL:
+For browser-side analytics, use `sql()`:
+
+!!! warning "Where `sql()` can start"
+
+    `sql()` runs in the browser only. It imports the bare specifier
+    `@duckdb/duckdb-wasm` at runtime, which bundlers do not rewrite, and needs
+    a global `Worker`. In a plain Vite app it throws "DuckDB-WASM is not
+    available" even with the package installed (the browser needs to resolve
+    the specifier, for example through an import map), and in Node it fails
+    with `Worker is not defined`.
 
 !!! warning "`properties` and `quantities` are empty for `.ifc` input"
 
-    A STEP parse deliberately leaves those two tables at zero rows and routes
-    reads through the on-demand maps instead (issue #577, and
-    `packages/query/src/entity-query.ts` says so at the `findByProperty`
-    docstring). Any SQL that joins them returns nothing for a `.ifc` file.
+    STEP leaves both SQL tables empty (issue #577). An inner join to either
+    drops all rows. Use `query.walls().whereProperty(...)` to filter,
+    `store.getProperties(id)` for properties and `query.entity(id).quantities()`
+    for quantities.
 
-    They carry rows for an **IFCX** store, which builds them through
-    `PropertyTableBuilder`, and for a cache written from one. For STEP, read
-    properties through `IfcQuery`'s `whereProperty` / `store.getProperties()`,
-    which go through the on-demand maps.
+    An **IFCX** store, or a cache written from one, can have rows in either table,
+    depending on the source data.
+
+### STEP and IFCX stores (`entities` and `relationships`)
+
+These queries use only `entities` and `relationships`, so they run on both STEP
+and IFCX stores once DuckDB is available in the browser:
 
 ```typescript
 // sql() lazily initializes DuckDB on the first call - no enable step needed,
 // but @duckdb/duckdb-wasm must be installed or sql() throws.
-// Simple aggregation
 const wallCounts = await query.sql(`
-  SELECT type, COUNT(*) as count
-  FROM entities
-  WHERE type LIKE 'IfcWall%'
-  GROUP BY type
+  SELECT type, COUNT(*) AS wall_count FROM entities
+  WHERE type IN ('IfcWall', 'IfcWallStandardCase') GROUP BY type
 `);
 
-// Join with properties. FireRating is an IfcLabel, so its value sits in
-// value_string (value_real holds only numeric property values).
+const spacesByStorey = await query.sql(`
+  SELECT s.express_id AS storey_id, s.name AS storey_name,
+         COUNT(DISTINCT e.express_id) AS space_count
+  FROM entities s
+  LEFT JOIN relationships r ON r.source_id = s.express_id
+    AND r.rel_type IN ('IfcRelAggregates', 'IfcRelContainedInSpatialStructure')
+  LEFT JOIN entities e ON e.express_id = r.target_id AND e.type = 'IfcSpace'
+  WHERE s.type = 'IfcBuildingStorey'
+  GROUP BY s.express_id, s.name ORDER BY space_count DESC, storey_id
+`);
+
+console.table(wallCounts.toJSON());
+console.table(spacesByStorey.toJSON());
+```
+
+Only direct links count. No storeys means no rows. A storey with no directly
+linked space counts as zero. Check the source relationships before interpreting
+zero.
+
+### IFCX stores with populated property and quantity tables
+
+Use these queries when the IFCX store, or a cache written from one, has the rows
+they need. `FireRating` is text, so read it from `value_string`. Real numbers are
+in `value_real`, integers in `value_int`.
+
+```typescript
+// IFCX only: join with properties
 const wallsWithFireRating = await query.sql(`
   SELECT
     e.express_id,
@@ -249,15 +298,15 @@ const wallsWithFireRating = await query.sql(`
     p.value_string as fire_rating
   FROM entities e
   JOIN properties p ON e.express_id = p.entity_id
-  WHERE e.type LIKE 'IfcWall%'
+  WHERE e.type IN ('IfcWall', 'IfcWallStandardCase')
     AND p.pset_name = 'Pset_WallCommon'
     AND p.prop_name = 'FireRating'
 `);
 
-// Complex analysis
+// IFCX only: sum recorded space areas per storey
 const floorAreaByStorey = await query.sql(`
   WITH storey_spaces AS (
-    SELECT
+    SELECT DISTINCT
       s.express_id as storey_id,
       s.name as storey_name,
       e.express_id as space_id
@@ -266,18 +315,23 @@ const floorAreaByStorey = await query.sql(`
     JOIN entities e ON r.target_id = e.express_id
     WHERE s.type = 'IfcBuildingStorey'
       AND e.type = 'IfcSpace'
-      AND r.rel_type = 'IfcRelContainedInSpatialStructure'
+      AND r.rel_type IN ('IfcRelAggregates', 'IfcRelContainedInSpatialStructure')
   )
   SELECT
+    ss.storey_id,
     ss.storey_name,
     SUM(q.value) as total_area
   FROM storey_spaces ss
   JOIN quantities q ON ss.space_id = q.entity_id
   WHERE q.quantity_name = 'NetFloorArea'
-  GROUP BY ss.storey_name
-  ORDER BY total_area DESC
+  GROUP BY ss.storey_id, ss.storey_name
+  ORDER BY total_area DESC, ss.storey_id
 `);
 ```
+
+Use this sum only when each space has one recorded `NetFloorArea` and all of them
+use the same area unit. SQL adds the plain numbers and doesn't convert units.
+Missing quantities contribute no row.
 
 ## Visualization Integration
 
@@ -293,19 +347,23 @@ const floorAreaByStorey = await query.sql(`
     call. `clearColorOverrides()` removes the overrides.
 
 ```typescript
-import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
-import { IfcQuery } from '@ifc-lite/query';
+import { parseModel, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { IfcQuery, findPropertyInSets } from '@ifc-lite/query';
 
-// First, parse the IFC file to get store and buffer
-const parser = new IfcParser();
+// First, parse the IFC file and check scan completeness
 const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
 const buffer = new Uint8Array(await response.arrayBuffer());
-const store = await parser.parseColumnar(buffer.buffer);
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan: ${report.completeness}`);
+}
 
 // Create query from parsed store
 const query = new IfcQuery(store);
 
-// Get walls and their fire ratings
+// Narrow by type first: extractPropertiesOnDemand reads from the STEP source
+// buffer per entity, so avoid calling it across every entity in the model.
 const walls = query.walls().execute();
 
 // Create color map based on fire rating
@@ -314,12 +372,13 @@ const colorMap = new Map<number, string>();
 for (const wall of walls) {
   // Extract properties on-demand from the parsed store (returns an array of psets)
   const psets = extractPropertiesOnDemand(store, wall.expressId);
-  const wallCommon = psets.find(p => p.name === 'Pset_WallCommon');
-  const fireRatingProp = wallCommon?.properties.find(p => p.name === 'FireRating');
+  // More than one Pset_WallCommon can exist. Use the first one with FireRating.
+  const fireRatingProp = findPropertyInSets(psets, 'Pset_WallCommon', 'FireRating');
   // `FireRating` is an IfcLabel, so the value is a string such as 'REI90'.
-  // Reading it as a number leaves every wall at 0 and colours nothing; pull the
-  // digits out instead.
-  const fireRating = Number(String(fireRatingProp?.value ?? '').match(/\d+/)?.[0] ?? 0);
+  // Only match simple minute labels; skip missing or unsupported labels.
+  const match = String(fireRatingProp?.value ?? '').trim().match(/^(?:REI|EI|R)?\s*(\d+)$/i);
+  if (!match) continue;
+  const fireRating = Number(match[1]);
 
   if (fireRating >= 90) {
     colorMap.set(wall.expressId, 'red');
@@ -332,6 +391,9 @@ for (const wall of walls) {
 
 console.log('Fire rating analysis:', colorMap);
 ```
+
+Only simple minute labels are coloured. Missing, unsupported and below-30 values
+stay uncoloured. An empty map is valid.
 
 ### Isolate Query Results
 
@@ -415,7 +477,10 @@ const walls = query.walls().execute();
 
 // For aggregations: SQL
 const stats = await query.sql(`
-  SELECT type, COUNT(*), AVG(quantity) ...
+  SELECT type, COUNT(*) AS count
+  FROM entities
+  GROUP BY type
+  ORDER BY count DESC
 `);
 ```
 

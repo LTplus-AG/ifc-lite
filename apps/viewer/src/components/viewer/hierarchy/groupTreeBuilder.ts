@@ -92,6 +92,8 @@ export function buildGroupTree(
     memberGlobalIds: number[];
     memberExpressIds: number[];
     isolationGlobalIds: number[];
+    isolation: Set<number>;
+    forwarded: number;
     children: GroupEntry[];
     parents: GroupEntry[];
   }
@@ -175,6 +177,8 @@ export function buildGroupTree(
           memberGlobalIds: members.map((member) => toGlobal(member.id)),
           memberExpressIds: members.map((member) => member.id),
           isolationGlobalIds: Array.from(isolation),
+          isolation,
+          forwarded: 0,
           children: [],
           parents: [],
         });
@@ -206,25 +210,29 @@ export function buildGroupTree(
     processDataStore(ifcDataStore, 'legacy');
   }
 
-  // Propagate each newly discovered geometry id to parents once. This fixed
-  // point handles cycles without recursion or repeatedly walking deep chains.
-  const geometry = new Map(entries.map(entry => [entry, new Set(entry.isolationGlobalIds)]));
+  // The ordered isolation list doubles as an append-only work log. Later
+  // descendants can requeue a group, but each id crosses each edge only
+  // once. Keep FIFO order for shared children and cycles.
   const pending = entries.filter(entry => entry.isolationGlobalIds.length > 0);
   const queued = new Set(pending);
   for (let i = 0; i < pending.length; i++) {
     const entry = pending[i];
     queued.delete(entry);
     for (const parent of entry.parents) {
-      const target = geometry.get(parent)!;
-      const before = target.size;
-      for (const id of geometry.get(entry)!) target.add(id);
-      if (target.size !== before && !queued.has(parent)) {
+      const before = parent.isolation.size;
+      for (let j = entry.forwarded; j < entry.isolationGlobalIds.length; j++) {
+        const id = entry.isolationGlobalIds[j];
+        const size = parent.isolation.size;
+        parent.isolation.add(id);
+        if (parent.isolation.size !== size) parent.isolationGlobalIds.push(id);
+      }
+      if (parent.isolation.size !== before && !queued.has(parent)) {
         queued.add(parent);
         pending.push(parent);
       }
     }
+    entry.forwarded = entry.isolationGlobalIds.length;
   }
-  for (const entry of entries) entry.isolationGlobalIds = [...geometry.get(entry)!];
 
   const compare = (a: GroupEntry, b: GroupEntry) =>
     a.typeRank - b.typeRank || groupNameCollator.compare(a.name, b.name);

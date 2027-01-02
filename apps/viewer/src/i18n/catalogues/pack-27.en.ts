@@ -113,7 +113,7 @@ export const pack27En = {
   'flowPanel.publish.reason.noWrites': 'The last run wrote nothing to publish',
   'flowPanel.publish.reason.nothingPending': 'This run\'s edits are no longer pending: they were already published or undone. Run the graph again to publish.',
   'flowPanel.publish.keptPending': 'The layer was published, but another edit was made while it loaded, so nothing was cleared. Undo this run\'s edits yourself, or they will be applied twice.',
-  'flowPanel.publish.notLoaded': 'The layer was published onto "{ref}" but did not load. Any of this run\'s edits still pending are already in it; publishing them again adds a second layer.',
+  'flowPanel.publish.notLoaded': 'The layer was published onto "{ref}" but did not load. Any of this run\'s edits still pending are already in it; publishing them again adds a second layer. Undo in this session does not remove edits from the stored layer.',
   'flowPanel.publish.reason.otherEdits': 'Other edits are pending outside this run. Publish or undo them from the Layers panel first — Publish here captures only what the graph wrote, and would otherwise discard them.',
   'assistant.reportReview': 'Review report draft',
   'assistant.reportHint': 'Turn the latest answer into an editable document that keeps its captured evidence. Verify claims and citations before saving.',

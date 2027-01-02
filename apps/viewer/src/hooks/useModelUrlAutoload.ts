@@ -18,6 +18,7 @@
  * `window.location.origin`; a cross-origin URL is refused, never fetched.
  */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { useEffect, useRef } from 'react';
 import { useIfcLoader } from './useIfcLoader.js';
 import { useIfcFederation } from './useIfcFederation.js';
@@ -100,7 +101,7 @@ export function useModelUrlAutoload(): void {
         if (supersession.signal.aborted) return;
         supersession.stop(); // the add below is this autoload's own load
         const filename = source.pathname.split('/').pop() || 'model.ifc';
-        const file = new File([blob], filename, { type: blob.type || 'application/x-step' });
+        const file = downloadedModelFile(blob, filename, blob.type || 'application/x-step');
         await addModel(file);
       } catch (err) {
         if (supersession.signal.aborted) return;

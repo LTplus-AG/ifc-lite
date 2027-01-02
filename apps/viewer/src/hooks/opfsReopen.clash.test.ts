@@ -24,6 +24,7 @@ import { ClashRunInterruptedError } from '../lib/clash/one-storey-height.js';
 import { runRequestOf } from '../lib/clash/run-request.js';
 import { gatherReleasedElements } from '../lib/clash/clash-released-shapes.js';
 import { gatherClashElements } from '../lib/clash/gather-elements.js';
+import { readStoredFlatMeshes } from '../lib/geometry-backing/stored-flat-meshes.js';
 import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { analysisStampOf, isAnalysisStale } from './useAnalysisStaleness.js';
 import { useViewerStore } from '../store/index.js';
@@ -259,6 +260,21 @@ it('#14760 a stored copy that cannot be read refuses the run instead of reportin
     assert.equal(clashResult, null, 'no result, so no "0 clashes"');
     assert.match(clashError ?? '', /“house” could not be read/);
     assert.equal(clashErrorKind, 'unavailable');
+  }
+});
+
+it('#14787 a stored copy found damaged as the run ends is named and deleted all the same, a sound one stays', async () => {
+  const damaged = new RangeError('Offset is outside the bounds of the DataView');
+  for (const [what, damage] of [['sound', undefined], ['missing', () => null], ['damaged', () => { throw damaged; }]] as const) {
+    await firstOpening();
+    disk.deleted.length = 0;
+    await reopen();
+    const run = new AbortController(), file = disk.files.get('cpu.bin')!, copy = file.slice(0);
+    // The run ends while the disk is read, before the read has said how it went.
+    Object.defineProperty(file, 'slice', { configurable: true, value: () => { run.abort(); return damage ? damage() : copy; } });
+    const read = readStoredFlatMeshes(useViewerStore.getState().models.get(MODEL)!, { signal: run.signal });
+    await assert.rejects(read, damage ? /“house” could not be read/ : (error) => error === run.signal.reason, what);
+    assert.equal(disk.deleted.length, damage ? 1 : 0, what);
   }
 });
 

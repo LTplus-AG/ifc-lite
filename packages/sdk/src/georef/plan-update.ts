@@ -13,12 +13,12 @@
 
 import { GEOREF_PSET_NAMES, isCountedValue } from '@ifc-lite/parser';
 import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, governedByEntity, isWrittenSet, operationSetsOf, relevantSetsOf } from './model-facts.js';
+import { requireAnchor } from './anchor.js';
 import { describeSet } from './epset-locator.js';
 import {
   CRS_FIELDS,
   MC_FIELDS,
   ePSetValues,
-  requireAnchor,
   requireStorage,
   restatesUnnamedEPSet,
   siteNotes,
@@ -70,6 +70,9 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   }
   if (cur.ProjectedCRS?.type === 'IfcGeographicCRS') {
     throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model's CRS is IfcGeographicCRS #${cur.ProjectedCRS.expressId}; update edits an IfcProjectedCRS. Use set with replace.`);
+  }
+  if (ctx.facts.unreadableUnitConversion) {
+    throw new GeoreferencingError('UNSUPPORTED_RECORD', `${ctx.facts.unreadableUnitConversion} belongs to an IfcProject whose length unit cannot be read, so the model is not placed by it and an edit would be in an unknown unit. Nothing was written. Correct the IfcUnitAssignment of that project in the authoring tool, or use set with replace to write a new georeference.`, ['replace']);
   }
   if (!cur.MapConversion && !cur.ProjectedCRS) {
     throw new GeoreferencingError('NOT_GEOREFERENCED', 'The model has no IfcMapConversion or IfcProjectedCRS (nor IFC2X3 ePSet_MapConversion) to update. Use set.');

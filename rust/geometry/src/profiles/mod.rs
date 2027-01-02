@@ -4,13 +4,17 @@
 
 //! Dynamic profile processing for parametric, arbitrary, and composite profiles.
 
+use crate::placement::note_substitution;
 use crate::profile::Profile2D;
 use crate::tessellation::TessellationQuality;
 use crate::{Error, Point2, Point3, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType, ProfileCategory};
 use std::cell::Cell;
 
+mod arbitrary;
 pub(crate) mod asymmetric_i;
+mod center_line;
+mod crane_rail;
 mod curve_walk;
 mod curves_2d;
 pub(crate) use curves_2d::indexed_segment;
@@ -27,7 +31,7 @@ mod steel_shapes;
 #[cfg(test)]
 mod tests;
 
-use simplify::{mirror_profile_about_y_axis, simplify_smooth_curve_polyline};
+use simplify::mirror_profile_about_y_axis;
 
 /// Prevents stack overflow from deeply nested CompositeCurve → TrimmedCurve → CompositeCurve chains.
 /// Longest nested-curve chain the profile samplers will follow.
@@ -105,14 +109,15 @@ impl ProfileProcessor {
         self.active_quality.get()
     }
 
-    /// Charge one nested-curve visit against the entry call's budget.
+    /// Charge nested-curve visits against the entry call's budget: one per
+    /// curve, and a B-spline's sampling work on top.
     ///
     /// `MAX_CURVE_DEPTH` bounds one path; this bounds the whole traversal. An
     /// acyclic composite-curve DAG fans out `2^depth` with nothing cyclic and
     /// nothing failing, so neither a cycle guard nor the `?` propagation in the
     /// segment loops can see it.
-    fn spend_curve_node(&self) -> Result<()> {
-        match self.curve_budget.get().checked_sub(1) {
+    fn spend_curve_nodes(&self, visits: u32) -> Result<()> {
+        match self.curve_budget.get().checked_sub(visits) {
             Some(left) => {
                 self.curve_budget.set(left);
                 Ok(())
@@ -144,7 +149,8 @@ impl ProfileProcessor {
     /// *coarser*: circular profiles via
     /// [`TessellationQuality::circle_profile_segments`], and profile arcs/fillets
     /// (rounded rectangles, steel-section root fillets, trimmed conics,
-    /// indexed-polycurve arcs) via [`TessellationQuality::profile_arc_segments`].
+    /// indexed-polycurve arcs) via [`TessellationQuality::profile_arc_segments`],
+    /// and densely sampled arbitrary outlines lose points (#16016).
     /// The quality knob drives the *curved 3D surfaces* instead — swept paths (via
     /// [`get_curve_points`](Self::get_curve_points)), cylinders, surfaces of
     /// revolution, NURBS, and brep edges — where faceting is actually visible.
@@ -202,6 +208,8 @@ impl ProfileProcessor {
             IfcType::IfcRoundedRectangleProfileDef => self.process_rounded_rectangle(profile),
             IfcType::IfcCircleProfileDef => self.process_circle(profile),
             IfcType::IfcCircleHollowProfileDef => self.process_circle_hollow(profile),
+            IfcType::IfcEllipseProfileDef => self.process_ellipse(profile),
+            IfcType::IfcTrapeziumProfileDef => self.process_trapezium(profile),
             IfcType::IfcRectangleHollowProfileDef => self.process_rectangle_hollow(profile),
             IfcType::IfcIShapeProfileDef => self.process_i_shape(profile),
             IfcType::IfcAsymmetricIShapeProfileDef => {
@@ -212,6 +220,8 @@ impl ProfileProcessor {
             IfcType::IfcTShapeProfileDef => self.process_t_shape(profile),
             IfcType::IfcCShapeProfileDef => self.process_c_shape(profile),
             IfcType::IfcZShapeProfileDef => self.process_z_shape(profile),
+            IfcType::IfcCraneRailAShapeProfileDef => self.process_crane_rail_a(profile),
+            IfcType::IfcCraneRailFShapeProfileDef => self.process_crane_rail_f(profile),
             _ => Err(Error::geometry(format!(
                 "Unsupported parametric profile: {}",
                 profile.ifc_type
@@ -277,69 +287,29 @@ impl ProfileProcessor {
         // its parent; treat null as the identity transform rather than
         // erroring (the parent already came back fully processed).
         let Some(operator_attr) = profile.attr(slot::IfcDerivedProfileDef::OPERATOR) else {
+            note_substitution();
             return Ok(());
         };
         if operator_attr.is_null() {
+            note_substitution();
             return Ok(());
         }
         let Some(operator) = decoder.resolve_ref(operator_attr)? else {
+            note_substitution();
             return Ok(());
         };
         self.apply_cartesian_transformation_operator_2d(region, &operator, decoder)
     }
 
-    /// Process arbitrary closed profile (polyline-based)
-    /// IfcArbitraryClosedProfileDef: ProfileType, ProfileName, OuterCurve
-    /// IfcArbitraryProfileDefWithVoids: ProfileType, ProfileName, OuterCurve, InnerCurves
-    fn process_arbitrary(
-        &self,
-        profile: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-    ) -> Result<Profile2D> {
-        // Get outer curve (attribute 2)
-        let curve_attr = profile
-            .attr(slot::IfcArbitraryClosedProfileDef::OUTER_CURVE)
-            .ok_or_else(|| Error::geometry("Arbitrary profile missing OuterCurve".to_string()))?;
-
-        let curve = decoder
-            .resolve_ref(curve_attr)?
-            .ok_or_else(|| Error::geometry("Failed to resolve OuterCurve".to_string()))?;
-
-        // Process outer curve
-        let raw_outer = self.process_curve(&curve, decoder)?;
-        // Issue #635 — downsample over-tessellated smooth curves so round/
-        // curved openings produce compact extrusions (a big perf win on the
-        // exact kernel; historically also the deleted BSP polygon budget).
-        let outer_points = simplify_smooth_curve_polyline(&raw_outer, decoder.length_unit_scale());
-        let mut result = Profile2D::new(outer_points);
-
-        // Check if this is IfcArbitraryProfileDefWithVoids (has inner curves)
-        if profile.ifc_type == IfcType::IfcArbitraryProfileDefWithVoids {
-            // Get inner curves list (attribute 3)
-            if let Some(inner_curves_attr) =
-                profile.attr(slot::IfcArbitraryProfileDefWithVoids::INNER_CURVES)
-            {
-                let inner_curves = decoder.resolve_ref_list(inner_curves_attr)?;
-                for inner_curve in inner_curves {
-                    let raw_hole = self.process_curve(&inner_curve, decoder)?;
-                    let hole_points =
-                        simplify_smooth_curve_polyline(&raw_hole, decoder.length_unit_scale());
-                    result.add_hole(hole_points);
-                }
-            }
-        }
-
-        Ok(result)
-    }
-
-    /// Process any supported curve type into 2D points
+    /// Process an area profile's curve into 2D points; it may hold B-spline
+    /// segments (#14115).
     #[inline]
     fn process_curve(
         &self,
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
-        self.process_curve_with_depth(curve, decoder, 0)
+        self.process_curve_with_depth(curve, decoder, 0, true)
     }
 
     /// Get 3D points from a curve (for swept disk solid, etc.) at the given
@@ -351,8 +321,8 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
     ) -> Result<Vec<Point3<f64>>> {
-        self.active_quality.set(quality);
-        self.curve_budget.set(MAX_CURVE_NODES);
+        self.set_tessellation_quality(quality);
+        let _budget = crate::curve_segment::budget::scope();
         self.get_curve_points_with_depth(curve, decoder, 0)
     }
 }

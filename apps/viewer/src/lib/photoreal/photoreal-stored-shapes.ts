@@ -16,6 +16,7 @@ import {
   assertBoundInPlace, assertModelShapesComplete, bindStoredModels, drawsStoredMeshes, keepsFlatMeshesStored, ModelShapesChangedError,
   readStoredModels, shapeEdits, withStoredFlatMeshes, type StoredMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { viewerEntityStore, viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
@@ -46,7 +47,8 @@ export function drawnModelsRead(signal: AbortSignal): Promise<unknown> | undefin
  */
 export async function readDrawnShapes(scene: Scene, signal: AbortSignal): Promise<PhotorealSceneSource> {
   for (;;) {
-    // #14787: `await storedModelChangesSettled(undefined, signal)` goes here, so that a waiting turn or move comes first.
+    // A turn or move that waits for a reopened model's shapes comes first (#14787). Of a model closed meanwhile nothing is shown.
+    try { (await storedModelChangesSettled(undefined, signal))?.(); } catch (error) { if (!(error instanceof ModelShapesChangedError)) throw error; continue; }
     signal.throwIfAborted();
     const reopened = reopenedModels();
     if (reopened.length === 0) return scene;

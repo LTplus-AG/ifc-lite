@@ -173,7 +173,7 @@ export class TabBridge {
     const s = this.active;
     if (this.closing) return Promise.reject(new BridgeCallError('shutting-down', 'The bridge is shutting down.'));
     if (!s) {
-      return Promise.reject(new BridgeCallError('no-viewer', 'No connected viewer: no ifc-lite browser tab is paired with this bridge.'));
+      return Promise.reject(new BridgeCallError('no-viewer', 'Viewer not connected: no ifc-lite browser tab is paired with this bridge.'));
     }
     if (name === BRIDGE_SURFACE_TOOL) {
       if (!s.a2uiSurface) {

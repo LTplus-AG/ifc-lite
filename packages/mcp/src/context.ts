@@ -18,6 +18,7 @@
  */
 
 import type { BimContext } from '@ifc-lite/sdk';
+import type { EvaluationFile } from '@ifc-lite/ifcx';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AuthScope } from './auth/scope.js';
 import type { HeadlessLikeBackend } from './headless-backend.js';
@@ -48,6 +49,8 @@ export interface LoadedModel {
    * them to the caller (#7610).
    */
   scanWarnings?: readonly string[];
+  /** The parametric definitions, data packages and meshes an IFCX file embeds. Absent when it embeds none. */
+  embedded?: EvaluationFile;
   loadedAt: number;
 }
 

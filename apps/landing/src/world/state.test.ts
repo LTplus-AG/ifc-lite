@@ -4,14 +4,13 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Color } from 'three';
 import { STOPS } from './journey.js';
 import { opening, tell } from './state.js';
 
 const reading = (p: number, aspect: number) => {
   const state = opening(0, 'high');
-  tell(state, { layer: () => ({ level: { look: { exposure: 1, ink: 'light', background: new Color(0) } } }), isReal: () => true, progress: () => 1 },
-    { p, aspect, height: 900, laps: 0, mode: 'render', refine: 0, start: 0 });
+  tell(state, { isReal: () => true, isLost: () => false, progress: () => 1 },
+    { p, aspect, height: 900, laps: 0, mode: 'render', flying: false, refine: 0, start: 0 });
   return state;
 };
 

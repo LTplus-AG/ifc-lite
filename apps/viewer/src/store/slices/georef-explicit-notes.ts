@@ -54,3 +54,15 @@ export function applyMapConversionOrigin(
   if (implicit.length > 0) modelMuts.implicitMapConversion = implicit;
   else delete modelMuts.implicitMapConversion;
 }
+
+// A source value may be shown in history without having been pending. On property-set
+// georeferences, writing that value back on undo would leave half a new conversion.
+const clearOnUndo = new WeakSet<Mutation>();
+
+export function clearGeorefFieldOnUndo(mutation: Mutation): void {
+  clearOnUndo.add(mutation);
+}
+
+export function previousGeorefValue(mutation: Mutation) {
+  return clearOnUndo.has(mutation) ? undefined : mutation.oldValue;
+}

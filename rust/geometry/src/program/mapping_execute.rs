@@ -99,6 +99,10 @@ impl MappingControl<'_> {
                 if self.retained.is_some() {
                     return Ok(self.admit_retained_mapping(item, router, decoder, &mut budget));
                 }
+                if self.folding == Folding::Items && self.levels.is_empty() {
+                    let whole = GeometryRouter::maps_only_booleans(item, decoder);
+                    self.folding = if whole { Folding::Source } else { Folding::Off };
+                }
                 let value = router.admit_mapped_occurrence(item, decoder, &mut budget, self.shares_sources());
                 return Self::source_reply(value, item.id, budget, |value, budget| MappingValue::Entered {
                     budget, item_id: item.id, value,
@@ -153,7 +157,7 @@ impl MappingControl<'_> {
             }
             Action::Merge(merging) => self.merge(merging, router)?,
             Action::Finish => self.finish(router)?,
-            Action::Place(place) => Self::place(place, router),
+            Action::Place(place) => self.place(place, router),
             Action::Placeholder(placeholder) => self.push_placeholder(placeholder),
             other => {
                 self.action = other;

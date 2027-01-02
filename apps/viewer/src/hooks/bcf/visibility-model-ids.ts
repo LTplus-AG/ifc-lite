@@ -21,15 +21,18 @@ export function visibilityModelIdsForCapture(
     const resolved = resolveGlobalId(globalId);
     const guids = typeof resolved === 'string' ? [resolved] : resolved ?? [];
     if (guids.length === 0) continue;
-    if (state.models.size === 0) modelIds.add('legacy');
+    if (state.models.size === 0) return ['legacy'];
     // Revision federations can legitimately share a GlobalId. Preserve every
     // matching source rather than attributing the component to the first map entry.
     for (const modelId of state.models.keys()) {
+      if (modelIds.has(modelId)) continue;
       const entityRef = state.resolveGlobalIdInModel(modelId, globalId);
       if (!entityRef) continue;
       const exactGuid = resolveEntityRefGlobalIdFromState(state, entityRef);
       if (exactGuid && guids.includes(exactGuid)) modelIds.add(modelId);
     }
+    // No later component can add another source or change first-seen order.
+    if (modelIds.size === state.models.size) break;
   }
   return [...modelIds];
 }

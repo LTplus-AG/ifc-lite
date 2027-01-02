@@ -5,8 +5,10 @@
 /** Effective native material records and assignments, shared by all material readers (#7119). */
 import { RelationshipType, type IfcAttributeValue, type EffectiveEntityOverlay, type IfcEntity } from '@ifc-lite/data';
 import { EntityExtractor } from './entity-extractor.js';
+import { positionalMetadataValue } from './metadata-edit-value.js';
 import { parsedWriteValue } from './property-value-parser.js';
 import { resolveOwnMaterialDefIds } from './material-associations.js';
+import { carryNominalTarget } from './decoded-step-kind.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { resolveEffectiveEntityRecord, type EffectiveEntityRecord } from './effective-entity-record.js';
 import { cacheableReadView, SOURCE_ONLY_VIEW } from './effective-metadata-record.js';
@@ -28,8 +30,7 @@ const records = new WeakMap<IfcDataStore, WeakMap<MaterialReadView, { revision: 
 
 /** STEP write markers are different from already-parsed literal source strings. */
 function writtenMarker(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  return value.trim() === '$' ? null : value.trim() === '*' ? '*' : value;
+  return typeof value === 'string' ? positionalMetadataValue(value) : value;
 }
 
 /** Source-empty accessors may retain closures over bytes the transport did not supply. */
@@ -47,10 +48,20 @@ export function materialRecordReader(store: IfcDataStore, view?: MaterialReadVie
       model.set(cacheableView, memo);
     }
   }
+  let snapshot: Map<number, ReturnType<MaterialReadView['getNewEntities']>[number]> | undefined;
   return id => {
     if (view?.isDeleted(id)) return null;
     if (memo?.rows.has(id)) return memo.rows.get(id) ?? null;
-    const created = view?.getNewEntity ? view.getNewEntity(id) : view?.getNewEntities().find(row => row.expressId === id);
+    // A snapshot has no point lookup. Index it once for the whole material
+    // walk, preserving the first matching row if an id occurs twice.
+    if (view && !view.getNewEntity && !snapshot) {
+      snapshot = new Map();
+      for (const row of view.getNewEntities()) {
+        const key = row.expressId;
+        if (!snapshot.has(key)) snapshot.set(key, row);
+      }
+    }
+    const created = view?.getNewEntity ? view.getNewEntity(id) : snapshot?.get(id);
     // Old source-backed store facades expose indexed bytes without a getEntity accessor.
     // @raw-entity-enumeration-ok point lookup of one requested material/property record
     const ref = store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id);
@@ -58,12 +69,15 @@ export function materialRecordReader(store: IfcDataStore, view?: MaterialReadVie
       ? store.getEntity(id) : ref ? extractor.extractEntity(ref) : null;
     const base = created ?? source;
     if (!base?.attributes) return null;
+    const named = view?.getAttributeMutationsForEntity?.(id).map(edit => [edit.name, edit.value === '$' ? null : edit.value] as const) ?? [];
+    const positional = [...(view?.getPositionalMutationsForEntity?.(id) ?? [])].map(([index, value]) => [index, writtenMarker(value)] as const);
     const row = resolveEffectiveEntityRecord({ type: base.type, attributes: created ? base.attributes.map(writtenMarker) : base.attributes }, {
-      retype: view?.getTypeMutations?.().get(id)?.newType,
-      named: view?.getAttributeMutationsForEntity?.(id).map(edit => [edit.name, edit.value === '$' ? null : edit.value] as const) ?? [],
-      positional: [...(view?.getPositionalMutationsForEntity?.(id) ?? [])].map(([index, value]) => [index, writtenMarker(value)] as const),
+      retype: view?.getTypeMutations?.().get(id)?.newType, named, positional,
     }, store.schemaVersion);
     row.attributes = row.attributes.map(value => Array.isArray(value) ? value.map(member => parsedWriteValue(member as IfcAttributeValue)) : parsedWriteValue(value as IfcAttributeValue));
+    if (!created && base.type.toUpperCase() === 'IFCPROPERTYSINGLEVALUE') {
+      carryNominalTarget(base.attributes, row.attributes, named, positional);
+    }
     memo?.rows.set(id, row);
     return row;
   };

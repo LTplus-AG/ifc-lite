@@ -93,8 +93,11 @@ describe('owner seed frame budget (#4444)', () => {
     ]);
     // Every 'update' event is what a websocket provider sends as one frame.
     let frames = 0;
-    doc.on('update', () => {
+    const typeSetFrames: { origin: unknown; entities: number }[] = [];
+    doc.on('update', (_update: Uint8Array, origin: unknown) => {
       frames += 1;
+      const marked = ['m0', 'm1'].filter((slot) => doc.getMap('meta').has(`stepTypeOwnPsets:${slot}`)).length;
+      if (marked > typeSetFrames.length) typeSetFrames.push({ origin, entities: doc.getMap('entities').size });
     });
     const { outcome } = await ownerShare(doc, blobStore, models, roomModels);
     assert.deepEqual(outcome, { phase: 'ready', failure: null });
@@ -112,5 +115,7 @@ describe('owner seed frame budget (#4444)', () => {
     // the seed marker. Anything per entity here is the regression.
     const perSlot = 4;
     assert.equal(frames, 2 * perSlot + 1, `frames sent for the two-copy seed`);
+    // The type-set record travels in the structure seed's own frame, outside undo (#15360).
+    assert.deepEqual(typeSetFrames, [1, 2].map((copies) => ({ origin: collab.SEED_ORIGIN, entities: copies * (ELEMENTS + 1) })));
   });
 });

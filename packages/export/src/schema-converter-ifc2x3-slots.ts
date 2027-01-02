@@ -7,6 +7,7 @@ import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
 import { isRooted, OwnerHistoryFill } from './schema-converter-owner-history.js';
 import { IFC2X3_REQUIRED_SLOTS, type Ifc2x3RequiredSlot } from './generated/ifc2x3-required-slots.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 /** Re-exported so an exporter has ONE door to the IFC2X3 slot fills: which
  *  owner history to {@link Ifc2x3SlotFill.prefer} is part of the same job. */
@@ -84,14 +85,10 @@ export class Ifc2x3SlotFill {
 
   /** One warning per non-zero counter, in the channel the exporters already
    *  carry. Same texts as the Rust twin's. */
-  warnings(): string[] {
-    const out = this.ownerHistory.unfilledWarnings();
+  warnings(details: ExportWarningDetail[] = []): string[] {
+    const out = this.ownerHistory.unfilledWarnings(details);
     if (this.requiredUnfilled > 0) {
-      out.push(
-        `${this.requiredUnfilled} slot(s) keep $ where IFC2X3 requires a value and the schema ` +
-        'offers no default that claims nothing (measures, labels, references, and enums with no ' +
-        'NOTDEFINED member); the file is not valid IFC2X3 (#4714).',
-      );
+      out.push(codedLine(details, 'requiredIfc2x3', { count: this.requiredUnfilled }));
     }
     return out;
   }

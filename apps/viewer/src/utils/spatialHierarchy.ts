@@ -215,6 +215,8 @@ export function buildSpatialAncestryIndex(
   };
 }
 
+export { authoredText, authoredElementName } from './authoredText';
+
 /**
  * Register a freshly-authored element into an ALREADY-BUILT spatial hierarchy,
  * in place, so it's a first-class citizen the instant it's created — visible in

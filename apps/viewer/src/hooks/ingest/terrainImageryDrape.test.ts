@@ -96,4 +96,73 @@ test('#14786 a language switch during the decode never mixes two languages in on
   setLocale('en');
   const [unknown] = await drape(() => {}, 'site grid 7');
   assert.match(unknown.result.ok ? '' : unknown.result.message, /^Imagery not draped on Hang: .*site grid 7/);
+
+  // A terrain that changed during the decode is left alone, with a whole sentence too.
+  const changed = (await drape(() => useViewerStore.getState().updateModel('Hang', { geometryResult: { ...geometryResult } })))
+    .find(({ modelId }) => modelId === 'Hang')!;
+  assert.equal(changed.outdated, true);
+  assert.equal(changed.result.ok ? '' : changed.result.message, 'Imagery not draped on Hang: The terrain changed while its imagery was loading.');
+});
+
+test('closes the decoded bitmap when every terrain is outdated and invokes onApplied synchronously on apply', async (t) => {
+  const { semanticDocument, geometryResult } = parseLandXmlGeometry(orthoTerrainDocument());
+  const terrain = { ...fixtureModel('Hang'), sourceSchema: 'LandXML-1.2' as never, landXmlDocument: semanticDocument, geometryResult };
+  useViewerStore.setState(fixtureModels(terrain));
+  setGlobalRendererRef({ current: {
+    isReady: () => true, getScene: () => ({ removeMeshesForEntities() {} }), addMeshes: () => ({ ok: true }), requestRender() {},
+  } as never });
+  t.after(() => { setGlobalRendererRef({ current: null }); useViewerStore.getState().clearAllModels(); });
+  const affine = parseWorldFile(orthoWorldFile());
+  assert.ok(affine.ok);
+
+  let closed = 0;
+  let appliedDuringOutdated = 0;
+  const [outdated] = await drapeRasterOnTerrains({
+    name: 'ortho.png', source: 'file',
+    placement: { width: ORTHO.width, height: ORTHO.height, affine: affine.value, crs: ORTHO.crs, crsSource: 'test', placement: 'world file' },
+    canApply: () => false,
+    onApplied: () => { appliedDuringOutdated += 1; },
+    texture: async () => ({
+      bitmap: { close() { closed += 1; } } as ImageBitmap,
+      imageWidth: ORTHO.width, imageHeight: ORTHO.height,
+    }),
+  });
+  assert.equal(outdated.outdated, true);
+  assert.equal(closed, 1, 'un-adopted texture bitmap is closed');
+  assert.equal(appliedDuringOutdated, 0, 'onApplied is skipped when outdated');
+
+  let adoptedClosed = 0;
+  let appliedModelId: string | null = null;
+  let appliedSourceName: string | null = null;
+  const [ok] = await drapeRasterOnTerrains({
+    name: 'ortho.png', source: 'file',
+    placement: { width: ORTHO.width, height: ORTHO.height, affine: affine.value, crs: ORTHO.crs, crsSource: 'test', placement: 'world file' },
+    onApplied: (modelId, drape) => {
+      appliedModelId = modelId;
+      appliedSourceName = drape.sourceName;
+    },
+    texture: async () => ({
+      bitmap: { close() { adoptedClosed += 1; } } as ImageBitmap,
+      imageWidth: ORTHO.width, imageHeight: ORTHO.height,
+    }),
+  });
+  assert.equal(ok.result.ok, true);
+  assert.equal(adoptedClosed, 0, 'adopted texture bitmap stays open for the GPU');
+  assert.equal(appliedModelId, 'Hang');
+  assert.equal(appliedSourceName, 'ortho.png');
+
+  let thrownClosed = 0;
+  await assert.rejects(
+    drapeRasterOnTerrains({
+      name: 'ortho.png', source: 'file',
+      placement: { width: ORTHO.width, height: ORTHO.height, affine: affine.value, crs: ORTHO.crs, crsSource: 'test', placement: 'world file' },
+      onApplied: () => { throw new Error('post-apply hook failed'); },
+      texture: async () => ({
+        bitmap: { close() { thrownClosed += 1; } } as ImageBitmap,
+        imageWidth: ORTHO.width, imageHeight: ORTHO.height,
+      }),
+    }),
+    /post-apply hook failed/,
+  );
+  assert.equal(thrownClosed, 0, 'bitmap already stored in live meshes stays open when onApplied throws');
 });

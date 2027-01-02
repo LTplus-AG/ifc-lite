@@ -23,6 +23,7 @@
 
 import { useViewerStore } from '@/store';
 import { elevationKey } from '@/components/viewer/hierarchy/treeDataBuilder';
+import { fileSceneBounds } from '@/lib/file-scene';
 import { getGlobalRenderer } from './useBCF.js';
 import { featureFailure } from '../lib/feature-refusals.js';
 import type { FailedResult } from '../lib/refusal.js';
@@ -75,7 +76,7 @@ export function generateZonesFromStoreys(): GenerateStoreyZonesResult {
   }
 
   const scene = getGlobalRenderer()?.getScene();
-  const bounds = scene?.getBounds();
+  const bounds = scene && fileSceneBounds(scene);
   if (!bounds) {
     return featureFailure('zones.noBounds');
   }

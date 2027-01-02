@@ -20,8 +20,6 @@
 //! this worktree's shared `.cargo/config.toml` collides with
 //! `panic = "abort"` under `--release`.
 
-mod census_golden;
-
 use ifc_lite_core::{build_entity_index, EntityDecoder, EntityScanner};
 use ifc_lite_geometry::{propagate_voids_to_parts, GeometryRouter, Mesh};
 use rustc_hash::FxHashMap;

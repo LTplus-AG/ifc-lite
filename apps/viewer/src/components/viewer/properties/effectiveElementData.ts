@@ -13,8 +13,9 @@
  * re-extraction; callers bound how many elements they read.
  */
 
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { IfcQuery } from '@ifc-lite/query';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { namedEditsAfterClassChange, type MutablePropertyView } from '@ifc-lite/mutations';
 import { effectivePropertySets, effectiveQuantitySets } from './effectiveSets';
 import { readOccurrenceQuantityResult } from './readOccurrenceQuantityResult';
 import type { PropertySet, QuantitySet } from './encodingUtils';
@@ -34,12 +35,13 @@ export function effectiveElementData(
   view: MutablePropertyView | null | undefined,
   /** Set false what the caller has no use for: it is not read, and comes back empty and available. */
   read: { attributes: boolean; psets: boolean; qsets: boolean } = { attributes: true, psets: true, qsets: true },
+  schema?: IfcDataStore['schemaVersion'],
 ): EffectiveElementData {
   const node = query?.entity(expressId) ?? null;
   const attributes = new Map<string, string | number | boolean>();
   if (read.attributes) {
     for (const attr of node?.allAttributes() ?? []) attributes.set(attr.name, attr.value);
-    for (const attr of view?.getAttributeMutationsForEntity(expressId) ?? []) attributes.set(attr.name, attr.value);
+    if (view) for (const attr of namedEditsAfterClassChange(view.getAttributeMutationsForEntity(expressId), view.getEntityTypeMutation?.(expressId), schema)) attributes.set(attr.name, attr.value);
   }
   const quantities = readOccurrenceQuantityResult(() => (read.qsets ? effectiveQuantitySets(view, expressId,
     (baseId) => query?.entity(baseId).quantities() ?? []) : []));

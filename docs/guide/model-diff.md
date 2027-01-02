@@ -7,6 +7,45 @@
 
 The `@ifc-lite/diff` package compares two revisions of a model and classifies every entity as **added**, **modified**, **deleted**, or **unchanged**. It is a pure, headless, store-agnostic engine: you supply fingerprints, it matches and classifies. The viewer's Compare UI and the [CLI](cli.md) both build on the same core.
 
+For local STEP files, the viewer, the CLI’s `diff --by-content` and `git-diff`, and
+MCP’s `model_diff` compare numeric properties in SI using the property's explicit `Unit` when present.
+For example, 2 m and 2000 mm compare equal even within a metre project,
+while 2 m² differs from either, and 20 °C equals 293.15 K. For fingerprints, use
+`scaledPropertyValue(value, dataType, projectUnits, property, store)` from
+`@ifc-lite/parser`. The property argument keeps the unit dimension alongside
+the scaled number. The source store identifies the unit of a generic
+`IfcReal` even when the file uses a custom unit name. An unreadable explicit
+unit stays unknown. The three-argument form still returns a scalar. IFC has no measure
+type for a temperature difference, so an `IfcThermodynamicTemperatureMeasure` is
+always read as a temperature: 5 °C counts as 278.15 K even when a file means a
+difference of 5 K. The change details of the viewer and `git-diff` show the numbers as
+each file has them, with their units where the two files use different ones.
+Only the quantities in `git-diff` are listed in SI, without a unit.
+Where both sides would read the same, `git-diff` adds what tells them apart: the type
+(`2 (IFCLABEL)` against `2 (IFCINTEGER)`) or the value in SI. In `git-diff --json`, each
+side of a quantity stands for itself. A side whose unit cannot be read has `null` in `from`
+or `to`, and its number from the file with a `?` in `fromText` or `toText`. A side whose unit
+can be read has its number in `from` or `to`, and no text.
+
+Values are compared to 4 decimals in SI, and small ones to 4 significant digits. From about
+2.7e11 in SI upwards, a computer number can no longer hold the fourth decimal reliably after
+a unit is converted. One value written in two units can then be listed as changed, and a
+difference in the last decimals can be missed.
+
+## Compare two revisions in the viewer
+
+1. Open both IFC files together in the viewer and open **Compare models**.
+   If the panel says **Two models needed**, load the second revision alongside the first.
+2. Set **A** to the older revision and **B** to the newer one. **Added**
+   means present only in B, and **Deleted** means present only in A.
+3. Choose **Both** for data and geometry. If the exporter regenerated
+   GlobalIds, enable **Match re-exported elements by content**. Click
+   **Run comparison**.
+4. Check for a geometry warning before treating a model as unchanged.
+   With placement information alone, the viewer can detect moves but
+   cannot establish a change of shape. If one revision lacks geometry
+   fingerprints, choose **Data** and rerun for a property comparison.
+
 ## Filtering viewer results
 
 After running **Compare models**, click **Changed**, **Added**, **Deleted**, or
@@ -834,6 +873,8 @@ Below the change list, **Impact on other analyses** shows which loaded results n
 
 Joins use membership only. A clash, validation result or list row is joined when it names the same model and GlobalId that the comparison reported as added, deleted or modified. BCF topics carry no model, so they join on GlobalId alone. An unchanged element, a change with no GlobalId and a reused GlobalId in a third loaded model are never joined. A touched finding does not mean that the change caused it or fixed it. The panel lists at most 50 rows, while the per-source counts remain exact.
 
+Comparison’s **Impact on other analyses** rows offer **Open original** for the current native clash, failed IDS element/specification, list aggregate or BCF topic. Changed-element chips select the exact compared base or head model in 3D; opening a BCF topic does not guess a model from its component GUIDs. A list opens its recorded aggregate without claiming its unstamped result is current. Links require source ownership recorded by the native comparison producer. Imported/manual comparisons, replaced model sources, direct overlay edits, stale or replaced findings and removed elements keep readable facts but cannot acquire navigation authority by mounting the panel; refresh the comparison and analysis when a link is unavailable.
+
 ### Reconciling findings across revisions
 
 **Reconcile findings across revisions** compares two completed runs of one analysis across the comparison's A and B. Choose **Clash** or **Validation**, then select **Capture current run** after each run. Captures stay for the session, up to eight. A clash run over both loaded revisions can serve as both base and head; a validation run covers one model, so capture one run on A and one on B. Pick the **Base run (A)** and **Head run (B)**, then select **Reconcile**.
@@ -857,7 +898,8 @@ For the full API, see the [`@ifc-lite/diff` README](https://github.com/LTplus-AG
 
 ## Save and reopen comparison setups
 
-**Save comparison setup** downloads a version 1 `.comparison.json` recipe.
+<a id="reusable-comparison-setups"></a>
+In the viewer Compare panel, **Save comparison setup** downloads a version 1 `.comparison.json` recipe.
 It records the A/base and B/head direction, data/geometry scope, excluded IFC
 classes, content matching option and authored key (`Tag` or `Pset.Property`).
 Omitting `keyProperty` means matching by `GlobalId`. Recipes contain no report
@@ -866,28 +908,15 @@ rows or accepted identity decisions.
 **Open comparison setup** validates the recipe and configures the Compare
 panel. It never starts a comparison: click **Run comparison** when ready.
 Filename selectors use the original source filename rather than a renamed
-model label; each side must resolve exactly one loaded model. Tag-name selectors
-use the existing model tag vocabulary and also require exactly one model.
+model label; each side must resolve exactly one distinct loaded model. Tag-name
+selectors use the existing model tag vocabulary and also require exactly one model.
 Workflow file-slot selectors must be opened within a Flow workflow. Imported
 portable selectors remain intact when saving the setup again with the same
 model selections.
 
 A recipe reruns checks against current models. A saved comparison or exported
-Compare report is completed historical evidence for review and documents.
-Opening a completed report as a recipe is rejected, so these two operations
-cannot accidentally substitute stale evidence for a new check.
-
-
-## Reusable comparison setups
-
-In the viewer Compare panel, **Save comparison setup** downloads a version-1
-`.comparison.json` recipe. It preserves A/base and B/head direction, scope,
-excluded IFC classes, content matching and the authored key. **Open comparison setup**
-configures the current comparison and never executes it; each side must resolve
-exactly one distinct loaded model. Filename and tag-name selectors travel with
-the setup. Recipes using workflow file-slot selectors open through Flow.
-
-A recipe is separate from a Saved comparisons report: recipes rerun checks on
-selected models, while saved reports retain completed evidence and its original
-date. [Session automation](flow.md#file-slots-reports-and-portability) provides
+Compare report is completed historical evidence (with its original date) for
+review and documents. Opening a completed report as a recipe is rejected, so
+these two operations cannot accidentally substitute stale evidence for a new
+check. [Session automation](flow.md#file-slots-reports-and-portability) provides
 separate file inputs for both and can combine their native reports in one PDF.

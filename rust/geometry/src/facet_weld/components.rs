@@ -79,7 +79,7 @@ pub(super) fn for_each(
         groups.entry(components.root(i)).or_default().push(member);
     }
     let mut groups: Vec<_> = groups.into_values().collect();
-    groups.sort_by_key(|g| g[0]);
+    crate::stable_sort_by(&mut groups, |a, b| a[0].cmp(&b[0]));
     // The established fit needs at least two facets. Splitting an admitted
     // cluster into singletons would silently drop its projection/snap writes,
     // including their contribution at vertices shared with other planes.

@@ -39,7 +39,12 @@ export function createViewerCrsLoaders(skipGrids: boolean): CrsLoaders {
   };
 }
 
-configureCrsLoaders(createViewerCrsLoaders(underNodeTest));
+// Install the viewer's default loaders on first import without clobbering
+// custom loaders already installed before lazy reproject/crs-network loaded.
+const existingLoaders = configureCrsLoaders(createViewerCrsLoaders(underNodeTest));
+if (existingLoaders.epsgDefinition || existingLoaders.gridFile) {
+  configureCrsLoaders(existingLoaders);
+}
 
 let starts = 0;
 const startListeners = new Set<() => void>();

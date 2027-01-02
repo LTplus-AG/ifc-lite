@@ -33,6 +33,47 @@ export interface ScanSourceOption {
   seenCount?: number;
 }
 
+function useScanPicking(
+  session: ScanSession | null, stale: boolean, busy: boolean,
+  setError: (value: boolean) => void, setStatus: (value: ScanWorkflowMessage) => void,
+) {
+  const [pairs, setPairs] = useState<ScanPair[]>([]);
+  const [aligned, setAligned] = useState(false);
+  const [partition, setPartition] = useState<'fit' | 'check'>('fit');
+  const [pending, setPending] = useState<{ point: ScanLandmark; partition: 'fit' | 'check' } | null>(null);
+  const [result, setResult] = useState<{ request: ScanRegistrationRequest; report: ScanRegistrationReport } | null>(null);
+  const rows = useRef(pairs); rows.current = pairs;
+  useEffect(() => {
+    if (!pending || !session || stale) return;
+    const renderer = getGlobalRenderer();
+    if (!renderer) return;
+    const canvas = renderer.getCanvas();
+    let down: { x: number; y: number; id: number } | null = null;
+    const start = (event: PointerEvent) => { if (event.button !== 0) return; down = { x: event.clientX, y: event.clientY, id: event.pointerId }; };
+    let active = true, picking = false;
+    const pick = async (event: PointerEvent) => {
+      if (picking || !down || down.id !== event.pointerId || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
+      down = null; picking = true; event.preventDefault(); event.stopImmediatePropagation();
+      try {
+        const rect = canvas.getBoundingClientRect(), target = await targetLandmark(session, renderer, event.clientX - rect.left, event.clientY - rect.top);
+        if (!active || !target) return;
+        setPairs(appendNativeScanPair(rows.current,pending,target)); setPending(null); setResult(null); setAligned(false); setError(false); setStatus(translated('appearance.scan.status.pairAdded'));
+      } catch (failure) { if (active) { setError(true); setStatus(scanFailureMessage(failure)); } }
+      finally { picking = false; }
+    };
+    canvas.addEventListener('pointerdown', start, true); canvas.addEventListener('pointerup', pick, true);
+    return () => { active = false; canvas.removeEventListener('pointerdown', start, true); canvas.removeEventListener('pointerup', pick, true); };
+  }, [pending, session, stale, setError, setStatus]);
+  /** The preview resolves its own pick (triangle barycentrics or a retained point) into a native-frame landmark. */
+  function pickSource(landmark: ScanLandmark) {
+    if (!session || stale || busy || aligned) return;
+    if (!getGlobalRenderer()) { setError(true); setStatus(translated('appearance.scan.status.viewNotReady')); return; }
+    try { session.validate(); setPending({ point: landmark, partition }); setError(false); setStatus(translated('appearance.scan.status.pickIfcPoint')); }
+    catch (failure) { setError(true); setStatus(raw(message(failure))); }
+  }
+  return { pairs, setPairs, partition, setPartition, pending, setPending, result, setResult, aligned, setAligned, pickSource };
+}
+
 export function useScanWorkbench() {
   const models = useViewerStore(s => s.models), mutationVersion = useViewerStore(s => s.mutationVersion);
   const mutationViews = useViewerStore(s => s.mutationViews);
@@ -42,19 +83,17 @@ export function useScanWorkbench() {
   const sources = useMemo(() => nativeAppearanceScanSources(models), [models]);
   const targets = useMemo(() => [...models.values()].filter(model => model.ifcDataStore && !/\.glb$/i.test(model.sourceFile?.name ?? '')), [models]);
   const [sourceId, setSourceId] = useState(''), [targetId, setTargetId] = useState(''), [restart, setRestart] = useState(0);
-  const [session, setSession] = useState<ScanSession | null>(null), [pairs, setPairs] = useState<ScanPair[]>([]);
-  const [partition, setPartition] = useState<'fit' | 'check'>('fit');
-  const [pending, setPending] = useState<{ point: ScanLandmark; partition: 'fit' | 'check' } | null>(null);
-  const [result, setResult] = useState<{ request: ScanRegistrationRequest; report: ScanRegistrationReport } | null>(null);
+  const [session, setSession] = useState<ScanSession | null>(null);
   const [taskBusy, setBusy] = useState(false), [stale, setStale] = useState(false), [previewReady, setPreviewReady] = useState(false);
-  const [status, setStatus] = useState<ScanWorkflowMessage>(() => CHOOSE_MODELS_STATUS), [error, setError] = useState(false), [aligned, setAligned] = useState(false);
+  const [status, setStatus] = useState<ScanWorkflowMessage>(() => CHOOSE_MODELS_STATUS), [error, setError] = useState(false);
   const appearanceRun = useAsyncRun();
   const { reset: resetAppearance } = appearanceRun;
   const busy = taskBusy || appearanceRun.busy;
   const planner = useRef<ReturnType<typeof createAppearancePlanner> | null>(null), operation = useRef<AbortController | null>(null);
   const ownAppearance = useRef(false);
   const recovery = useRef<{ request: ScanRegistrationRequest; rebind: (next: ScanSession) => void } | null>(null);
-  const rows = useRef(pairs); rows.current = pairs;
+  const { pairs, setPairs, partition, setPartition, pending, setPending, result, setResult, aligned, setAligned, pickSource } =
+    useScanPicking(session, stale, busy, setError, setStatus);
   useEffect(() => { const p = createAppearancePlanner(); planner.current = p; return () => { operation.current?.abort(); p.dispose(); planner.current = null; }; }, []);
   if (!sourceId && sources[0]) setSourceId(sources[0].id);
   if (!targetId && targets[0]) setTargetId(targets[0].id);
@@ -106,32 +145,6 @@ export function useScanWorkbench() {
     if (invalidSession && invalidSession === session) { operation.current?.abort(); planner.current?.cancel(); }
   }, [invalidSession, session]);
 
-  useEffect(() => {
-    if (!pending || !session || stale) return;
-    const renderer = getGlobalRenderer();
-    if (!renderer) return;
-    const canvas = renderer.getCanvas();
-    let down: { x: number; y: number; id: number } | null = null;
-    const start = (event: PointerEvent) => { if (event.button !== 0) return; down = { x: event.clientX, y: event.clientY, id: event.pointerId }; };
-    const pick = (event: PointerEvent) => {
-      if (!down || down.id !== event.pointerId || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
-      down = null; event.preventDefault(); event.stopImmediatePropagation();
-      try {
-        const rect = canvas.getBoundingClientRect(), target = targetLandmark(session, renderer, event.clientX - rect.left, event.clientY - rect.top);
-        if (!target) return;
-        setPairs(appendNativeScanPair(rows.current,pending,target)); setPending(null); setResult(null); setAligned(false); setError(false); setStatus(translated('appearance.scan.status.pairAdded'));
-      } catch (failure) { setError(true); setStatus(scanFailureMessage(failure)); }
-    };
-    canvas.addEventListener('pointerdown', start, true); canvas.addEventListener('pointerup', pick, true);
-    return () => { canvas.removeEventListener('pointerdown', start, true); canvas.removeEventListener('pointerup', pick, true); };
-  }, [pending, session, stale]);
-  /** The preview resolves its own pick (triangle barycentrics or a retained point) into a native-frame landmark. */
-  function pickSource(landmark: ScanLandmark) {
-    if (!session || stale || busy || aligned) return;
-    if (!getGlobalRenderer()) { setError(true); setStatus(translated('appearance.scan.status.viewNotReady')); return; }
-    try { session.validate(); setPending({ point: landmark, partition }); setError(false); setStatus(translated('appearance.scan.status.pickIfcPoint')); }
-    catch (failure) { setError(true); setStatus(raw(message(failure))); }
-  }
   async function calculate() {
     if (!session || !planner.current || busy || stale) return;
     const controller = new AbortController(); operation.current = controller;

@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Bypassing the pinned ArcGIS data host check must fail the Prague URL pinning tests.",
+  "key": "packages/site-context/src/providers/prague/catalog.ts",
+  "mutation": "tests/evidence/14522-prague-url-pin/regression.oracle.patch",
+  "test": "packages/site-context/test/prague.test.ts"
+}

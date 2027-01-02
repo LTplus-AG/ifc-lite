@@ -1605,13 +1605,16 @@ describe('MergedExporter', () => {
       const imperial = buildModel('imp', 'Imperial', [
         [1, 'IFCPROJECT', `#1=IFCPROJECT('${guid('impProj')}',$,'Imp',$,$,$,$,$,#2);`],
         [2, 'IFCUNITASSIGNMENT', '#2=IFCUNITASSIGNMENT((#3,#5));'],
-        [3, 'IFCSIUNIT', '#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.FOOT.);'],
+        [3, 'IFCCONVERSIONBASEDUNIT', "#3=IFCCONVERSIONBASEDUNIT(#12,.LENGTHUNIT.,'FOOT',#11);"],
         [4, 'IFCSIUNIT', '#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);'],
         [5, 'IFCCONVERSIONBASEDUNIT', "#5=IFCCONVERSIONBASEDUNIT(#9,.AREAUNIT.,'SQUARE FOOT',#6);"],
         [6, 'IFCMEASUREWITHUNIT', '#6=IFCMEASUREWITHUNIT(IFCAREAMEASURE(0.09290304),#4);'],
         [7, 'IFCELEMENTQUANTITY', `#7=IFCELEMENTQUANTITY('${guid('impQto')}',$,'Q',$,$,(#8));`],
         [8, 'IFCQUANTITYAREA', "#8=IFCQUANTITYAREA('Area',$,$,10.,$);"],
-        [9, 'IFCDIMENSIONALEXPONENTS', '#9=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);'],
+        [9, 'IFCDIMENSIONALEXPONENTS', '#9=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);'],
+        [10, 'IFCSIUNIT', '#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);'],
+        [11, 'IFCMEASUREWITHUNIT', '#11=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#10);'],
+        [12, 'IFCDIMENSIONALEXPONENTS', '#12=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);'],
       ]);
       imperial.lengthUnitScale = 0.3048;
 
@@ -1652,9 +1655,12 @@ describe('MergedExporter', () => {
       const feet = buildModel('feet', 'Feet', [
         [1, 'IFCPROJECT', `#1=IFCPROJECT('${guid('ftProj')}',$,'Feet',$,$,$,$,$,#2);`],
         [2, 'IFCUNITASSIGNMENT', '#2=IFCUNITASSIGNMENT((#3));'],
-        [3, 'IFCSIUNIT', '#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.FOOT.);'],
+        [3, 'IFCCONVERSIONBASEDUNIT', "#3=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'FOOT',#7);"],
         [4, 'IFCWALL', `#4=IFCWALL('${guid('ftWall')}',$,'FW',$,$,#5,$,$);`],
         [5, 'IFCCARTESIANPOINT', '#5=IFCCARTESIANPOINT((5.,0.,0.));'],
+        [6, 'IFCSIUNIT', '#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);'],
+        [7, 'IFCMEASUREWITHUNIT', '#7=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#6);'],
+        [8, 'IFCDIMENSIONALEXPONENTS', '#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);'],
       ]);
       feet.lengthUnitScale = 0.3048;
       const metre = buildModel('m', 'Metre', [

@@ -8,6 +8,7 @@
  * Manages BCF topics, comments, and viewpoints.
  */
 
+import type { PanelSource } from '../../lib/bcf-publication/panel-topic.js';
 import type { StateCreator } from 'zustand';
 import { safeStorageGet, safeStorageSet } from '../../utils/safeStorage.js';
 import type {
@@ -25,6 +26,7 @@ import { createBcfAutosave, type BcfAutosaveStatus } from '../../lib/bcf-project
 export interface BCFSliceState {
   /** Current BCF project */
   bcfProject: BCFProject | null;
+  bcfServerSource: PanelSource | null;
   bcfAutosaveStatus: BcfAutosaveStatus;
   /** Currently active topic GUID */
   activeTopicId: string | null;
@@ -40,11 +42,13 @@ export interface BCFSliceState {
   bcfAuthor: string;
   /** Whether 3D overlay markers are shown in the viewport */
   bcfOverlayVisible: boolean;
+  /** Someone outside the panel asked for the form of a new topic; the panel opens it and takes this back. */
+  bcfTopicFormRequested: boolean;
 }
 
 export interface BCFSlice extends BCFSliceState {
   // Project actions
-  setBcfProject: (project: BCFProject | null) => void;
+  setBcfProject: (project: BCFProject | null, source?: PanelSource) => void;
   clearBcfProject: () => Promise<boolean>;
   initializeBcfAutosave: () => Promise<boolean>;
   flushBcfAutosave: () => Promise<boolean>;
@@ -53,6 +57,8 @@ export interface BCFSlice extends BCFSliceState {
   setActiveTopic: (topicId: string | null) => void;
   addTopic: (topic: BCFTopic) => void;
   updateTopic: (topicId: string, updates: Partial<BCFTopic>) => void;
+  /** Set the numbers a server assigned. Not an edit by the user, so the modification dates stay (#15994). */
+  numberTopics: (numbers: ReadonlyMap<string, Pick<BCFTopic, 'index' | 'serverAssignedId'>>) => void;
   deleteTopic: (topicId: string) => void;
 
   // Comment actions
@@ -96,7 +102,7 @@ const getDefaultBcfAuthor = (): string => {
 
 export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, get) => {
   const autosave = createBcfAutosave(() => get().bcfProject,
-    bcfProject => set({ bcfProject, activeTopicId: null, activeViewpointId: null }),
+    bcfProject => set({ bcfProject, bcfServerSource: null, activeTopicId: null, activeViewpointId: null }),
     bcfAutosaveStatus => set({ bcfAutosaveStatus }));
   const editProject = (edit: (state: BCFSlice) => Partial<BCFSlice>) => {
     const before = get().bcfProject;
@@ -104,16 +110,17 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
     if (before !== get().bcfProject) autosave.changed();
   };
   const clearBcfProject = () => autosave.clear(() => {
-    set({ bcfProject: null, activeTopicId: null, activeViewpointId: null, bcfError: null });
+    set({ bcfProject: null, bcfServerSource: null, activeTopicId: null, activeViewpointId: null, bcfError: null });
   });
-  const setBcfProject = (bcfProject: BCFProject | null) => {
+  const setBcfProject = (bcfProject: BCFProject | null, source?: PanelSource) => {
     if (!bcfProject) { void clearBcfProject(); return; }
-    set({ bcfProject, activeTopicId: null, activeViewpointId: null, bcfError: null });
+    set({ bcfProject, bcfServerSource: source ?? null, activeTopicId: null, activeViewpointId: null, bcfError: null });
     autosave.changed(true);
   };
   return {
     // Initial state
     bcfProject: null,
+    bcfServerSource: null,
     bcfAutosaveStatus: 'idle',
     activeTopicId: null,
     activeViewpointId: null,
@@ -122,6 +129,7 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
     bcfError: null,
     bcfAuthor: getDefaultBcfAuthor(),
     bcfOverlayVisible: false,
+    bcfTopicFormRequested: false,
 
     // Project actions
     setBcfProject,
@@ -169,6 +177,16 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
           topics: newTopics,
         },
       };
+    }),
+
+    numberTopics: (numbers) => editProject((state) => {
+      if (!state.bcfProject) return state;
+      const topics = new Map(state.bcfProject.topics);
+      for (const [guid, number] of numbers) {
+        const topic = topics.get(guid);
+        if (topic) topics.set(guid, { ...topic, ...number });
+      }
+      return { bcfProject: { ...state.bcfProject, topics } };
     }),
 
     deleteTopic: (topicId) => editProject((state) => {

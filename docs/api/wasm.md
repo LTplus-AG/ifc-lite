@@ -1,6 +1,8 @@
 # WASM Bindings API
 
-API documentation for the WebAssembly bindings.
+API documentation for the low-level WebAssembly bindings (`@ifc-lite/wasm`).
+
+> **Most apps should not call `@ifc-lite/wasm` directly.** Use `openModel` for scripts and close the session in `finally`. For a viewer or pipeline use `parseModel` for data and `GeometryProcessor` for geometry. Dispose the processor in `finally`. For raw bindings use `@ifc-lite/wasm`.
 
 ## Overview
 
@@ -70,15 +72,23 @@ out-pointer call. Rust consumers also need to handle the extraction APIs' new
 
 ### Automatic Loading
 
-The TypeScript packages handle WASM loading automatically:
+`parseModel` reads STEP or IFCZIP bytes without requiring you to initialise WASM. `GeometryProcessor.processAdaptive` initialises the geometry engine when needed:
 
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 
-// WASM is loaded automatically
-const parser = new IfcParser();
-await parser.parseColumnar(buffer);
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
+
+// Check record-scan completeness before using counts
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan: ${report.completeness}`);
+}
 ```
+
+Other ways: use `new IfcParser().parseColumnar(buffer)` only when you want to read a damaged file on purpose.
 
 ### Manual Loading
 
@@ -105,17 +115,29 @@ const api = new IfcAPI();
 
 In a worker, initialize the evaluator from `@ifc-lite/wasm/ifcx-param` and call
 `evaluateIfcxParamSlice(definitionJson, valuesJson, profile)`. The evaluator uses
-ifcx-param 0.5.0, and ifc-lite's kernel computes its `difference` and `union`
+ifcx-param 0.6.0, and ifc-lite's kernel computes its `difference` and `union`
 solids. Pass stored input values as a JSON object with quantities in SI units.
 The profile is an array of representation names. The evaluator includes `Body`
 automatically.
 
-An `ok` result includes the source hash, evaluation records and baked children.
+An `ok` result includes `sourceHash`, `bakeProfileDigest`, evaluation records and baked children. The profile digest identifies the effective representation selection for this definition.
 Each child has a name, node path, output digest, flat `Float64Array` positions
 in the occurrence frame, and flat `Uint32Array` triangle indices. The two mesh
 buffers can be transferred to the host with `postMessage`. Other outcomes are
 `load-error`, `evaluation-error` and `pending`, with a diagnostic message and
 the upstream error code and field path when available.
+
+To evaluate the parametric occurrences of a file, create one
+`IfcxParamFile(documents, meshes)` with the strings of its `ifcxparam::definition`
+and `ifcxparam::mesh` attributes, and call
+`evaluate(definitionDigest, path, nodesJson, profile)` for each occurrence, in the
+order of their paths. `nodesJson` holds the occurrence and every node it inherits
+from, by path, each with its own `attributes` and `inherits`. ifcx-param resolves
+the values itself, so it also checks their kinds, the row of a type node and the
+packages it pins. An error of a node has the registry code of ifcx-param and
+names the node and the key in its message. Loaded documents and the per-file
+limits last until `free()`. An evaluation that needs more than about 1 GiB, or a
+file past its limits, gives `pending`.
 
 ## IfcAPI Class
 
@@ -676,7 +698,7 @@ Unsupported effective types remain excluded.
 
 Within a tier, a direct body type such as `SweptSolid` excludes shapes
 typed `MappedRepresentation` in either order, before testing drawability.
-The first drawable item among the remaining shapes wins in document order.
+The first drawable item among the remaining shapes determines the map hint in document order.
 For example, a solid with both labels absent has no type that excludes
 mapped shapes. If it precedes a mapped `Body-FallBack`, its zero hint wins.
 In reverse order, the map ID wins. Giving that legacy solid the
@@ -724,10 +746,34 @@ recovers a block's byte offset. The remaining columns use the following types.
 
 | Field | Type |
 | --- | --- |
-| `prodWorldXyz` | `Float32Array` |
+| `prodWorldXyz` | `Float32Array`, 3 values per product |
+| `prodPoints` | `Float32Array`, 9 values per product |
+| `pendingPoints` | `Float64Array`, 22 values per pending face set |
 | `sharedPlaceMats`, `spatialNodeElevations` | `Float64Array` |
 | `spatialNodeKinds` | `Uint8Array` |
 | `spatialNodeNames` | `string[]` |
+
+`prodWorldXyz` is the origin of the product's placement. Some writers give all
+products one placement and put the real place into the coordinates. `prodPoints`
+then tells where a product is: its first point, and the lowest and the highest
+corner of the box around all its points, through the placement and in the length
+unit of the file. When the first drawable item is a triangulated, triangulated
+irregular or polygonal face set, it supplies the first point. The box includes
+every such face set in the selected representation. Reordering those face sets
+can change the first point while preserving the box. The scanner combines the
+local boxes before applying the complete placement once. If an item is unknown,
+a required point list is unavailable, the first drawable has no face-set points,
+or the placement is incomplete, all nine values are `NaN`.
+
+If only the placement is incomplete, `pendingPoints` retains up to 65,536
+rows per push. Each holds the product row index, the row-major 3×4 affine
+up to the missing parent and the nine local point values. Push the missing
+placement records into a fresh scanner in data mode. Replace the row index
+in each request with the corresponding `prodUnresolvedParent` ID and pass
+up to 16,384 requests to `resolveLateProducts(requests)`. Its `Float32Array`
+holds the world origin and nine world point values per request. Missing
+chains return twelve `NaN` values. For origin-only requests use `NaN` for
+the nine local values. Invalid batch lengths return an empty array.
 
 ### ClashChunkWorker
 
@@ -1128,7 +1174,7 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Bundle | Output directory | When it is built |
 |--------|------------------|------------------|
 | Default engine | `packages/wasm/pkg/` | Always |
-| Geometry core (`@ifc-lite/wasm/core`) | `packages/wasm/pkg-core/` | `BUILD_CORE=1` (set by the release workflow) |
+| Geometry core (`@ifc-lite/wasm/core`) | `packages/wasm/pkg-core/` | `BUILD_CORE=1` (set by the release workflow; for JavaScript and TypeScript use the default `@ifc-lite/wasm` entry point) |
 | Threaded (atomics + shared memory) | `packages/wasm/pkg-threaded/` | `BUILD_THREADED=1` |
 | Retained browser executor (`@ifc-lite/wasm/retained`) | `packages/wasm/pkg-retained/` | `BUILD_RETAINED=1` |
 | Diff (`@ifc-lite/wasm/diff`) | `packages/wasm/pkg-diff/` | Always (separate crate `rust/diff-wasm`) |

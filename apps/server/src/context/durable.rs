@@ -32,9 +32,18 @@ fn key_path(root: &Path, key: &str) -> Result<PathBuf, String> {
     if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) { return Err("invalid artifact key".into()); }
     Ok(root.join(key))
 }
+/// The held cache lock. A child process that another thread is starting keeps a
+/// copy of this handle until it execs, and closing ours leaves the lock with that
+/// copy, so dropping unlocks first. A killed owner runs no `Drop`: the OS releases
+/// its lock when the last handle closes.
+#[derive(Debug)]
+struct WriterLock(File);
+impl Drop for WriterLock {
+    fn drop(&mut self) { let _ = self.0.unlock(); }
+}
 /// OS lock ownership spans quota admission, orphan recovery and atomic publication.
-/// Closing the handle (including process termination) releases the lock.
-fn writer_lock(root: &Path) -> Result<File, String> {
+/// Dropping the lock, or terminating the process, releases it.
+fn writer_lock(root: &Path) -> Result<WriterLock, String> {
     fs::create_dir_all(root).map_err(|e|e.to_string())?;
     if !fs::symlink_metadata(root).map_err(|e|e.to_string())?.is_dir() {
         return Err("cache root must be a directory, not symlink".into());
@@ -51,7 +60,7 @@ fn writer_lock(root: &Path) -> Result<File, String> {
     validate_lock(&path)?;
     if !file.metadata().map_err(|e|e.to_string())?.is_file() { return Err("invalid cache lock handle".into()); }
     file.try_lock().map_err(|e|format!("cache writer busy or lock failed: {e}"))?;
-    Ok(file)
+    Ok(WriterLock(file))
 }
 fn validate_lock(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path).map_err(|e|e.to_string())?;

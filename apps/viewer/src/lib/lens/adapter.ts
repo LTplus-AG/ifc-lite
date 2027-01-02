@@ -20,7 +20,7 @@ import {
   mergeInheritedPropertySets, mergeInheritedQuantitySets,
 } from '@ifc-lite/parser';
 import {
-  isTypeObjectClass, lensMaterialNames, mutatedAttributeValue, ownPropertySetsFor,
+  attributesFor, isTypeObjectClass, lensMaterialNames, mutatedAttributeValue, ownPropertySetsFor, pickPredefinedType,
   quantitySetsFor, resolveCapturedEntityScope, resolveEntityPredefinedType, typePropertySetsFor,
 } from '@ifc-lite/rules';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -93,10 +93,7 @@ export function createLensDataProvider(
   const namedSets = new Map<ModelEntry, ReturnType<typeof createNamedSourceSetReader>>();
   let readingRow = false;
   const namedSetsOf = (entry: ModelEntry, id: number) => {
-    // Even an unedited view uses the live readers, with their own definition
-    // sources and read limits.
-    if (entry.mutationView) return undefined;
-    if (!namedSets.has(entry)) namedSets.set(entry, createNamedSourceSetReader(entry.ifcDataStore));
+    if (!namedSets.has(entry)) namedSets.set(entry, createNamedSourceSetReader(entry.ifcDataStore, entry.mutationView));
     const named = namedSets.get(entry);
     if (readingRow && current?.entry === entry && current.expressId === id) named?.forElement(id);
     return named;
@@ -191,7 +188,7 @@ export function createLensDataProvider(
       // Mutation-aware (#5207) via filter-evaluate-mutations.ts's
       // ownPropertySetsFor, which handles both extraction modes internally.
       if (mutationView || (store.onDemandPropertyMap && store.source?.length > 0)) {
-        const named = namedSetsOf(resolved.entry, id);
+        const named = mutationView && propertySetName.startsWith('/') ? undefined : namedSetsOf(resolved.entry, id);
         const own = findValue(named?.propertySets?.(id, propertySetName)
           ?? ownPropertySetsFor(store, id, mutationView));
         if (own !== undefined) return own;
@@ -228,6 +225,9 @@ export function createLensDataProvider(
       if (!resolved) return undefined;
       const { ifcDataStore: store, mutationView } = resolved.entry;
       const id = resolved.expressId;
+
+      // As in the filter: a class change decides which PredefinedType is in the saved file (#15380).
+      if (attrName === 'PredefinedType' && mutationView?.getEntityTypeMutation?.(id)) return pickPredefinedType(attributesFor(store, id, mutationView));
 
       // Live edit wins (#5207), same lookup filter-evaluate.ts uses.
       const edited = mutatedAttributeValue(mutationView, id, attrName);
@@ -295,7 +295,8 @@ export function createLensDataProvider(
       // Mutation-aware occurrence read (#5207). Type-inherited quantities
       // stay base-only below: search's own qtysFor has no type-quantity
       // overlay to mirror, so this doesn't out-run that model.
-      const own = findIn(namedSetsOf(resolved.entry, id)?.quantitySets?.(id, qsetName) ?? quantitySetsFor(store, id, mutationView));
+      const named = mutationView ? undefined : namedSetsOf(resolved.entry, id);
+      const own = findIn(named?.quantitySets?.(id, qsetName) ?? quantitySetsFor(store, id, mutationView));
       if (own !== undefined) return own;
 
       // Type-inherited qsets (Qto_*BaseQuantities is sometimes attached to

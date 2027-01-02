@@ -12,7 +12,7 @@
 import { checkIfcxGeoreference, type IfcxGeoreference } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-  extractGeoreferencingOnDemand, extractLengthUnitScale, inferMapUnitScaleFromLabel, mapAxisPair,
+  extractGeoreferencingOnDemand, extractLengthUnitScale, georeferenceLengthUnitScale, inferMapUnitScaleFromLabel, mapAxisPair,
   type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS,
 } from '@ifc-lite/parser';
 import { editsGeoreferenceRecords } from './ifc5-georeference-records.js';
@@ -27,7 +27,7 @@ export interface Ifc5GeoreferenceLeftOut {
    * `epsgCode`: the name of the reference system does not hold exactly one EPSG code.
    * `geographic`: its coordinates are degrees, until the name, Eastings, Northings and a height other than 0 were all edited.
    * `mapUnit`: the map unit cannot be converted to metres.
-   * `incomplete`: these attributes, or the whole record, are missing.
+   * `incomplete`: these attributes, or the whole record, are missing, or the unit of the project it belongs to cannot be read.
    * `invalid`: IFCX does not allow these values, such as a Scale or a factor of 0, or an axis without a direction.
    * `factors`: the factors differ by axis, and the format has one Scale.
    * `recordEdits`: the session edited, deleted or added the IFC records themselves instead of the georeferencing.
@@ -54,6 +54,10 @@ export interface Ifc5GeoreferenceInput {
   applyMutations?: boolean;
   /** For a file laid over its source: only a georeferencing the edits change, and only what is left out of the edits. */
   changesOnly?: boolean;
+  /** For element-only IFCX review, report each omitted STEP coordinate operation, CRS or
+   * well-known text ID once, including unused alternatives. Unit and property edits can
+   * still affect exported values even when `leftOut` reports `recordEdits`. */
+  onOmittedRecord?: (entityId: number) => void;
 }
 
 type Edits = NonNullable<StepGeoreferencingOptions['georefMutations']>;
@@ -104,7 +108,9 @@ function convert(
 ): Ifc5Georeference {
   const { projectedCRS: crsEdits = {}, mapConversion: mapEdits = {} } = edits;
   const crs = source?.projectedCRS || Object.keys(crsEdits).length ? { ...source?.projectedCRS, ...crsEdits } : undefined;
-  const map = source?.mapConversion || Object.keys(mapEdits).length ? { ...source?.mapConversion, ...mapEdits } : undefined;
+  // Edits of a project whose units cannot be read are in no unit that could be converted (#14634).
+  const unreadable = source?.projectLengthUnitScale === null && source.source !== 'siteLocation';
+  const map = unreadable ? undefined : source?.mapConversion || Object.keys(mapEdits).length ? { ...source?.mapConversion, ...mapEdits } : undefined;
   if (!crs && !map) return { leftOut: [] };
   const leftOut: Ifc5GeoreferenceLeftOut[] = [];
   const refuse = (reason: Reason, attributes: string[], value?: string): void => { leftOut.push({ reason, attributes, ...(value === undefined ? {} : { value }) }); };
@@ -124,7 +130,8 @@ function convert(
     const old = COORDINATES.filter((field) => mapEdits[field] === undefined && (field !== 'orthogonalHeight' || map[field] !== 0));
     if (old.length) refuse('geographic', old.map(inIfc));
   }
-  const projectScale = lengthUnitScale(dataStore);
+  // The unit of the project the georeference belongs to (#14634).
+  const projectScale = georeferenceLengthUnitScale(source, lengthUnitScale(dataStore));
   const unit = mapUnitScale(source, crsEdits.mapUnit, projectScale);
   if (unit === undefined) refuse('mapUnit', ['MapUnit'], crsEdits.mapUnit);
   if (leftOut.length || !crs || !map || !code || unit === undefined) return { leftOut };
@@ -174,7 +181,7 @@ export function resolveIfc5Georeference(input: Ifc5GeoreferenceInput): Ifc5Geore
 }
 
 function resolve(
-  { dataStore, mutationView, georefMutations, changesOnly }: Ifc5GeoreferenceInput,
+  { dataStore, mutationView, georefMutations, changesOnly, onOmittedRecord }: Ifc5GeoreferenceInput,
   base: GeoreferenceInfo | null,
   source: GeoreferenceInfo | null,
   dropped: boolean,
@@ -189,7 +196,8 @@ function resolve(
     ]),
   };
   const edited = Object.keys({ ...edits.projectedCRS, ...edits.mapConversion }).length > 0;
-  if (editsGeoreferenceRecords(dataStore, mutationView, source, edited || dropped || Boolean(source?.mapConversion || source?.projectedCRS))) {
+  const inUse = edited || dropped || Boolean(source?.mapConversion || source?.projectedCRS);
+  if (editsGeoreferenceRecords(dataStore, mutationView, source, inUse, onOmittedRecord)) {
     return { leftOut: [{ reason: 'recordEdits', attributes: [] }] };
   }
   if (changesOnly && !edited && !dropped) return { leftOut: [] };

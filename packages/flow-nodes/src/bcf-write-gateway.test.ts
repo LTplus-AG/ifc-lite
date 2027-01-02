@@ -5,6 +5,7 @@
 // #6896: BCF write nodes share the host's durable write path and never
 // re-send a write whose earlier outcome is unknown.
 
+import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { parseCapabilities } from '@ifc-lite/extensions';
 import { runFlow, type FlowDocument } from '@ifc-lite/flow';
@@ -83,5 +84,189 @@ describe('bcf write nodes and the host write gateway (#6896)', () => {
       expect(result.ok).toBe(false);
       expect(result.reports.find((r) => r.nodeId === 'n')?.error).toMatch(/outcome unknown/);
     }
+  });
+
+  it('preserves a gateway refusal with redacted reason, parameters and nested refusals, dropping raw causes', async () => {
+    const token = 'literal"token\\path';
+    const escaped = JSON.stringify(token).slice(1, -1);
+    const gateway: BcfWriteGateway = {
+      write: async () => {
+        const raw = new Error(`boom ${token}`, { cause: new Error(`raw cause ${token}`) });
+        Object.assign(raw, {
+          refusal: {
+            reason: `gateway refused ${token}`,
+            message: {
+              labelKey: 'workflowRefusal.bcf.outcomeUnknown.createTopic',
+              params: {
+                node: 'bcf.createTopic',
+                dialog: { reason: 'BCF drafts & publication', message: { labelKey: 'bcfDrafts.dialog.title' } },
+                detail: {
+                  reason: `inner ${token} and ${escaped}`,
+                  message: {
+                    labelKey: 'featureRefusal.bcf.serverStatus',
+                    params: { host: `host-${escaped}`, status: 503 },
+                  },
+                },
+              },
+            },
+          },
+        });
+        throw raw;
+      },
+    };
+    const caught: unknown[] = [];
+    const grants = parseCapabilities([`network.fetch:${HOST}`]);
+    if (!grants.ok) throw new Error('bad grants');
+    const host: FlowHost = { bim: createFakeBim().bim, networkGrants: grants.value, networkTransport: server().transport, bcfWrites: gateway };
+    const result = await runFlow(
+      doc('bcf.createTopic', { title: 'Redaction check', token }),
+      { host, registry, features: headlessFeatures(), onError: (_entry, err) => { caught.push(err); } },
+    );
+    expect(result.ok).toBe(false);
+    expect(caught).toHaveLength(1);
+    const err = caught[0] as Error & { refusal?: { reason: string; message?: { labelKey: string; params?: Record<string, unknown> } } };
+    expect(err).toBeInstanceOf(Error);
+    expect(err.cause).toBeUndefined();
+    expect(err.message).toContain('[REDACTED]');
+    expect(err.refusal?.reason).toContain('[REDACTED]');
+    expect(err.refusal?.message?.labelKey).toBe('workflowRefusal.bcf.outcomeUnknown.createTopic');
+    const detail = err.refusal?.message?.params?.detail as { reason: string; message?: { labelKey: string; params?: Record<string, unknown> } } | undefined;
+    expect(detail?.reason).toBe('inner [REDACTED] and [REDACTED]');
+    expect(detail?.message?.labelKey).toBe('featureRefusal.bcf.serverStatus');
+    expect(detail?.message?.params?.host).toBe('host-[REDACTED]');
+    expect(detail?.message?.params?.status).toBe(503);
+    const dumped = inspect(err, { depth: null });
+    expect(dumped).not.toContain(token);
+    expect(dumped).not.toContain(escaped);
+  });
+
+  it('drops refusal metadata when a secret appears in labelKey, a parameter name, a nested key or an unknown object', async () => {
+    const token = 'secretMarker99';
+    const cases: Array<{ label: string; refusal: unknown; topDropped: boolean }> = [
+      {
+        label: 'secret in top-level labelKey',
+        topDropped: true,
+        refusal: { reason: `fail ${token}`, message: { labelKey: `workflowRefusal.${token}`, params: { node: 'bcf.createTopic' } } },
+      },
+      {
+        label: 'secret in top-level param name',
+        topDropped: true,
+        refusal: { reason: `fail ${token}`, message: { labelKey: 'workflowRefusal.bcf.storageRefused', params: { [`p_${token}`]: 'x' } } },
+      },
+      {
+        label: 'unknown non-Refusal object in params',
+        topDropped: true,
+        refusal: { reason: `fail ${token}`, message: { labelKey: 'workflowRefusal.bcf.storageRefused', params: { extra: { leaked: token } } } },
+      },
+      {
+        label: 'secret in nested labelKey',
+        topDropped: false,
+        refusal: {
+          reason: `fail ${token}`,
+          message: {
+            labelKey: 'workflowRefusal.bcf.outcomeUnknown.createTopic',
+            params: {
+              node: 'bcf.createTopic',
+              dialog: { reason: 'BCF drafts & publication', message: { labelKey: 'bcfDrafts.dialog.title' } },
+              detail: { reason: `inner ${token}`, message: { labelKey: `featureRefusal.${token}` } },
+            },
+          },
+        },
+      },
+      {
+        label: 'secret in nested param name',
+        topDropped: false,
+        refusal: {
+          reason: `fail ${token}`,
+          message: {
+            labelKey: 'workflowRefusal.bcf.outcomeUnknown.createTopic',
+            params: {
+              node: 'bcf.createTopic',
+              dialog: { reason: 'BCF drafts & publication', message: { labelKey: 'bcfDrafts.dialog.title' } },
+              detail: { reason: `inner ${token}`, message: { labelKey: 'featureRefusal.bcf.serverUnreachable', params: { [`k_${token}`]: 'v' } } },
+            },
+          },
+        },
+      },
+    ];
+    for (const item of cases) {
+      const gateway: BcfWriteGateway = {
+        write: async () => {
+          const raw = new Error(`boom ${token}`);
+          Object.assign(raw, { refusal: item.refusal });
+          throw raw;
+        },
+      };
+      const caught: unknown[] = [];
+      const grants = parseCapabilities([`network.fetch:${HOST}`]);
+      if (!grants.ok) throw new Error('bad grants');
+      const host: FlowHost = { bim: createFakeBim().bim, networkGrants: grants.value, networkTransport: server().transport, bcfWrites: gateway };
+      const result = await runFlow(
+        doc('bcf.createTopic', { title: item.label, token }),
+        { host, registry, features: headlessFeatures(), onError: (_entry, err) => { caught.push(err); } },
+      );
+      expect(result.ok).toBe(false);
+      expect(caught).toHaveLength(1);
+      const err = caught[0] as Error & { refusal?: { reason: string; message?: { params?: { detail?: { message?: unknown } } } } };
+      expect(inspect(err, { depth: null }), item.label).not.toContain(token);
+      expect(err.refusal?.reason, item.label).toBe('fail [REDACTED]');
+      if (item.topDropped) {
+        expect(err.refusal?.message, item.label).toBeUndefined();
+      } else {
+        expect(err.refusal?.message?.params?.detail?.message, item.label).toBeUndefined();
+      }
+    }
+  });
+
+  it('partial-batch bcf.createTopic keeps created GUIDs and carries the redacted inner refusal on cause', async () => {
+    const token = 'batch-secret-token';
+    let calls = 0;
+    const gateway: BcfWriteGateway = {
+      write: async (_intent, send) => {
+        calls++;
+        if (calls === 1) return send();
+        const raw = new Error(`unresolved ${token}`);
+        Object.assign(raw, {
+          refusal: {
+            reason: `unresolved ${token}`,
+            message: {
+              labelKey: 'workflowRefusal.bcf.unresolved',
+              params: {
+                node: 'bcf.createTopic',
+                host: `bcf.example.com/${token}`,
+                dialog: { reason: 'BCF drafts & publication', message: { labelKey: 'bcfDrafts.dialog.title' } },
+              },
+            },
+          },
+        });
+        throw raw;
+      },
+    };
+    const batchDoc: FlowDocument = {
+      flowVersion: 1, id: 'g', name: 'g', capabilities: [`network.fetch:${HOST}`],
+      inputs: [], outputs: [],
+      nodes: [
+        { id: 'csv', type: 'core.string', params: { value: 'title\nFirst topic\nSecond topic\n' } },
+        { id: 'read', type: 'table.readCsv' },
+        { id: 'n', type: 'bcf.createTopic', params: { ...CONN, token } },
+      ],
+      edges: [
+        { from: ['csv', 'value'], to: ['read', 'text'] },
+        { from: ['read', 'table'], to: ['n', 'rows'] },
+      ],
+    };
+    const caught: unknown[] = [];
+    const grants = parseCapabilities(batchDoc.capabilities);
+    if (!grants.ok) throw new Error('bad grants');
+    const host: FlowHost = { bim: createFakeBim().bim, networkGrants: grants.value, networkTransport: server().transport, bcfWrites: gateway };
+    const result = await runFlow(batchDoc, { host, registry, features: headlessFeatures(), onError: (_entry, err) => { caught.push(err); } });
+    expect(result.ok).toBe(false);
+    expect(caught).toHaveLength(1);
+    const err = caught[0] as Error & { bcfPartialBatch?: { count: number; guids: string[] }; cause?: { refusal?: { message?: { labelKey: string; params?: Record<string, unknown> } } } };
+    expect(err.message).toMatch(/failed after creating 1 topic\(s\) \[G1\]: unresolved \[REDACTED\]/);
+    expect(err.bcfPartialBatch).toEqual({ count: 1, guids: ['G1'] });
+    expect(err.cause?.refusal?.message?.labelKey).toBe('workflowRefusal.bcf.unresolved');
+    expect(err.cause?.refusal?.message?.params?.host).toBe('bcf.example.com/[REDACTED]');
+    expect(inspect(err, { depth: null })).not.toContain(token);
   });
 });

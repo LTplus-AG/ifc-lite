@@ -23,7 +23,7 @@ import {
   countDecimalDigits,
 } from './digit-facets.js';
 import { isStrictNumericLiteral } from './comparators.js';
-import { numericValueOf } from './match-bounds.js';
+import { firstUnsafeIntegerBound, numericValueOf, unicodeCharLength } from './match-bounds.js';
 import { compareOrdered, isOrderedValue } from './xsd-order.js';
 
 /**
@@ -104,6 +104,10 @@ function getBoundsMismatchReason(
       `(every value is being rejected until it is corrected, not just "${actualValue}")`
     );
   }
+  const unsafe = firstUnsafeIntegerBound(constraint);
+  if (unsafe !== undefined) {
+    return `xs:${unsafe.facet}="${unsafe.value}" is outside the safe integer range for ${constraint.base ?? 'xs:integer'} and cannot be evaluated safely`;
+  }
 
   // `matchBounds` reads the length facets first and rejects on them before
   // any bound, so a text that breaks one is named by its length (#13031).
@@ -180,18 +184,19 @@ function getLengthMismatchReason(
     return undefined;
   }
   const text = String(actualValue);
+  const charLen = unicodeCharLength(text);
   const violations: string[] = [];
-  if (constraint.length !== undefined && text.length !== constraint.length) {
+  if (constraint.length !== undefined && charLen !== constraint.length) {
     violations.push(`must have exactly ${constraint.length} characters`);
   }
-  if (constraint.minLength !== undefined && text.length < constraint.minLength) {
+  if (constraint.minLength !== undefined && charLen < constraint.minLength) {
     violations.push(`must have at least ${constraint.minLength} characters`);
   }
-  if (constraint.maxLength !== undefined && text.length > constraint.maxLength) {
+  if (constraint.maxLength !== undefined && charLen > constraint.maxLength) {
     violations.push(`must have at most ${constraint.maxLength} characters`);
   }
   return violations.length > 0
-    ? `"${text}" (${text.length} characters) ${violations.join(' and ')}`
+    ? `"${text}" (${charLen} characters) ${violations.join(' and ')}`
     : undefined;
 }
 
@@ -324,6 +329,10 @@ function formatBounds(constraint: IDSBoundsConstraint): string {
   if (constraint.unparseableFacets !== undefined && constraint.unparseableFacets.length > 0) {
     const facets = formatUnparseableFacets(constraint.unparseableFacets);
     return `a value satisfying the xs:restriction — currently unparseable: ${facets} ${notReadableAs(constraint)}`;
+  }
+  const unsafe = firstUnsafeIntegerBound(constraint);
+  if (unsafe !== undefined) {
+    return `a value satisfying the xs:restriction — unsupported unsafe integer bound xs:${unsafe.facet}="${unsafe.value}" for ${constraint.base ?? 'xs:integer'}`;
   }
 
   const parts: string[] = [];

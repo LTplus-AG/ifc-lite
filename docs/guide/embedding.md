@@ -1,6 +1,15 @@
 # Embedding the Viewer
 
-The embed viewer (`apps/viewer-embed`) is a stripped-down IFClite viewer for an `<iframe>`, for example in a dashboard or BI tool that allows custom iframes. A host page controls it over `postMessage`:
+Choose the integration that matches how much of IFClite you want in your page:
+
+| Option | Use it for | Guide |
+|---|---|---|
+| `@ifc-lite/embed-sdk` (`apps/viewer-embed`) | Small, read-only 3D view in an `<iframe>` (dashboards, BI tools, portals) | This page |
+| `@ifc-lite/host-protocol` (full `apps/viewer`) | Embedding the full viewer app with deployment config, saved views and clash workflows | [Configuring a Deployment](./viewer-deployment-config.md#talking-to-the-embedding-page) |
+| `@ifc-lite/renderer` | Building your own WebGPU viewer directly from packages | [Rendering](./rendering.md) |
+| `@ifc-lite/viewer-core` | Opening a local 3D viewer from the command line (`ifc-lite view`) | [3D Viewer & Analysis](./viewer-api.md) |
+
+The embed viewer (`apps/viewer-embed`) is a stripped-down IFClite viewer for an `<iframe>`. A host page controls it over `postMessage`:
 
 - [`@ifc-lite/embed-sdk`](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/embed-sdk/README.md) mounts the iframe and wraps every command in a promise. Use it unless you need the wire protocol.
 - [`@ifc-lite/embed-protocol`](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/embed-protocol/README.md) holds the message types both sides share. Use it when you talk to the iframe yourself.

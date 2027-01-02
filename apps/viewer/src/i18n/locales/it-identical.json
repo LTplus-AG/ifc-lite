@@ -163,6 +163,10 @@
     "value": "your@email.com",
     "reason": "bcf.shared.emailPlaceholder: Literal sample email address demonstrates email syntax; it is not a sentence or an actual recipient."
   },
+  "bcf.topicPublish.target": {
+    "value": "{project} · {server} · {user}",
+    "reason": "bcf.topicPublish.target: Joins the supplied project, server host and account with middle dots; no English prose."
+  },
   "bulkPropertyEditor.type.proxy": {
     "value": "Proxy",
     "reason": "bulkPropertyEditor.type.proxy: Proxy labels the generic IfcBuildingElementProxy type; proxy is also used as the technical Italian noun here."
@@ -182,6 +186,10 @@
   "cesiumGeo.basemap.attributionLinkPlaceholder": {
     "value": "https://…/licence",
     "reason": "cesiumGeo.basemap.attributionLinkPlaceholder: Literal example URL or tile URL template; path segments and coordinate placeholders are executable address syntax."
+  },
+  "cesiumGeo.google.logo": {
+    "value": "Google Maps",
+    "reason": "Google Maps is the product name that the logo shows."
   },
   "cesiumGeo.basemap.urlPlaceholder": {
     "value": "https://example.org/tiles/{z}/{x}/{y}.png",
@@ -482,10 +490,6 @@
   "document.block.idsReportVariantLabel": {
     "value": "Layout",
     "reason": "document.block.idsReportVariantLabel: Layout is an established Italian computing/design noun; any supplied diagnostic value is preserved."
-  },
-  "document.block.topicSourceLabel": {
-    "value": "Topic",
-    "reason": "document.block.topicSourceLabel: Topic is the BCF domain noun, used consistently as an invariable Italian technical borrowing in this catalogue."
   },
   "document.panel.pageSizeA3": {
     "value": "A3",
@@ -1119,6 +1123,10 @@
     "value": "EPSG",
     "reason": "properties.epsgLookup.triggerButton: EPSG is the coordinate reference registry identifier used on its lookup button."
   },
+  "paramPanel.no": {
+    "value": "no",
+    "reason": "paramPanel.no: no is the Italian negative answer as well as the English spelling."
+  },
   "properties.extrusion.no": {
     "value": "No",
     "reason": "properties.extrusion.no: No is the Italian negative answer as well as the English spelling."
@@ -1335,9 +1343,9 @@
     "value": "Rhino 8",
     "reason": "rhinoExport.version.8: Product name and version number; required for exact product recognition when choosing the archive version."
   },
-  "ribbon.commandsShortcut": {
-    "value": "Ctrl+K",
-    "reason": "ribbon.commandsShortcut: Literal keyboard shortcut notation; modifier names and the shortcut key identify physical commands."
+  "ribbon.analyze.lca": {
+    "value": "CO₂ / LCA",
+    "reason": "ribbon.analyze.lca: LCA is the abbreviation Italian practice and standards use for the life cycle assessment, next to the chemical formula."
   },
   "ribbon.tab.file": {
     "value": "File",
@@ -1795,6 +1803,14 @@
     "value": "{gsd} m per pixel",
     "reason": "Italian uses the same wording « per pixel » for a ground sample distance; placeholder and unit symbol only otherwise."
   },
+  "siteContext.coverage.region.austria": {
+    "value": "Austria",
+    "reason": "siteContext.coverage.region.austria: country name, spelled the same in Italian."
+  },
+  "siteContext.coverage.region.vienna": {
+    "value": "Vienna (Austria)",
+    "reason": "siteContext.coverage.region.vienna: city and country name, spelled the same in Italian."
+  },
   "siteContext.plan.label": {
     "value": "{layer} · {count}",
     "reason": "The placeholders already contain localized labels and counts."
@@ -1806,6 +1822,18 @@
   "exportCommands.cityjson.label": {
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
+  },
+  "exportWarning.unit.list": {
+    "value": "{units}, {next}",
+    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
+  },
+  "exportWarning.unit.area": {
+    "value": "area",
+    "reason": "The Italian word for this quantity is spelled like the English one."
+  },
+  "exportWarning.unit.volume": {
+    "value": "volume",
+    "reason": "The Italian word for this quantity is spelled like the English one."
   },
   "exportWarning.andAlso": {
     "value": "{line} {next}",

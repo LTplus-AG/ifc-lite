@@ -75,7 +75,7 @@ const renderer = new Renderer(canvas);
 // Initialize WebGPU
 await renderer.init();
 
-// Add meshes (from parser or server)
+// Add meshes. The Quick Start shows how to get them from a file and which ones to leave out.
 renderer.addMeshes(meshes);
 
 // Fit camera to model
@@ -1180,8 +1180,8 @@ Frustum culling is enabled by passing a spatial index to render options:
 ```typescript
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 
-// Build spatial index from meshes
-const spatialIndex = buildSpatialIndex(geometryResult.meshes);
+// Build the spatial index from the same meshes you loaded into the renderer
+const spatialIndex = buildSpatialIndex(meshes);
 
 // Enable frustum culling in render
 renderer.render({
@@ -1227,6 +1227,7 @@ const index: SpatialIndex = buildSpatialIndex([]);
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 import { Renderer } from '@ifc-lite/renderer';
 
@@ -1236,13 +1237,18 @@ await geometry.init();
 // Process geometry
 const geometryResult = await geometry.process(new Uint8Array(buffer));
 
-// Build spatial index for frustum culling
-const spatialIndex = buildSpatialIndex(geometryResult.meshes);
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(geometryResult.meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+
+// Build spatial index for frustum culling, from the same meshes the renderer gets
+const spatialIndex = buildSpatialIndex(model);
 
 // Load geometry into renderer
 const renderer = new Renderer(canvas);
 await renderer.init();
-renderer.loadGeometry(geometryResult);
+renderer.loadGeometry(model);
 
 // Render with frustum culling enabled
 renderer.render({
@@ -1346,12 +1352,20 @@ scene:
 
 ```typescript
 import { decodeInstancedShard } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
 const device = renderer.getGPUDevice();
 
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes, true);
+    // Without type geometry: shapes of IFC type objects that have no place in the building
+    const placed = event.meshes.filter(
+      (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+    );
+    renderer.addMeshes(placed, true);
     for (const bytes of event.instancedShards ?? []) {
       const shard = decodeInstancedShard(new Uint8Array(bytes));
       if (shard && device) renderer.getScene().addInstancedShard(device, shard);
@@ -1359,6 +1373,9 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   }
 }
 ```
+
+With this filter, a file that holds only types (a type library) draws nothing. The
+[streaming example](geometry.md#streaming-example) explains what to do for such a file.
 
 Selection, hide/isolate, section planes, and picking all work on instanced
 occurrences; the renderer mirrors `selectedIds`, `hiddenIds`, and
@@ -1438,8 +1455,10 @@ selected element's analytic directrix, and clearing it with
 The centreline drawing remains visible as x-ray context through section and
 crop cuts. Magnetic snapping to its exact source curve still follows the active
 pick clipping, so a clipped-out part of that drawing is not a snap target.
-Of the six channels, `annotation`, `alignment` and `terrain` grow the bounds;
-`grid`, `dxf` and `centreline` do not.
+Of the eight channels, `annotation`, `alignment` and `terrain` grow the bounds.
+The other channels are `grid`, `dxf`, `roads`, `trees` and `centreline`.
+Use `setLineOverlay('trees', …)` for mapped tree symbols in the overlay line colour.
+Clearing this channel leaves the road outlines intact.
 
 Overlays are drawn through the section plane, the extra cutting planes and the
 clip box unless you opt in to clipping. Set `sectionClipped: true` on a
@@ -1451,10 +1470,34 @@ later upload without it draws unclipped again.
 ## Complete Example
 
 ```typescript
+import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { Renderer } from '@ifc-lite/renderer';
-import { IfcServerClient } from '@ifc-lite/server-client';
+import { IfcServerClient, type MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
-async function createViewer() {
+// Server meshes use snake_case fields; map them to the renderer's MeshData.
+// Keep `origin`: positions are relative to it (position in the mesh frame = origin + position).
+const toRendererMesh = (m: ServerMeshData) => ({
+  expressId: m.express_id,
+  ifcType: m.ifc_type,
+  positions: m.positions,
+  normals: m.normals,
+  indices: m.indices,
+  color: m.color,
+  origin: m.origin,
+  geometryClass: m.geometry_class,
+  geometryItemId: m.geometry_item_id,
+  materialId: m.material_id,
+  material: { metallic: m.metallic, roughness: m.roughness },
+});
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+const isBuilt = (m: ServerMeshData) =>
+  isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
+
+// `file` comes from an <input type="file"> or a drop.
+export async function createViewer(file: File) {
   const canvas = document.getElementById('viewer') as HTMLCanvasElement;
   const renderer = new Renderer(canvas);
   await renderer.init();
@@ -1463,16 +1506,7 @@ async function createViewer() {
   const client = new IfcServerClient({ baseUrl: 'http://localhost:3001' });
   const result = await client.parseParquet(file);
 
-  // Server meshes use snake_case fields (express_id); map them into the
-  // renderer's camelCase MeshData shape before uploading.
-  renderer.addMeshes(result.meshes.map((m) => ({
-    expressId: m.express_id,
-    ifcType: m.ifc_type,
-    positions: m.positions,
-    normals: m.normals,
-    indices: m.indices,
-    color: m.color,
-  })));
+  renderer.addMeshes(result.meshes.filter(isBuilt).map(toRendererMesh));
   renderer.fitToView();
 
   // Visibility and selection state
@@ -1521,7 +1555,8 @@ async function createViewer() {
     }
 
     if (result.snapTarget) {
-      showSnapIndicator(result.snapTarget);
+      const { type, position } = result.snapTarget;
+      console.log(`Snap to ${type}:`, position); // draw your marker here
     }
   });
 
@@ -1559,7 +1594,7 @@ the rest of a host's lifecycle:
 | `onPersistentRenderDegradation(listener)` | Observe rendering that stays degraded |
 | `captureScreenshot()`, `captureColorFrame()` | Capture the canvas as a data URL, or the rendered colour frame |
 | `probeSurface(x, y)` | The world point of the surface under a canvas pixel, or `null` |
-| `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue |
+| `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue. The optional `roads` (`line` and the optional `casing`, sRGB RGBA) colours the `roads` line channel, 2 CSS pixels wide, and, if `casing` is given, its 1-pixel edge; leave `roads` out for the overlay line colour |
 | `setPointCloudOptions(options)`, `setEdlOptions(options)` | Point-cloud display and Eye-Dome Lighting |
 | `getFrameStats()`, `getDiagnostics()` | Statistics of the last frame and renderer diagnostics |
 | `setGpuInstancing(enabled, minOccurrences?)` | Turn GPU instancing on or off. With no threshold it engages immediately. Pass a minimum occurrence count to delay engagement. Returns `false` if instanced geometry is already loaded |
@@ -1579,6 +1614,18 @@ undoing them can rejoin their original cohort. Restoration respects original
 vertex/index allocation bounds and current colors. If replacement allocation
 fails, split batches remain drawable and the renderer reports a warning.
 Cohort metadata is cleared when its entities or scene are removed.
+
+## Retrying entity moves
+
+Use `Scene.demoteCompact({ ids })` to move only the selected entities off compact
+pages before editing them. Omitting the selection demotes all pages.
+
+A synchronous `Scene.withEntityMoves(save => …)` call groups translations and
+rotations with edits to meshes outside the scene. Call `save(mesh, rotates)`
+before changing each external mesh and return the number of moved entities.
+If a step throws, the scene restores the saved CPU arrays and defers GPU-only
+translations until a successful retry. Retry the same group to refresh any
+texture or instance uploads that had already reached the GPU.
 
 ## Model workspace translations
 

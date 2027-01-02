@@ -21,14 +21,39 @@ it('keeps a restored creation between the imported edits and records it only onc
   expect(received.getMutations().filter(row => row.type === 'CREATE_ENTITY')).toEqual([rows[1]]);
 });
 
-it.each([undefined, 'different-creation'])('does not take chronology from a different creation (%s) (#15105)', (creationId) => {
+it('gives a restored creation without a token its only creation row (#15365)', () => {
+  const source = new MutablePropertyView(null, 'source');
+  source.setExpressIdWatermark(10);
+  source.setAttribute(10, 'Name', 'Before');
+  const { expressId, type, attributes } = source.createEntity('IfcWall', ['1A00000000000000000011']);
+  source.setAttribute(11, 'Name', 'After');
+
+  const received = new MutablePropertyView(null, 'received');
+  received.restoreNewEntity({ expressId, type, attributes });
+  received.importMutations(source.exportMutations());
+  received.importMutations(source.exportMutations());
+  const rows = received.getMutations();
+  expect(rows.slice(0, 3).map(row => [row.type, row.entityId])).toEqual([
+    ['UPDATE_ATTRIBUTE', 10], ['CREATE_ENTITY', 11], ['UPDATE_ATTRIBUTE', 11],
+  ]);
+  expect(rows.filter(row => row.type === 'CREATE_ENTITY')).toHaveLength(1);
+  expect(received.getNewEntities()).toHaveLength(1);
+});
+
+it.each([
+  ['a different token', { creationId: 'different-creation' }, {}],
+  ['a row of another class', { creationId: undefined }, { attributeName: 'IfcSlab' }],
+  ['two creation rows', { creationId: undefined }, { again: true }],
+] as const)('does not take chronology from %s (#15105, #15365)', (_, body, change) => {
   const source = new MutablePropertyView(null, 'source');
   const created = source.createEntity('IfcWall', ['1A00000000000000000001']);
+  const [row] = source.getMutations();
+  const mutations = 'again' in change ? [row, { ...row, id: 'second-creation' }] : [{ ...row, ...change }];
   const received = new MutablePropertyView(null, 'received');
-  received.restoreNewEntity({ ...created, creationId });
+  received.restoreNewEntity({ ...created, ...body });
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
-    received.importMutations(source.exportMutations());
+    received.importMutations(JSON.stringify({ modelId: 'source', mutations }));
     expect(received.getMutations()).toHaveLength(0);
     expect(received.getNewEntities()).toHaveLength(1);
   } finally {

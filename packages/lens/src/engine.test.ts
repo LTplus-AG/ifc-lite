@@ -477,6 +477,43 @@ describe('evaluateAutoColorLens', () => {
     expect(labels).toEqual(['Uniclass: EF_25_10', 'Uniclass: EF_25_30']);
   });
 
+  it('groups padded classification codes with their trimmed equivalents', () => {
+    const provider = createMockProvider([{ id: 1, type: 'IfcWall' }, { id: 2, type: 'IfcWall' }]);
+    provider.getClassifications = (id) => [
+      id === 1
+        ? { system: ' Uniclass ', identification: ' EF_25_10 ', name: 'EF_25_10' }
+        : { system: 'Uniclass', identification: 'EF_25_10', name: 'EF_25_10' },
+    ];
+
+    const result = evaluateAutoColorLens({ source: 'classification' }, provider);
+    expect(result.legend.map((e) => e.name)).toEqual(['Uniclass: EF_25_10']);
+  });
+
+  it('keeps leading zeros and uses the first matching reference and first group label', () => {
+    const provider = createMockProvider([1, 2, 3].map(id => ({ id, type: 'IfcWall' })));
+    provider.getClassifications = (id) => [
+      { system: 'Other', identification: 'X' },
+      { system: ' DIN ', identification: id === 3 ? ' 3 ' : ' 03 ', name: id === 2 ? 'Walls' : '  Wände / 壁  ' },
+      { system: 'DIN', identification: '99' },
+    ];
+
+    const result = evaluateAutoColorLens({ source: 'classification', psetName: 'DIN' }, provider);
+    expect(result.legend.map(({ name, count }) => [name, count])).toEqual([
+      ['DIN: 03 (Wände / 壁)', 2],
+      ['DIN: 3 (Wände / 壁)', 1],
+    ]);
+  });
+
+  it('falls back to the system or name when the classification code is missing', () => {
+    const provider = createMockProvider([1, 2, 3].map(id => ({ id, type: 'IfcWall' })));
+    provider.getClassifications = (id) => [
+      { system: id === 1 ? ' DIN ' : ' ', identification: ' ', name: id === 3 ? '' : ' 壁 ' },
+    ];
+
+    const result = evaluateAutoColorLens({ source: 'classification' }, provider);
+    expect(result.legend.map((e) => e.name).sort()).toEqual(['DIN (壁)', '壁']);
+  });
+
   it('drops the parenthetical when the name repeats the full System: Code string (#1469)', () => {
     const entities = [{ id: 1, type: 'IfcWall' }];
     const provider = createMockProvider(entities);

@@ -14,6 +14,7 @@ import { parsePython, PYTEST_MISSING_PATTERN } from './revert-oracle-python.mjs'
 import { ALL_SKIPPED, classifyExecuted } from './revert-oracle-all-skipped.mjs';
 import { processResultGap } from './revert-oracle-process-result.mjs';
 import { loadErrorScope } from './revert-oracle-load-error-scope.mjs';
+import { failedTestNames } from './revert-oracle-failed-tests.mjs';
 
 export const PASS = 'pass';
 export const ASSERTION_FAILURE = 'assertion-failure';
@@ -140,7 +141,8 @@ export function parseRunnerOutput(run) {
   if (parsed.total === null) {
     return { kind: UNPARSEABLE, passed: null, failed: null, total: null, evidence: ['no test summary found in runner output'] };
   }
-  return classifyExecuted(parsed);
+  const executed = classifyExecuted(parsed);
+  return executed.kind === ASSERTION_FAILURE ? { ...executed, failedTests: failedTestNames(family, text) } : executed;
 }
 
 function parseVitest(text) {

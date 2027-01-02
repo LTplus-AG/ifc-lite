@@ -237,3 +237,12 @@ export function parseClassMembers(text, cls) {
   }
   return members;
 }
+
+export function stripExportedFunctionDts(dts, name) {
+  const topRe = new RegExp(
+    `(?:^[ \\t]*\\/\\*\\*(?:(?!\\*\\/)[\\s\\S])*\\*\\/[ \\t]*\\r?\\n)?^export\\s+(?:declare\\s+)?function\\s+${name}\\b[^;]*;[ \\t]*(?:\\r?\\n){1,2}`,
+    'gm',
+  );
+  const initOutputRe = new RegExp(`^[ \\t]*readonly\\s+${name}\\s*:[^;]*;[ \\t]*\\r?\\n?`, 'gm');
+  return dts.replace(topRe, '').replace(initOutputRe, '');
+}

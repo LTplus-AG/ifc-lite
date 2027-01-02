@@ -149,6 +149,25 @@ describe('text that looks like a STEP token (#14669)', () => {
     } finally { model.close(); }
   });
 
+  it('reads script-built wall names before and after saving (#14669)', async () => {
+    const { model, bim, S, storey } = await session();
+    try {
+      const names = ['#12', '.A.', '*', '$', '(#1,#2)', "'", '101', "O’Brien's"];
+      const authored = names.map((Name, i) => {
+        const wall = S.addWall('m', storey, { Start: [0, i, 0], End: [5, i, 0], Thickness: 0.2, Height: 3, Name });
+        const entity = bim.entity(wall)!;
+        expect(entity.name).toBe(Name);
+        return { globalId: entity.globalId, name: Name };
+      });
+      const file = bim.export.ifc();
+      const saved = await openModel(typeof file === 'string' ? new TextEncoder().encode(file) : file, { modelId: 's', disableWorkerScan: true });
+      try {
+        const walls = saved.bim.query().byType('IfcWall').toArray();
+        for (const { globalId, name } of authored) expect(walls.find(w => w.globalId === globalId)?.name).toBe(name);
+      } finally { saved.close(); }
+    } finally { model.close(); }
+  });
+
   it('still reads a bare token as no text', async () => {
     const { model, bim, S } = await session();
     try {

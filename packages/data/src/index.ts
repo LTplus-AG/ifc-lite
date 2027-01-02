@@ -55,7 +55,8 @@ export { firstProjAxis } from './axis2-placement.js';
 // The one PlacementRelTo chain walker (#7791): iterative, visited set, no depth cap.
 export { walkPlacementChain } from './placement-chain.js';
 export type { PlacementChain, PlacementChainEnd, PlacementChainOptions } from './placement-chain.js';
-export type { IfcStoreBase, IfcSourceHeader } from './data-store.js';
+export type { IfcStoreBase, IfcSourceHeader, SharedFileRecords } from './data-store.js';
+export { recordSchemaOf } from './data-store.js';
 export { getAggregatedChildren, collectAggregatedDescendants } from './decomposition.js';
 export type { DecompositionRelationships } from './decomposition.js';
 export { collectSpatialAncestors } from './ancestor-lookup.js';
@@ -150,6 +151,11 @@ export {
   schemaEntityAttributeNames,
   resolveSchemaEntityAttributeNames,
 } from './ifc-schema/entity-attribute-names.js';
+export {
+  resolvePredefinedTypeChoice,
+  type PredefinedTypeResolution,
+  type PredefinedTypeSourceKind,
+} from './ifc-schema/predefined-type-domain.js';
 
 // Raw bundled entity tables — exposed so synchronous consumers (parser
 // categorizer, geometry routers) can walk the inheritance chain across

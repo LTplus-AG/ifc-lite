@@ -65,6 +65,57 @@ describe('ModelRotationBaker', () => {
     }
   });
 
+  it('#14787 leaves every model as it stood, without memory for turning back, when a later one cannot be turned', () => {
+    const two = () => { const value = geometry(); value.meshes.push(...geometry().meshes); return value; };
+    const baker = new ModelRotationBaker(), first = two(), second = two();
+    const both = (rotation: ModelRotation) => new Map([['a', { geometry: first, rotation }], ['b', { geometry: second, rotation }]]);
+    baker.reconcile(new Map([['a', { geometry: first, rotation: OTHER }]]));
+    const stand = () => [first, second].map(({ meshes, coordinateInfo }) => ({ coordinateInfo, meshes: meshes.map((mesh) => ({ ...mesh })) }));
+    const arrays = () => [first, second].flatMap(({ meshes }) => meshes.flatMap(({ positions, normals }) => [positions, normals]));
+    const before = stand(), bytes = structuredClone(before), held = arrays();
+    const { normals } = second.meshes[1];
+    Object.defineProperty(second.meshes[1], 'normals', { configurable: true, enumerable: true, get: () => normals, set() { throw new RangeError('Array buffer allocation failed'); } });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.throws(() => baker.reconcile(both(ROTATION)), RangeError);
+      assert.deepEqual(stand(), bytes);
+      assert.ok(arrays().every((array, i) => array === held[i]), 'the same arrays, so nothing was allocated');
+      assert.deepEqual([baker.holdsCopies('a'), baker.holdsCopies('b')], [true, false]);
+    }
+    assert.deepEqual(baker.reconcile(new Map([['a', { geometry: first, rotation: OTHER }], ['b', { geometry: second, rotation: ZERO_ROTATION }]])), [], 'nothing is left to do for the old headings');
+    Object.defineProperty(second.meshes[1], 'normals', { configurable: true, enumerable: true, writable: true, value: normals });
+    assert.deepEqual(baker.reconcile(both(ROTATION)), ['a', 'b']);
+    const direct = two();
+    new ModelRotationBaker().reconcile(targets(direct, ROTATION));
+    for (const value of [first, second]) assert.deepEqual(value.meshes, direct.meshes);
+  });
+
+  it('#14787 still turns meshes that came in before a turn that failed', () => {
+    const baker = new ModelRotationBaker(), value = geometry(), direct = geometry();
+    baker.reconcile(targets(value, ROTATION));
+    const [late] = geometry().meshes, { normals } = late;
+    value.meshes.push(late);
+    Object.defineProperty(late, 'normals', { configurable: true, enumerable: true, get: () => normals, set() { throw new RangeError('Array buffer allocation failed'); } });
+    assert.throws(() => baker.reconcile(targets(value, ROTATION)), RangeError);
+    Object.defineProperty(late, 'normals', { configurable: true, enumerable: true, writable: true, value: normals });
+    assert.deepEqual(baker.reconcile(targets(value, ROTATION)), ['m']);
+    new ModelRotationBaker().reconcile(targets(direct, ROTATION));
+    assert.deepEqual(value.meshes.map((mesh) => [...mesh.positions]), [...direct.meshes, ...direct.meshes].map((mesh) => [...mesh.positions]));
+  });
+
+  it('#14787 turns every model whole again after memory ran out while the turns were taken off', () => {
+    const two = () => { const value = geometry(); value.meshes.push(...geometry().meshes); return value; };
+    const baker = new ModelRotationBaker(), first = two(), second = two(), models = new Map([['a', first], ['b', second]]);
+    const turned = new Map([...models].map(([id, value]) => [id, { geometry: value, rotation: ROTATION }]));
+    baker.reconcile(turned);
+    const before = structuredClone([first, second]), { normals } = second.meshes[1];
+    Object.defineProperty(second.meshes[1], 'normals', { configurable: true, enumerable: true, get: () => normals, set() { throw new RangeError('Array buffer allocation failed'); } });
+    assert.throws(() => baker.unbake((id) => models.get(id)), RangeError);
+    assert.notDeepEqual(first.meshes, before[0].meshes, 'setup: the first one is unturned');
+    Object.defineProperty(second.meshes[1], 'normals', { configurable: true, enumerable: true, writable: true, value: normals });
+    assert.deepEqual(baker.reconcile(turned), ['a', 'b']);
+    assert.deepEqual([first, second], before);
+  });
+
   it('restores the pristine geometry when the rotation returns to zero', () => {
     const baker = new ModelRotationBaker(), value = geometry();
     const before = snapshot(value);

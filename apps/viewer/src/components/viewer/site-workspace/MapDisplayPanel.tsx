@@ -4,11 +4,13 @@
 
 import { useSyncExternalStore } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import type { CesiumDataSource } from '@/store/slices/cesiumSlice';
+import { availableCesiumSource, type CesiumDataSource } from '@/store/slices/cesiumSlice';
 import type { TranslationKey } from '@/i18n';
 import { useTranslation } from '@/i18n';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { useViewerStore } from '@/store';
+import { Button } from '@/components/ui/button';
+import { createLazyExportDialog } from '@/components/viewer/toolbar/lazy-export-dialog';
 import { GroundXrayControls } from '@/components/viewer/GroundXrayControls';
 import { WorldContextToggle } from '@/components/viewer/site-context/WorldContextToggle';
 import { CustomBasemapEditor } from '@/components/viewer/CustomBasemapEditor';
@@ -22,6 +24,8 @@ const SOURCES: Array<{ value: CesiumDataSource; labelKey: TranslationKey; hintKe
   { value: 'custom-3dtiles', labelKey: 'viewportLighting.sunSkyPanel.cesium.contextSources.custom3dTiles.label', hintKey: 'viewportLighting.sunSkyPanel.cesium.contextSources.custom3dTiles.hint' },
 ];
 
+const IonTokenDialog = createLazyExportDialog(() => import('@/components/viewer/CesiumIonExportDialog').then((m) => ({ default: m.CesiumIonExportDialog })));
+
 export function MapDisplayPanel() {
   const { t } = useTranslation();
   const thirdPartyEnabled = useSyncExternalStore(
@@ -29,31 +33,39 @@ export function MapDisplayPanel() {
     () => isFeatureEnabled('privacy.third-party'),
   );
   const source = useViewerStore((state) => state.cesiumDataSource);
+  const ionToken = useViewerStore((state) => state.cesiumIonToken);
   const setSource = useViewerStore((state) => state.setCesiumDataSource);
 
   if (!thirdPartyEnabled) return null;
+
+  const visibleSources = SOURCES.filter(({ value }) => availableCesiumSource(value, ionToken) === value);
+  const displayedSource = availableCesiumSource(source, ionToken);
 
   return (
     <div className="flex flex-col gap-2 p-3 text-xs">
       <WorldContextToggle forBaseMap />
       <div className="flex flex-col gap-1">
         <span className="text-2xs uppercase tracking-wider text-muted-foreground">{t('viewportLighting.sunSkyPanel.cesium.baseMapLabel')}</span>
-        <Select value={source} onValueChange={(value) => setSource(value as CesiumDataSource)}>
+        <Select value={displayedSource} onValueChange={(value) => setSource(value as CesiumDataSource)}>
           <SelectTrigger
             aria-label={t('viewportLighting.sunSkyPanel.cesium.baseMapAria')}
-            title={t(SOURCES.find((item) => item.value === source)?.hintKey ?? SOURCES[0].hintKey)}
+            title={t(visibleSources.find((item) => item.value === displayedSource)?.hintKey ?? visibleSources[0].hintKey)}
             className="h-7 text-xs"
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {SOURCES.map((item) => <SelectItem key={item.value} value={item.value}>{t(item.labelKey)}</SelectItem>)}
+            {visibleSources.map((item) => <SelectItem key={item.value} value={item.value}>{t(item.labelKey)}</SelectItem>)}
           </SelectContent>
         </Select>
+        <IonTokenDialog
+          surface="location_map"
+          trigger={<Button variant="link" size="sm" className="h-auto justify-start p-0 text-2xs">{t('viewportLighting.sunSkyPanel.cesium.ionToken')}</Button>}
+        />
       </div>
-      <GroundXrayControls source={source} />
-      {source === 'custom' && <CustomBasemapEditor />}
-      {source === 'custom-3dtiles' && <CustomTilesetEditor />}
+      <GroundXrayControls source={displayedSource} />
+      {displayedSource === 'custom' && <CustomBasemapEditor />}
+      {displayedSource === 'custom-3dtiles' && <CustomTilesetEditor />}
     </div>
   );
 }

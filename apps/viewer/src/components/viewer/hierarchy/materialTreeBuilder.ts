@@ -6,9 +6,11 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { buildMaterialUsageIndex } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
 import { entityOwnership } from '@/utils/entity-ownership';
-import { overlayViewFor, type TreeOverlay } from './treeOverlay.js';
-import { resolveTreeGlobalId } from './productTree';
+import { activeTreeView, overlayViewFor, type TreeOverlay } from './treeOverlay.js';
+import { createTreeGlobalIdResolver } from './productTree';
 import type { ExpansionLookup, TreeNode } from './types';
+
+const defaultCollator = new Intl.Collator();
 
 /** Build a flat "By Material" tree: one row per base material (`IfcMaterial`) per independent store (#5888). */
 export function buildMaterialTree(
@@ -29,24 +31,32 @@ export function buildMaterialTree(
     elements: Map<number, number>;
   }
 
-  const byName = new Map<string, MatEntry>();
+  const allEntries: MatEntry[] = [];
+  const byModelAndName = new Map<string, Map<string, MatEntry>>();
   const processDataStore = (dataStore: IfcDataStore, ownerModelIds: string[]) => {
     const modelId = ownerModelIds[0];
     const applyGeomFilter = geometryReadyModelIds
       ? ownerModelIds.some((owner) => geometryReadyModelIds.has(owner))
       : !!geometricIds && geometricIds.size > 0;
     const usage = buildMaterialUsageIndex(dataStore);
-    const owns = entityOwnership(dataStore, overlayViewFor(overlay, modelId));
+    const activeView = activeTreeView(overlayViewFor(overlay, modelId));
+    const owns = entityOwnership(dataStore, activeView);
+    const toGlobal = createTreeGlobalIdResolver(modelId, models);
+    let modelEntries = byModelAndName.get(modelId);
+    if (!modelEntries) {
+      modelEntries = new Map<string, MatEntry>();
+      byModelAndName.set(modelId, modelEntries);
+    }
     for (const u of usage.values()) {
-      const key = JSON.stringify([modelId, u.name]);
-      let entry = byName.get(key);
+      let entry = modelEntries.get(u.name);
       if (!entry) {
         entry = { name: u.name, modelIds: ownerModelIds, ifcClass: u.ifcClass, materialId: u.id, elements: new Map() };
-        byName.set(key, entry);
+        modelEntries.set(u.name, entry);
+        allEntries.push(entry);
       }
       for (const { entityId } of u.entries) {
         if (!owns(entityId)) continue;
-        const globalId = resolveTreeGlobalId(modelId, entityId, models);
+        const globalId = toGlobal(entityId);
         if (applyGeomFilter && !geometricIds!.has(globalId)) continue;
         entry.elements.set(globalId, entityId);
       }
@@ -68,8 +78,8 @@ export function buildMaterialTree(
   }
 
   const nodes: TreeNode[] = [];
-  const entries = Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name) || a.modelIds[0].localeCompare(b.modelIds[0]));
-  for (const entry of entries) {
+  allEntries.sort((a, b) => defaultCollator.compare(a.name, b.name) || defaultCollator.compare(a.modelIds[0], b.modelIds[0]));
+  for (const entry of allEntries) {
     if (entry.elements.size === 0) continue;
     nodes.push({
       id: `material-${entry.modelIds[0]}-${entry.materialId}`,

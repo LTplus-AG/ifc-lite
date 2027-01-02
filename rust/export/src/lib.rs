@@ -45,6 +45,7 @@ mod gltf;
 mod hbjson;
 mod ident;
 mod ifc5;
+mod ifc5_properties;
 mod json;
 mod jsonld;
 mod kmz;
@@ -66,6 +67,8 @@ mod openings;
 #[cfg(feature = "parquet-bos")]
 mod parquet_bos;
 mod rooms;
+mod relation_set_split;
+mod relation_settlement;
 pub mod rooted_type;
 mod scene_input;
 mod schema_attr_maps;
@@ -128,6 +131,7 @@ mod step_index;
 mod step_json;
 mod step_log;
 mod step_record_frame;
+mod step_reference_list;
 mod step_slot;
 mod step_text;
 mod step_map_transform;
@@ -226,7 +230,7 @@ pub use step_log::{
 pub use usd::{export_usd, UsdOptions};
 pub use rhino::{build_rhino_scene, RhinoScene, RhinoSceneOptions};
 
-use ifc_lite_geometry::extract_profiles;
+use ifc_lite_processing::extract_profiles;
 
 /// The Model `identifier` for `name` (the Ladybug grammar, see [`ident`]); the
 /// unrestricted `display_name` keeps `name` itself.

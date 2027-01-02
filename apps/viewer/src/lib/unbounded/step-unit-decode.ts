@@ -8,6 +8,7 @@
  * STEP hydration.
  */
 
+import { EntityExtractor, unitSiOffset } from '@ifc-lite/parser';
 import {
   scanStepRecordsBytes,
   scanStepRecordsBytesWithState,
@@ -75,7 +76,7 @@ const CONVERSION_UNIT_SYMBOLS: Readonly<Record<string, string>> = {
   'TON-METRIC': 't', TONNE: 't', FAHRENHEIT: '°F', 'DEGREE FAHRENHEIT': '°F',
 };
 
-const UNIT_RECORD_TYPES = new Set([
+export const UNIT_RECORD_TYPES: ReadonlySet<string> = new Set([
   'IFCPROJECT',
   'IFCUNITASSIGNMENT',
   'IFCSIUNIT',
@@ -160,6 +161,9 @@ export function resolveExplicitUnit(
     const baseId = parseExplicitUnitRef(mArgs[1]).refId;
     const base = baseId ? resolveExplicitUnit(baseId, unitRecs, depth + 1) : null;
     if (factor === null || factor <= 0 || !base || base.siScale === undefined) return null;
+    // A unit over one with its own zero (°C, °F) would need both offsets: unknown, as in the parser.
+    const zero = unitSiOffset({ symbol: base.symbol, siOffset: base.siOffset }, 'THERMODYNAMICTEMPERATUREUNIT');
+    if (base.siOffset || (zero && rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET')) return null;
     const symbol = conversionUnitSymbol(args[2]) || base.symbol;
     const siScale = factor * base.siScale;
     if (rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
@@ -198,16 +202,30 @@ export function collectNextUnitHopRefs(unitRecs: ReadonlyMap<number, DecodedStep
   const ids = new Set<number>();
   for (const rec of unitRecs.values()) {
     if (ids.size >= limit) break;
-    const args = splitStepArgs(rec.body);
-    let refId: number | null = null;
-    if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
-      refId = parseExplicitUnitRef(args[3]).refId;
-    } else if (rec.upperType === 'IFCMEASUREWITHUNIT') {
-      refId = parseExplicitUnitRef(args[1]).refId;
-    }
+    const refId = nextUnitHopRef(rec);
     if (refId !== null && !unitRecs.has(refId)) ids.add(refId);
   }
   return Array.from(ids);
+}
+
+function nextUnitHopRef(rec: DecodedStepRecord): number | null {
+  if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
+    return parseExplicitUnitRef(splitStepArgs(rec.body)[3]).refId;
+  }
+  if (rec.upperType === 'IFCMEASUREWITHUNIT') return parseExplicitUnitRef(splitStepArgs(rec.body)[1]).refId;
+  return null;
+}
+
+export function projectUnitReferences(rec: DecodedStepRecord): number[] {
+  const slot = rec.upperType === 'IFCPROJECT' ? 8 : rec.upperType === 'IFCMEASUREWITHUNIT' ? 1
+    : rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET' ? 3 : undefined;
+  if (slot === undefined && rec.upperType !== 'IFCUNITASSIGNMENT') return [];
+  const bytes = new TextEncoder().encode(`#${rec.expressId}=${rec.upperType}${rec.body};`);
+  const ref = { expressId: rec.expressId, type: rec.upperType, byteOffset: 0, byteLength: bytes.length, lineNumber: 0 };
+  const extractor = new EntityExtractor(bytes);
+  if (slot === undefined) return extractor.referencesInList(ref, 0);
+  const id = extractor.extractEntity(ref)?.attributes[slot];
+  return typeof id === 'number' && extractor.isReference(ref, slot) ? [id] : [];
 }
 
 /** Whether a scan to the end of the file started on the wrong side of a quote. */
@@ -254,6 +272,15 @@ function scanTailUnitRecords(
 export function detectUnitsFromHeadTail(
   headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array = new Uint8Array(),
 ): ScoutUnitScales & { schema: string } {
+  return unitsOfRecords(collectUnitRecords(headBytes, tailBytes, precedingBytes), tailBytes.byteLength === 0);
+}
+
+/** The same from records that were collected before. `whole` says that they are from the whole file. */
+export function unitsOfRecords({ unitRecs, schema }: ReturnType<typeof collectUnitRecords>, whole: boolean): ScoutUnitScales & { schema: string } {
+  return { ...scoutUnitScales(unitRecs, whole ? 'whole' : 'windows'), schema };
+}
+
+export function collectUnitRecords(headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array) {
   const unitRecs = new Map<number, DecodedStepRecord>();
   const schema = scanStepRecordsBytes(headBytes, {
     targetTypes: UNIT_RECORD_TYPES,
@@ -261,6 +288,5 @@ export function detectUnitsFromHeadTail(
     onRecord: (rec) => { unitRecs.set(rec.expressId, rec); },
   }) ?? 'IFC4';
   if (tailBytes.byteLength > 0) scanTailUnitRecords(tailBytes, unitRecs, precedingBytes);
-
-  return { ...scoutUnitScales(unitRecs, tailBytes.byteLength === 0), schema };
+  return { unitRecs, schema };
 }

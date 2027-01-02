@@ -106,6 +106,8 @@ const CHANNEL_EXPANDS_MODEL_BOUNDS: Record<LineOverlayChannel, boolean> = {
     dxf: false,
     // A LandXML source may consist entirely of authored terrain lines.
     terrain: true,
+    roads: false, // Drawn on a terrain that already has its own extent.
+    trees: false,
     centreline: false, // Selected source never reframes the model or camera.
 };
 
@@ -124,10 +126,12 @@ export class RendererOverlays {
      * `SymbolicFillInput.sectionClipped`: the IfcAnnotation lines do, reference layers do not.
      */
     private readonly sectionClippedChannels = new Set<LineOverlayChannel>();
+    private readonly extentLineChannels = new Set<LineOverlayChannel>();
 
     constructor(private readonly host: OverlayHost) {
         this.symbolic = new SymbolicOverlays(host);
     }
+    hasExtentOverlays(): boolean { return this.extentLineChannels.size > 0 || this.symbolic.hasExtentOverlays(); }
 
     /** Snapshot which transient GPU-only layers will be dropped by recovery. */
     recoveryOmissions(): DeviceRecoveryOmission[] {
@@ -172,7 +176,7 @@ export class RendererOverlays {
 
     /** Release every overlay GPU resource. Idempotent, like `Renderer.destroy()`. */
     destroy(): void {
-        this.gpuConfig = null; this.symbolicInitialized = false; this.annotationPicker.clear();
+        this.gpuConfig = null; this.symbolicInitialized = false; this.annotationPicker.clear(); this.extentLineChannels.clear();
         this.sectionPlaneRenderer?.destroy(); this.sectionPlaneRenderer = null;
         this.section2DOverlayRenderer?.dispose(); this.section2DOverlayRenderer = null;
         this.symbolic.destroy();
@@ -213,14 +217,14 @@ export class RendererOverlays {
         const clippedBy = clipStatePlanes(ctx.clip);
         this.symbolic.drawFills(pass, viewProj, ctx.rteViewProj, ctx.rteCamera, clippedBy);
         // `LINE_OVERLAY_CHANNELS` is in draw order: annotation, alignment,
-        // grid, DXF, LandXML, centreline. Centreline uses always-visible depth;
+        // grid, DXF, LandXML, roads, trees, centreline. Centreline uses always-visible depth;
         // within each depth mode, draw order breaks depth ties.
         const overlay = this.section2DOverlayRenderer;
         if (overlay) {
             for (const channel of LINE_OVERLAY_CHANNELS) {
                 if (overlay.hasLineOverlay(channel)) {
                     overlay.drawLineOverlay(pass, viewProj, channel, ctx.rteViewProj, ctx.rteCamera,
-                        this.sectionClippedChannels.has(channel) ? clippedBy : undefined);
+                        this.sectionClippedChannels.has(channel) ? clippedBy : undefined, [ctx.canvasWidth, ctx.canvasHeight]);
                 }
             }
             if (overlay.hasClashBoxLines3D()) {
@@ -297,7 +301,7 @@ export class RendererOverlays {
         if (!overlay) {
             if (!this.gpuConfig) return;
             if (channel === 'annotation') this.annotationPicker.setLines(null, false);
-            this.sectionClippedChannels.delete(channel);
+            this.sectionClippedChannels.delete(channel); this.extentLineChannels.delete(channel);
             this.host.requestRender();
             return;
         }
@@ -307,6 +311,8 @@ export class RendererOverlays {
         // The flag belongs to this upload: a later upload without it, or a clear, draws unclipped again.
         if (vertices && options?.sectionClipped === true) this.sectionClippedChannels.add(channel);
         else this.sectionClippedChannels.delete(channel);
+        const hasExtentLine = CHANNEL_EXPANDS_MODEL_BOUNDS[channel] && Boolean(vertices && (vertices instanceof Float32Array || 'localVertices' in vertices ? lineVertexFloatCount(vertices) > 0 : vertices.some((part) => part.localVertices.length > 0)));
+        if (CHANNEL_EXPANDS_MODEL_BOUNDS[channel] && !hasExtentLine) this.extentLineChannels.delete(channel);
         if (CHANNEL_EXPANDS_MODEL_BOUNDS[channel] && vertices) {
             // Mirrors the point-cloud upload path (`addPointClouds`,
             // `setPointClouds`): without `syncCameraSceneBounds` the frustum
@@ -323,6 +329,7 @@ export class RendererOverlays {
             }
             this.host.syncCameraSceneBounds();
         }
+        if (hasExtentLine) this.extentLineChannels.add(channel);
         // Rendering is dirty-flag gated (#2442): a channel that changed has to
         // ask for a frame or the change waits for something unrelated to
         // dirty the viewport. Clearing counts as a change; a pre-init call

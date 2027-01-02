@@ -120,6 +120,30 @@ export interface IfcSourceHeader {
   schemaIdentifiers: string[];
 }
 
+/**
+ * The part of a shared STEP file that everyone in the room has as records (#14903). A model rebuilt from a room is a
+ * table of elements (`sourceKind: 'tabular'`, `schemaVersion: 'IFC5'`); a new element is written in the schema of the
+ * file, and refers to records of it.
+ */
+export interface SharedFileRecords {
+  /** The schema of the file. */
+  readonly schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3';
+  /**
+   * By the model's own express id, with references as `#id`: representation contexts, placements and whatever else the
+   * room holds in full, an owner history, and each storey whose placement is known (the rest of a storey may be `null`).
+   */
+  readonly records: ReadonlyMap<number, Pick<IfcEntity, 'type' | 'attributes'>>;
+  /** Room storey expressIds whose source file records could not be shared (unreadable or over limit). */
+  readonly unavailableStoreys?: ReadonlySet<number>;
+  /** True when the source file's contexts or record share failed (re-sharing the same file will not fix it). */
+  readonly fileUnavailable?: boolean;
+}
+
+/** The schema that says which attribute stands where in a record of this model. */
+export function recordSchemaOf(store: Partial<Pick<IfcStoreBase, 'schemaVersion' | 'sharedFile'>>): IfcStoreBase['schemaVersion'] | undefined {
+  return store.sharedFile?.schemaVersion ?? store.schemaVersion;
+}
+
 export interface IfcStoreBase {
   schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
   entityCount: number;
@@ -157,6 +181,9 @@ export interface IfcStoreBase {
    * would admit such a store, which is the defect #9890 set out to remove.
    */
   sourceKind?: 'step' | 'tabular';
+
+  /** What a model rebuilt from a shared room knows of the STEP file that was shared. Absent for any other model. */
+  sharedFile?: SharedFileRecords;
 
   /**
    * Verbatim HEADER fields from the source file, when this store was built by

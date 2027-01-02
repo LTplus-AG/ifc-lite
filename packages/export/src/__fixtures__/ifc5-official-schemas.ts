@@ -200,7 +200,16 @@ export function validateValue(
  *    what the BSI viewer reports).
  * 3. Values are type-checked against their schema definitions.
  */
-export function validateIfcxFile(file: any): string[] {
+export interface ValidateIfcxOptions {
+  /**
+   * Accept top-level attribute `null` values as layer-composition removal masks on
+   * `changesOnly` deltas. Off by default so full exports still fail on `null` for
+   * required schemas. Missing-schema checks and all non-null value checks stay strict.
+   */
+  allowNullRemovals?: boolean;
+}
+
+export function validateIfcxFile(file: any, options?: ValidateIfcxOptions): string[] {
   const errors: string[] = [];
 
   // Validate top-level structure
@@ -227,9 +236,12 @@ export function validateIfcxFile(file: any): string[] {
     }
 
     for (const [attrKey, attrVal] of Object.entries(node.attributes ?? {})) {
+      const allowNull = options?.allowNullRemovals === true && attrVal === null;
       // Check local schemas first
       if (localSchemas[attrKey]) {
-        errors.push(...validateValue(attrVal, localSchemas[attrKey].value, `["${node.path}"].attributes["${attrKey}"]`));
+        if (!allowNull) {
+          errors.push(...validateValue(attrVal, localSchemas[attrKey].value, `["${node.path}"].attributes["${attrKey}"]`));
+        }
         continue;
       }
 
@@ -237,8 +249,10 @@ export function validateIfcxFile(file: any): string[] {
       const { schema, namespaceMatched } = findSchemaForKey(attrKey);
 
       if (schema) {
-        // Known schema — validate value type
-        errors.push(...validateValue(attrVal, schema.value, `["${node.path}"].attributes["${attrKey}"]`));
+        // Known schema — validate value type (or accept top-level null removal mask on deltas when opted in)
+        if (!allowNull) {
+          errors.push(...validateValue(attrVal, schema.value, `["${node.path}"].attributes["${attrKey}"]`));
+        }
       } else if (namespaceMatched) {
         // Namespace matches an imported schema file, but this specific key
         // is NOT defined → this is what the BSI viewer reports as

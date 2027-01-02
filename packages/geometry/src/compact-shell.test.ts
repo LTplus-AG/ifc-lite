@@ -390,6 +390,19 @@ describe('bounds without decoding', () => {
     expect(Math.min(...meshes[0].positions)).toBe(1);
     expect(Math.max(...meshes[0].positions)).toBe(22);
   });
+
+  it('moves a recentred shell in its origin when it has one (#15633)', () => {
+    const real = new CoordinateHandler();
+    const meshes = adopted([testCompactBox(3, [500_000, 20, 300_000], 2)], [500_000, 20, 300_000]);
+    processBatchBounds({
+      processMeshesIncremental: () => undefined,
+      getOriginShift: () => ({ x: 499_999, y: 0, z: 299_999 }),
+      shiftPositions: (positions, by) => real.shiftPositions(positions, by),
+    }, meshes);
+    expect(meshes[0].origin).toEqual([1, 20, 1]);
+    expect(Math.min(...meshes[0].positions)).toBe(0);
+    expect(Math.max(...meshes[0].positions)).toBe(2);
+  });
 });
 
 it('the test payload has the wire layout the decoder reads', () => {

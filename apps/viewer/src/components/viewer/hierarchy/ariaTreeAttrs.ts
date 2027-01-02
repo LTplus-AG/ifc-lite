@@ -50,8 +50,11 @@ export function computeAriaTreeAttrs(nodes: readonly TreeNode[]): AriaTreeAttrs[
     const parentGroup = depth === 0 ? rootGroup : stack[depth - 1];
     parentGroup.count += 1;
     const posInSet = parentGroup.count;
-    const myGroup: SiblingGroup = { count: 0 };
-    stack[depth] = myGroup;
+    // Only allocate a child counter when the next row actually nests under this row,
+    // avoiding ~60K throwaway objects for leaf elements.
+    if (i + 1 < nodes.length && nodes[i + 1].depth > depth) {
+      stack[depth] = { count: 0 };
+    }
     groups[i] = parentGroup;
     result[i] = { level: depth + 1, posInSet, setSize: 0 };
   }

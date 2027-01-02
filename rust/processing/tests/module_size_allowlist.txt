@@ -55,20 +55,6 @@
 # step_text_tests.rs (ratchet-exempt via the _tests.rs suffix), leaving
 # step_text.rs at 196 lines of production code (under 400, no row needed).
 # +45: reject non-positive SegmentLength/HorizontalLength (malformed-input NaN guard) + regression test.
-# -159: inline `mod tests` split out to csg/csg_tests.rs (ratchet-exempt) to make room for the
-# degenerate-triangle NaN-normal fix and its two regression tests; budget refreshed downward.
-# -117: the vertex-vs-plane classification epsilon (per-axis f32 rounding noise
-# projected onto the clip plane's own normal, floored at 1e-6) and the
-# clip_triangle body that consumes it moved out to csg/plane_eps.rs (365 lines,
-# under the house limit, no row), taking their derivations with them; net down
-# despite the new scaling logic; budget refreshed downward.
-# -60: #3442 review — union_mesh/union_meshes moved to csg/union.rs (85 lines, under
-# the house limit, no row) so the un-audited union_pair the #3440 census needs has
-# somewhere to live; budget refreshed downward.
-# -48: #3440 pre-flight — the four accept paths' repeated two-gate block collapsed
-# into ClippingProcessor::accept_gates_reject in csg/topology_diagnostic.rs (208
-# lines, under the house limit, no row); budget refreshed downward.
-     563 rust/geometry/src/csg/mod.rs
  # -73: #1806 watertight-extrude tests split out to extrusion_watertight_tests.rs (ratchet-exempt); budget refreshed downward.
 # +9: #1806 review — extrude_profile_watertight rejects < 3-vertex hole rings before
 # triangulation (triangulate_constrained drops them from the cap while create_side_walls
@@ -80,7 +66,6 @@
 # doc prose - this file had no inline test module to move out, and the new tests
 # went straight to classify_tests.rs (ratchet-exempt) rather than offsetting the
 # growth. The AABB helper went to broadphase.rs next to `tri_aabb`; 633 -> 720.
-     720 rust/geometry/src/kernel/arrangement/classify.rs
 # -39: implicit-point materialisation moved to kernel/fixed_materialize.rs (#8156).
 # fixed.rs row removed: repeated fixed-width ops collapsed into generic fixed_ops.rs (527 -> 300 <= 400).
 # NEW (#1655): register-resident FixedInt<K> newtype backing the exact predicate cascade; large because it is a drop-in for bnum's I512 and must carry the full num_traits + std::ops trait surface (16 impls) the fixed_impl! macro binds. Its differential fuzz is split into the sibling tests.rs, kept under budget.
@@ -105,7 +90,7 @@
 #
 # Fixed with MAX_CURVE_NODES, a per-entry-call visit budget on a Cell, matching
 # the existing active_quality pattern so no signature changes. The lines are
-# the constant's rationale, the field, and one `spend_curve_node` helper.
+# the constant's rationale, the field, and one `spend_curve_nodes` helper.
 # Splitting was tried first per the rule: the two inline checks collapsed into
 # the helper and saved 2 lines, because the helper's doc costs what the inline
 # comments saved. There is no honest seam here -- the budget is a field on this

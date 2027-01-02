@@ -40,6 +40,11 @@ export class LifeLayer {
     return this.current && this.frozen === null ? this.clock.due(now) : null;
   }
 
+  /** A drawing or a merged picture has no overlay to refresh. Keep its clock for the return. */
+  hide(): void {
+    this.current = null;
+  }
+
   /** `size` is that of the picture, `depth` its depth. Null when there is nothing to lay over it. */
   draw(renderer: WebGLRenderer, layer: LevelScene, depth: Texture, size: Vector2, moment: Moment): Texture | null {
     const life = layer.level.life ?? null;

@@ -94,6 +94,20 @@ export function zoneSetRevision(zoneSet: ZoneSet): string {
   return parts.join('');
 }
 
+let drainStaleCheck: ((entry: ZoneApportionmentEntry) => boolean) | null = null;
+
+/** Register the viewer's scene-drain staleness predicate without pulling `@/store` into this pure module (#14770). */
+export function registerApportionmentDrainStaleCheck(
+  check: (entry: ZoneApportionmentEntry) => boolean,
+): void {
+  drainStaleCheck = check;
+}
+
+/** True when a cached apportionment entry has been invalidated by a pending or completed scene mesh drain. */
+export function isEntryDrainStale(entry: ZoneApportionmentEntry): boolean {
+  return drainStaleCheck ? drainStaleCheck(entry) : false;
+}
+
 /** The entry for `zoneSet`, or `null` when there is none or it predates the
  *  set's current geometry. The only supported way to read the cache. */
 export function validEntry(

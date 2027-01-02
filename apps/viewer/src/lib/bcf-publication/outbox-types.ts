@@ -23,7 +23,18 @@ export type OutboxOperation = 'createTopic' | 'updateTopic' | 'createComment' | 
 export type OutboxState = 'queued' | 'sending' | 'done' | 'failed' | 'uncertain' | 'blocked';
 export type OutboxBlock = 'imported' | 'remote-conflict';
 
-export interface OutboxReceipt {
+/**
+ * How the server numbers a topic (#15994): on a receipt and a match candidate
+ * as the server stated it, on an update as last read. Never part of a payload.
+ */
+export interface OutboxIssueNumber {
+  /** BIMcollab's issue number. */
+  index?: number;
+  /** A BCF API 3.0 server's own id. */
+  serverAssignedId?: string;
+}
+
+export interface OutboxReceipt extends OutboxIssueNumber {
   /** Server GUID of the created/updated topic, comment or viewpoint. */
   remoteGuid: string;
   at: string;
@@ -45,13 +56,15 @@ export interface OutboxFailure {
     | 'interrupted' | 'confirmed-absent' | 'discarded';
   message: string;
   /** Why the viewer itself refused; absent when the server or the browser did. `subject` is the field or action it names. */
-  cause?: 'payload-field' | 'topic-unknown' | 'action-denied';
+  cause?: 'payload-field' | 'topic-unknown' | 'action-denied' | 'receipt-id' | 'receipt-credential' | 'journal-unrecorded'
+    | 'server-status' | 'server-error' | 'server-answer' | 'server-unreachable' | 'no-reply' | 'remote-failure' | 'server-denied'
+    | 'matches-rejected';
   subject?: string;
   status?: number;
   at: string;
 }
 
-export interface OutboxCandidate {
+export interface OutboxCandidate extends OutboxIssueNumber {
   guid: string;
   title?: string;
   author?: string;
@@ -70,7 +83,7 @@ export interface OutboxCheck {
   noteCode?: 'list-incomplete' | 'other-author' | 'flow-title' | 'flow-comment' | 'topic-unknown' | 'topic-differs';
 }
 
-export interface OutboxEntry {
+export interface OutboxEntry extends OutboxIssueNumber {
   id: string;
   operation: OutboxOperation;
   /** Local draft topic GUID; empty for a Flow topic create. */
@@ -81,7 +94,7 @@ export interface OutboxEntry {
   dependsOn?: string;
   /** Draft comment id or viewpoint GUID this entry publishes. */
   subject?: string;
-  /** The exact request body, frozen when queued. */
+  /** The queued intent. For panel updates the sending claim records the merged owned fields. */
   payload: Record<string, unknown>;
   /** Connector + project + effect + payload identity; equal digests are the same intended write. */
   digest: string;
@@ -115,7 +128,7 @@ export interface PublicationTarget {
 export interface BcfPublication {
   version: 1;
   id: string;
-  origin: 'draft' | 'flow';
+  origin: 'draft' | 'flow' | 'panel';
   batchId?: string;
   batchName?: string;
   target: PublicationTarget;

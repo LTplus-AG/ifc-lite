@@ -84,6 +84,19 @@ pub(crate) fn signed_volume6_about(tris: &[Tri], o: &[f64; 3]) -> f64 {
 }
 
 fn aabb_centre(tris: impl Iterator<Item = Tri>) -> Option<[f64; 3]> {
+    bounds(tris).map(|(lo, hi)| centre(lo, hi))
+}
+
+#[inline]
+pub(crate) fn centre(lo: [f64; 3], hi: [f64; 3]) -> [f64; 3] {
+    [
+        (lo[0] + hi[0]) * 0.5,
+        (lo[1] + hi[1]) * 0.5,
+        (lo[2] + hi[2]) * 0.5,
+    ]
+}
+
+fn bounds(tris: impl Iterator<Item = Tri>) -> Option<([f64; 3], [f64; 3])> {
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
     let mut any = false;
@@ -96,12 +109,90 @@ fn aabb_centre(tris: impl Iterator<Item = Tri>) -> Option<[f64; 3]> {
             }
         }
     }
-    any.then(|| {
-        [
-            (lo[0] + hi[0]) * 0.5,
-            (lo[1] + hi[1]) * 0.5,
-            (lo[2] + hi[2]) * 0.5,
-        ]
+    any.then_some((lo, hi))
+}
+
+/// Signed sixfold volume for newly joined, consistently oriented shells of
+/// finite `f32` vertices. Falls back to exact rational arithmetic only when the
+/// `f64` sum is within its own rounding bound; displacement is checked by the
+/// caller.
+#[cold]
+#[inline(never)]
+pub(crate) fn joined_volume6_of(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
+    if len < 4 {
+        return 0.0;
+    }
+    let mut lo = [f64::MAX; 3];
+    let mut hi = [f64::MIN; 3];
+    for i in 0..len {
+        for v in &tri(i) {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+    }
+    let box_volume = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
+    if !box_volume.is_finite() || box_volume == 0.0 {
+        return 0.0;
+    }
+    let o = centre(lo, hi);
+    let mut vol6 = 0.0;
+    for i in 0..len {
+        let t = tri(i);
+        vol6 += tetra_volume6(&t[0], &t[1], &t[2], &o);
+    }
+    let n = len as f64;
+    let error = 12.0 * n * (n + 16.0) * f64::EPSILON * box_volume;
+    if vol6.abs() > error {
+        return vol6;
+    }
+    exact_f32_volume6(len, tri)
+}
+
+#[cold]
+#[inline(never)]
+fn sub_pt(p: [f64; 3], o: &super::rational::V3) -> super::rational::V3 {
+    super::rational::sub3(&super::rational::vec(p), o)
+}
+
+/// Exact sixfold signed volume for closed, consistently oriented finite shells,
+/// reusing the kernel's existing `BigRational` determinant when the `f64` sum
+/// is within its own rounding bound. Shifting by `tri(0)[0]` cancels over any
+/// closed shell and skips every triangle incident to that vertex.
+#[cold]
+#[inline(never)]
+fn exact_f32_volume6(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
+    use super::rational::{det3, vec};
+    use num_rational::BigRational;
+    use num_traits::{Signed, ToPrimitive, Zero};
+
+    let o_f = tri(0)[0];
+    let o = vec(o_f);
+    let mut total: Option<BigRational> = None;
+    for i in 0..len {
+        let [a, b, c] = tri(i);
+        if a == o_f || b == o_f || c == o_f {
+            continue;
+        }
+        let d = det3(&sub_pt(a, &o), &sub_pt(b, &o), &sub_pt(c, &o));
+        total = Some(match total {
+            Some(acc) => acc + d,
+            None => d,
+        });
+    }
+    let Some(total) = total else {
+        return 0.0;
+    };
+    if total.is_zero() {
+        return 0.0;
+    }
+    total.to_f64().unwrap_or_else(|| {
+        if total.is_negative() {
+            -f64::MIN_POSITIVE
+        } else {
+            f64::MIN_POSITIVE
+        }
     })
 }
 

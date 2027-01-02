@@ -225,6 +225,8 @@ describe('a quantity edit never loses the source set’s other quantities', () =
     const second = await new IfcParser().parseColumnar(
       toArrayBuffer(new TextEncoder().encode(BASE_IFC.replace('1.5,$', '9.75,$'))),
     );
+    const asyncText = new TextDecoder().decode((await new StepExporter(second, view).exportAsync({ schema: 'IFC4' })).content);
+    expect(asyncText).toContain("IFCQUANTITYVOLUME('NetVolume',$,$,9.75,$)");
     const text = exportText(second, view);
 
     // The second file's value, not the first's — and the caller's own extractor
@@ -258,6 +260,9 @@ describe('a quantity edit never loses the source set’s other quantities', () =
     const second = await new IfcParser().parseColumnar(
       toArrayBuffer(new TextEncoder().encode(BASE_IFC.replace('1.5,$', '9.75,$'))),
     );
+    const asyncText = new TextDecoder().decode((await new StepExporter(second, view).exportAsync({ schema: 'IFC4' })).content);
+    expect(asyncText).toContain("IFCQUANTITYLENGTH('FromCaller'");
+    expect(asyncText).not.toContain('NetVolume');
     const text = exportText(second, view);
 
     expect(emittedQuantities(text)).toEqual([

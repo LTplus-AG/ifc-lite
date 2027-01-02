@@ -4,6 +4,7 @@
 
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { writeModelMeshesSource } from './model-meshes.js';
 import { getPinnedPackageVersion, MODULE_WORKER_CONFIG } from '../utils/config-fixers.js';
 import { writeGitignore } from '../utils/gitignore.js';
 
@@ -53,15 +54,21 @@ export function createBabylonjsTemplate(targetDir: string, projectName: string) 
   // vite.config.ts
   writeFileSync(join(targetDir, 'vite.config.ts'), `import { defineConfig } from 'vite';
 
+const isolationHeaders = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
 export default defineConfig({
 ${MODULE_WORKER_CONFIG}  optimizeDeps: {
-    exclude: ['@ifc-lite/wasm'],
+    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
   },
   server: {
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-    },
+    headers: isolationHeaders,
+  },
+  preview: {
+    headers: isolationHeaders,
   },
 });
 `);
@@ -106,10 +113,22 @@ ${MODULE_WORKER_CONFIG}  optimizeDeps: {
 
   // src/ifc-to-babylon.ts
   writeFileSync(join(targetDir, 'src', 'ifc-to-babylon.ts'), `import {
-  Mesh, VertexData, StandardMaterial, Color3,
+  Mesh, Scene, VertexData, StandardMaterial, Color3,
 } from '@babylonjs/core';
-import type { Scene } from '@babylonjs/core';
+import type { AbstractEngine } from '@babylonjs/core';
 import type { MeshData } from '@ifc-lite/geometry';
+
+/**
+ * Create a scene that shows IFC-Lite meshes the right way round.
+ *
+ * Their positions are right-handed (Y up). Babylon.js is left-handed by
+ * default and would show the building mirrored. Create cameras after this.
+ */
+export function createIfcScene(engine: AbstractEngine): Scene {
+  const scene = new Scene(engine);
+  scene.useRightHandedSystem = true;
+  return scene;
+}
 
 /**
  * Convert a single MeshData into a Babylon.js Mesh.
@@ -124,7 +143,7 @@ export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   vertexData.applyToMesh(mesh);
 
   // Fold the per-element local frame: \`positions\` are relative to \`origin\`,
-  // so the world position of vertex i is origin + positions[3i..3i+3]. Most
+  // so the render position of vertex i is origin + positions[3i..3i+3]. Most
   // elements carry one (it is what keeps building-scale coordinates inside f32
   // precision); dropping it scatters every element to its local offset.
   if (meshData.origin) {
@@ -148,13 +167,16 @@ export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
 }
 `);
 
+  // src/model-meshes.ts
+  writeModelMeshesSource(targetDir);
+
   // src/main.ts
   writeFileSync(join(targetDir, 'src', 'main.ts'), `import {
-  Engine, Scene, ArcRotateCamera, HemisphericLight, DirectionalLight,
+  Engine, ArcRotateCamera, HemisphericLight, DirectionalLight,
   Vector3, Color3, Color4,
 } from '@babylonjs/core';
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { meshDataToBabylon } from './ifc-to-babylon.js';
+import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
+import { createIfcScene, meshDataToBabylon } from './ifc-to-babylon.js';
 
 const canvas = document.getElementById('viewer') as HTMLCanvasElement;
 const fileInput = document.getElementById('file-input') as HTMLInputElement;
@@ -165,7 +187,7 @@ if (!canvas || !fileInput || !status) {
 
 // Babylon.js setup
 const engine = new Engine(canvas, true);
-const scene = new Scene(engine);
+const scene = createIfcScene(engine);
 scene.clearColor = new Color4(0.1, 0.1, 0.18, 1);
 
 const camera = new ArcRotateCamera('camera', -Math.PI / 4, Math.PI / 3, 50, Vector3.Zero(), scene);
@@ -181,7 +203,7 @@ dirLight.intensity = 0.8;
 dirLight.position = new Vector3(50, 80, 50);
 
 // IFC-Lite geometry processor
-const geometry = new GeometryProcessor();
+const geometry = createGeometryProcessor();
 
 // Resize
 window.addEventListener('resize', () => engine.resize());
@@ -190,64 +212,76 @@ window.addEventListener('resize', () => engine.resize());
 engine.runRenderLoop(() => scene.render());
 
 // File loading
-fileInput.addEventListener('change', async () => {
+// One load at a time. A new file stops the load before it, or the parts of both
+// models end up in one scene.
+let current = new AbortController();
+let running: Promise<void> = Promise.resolve();
+fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
   if (!file) return;
+  current.abort();
+  const { signal } = (current = new AbortController());
+  running = running.then(() => load(file, signal));
+});
 
+async function load(file: File, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
   status.textContent = 'Loading ' + file.name + '...';
 
   try {
     await geometry.init();
     const buffer = new Uint8Array(await file.arrayBuffer());
+    if (signal.aborted) return;
 
     // Clear previous model
-    const toDispose = scene.meshes.slice();
-    for (const mesh of toDispose) {
-      if (mesh.material) mesh.material.dispose();
-      mesh.dispose();
-    }
+    for (const mesh of scene.meshes.slice()) mesh.dispose(false, true); // with its material
 
     // Stream geometry
     let count = 0;
-    for await (const event of geometry.processStreaming(buffer)) {
-      if (event.type === 'batch') {
-        for (const mesh of event.meshes) {
-          meshDataToBabylon(mesh, scene);
-        }
-        count += event.meshes.length;
-        status.textContent = 'Loaded ' + count + ' meshes...';
+    for await (const meshes of streamModelMeshes(geometry, buffer, { signal })) {
+      if (signal.aborted) return;
+      for (const mesh of meshes) {
+        meshDataToBabylon(mesh, scene);
       }
-      if (event.type === 'complete') {
-        // Fit camera
-        let minX = Infinity, minY = Infinity, minZ = Infinity;
-        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-        for (const mesh of scene.meshes) {
-          mesh.computeWorldMatrix(true);
-          const bounds = mesh.getBoundingInfo().boundingBox;
-          const bMin = bounds.minimumWorld;
-          const bMax = bounds.maximumWorld;
-          if (bMin.x < minX) minX = bMin.x;
-          if (bMin.y < minY) minY = bMin.y;
-          if (bMin.z < minZ) minZ = bMin.z;
-          if (bMax.x > maxX) maxX = bMax.x;
-          if (bMax.y > maxY) maxY = bMax.y;
-          if (bMax.z > maxZ) maxZ = bMax.z;
-        }
-        const center = new Vector3((minX+maxX)/2, (minY+maxY)/2, (minZ+maxZ)/2);
-        const maxDim = Math.max(maxX-minX, maxY-minY, maxZ-minZ);
-        camera.target = center;
-        camera.radius = maxDim * 1.5;
-        camera.minZ = maxDim * 0.001;
-        camera.maxZ = maxDim * 100;
-
-        status.textContent = file.name + ' — ' + event.totalMeshes + ' meshes';
-      }
+      count += meshes.length;
+      status.textContent = 'Loaded ' + count + ' meshes...';
     }
+
+    if (signal.aborted) return;
+    if (count === 0) {
+      status.textContent = file.name + ' — no drawable parts';
+      return; // nothing to fit the camera to: it stays as it is
+    }
+
+    // Fit camera
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const mesh of scene.meshes) {
+      mesh.computeWorldMatrix(true);
+      const bounds = mesh.getBoundingInfo().boundingBox;
+      const bMin = bounds.minimumWorld;
+      const bMax = bounds.maximumWorld;
+      if (bMin.x < minX) minX = bMin.x;
+      if (bMin.y < minY) minY = bMin.y;
+      if (bMin.z < minZ) minZ = bMin.z;
+      if (bMax.x > maxX) maxX = bMax.x;
+      if (bMax.y > maxY) maxY = bMax.y;
+      if (bMax.z > maxZ) maxZ = bMax.z;
+    }
+    const center = new Vector3((minX+maxX)/2, (minY+maxY)/2, (minZ+maxZ)/2);
+    const maxDim = Math.max(maxX-minX, maxY-minY, maxZ-minZ);
+    camera.target = center;
+    camera.radius = maxDim * 1.5;
+    camera.minZ = maxDim * 0.001;
+    camera.maxZ = maxDim * 100;
+
+    status.textContent = file.name + ' — ' + count + ' meshes';
   } catch (err) {
+    if (signal.aborted) return;
     status.textContent = 'Error: ' + (err instanceof Error ? err.message : String(err));
     console.error(err);
   }
-});
+}
 `);
 
   writeGitignore(targetDir);
@@ -267,6 +301,10 @@ npm run dev
 Open the URL Vite prints (http://localhost:5173 by default) and pick an IFC file.
 
 No IFC file handy? [AC20-FZK-Haus.ifc](https://github.com/LTplus-AG/ifc-lite/releases/download/fixtures-v1/d42ab0dee01173106c16cd823b4614efe188fa15dd65195d95b9879bec59acc5) is a small public test model.
+
+## Hosting
+
+\`npm run dev\` and \`npm run preview\` send the headers \`Cross-Origin-Opener-Policy: same-origin\` and \`Cross-Origin-Embedder-Policy: require-corp\`. Send them from your own server too, so that the geometry workers can share one copy of the file. Without them the viewer still works, but every worker needs its own copy. For large files it then starts fewer workers, or loads on the main thread.
 
 ## Learn More
 

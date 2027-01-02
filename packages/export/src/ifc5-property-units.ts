@@ -11,11 +11,14 @@
  * file is passed on as it is.
  */
 
-import { extractPropertiesOnDemand, measureUnit, type IfcDataStore } from '@ifc-lite/parser';
+import { extractPropertiesOnDemand, extractTypeEntityOwnProperties, measureUnit, unitSiOffset, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Property } from '@ifc-lite/data';
 import { isTypedPropertyValue } from '@ifc-lite/ifcx';
+import { isIfcxStore } from './ifc5-ifcx-compose.js';
 import { Ifc5ProjectUnits, type ProjectUnit } from './ifc5-project-units.js';
+import { isStepTypeObject } from './ifc5-pset-properties.js';
+import { asMetadataReadView } from './step-overlay-property-base.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
 /** A property that is missing in the exported file. Names IFC5 has no official property for are not listed here. */
@@ -40,7 +43,6 @@ interface SourceSet { name: string; properties: SourceProperty[] }
 
 /** How a number becomes the one in the file. Without `scale` it stays as it is and belongs to `unit`. */
 interface Conversion { scale?: number; offset?: number; unit?: string }
-const TO_KELVIN = 273.15;
 
 const NUMBER = String.raw`[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?`;
 /** The texts the parser makes of a list (`1, 2`) and of a range (`1 [0 – 2]`). */
@@ -76,7 +78,7 @@ export class Ifc5PropertyUnits {
   private lastRead?: [number, SourceSet[]];
 
   constructor(private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null, parentOf: ReadonlyMap<number, number>) {
-    this.fromIfcx = store.schemaVersion === 'IFC5';
+    this.fromIfcx = isIfcxStore(store);
     this.units = new Ifc5ProjectUnits(store, view, parentOf);
   }
 
@@ -104,7 +106,11 @@ export class Ifc5PropertyUnits {
   private stated(entityId: number): SourceSet[] {
     if (!this.store.source?.length) return [];
     if (this.lastRead?.[0] !== entityId) {
-      this.lastRead = [entityId, extractPropertiesOnDemand(this.store, entityId, this.rereads ? this.view ?? undefined : undefined) as SourceSet[]];
+      const view = this.rereads ? asMetadataReadView(this.view) : undefined;
+      const sets = isStepTypeObject(this.store, this.view, entityId)
+        ? extractTypeEntityOwnProperties(this.store, entityId, view)
+        : extractPropertiesOnDemand(this.store, entityId, view);
+      this.lastRead = [entityId, sets as SourceSet[]];
     }
     return this.lastRead[1];
   }
@@ -196,9 +202,10 @@ export class Ifc5PropertyUnits {
 }
 
 function toSi(measure: { unitType: string; defaultSymbol: string }, { symbol, siScale, siOffset }: { symbol: string; siScale: number; siOffset?: number }): Conversion {
-  // A temperature needs its zero point. The parser knows none for °C, and says none for a °F the file declares without.
+  // A temperature needs its zero point. The parser says none for a °F the file declares without.
   if (measure.unitType === 'THERMODYNAMICTEMPERATUREUNIT' && siOffset === undefined && !symbol.endsWith('K')) {
-    return symbol === '°C' ? { scale: 1, offset: TO_KELVIN, unit: measure.defaultSymbol } : { unit: symbol };
+    const offset = unitSiOffset({ symbol }, measure.unitType);
+    return offset !== 0 ? { scale: siScale, offset, unit: measure.defaultSymbol } : { unit: symbol };
   }
   return { scale: siScale, ...(siOffset ? { offset: siOffset } : {}), unit: measure.defaultSymbol };
 }

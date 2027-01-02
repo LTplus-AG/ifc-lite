@@ -63,6 +63,12 @@ export { buildMatchContext, matchRowAgainstContext } from './csv-match.js';
 export { parseValue, PARSE_INVALID } from './csv-parse-value.js';
 export { parseCsv, resolveTargetPset } from './csv-text.js';
 export {
+  namedEditsAfterClassChange,
+  resolvePredefinedTypeChoice,
+  type PredefinedTypeResolution,
+  type PredefinedTypeSourceKind,
+} from './predefined-type-domain.js';
+export {
   changeSetToOps,
   deriveEntityIdentity,
   type ChangeSetOp,
@@ -75,6 +81,11 @@ export type { EntityOperation, EntityOperationEffect, EntityPreparationOptions, 
 
 export { snapshotOverlay, restoreOverlay, OverlaySourceMismatchError } from './overlay-snapshot.js';
 export { overlayRestoreCount } from './overlay-restores.js';
+export {
+  journalRewriteCount,
+  forgottenCreatedEntities,
+  type ForgottenCreatedEntitySnapshot,
+} from './overlay-ownership-state.js';
 export type { OverlaySnapshotV1, OverlaySnapshotHistory, OverlaySnapshotOptions, OverlayRestoreOptions, OverlayRestoreResult } from './overlay-snapshot-types.js';
 
 export type { EntityChangeTracker } from './overlay-change-tracker.js';
@@ -82,3 +93,6 @@ export { prepareMutationViewMerge } from './merge-overlay-state.js';
 export {
   removedMemberIds, renameHiddenIds, deletePassesThroughMember, memberHiddenByRemoval, type RenameHiddenIds,
 } from './rename-member-visibility.js';
+export {
+  SetRenameConflictError, withRemoteApply, isRemoteApply, getPriorSetNames, type SetRenameKind,
+} from './set-rename-edits.js';

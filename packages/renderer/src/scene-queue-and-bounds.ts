@@ -120,7 +120,7 @@ export function createStreamingFragmentsInScene(
       );
       scene.batchedMeshes.push(fragment);
       scene.streamingFragments.push(fragment);
-      scene.bumpPickGeometryRevision();
+      scene.bumpPickGeometryRevision('keep');
       // Ephemeral mode registers no meshes to filter, and keeps no geometry alive —
       // consolidatable replays record only the fragment's vertex count for GPU merge (#15080).
       if (scene.ephemeralStreamingMode) {

@@ -20,17 +20,27 @@ const buffer = new Uint8Array(await file.arrayBuffer());
 const result = await processor.process(buffer);
 
 console.log(`${result.meshes.length} meshes, ${result.totalTriangles} triangles`);
-// Each mesh: { expressId, positions: Float32Array, normals, indices: Uint32Array, color, ifcType }
+// Each mesh: { expressId, origin, positions: Float32Array, normals, indices: Uint32Array, color, ifcType }
+// Positions are relative to `origin`: world position = (origin ?? [0, 0, 0]) + position (Y up, metres)
 ```
 
 ## Stream geometry (recommended for large models)
 
 ```typescript
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
 const buffer = new Uint8Array(await file.arrayBuffer());
 
 for await (const event of processor.processStreaming(buffer)) {
   if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes, true);
+    // Without type geometry, rooms and openings (see below)
+    const placed = event.meshes.filter(
+      (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+    );
+    renderer.addMeshes(placed, true);
     console.log(`Loaded ${event.totalSoFar} meshes so far`);
   } else if (event.type === 'complete') {
     console.log(`Done: ${event.totalMeshes} meshes`);
@@ -39,6 +49,12 @@ for await (const event of processor.processStreaming(buffer)) {
 ```
 
 `processStreaming()` returns an async generator; meshing starts when you consume it. In the browser (WASM) it meshes the file in batches of geometry jobs (25 jobs by default; pass a number or a `DynamicBatchConfig` as the third argument, and the batch grows so a file takes at most about 30 batches), so the renderer can paint progressively. Under a Tauri host the native bridge streams its own batches.
+
+IFC type objects such as door or window types can carry a shape of their own that has no place in the building. The filter above leaves these shapes out. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
+
+Rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the filter leaves them out by `ifcType`.
+
+`processAdaptive()` and `processParallel()` can use a worker pool that packs opaque parts that repeat often into `event.instancedShards`; they are then missing from `event.meshes`. If you read only `event.meshes`, construct the processor with `new GeometryProcessor({ enableInstancing: false })`. Every part then arrives as an ordinary mesh. Models with many repeats can then need more memory and draw calls.
 
 ## Tessellation quality
 
@@ -143,13 +159,16 @@ resolution inside the worker entirely. For webpack 5 use
 for other bundlers, any string the runtime can resolve to the binary
 works.
 
-### Mesh-only pages: the geometry-core engine
+### Mesh-only pages
 
-A page that only meshes IFC can alias `@ifc-lite/wasm` to
-`@ifc-lite/wasm/core` (exact match, e.g. Vite
-`{ find: /^@ifc-lite\/wasm$/, replacement: '@ifc-lite/wasm/core' }`), a smaller
-engine without the exporters, LandXML, clash, scan and PDF methods. The meshes
-are byte-identical. If you pass `wasmUrls.wasm`, point it at the core binary as well (`ENGINE_BINARY_URL.href` from `@ifc-lite/wasm/core`). See the [Geometry Processing guide](https://ifclite.dev/docs/guide/geometry/#smaller-engine-for-mesh-only-pages-geometry-core).
+For a page that only needs shapes, the normal `@ifc-lite/wasm` is the smallest
+engine; exporters, clash detection and the like are loaded only when they are
+used. An alias to `@ifc-lite/wasm/core` gives the same shapes, but the page
+downloads about 2 MB more (uncompressed). To go back, do both together: remove
+the alias, and remove a `wasmUrls.wasm` that points at the core binary (or point
+it at `@ifc-lite/wasm/ifc-lite_bg.wasm`). With only the alias removed, loading
+fails with a `LinkError`. For as long as you keep the alias, `wasmUrls.wasm`
+must point at the core binary (`ENGINE_BINARY_URL.href` from `@ifc-lite/wasm/core`). See the [Geometry Processing guide](https://ifclite.dev/docs/guide/geometry/#smaller-engine-for-mesh-only-pages-geometry-core).
 
 ## Performance
 

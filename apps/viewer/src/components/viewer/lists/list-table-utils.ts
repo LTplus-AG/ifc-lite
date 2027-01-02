@@ -123,7 +123,7 @@ export interface GroupedView {
 function sumIndices(columns: ColumnDefinition[], sumColumnIds: string[]) {
   return sumColumnIds
     .map((id) => ({ id, idx: columns.findIndex((c) => c.id === id) }))
-    .filter((s) => s.idx >= 0);
+    .filter((s) => s.idx >= 0 && !columns[s.idx].mixedDimensions);
 }
 
 /** Bucket already-filtered/sorted rows by the group-by column(s), accumulate

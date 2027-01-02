@@ -269,6 +269,34 @@ describe('structured branches across snapshot → seed (#1031)', () => {
     expect(wall.attributes).not.toHaveProperty('bsi::ifc::v5a::CarbonMetrics::EmbodiedCO2');
   });
 
+  it('keeps names apart that have a single colon where set and member meet (#15608)', () => {
+    const sets = ['Cost', 'Cost:', ':Cost', ':Cost:', ':', 'Co:st'];
+    const members = ['Rate', ':Rate', 'Rate:', ':', 'Ra:te'];
+    const psets: Record<string, Record<string, { type: string; value: string }>> = {};
+    const quantities: Record<string, Record<string, number>> = {};
+    sets.forEach((set, s) => {
+      psets[set] = Object.fromEntries(members.map((name) => [name, { type: 'IfcLabel', value: `${set}|${name}` }]));
+      quantities[`Qto_${set}`] = Object.fromEntries(members.map((name, m) => [name, 10 * s + m + 0.5]));
+    });
+    const doc = createCollabDoc();
+    createEntity(doc, 'wall', { psets, quantities });
+
+    const ifcx = snapshotToIfcx(doc);
+    const docB = createCollabDoc();
+    seedFromIfcx(docB, JSON.stringify(ifcx));
+    const wall = entityToJSON(getEntity(docB, 'wall')!);
+    expect(wall.psets).toEqual(psets);
+    expect(wall.quantities).toEqual(quantities);
+    expect(snapshotToIfcx(docB).data).toEqual(ifcx.data);
+  });
+
+  it('writes an ordinary set name as before', () => {
+    const doc = createCollabDoc();
+    createEntity(doc, 'wall', { psets: { Cost: { ':Rate': { type: 'IfcReal', value: 2 } } } });
+    const attributes = snapshotToIfcx(doc).data.find((n) => n.path === 'wall')?.attributes;
+    expect(attributes?.['bsi::ifc::v5a::Cost:::Rate']).toEqual({ type: 'IfcReal', value: 2 });
+  });
+
   it('rejects set/member names containing the :: wire delimiter', () => {
     const doc = createCollabDoc();
     createEntity(doc, 'wall');

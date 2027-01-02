@@ -14,7 +14,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync , readdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,7 @@ import { MAX_PROMPT_BYTES } from './lib/prompt-budget.mjs';
 import { buildPrompt } from './review-prompt.mjs';
 import { excludedSection, EXCLUDED_SECTION_MAX_BYTES } from './prompt-paths.mjs';
 import { pageAll as pageFiles } from '../lib/review-posted-github.mjs';
+import { readJsonArtifact, shippedRubric } from './test-fixtures/shipped-inputs.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, 'build-review-input.mjs');
@@ -41,7 +42,7 @@ const run = (rows, extra = []) => {
   const r = spawnSync(process.execPath, [SCRIPT, '--sha', SHA, '--files-file', f, '--out', out, ...extra], {
     encoding: 'utf8',
   });
-  return { code: r.status, out: `${r.stdout}${r.stderr}`, result: r.status === 0 ? JSON.parse(readFileSync(out, 'utf8')) : null };
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, result: r.status === 0 ? readJsonArtifact(out) : null };
 };
 
 // ======================================================== addedLineRanges
@@ -335,96 +336,8 @@ test('newFileLines pins the kind contract, since the JSDoc now promises one', ()
   assert.deepEqual(addedLineRanges(patch), [[2, 2]]);
 });
 
-/**
- * THE PACK IS ONLY REAL IF A WORKFLOW ASKS FOR ONE.
- *
- * `build-review-input.mjs` builds a context pack only when given `--base`, and it
- * fails soft when the pack cannot be built. The production lane passed neither
- * `--base` nor `--body-file`, so every line of this module was dead in
- * production: written, tested, and measured at 7% -> 20% recall on an eval that
- * did pass the flag, while the lane that actually reviews pull requests carried
- * on reviewing the diff alone. Nothing was red. Nothing could be.
- *
- * A unit test cannot see a missing command-line flag in YAML, so it is asserted
- * here, statically, next to the code whose existence depends on it.
- */
-test('the PRODUCTION lane asks build-review-input for a context pack', () => {
-  const yml = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  // SCANNED FOR AN INVOCATION, not anchored on the first mention. This worked
-  // only because the comment above the call happens to write the name without
-  // `.mjs`; adding the extension there would have made the test measure prose and
-  // go on passing. run-judge.test.mjs documents falling into the same trap twice,
-  // from both ends of the file.
-  const windows = [];
-  for (let i = yml.indexOf('build-review-input.mjs'); i !== -1; i = yml.indexOf('build-review-input.mjs', i + 1)) {
-    windows.push(yml.slice(i, i + 700));
-  }
-  assert.ok(windows.length > 0, 'the lane must invoke build-review-input');
-  const calls = windows.filter((w) => w.includes('--out '));
-  assert.ok(calls.length > 0, 'no window looks like an invocation (none carries --out)');
-  for (const call of calls) {
-    assert.match(call, /--base /, 'without --base the lane builds no pack at all');
-    assert.match(call, /--body-file /, 'without --body-file the PR description never reaches the reviewer');
-  }
-});
-
-test('the lane checks out FULL HISTORY, or the context pack is silently empty', () => {
-  // actions/checkout defaults to fetch-depth: 1, and on a pull_request event that
-  // fetches only refs/pull/N/merge -- so neither base.sha nor head.sha is in the
-  // object database. `git grep <base.sha>` and `git show <head.sha>:path` then
-  // exit 128 ("unable to parse object", reproduced in a real depth-1 clone), both
-  // callers catch and return nothing, and the pack holds zero siblings and zero
-  // file evidence while logging "0 sibling excerpt(s), 0 file(s)" -- exactly what
-  // a PR with genuinely no siblings logs.
-  //
-  // This was the THIRD way this feature was inert in production: the judge with
-  // no spawn, the lane with no --base, and a checkout with no history. Each
-  // failed soft; each looked healthy. Asserted statically because no unit test
-  // can see a missing YAML key, which is how all three survived.
-  // DERIVED, not hand-listed. The rule is "any workflow that invokes these
-  // scripts needs full history"; a hardcoded pair means a lane added later
-  // inherits the rule and not the assertion, and its failure is silent by
-  // construction -- which is the property that made this the THIRD way the
-  // feature was inert in production.
-  const dir = join(HERE, '..', '..', '.github/workflows');
-  const wfs = readdirSync(dir).filter((f) => {
-    if (!f.endsWith('.yml') && !f.endsWith('.yaml')) return false;
-    const text = readFileSync(join(dir, f), 'utf8');
-    // build-review-input only. The eval also builds packs, but its cases name
-    // squash-merged head shas that no clone depth can reach (measured: 0 of 18
-    // are ancestors of origin/main), so full history would be a remedy for
-    // nothing there -- and asserting it would pin a workflow to a setting that
-    // does not help it.
-    return text.includes('build-review-input.mjs');
-  });
-  assert.ok(wfs.length > 0, 'no workflow invokes these scripts -- this test would pass vacuously');
-  for (const wf of wfs) {
-    const yml = readFileSync(join(dir, wf), 'utf8');
-    // BOUNDED BY THE STEP, not by a character count. A 700-char window passed
-    // until the explanatory comment above `fetch-depth: 0` grew past it, at which
-    // point this guard went blind on the very file it exists for.
-    // EVERY checkout, not the first. A workflow can hold two jobs; if the first
-    // job's checkout is full-history and the job that actually invokes this
-    // script keeps the shallow default, keying on the first occurrence passes
-    // exactly where retrieval fails. `- run:` bounds a step too -- without it a
-    // later run step's text sits inside the window and can satisfy the match on
-    // the checkout's behalf.
-    let i = yml.indexOf('actions/checkout');
-    assert.notEqual(i, -1, `${wf} must check out the repository`);
-    while (i !== -1) {
-      const rest = yml.slice(i);
-      // ANY step-shaped key, not an enumeration. `- if:`-first steps exist, and
-      // a missed spelling re-opens the window this bound exists to close.
-      const end = rest.search(/\n\s*- [a-zA-Z_-]+:/);
-      assert.match(
-        end === -1 ? rest : rest.slice(0, end),
-        /fetch-depth: 0/,
-        `${wf}: without fetch-depth: 0 the context pack is empty on every run, and says nothing about it`,
-      );
-      i = yml.indexOf('actions/checkout', i + 1);
-    }
-  }
-});
+// That the production lane ASKS for a pack (`--base`, `--body-file`, full history)
+// is tested by running its steps, in claude-review-lane.test.mjs.
 
 // =========================================== degrade to fit the model prompt (#3679)
 
@@ -449,7 +362,7 @@ test('MEASURED (#3679): a diff AT the patch cap becomes a REAL prompt under MAX_
   // artefact. The arithmetic version of this claim has been true by
   // construction twice in this file's history; only the assembled prompt
   // counts.
-  const rubric = readFileSync(join(HERE, 'rubric.md'), 'utf8');
+  const rubric = shippedRubric();
   // MIXED granularity, and the small files are the load-bearing half: with only
   // 15 KB files the greedy fill stops ~6 KB short of whichever budget it is
   // given, so a mutation that stops charging the per-row envelope (a ~28 KB
@@ -504,7 +417,7 @@ test('MEASURED: LONG paths (188 bytes), spent twice per kept file, still fit MAX
   // where the two lines cross; this repository has 1,070 tracked paths longer
   // than 63 bytes, up to 188. Same real pipeline as above, at the same
   // acceptance bound, with every path at the repository's maximum.
-  const rubric = readFileSync(join(HERE, 'rubric.md'), 'utf8');
+  const rubric = shippedRubric();
   const longPath = (i) => `packages/${'d'.repeat(170)}/f-${String(i).padStart(3, '0')}.ts`;
   assert.equal(Buffer.byteLength(longPath(0), 'utf8'), 188, 'fixture precondition: paths at the repo maximum');
   const rows = Array.from({ length: 600 }, (_, i) => sizedRow(longPath(i), 1_024));
@@ -745,7 +658,7 @@ test('the OMITTED arm holds when short paths make omission the dearer role', () 
   assert.ok(kept.length > 0, 'the fixture must keep something, or the budget is never spent');
   assert.ok(omitted.length > 0, 'the fixture must actually force omissions');
 
-  const bytes = Buffer.byteLength(buildPrompt(readFileSync(join(HERE, 'rubric.md'), 'utf8'), {
+  const bytes = Buffer.byteLength(buildPrompt(shippedRubric(), {
     headSha: 'a'.repeat(40),
     files: kept,
     unreviewable: omitted.map((c) => ({ path: c.path, reason: OMITTED_FOR_PROMPT_REASON })),
@@ -780,7 +693,7 @@ test('PRE-EXISTING unreviewable rows are charged before the candidates are', () 
   // once those are retuned this becomes a green no-op.
   assert.ok(omitted.length > 0, 'the fixture must force omissions, or there is no pressure to measure');
 
-  const bytes = Buffer.byteLength(buildPrompt(readFileSync(join(HERE, 'rubric.md'), 'utf8'), {
+  const bytes = Buffer.byteLength(buildPrompt(shippedRubric(), {
     headSha: 'a'.repeat(40),
     files: kept,
     unreviewable: [
@@ -844,7 +757,7 @@ test('#9027: buildInput WIRES the excluded rows into the fit: deleting the argum
   assert.deepEqual(buildInput(code, 'a'.repeat(40)).files.map((f) => f.path).sort(), ['src/big.ts', 'src/small.ts']);
   const withExcl = buildInput([...code, ...fixtures], 'a'.repeat(40));
   assert.deepEqual(withExcl.files.map((f) => f.path), ['src/small.ts'], 'the excluded section must cost the marginal file');
-  const bytes = Buffer.byteLength(buildPrompt(readFileSync(join(HERE, 'rubric.md'), 'utf8'), withExcl), 'utf8');
+  const bytes = Buffer.byteLength(buildPrompt(shippedRubric(), withExcl), 'utf8');
   assert.ok(bytes <= MAX_PROMPT_BYTES, `assembled ${bytes} bytes, over ${MAX_PROMPT_BYTES}`);
 });
 

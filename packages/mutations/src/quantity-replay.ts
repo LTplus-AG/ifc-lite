@@ -55,6 +55,11 @@ export function replayQuantityMutation(
     return;
   }
   if (value === undefined) return;
+  if (value === null) {
+    // A change set saved before #15630 lost NaN and Infinity this way. `Number(null)` would write a valid 0.
+    console.warn(`[applyMutations] Skipped quantity "${psetName}.${propName}" on #${entityId}: the record has no value`);
+    return;
+  }
   const needsCurrent = undo
     ? mutation.oldQuantityType === undefined || mutation.oldUnit === undefined
     : mutation.quantityType === undefined;

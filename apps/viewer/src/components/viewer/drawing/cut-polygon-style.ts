@@ -31,7 +31,7 @@ export interface CutPolygonStyleContext {
 }
 
 export function resolveCutPolygonStyle(
-  polygon: Pick<DrawingPolygon, 'entityId' | 'ifcType' | 'color'>,
+  polygon: Pick<DrawingPolygon, 'entityId' | 'ifcType' | 'color' | 'sourceColor'>,
   ctx: CutPolygonStyleContext,
 ): CutPolygonStyle {
   const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
@@ -53,14 +53,15 @@ export function resolveCutPolygonStyle(
 
   // IFC material colours win for fills, per layer first, as on screen
   // (Drawing2DCanvas): a layered wall paints each layer in its own colour.
-  const material = ctx.useIfcMaterials ? (polygon.color ?? ctx.entityColorMap.get(polygon.entityId)) : undefined;
+  // The map holds only elements with a mesh in memory; the others keep the colour they were cut with.
+  const material = ctx.useIfcMaterials ? (polygon.color ?? ctx.entityColorMap.get(polygon.entityId) ?? polygon.sourceColor) : undefined;
   if (material) return { fillColor: rgbaToHex(material), fillOpacity: material[3], ...stroke };
   if (override && !ctx.useIfcMaterials) return { fillColor: override.fillColor, fillOpacity: override.opacity, ...stroke };
   return { fillColor: getFillColorForType(polygon.ifcType), fillOpacity: 1, ...stroke };
 }
 
 /** Style every cut polygon once, alongside the writer's own geometry for it. */
-export function styleCutPolygons<P extends Pick<DrawingPolygon, 'entityId' | 'ifcType' | 'color'>, G>(
+export function styleCutPolygons<P extends Pick<DrawingPolygon, 'entityId' | 'ifcType' | 'color' | 'sourceColor'>, G>(
   polygons: readonly P[],
   ctx: CutPolygonStyleContext,
   geometry: (polygon: P) => G,

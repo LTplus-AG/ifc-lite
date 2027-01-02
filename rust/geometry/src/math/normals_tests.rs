@@ -160,3 +160,42 @@ fn issue_7955_j5_normals_stay_perpendicular_and_on_side_under_scale_and_reflecti
         }
     }
 }
+
+#[test]
+fn consecutive_normals_match_uncached_transform_13918() {
+    let mut input = Vec::new();
+    for (n, repeats) in [
+        ([0.0, 0.0, 1.0], 32),
+        ([-0.0, 0.0, 1.0], 1),
+        ([0.6, 0.0, 0.8], 4),
+        ([0.0; 3], 3),
+        ([f32::NAN, 0.0, 1.0], 2),
+        ([1.0, f32::INFINITY, 0.0], 2),
+        ([1.0, 1.0, -1.0], 1),
+        ([0.0, 0.0, 1.0], 2),
+    ] {
+        for _ in 0..repeats {
+            input.extend(n);
+        }
+    }
+    input.extend([-0.0, 7.0]); // Incomplete trailing triplet is never written.
+    for m in [Matrix4::identity(), regular(), singular()] {
+        let mut want = input.clone();
+        let inverse = m.try_inverse().map(|inv| inv.transpose());
+        for c in want.chunks_exact_mut(3) {
+            let out = inverse
+                .as_ref()
+                .and_then(|nm| {
+                    let n = Vector3::new(c[0] as f64, c[1] as f64, c[2] as f64);
+                    let t = (nm * n.to_homogeneous()).xyz();
+                    let len = t.norm();
+                    (len.is_finite() && len > 0.0).then(|| t.unscale(len))
+                })
+                .unwrap_or_else(Vector3::zeros);
+            c.copy_from_slice(&[out.x as f32, out.y as f32, out.z as f32]);
+        }
+        let mut got = input.clone();
+        super::normals::transform_normals_in_place(&mut got, &m);
+        assert_eq!(bits(&got), bits(&want));
+    }
+}

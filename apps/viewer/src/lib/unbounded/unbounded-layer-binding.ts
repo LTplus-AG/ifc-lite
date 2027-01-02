@@ -23,7 +23,7 @@ import type { UnshownCounts, UnshownObjects } from './unbounded-unshown-objects.
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
-export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount' | 'unreadStoreys'>;
+export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount' | 'unreadStoreys' | 'unresolvedDuplicates'>;
 
 /** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
 export class UnboundedPreAdmissionError extends RefusalError {
@@ -41,7 +41,7 @@ export interface SessionCallbacks {
   /** Which objects can't be shown, whenever that changes. Nothing is reported while there are none. */
   onUnshown?: (counts: UnshownCounts) => void;
   onIndexComplete: (info: Summary & Bounds & {
-    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
+    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians' | 'projectUnits' | 'rtcZup' | 'needsShift'>;
   }) => void;
   /** The scan found no position for any object. This is the box of the first tile that tells where it is. */
   onFirstPlace?: (bounds: Bounds) => void;
@@ -52,11 +52,11 @@ export interface SessionCallbacks {
 }
 
 export function buildTileFrame(scout: ScoutResult): TileFrame {
-  const { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds } = scout;
+  const { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds, projectUnits } = scout;
   if (![...rtcZup, ...scout.window0BoundsMin, ...scout.window0BoundsMax].every(Number.isFinite)) {
     throw new RangeError('IFC world coordinates exceed the supported range');
   }
-  return { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds };
+  return { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds, ...(projectUnits && { projectUnits }) };
 }
 
 export async function meshPreviewTile(
@@ -65,12 +65,12 @@ export async function meshPreviewTile(
   if (!scout.firstProductIds.length) return null;
   const { blocks, voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals } = scout;
   const meshers = new RecyclingMesherPool({
-    file, blocks, frame, wasmModule: null,
+    file, blocks, frame, shadowedRecords: scout.shadowedRecords, wasmModule: null,
     scout: { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals },
   });
   try {
     const result = await meshers.mesh({
-      tileId: 0, productIds: scout.firstProductIds, originYup: center(scout.window0BoundsMin, scout.window0BoundsMax),
+      tileId: 0, productIds: scout.firstProductIds, originYup: center(scout.window0BoundsMin, scout.window0BoundsMax), discoverOrigin: true,
     }, signal);
     signal.throwIfAborted();
     return { buffer: result.buffer, complete: completeTile(result) };
@@ -153,10 +153,15 @@ export function restoreCameraPose(renderer: Renderer, pose: CameraPoseSnapshot |
   cam.fitToBounds?.({ x: min[0], y: min[1], z: min[2] }, { x: max[0], y: max[1], z: max[2] });
 }
 
-export function uploadPreviewTile(layer: UnboundedTileLayer, buffer: ArrayBuffer): boolean {
-  if (buffer.byteLength === 0) return false;
+export function decodePreviewTile(buffer: ArrayBuffer) {
+  if (buffer.byteLength === 0) return null;
   const payload = decodeTilePayload(buffer);
-  return !!payload && payload.tileId === 0 && !!(payload.flatTriangles || payload.instanceCount) && layer.uploadTile(payload);
+  return payload?.tileId === 0 && (payload.flatTriangles || payload.instanceCount) ? payload : null;
+}
+
+export function uploadPreviewTile(layer: UnboundedTileLayer, buffer: ArrayBuffer): boolean {
+  const payload = decodePreviewTile(buffer);
+  return payload !== null && layer.uploadTile(payload);
 }
 
 /** Attach HLOD boxes, TileDemand, element bounds, probe handle, and camera-frame demand scheduling onto `layer`. */
@@ -168,7 +173,7 @@ export function bindTileLayerIndex(args: {
   tiles: ScanCompletePayload['tiles'];
   boundsMinYup: Point3;
   boundsMaxYup: Point3;
-  meshers: RecyclingMesherPool;
+  meshers: Pick<RecyclingMesherPool, 'mesh'>;
   opfs: OpfsStorageClient;
   signal: AbortSignal;
   unshown?: UnshownObjects;
@@ -180,15 +185,19 @@ export function bindTileLayerIndex(args: {
   indexProbe?: ReturnType<typeof attachStreamingProbe>;
 }): void {
   const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, onFirstPlace, onPartsMissing, indexProbe } = args;
-  layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
+  const boxes = tiles.filter(tile => !tile.suppressHlod), origin = center(boundsMinYup, boundsMaxYup);
+  // Not every tile has a box, and Home shows the whole model. Without any known position its place is not known either.
+  const modelBounds = tiles.some(tile => !tile.unplaced) ? { min: boundsMinYup, max: boundsMaxYup } : undefined;
+  layer.setHlodBoxes(boxes, origin, modelBounds);
+  const redraw = () => { if (isActiveLayer()) renderer.requestRender(); };
   const report = (error: Error) => (isStorageLost(error) ? onStorageLost : onWarning)(error);
   const demand = new TileDemand(tiles, {
     layer, meshers, cache: opfs, signal, unshown: args.unshown, onWarning: report,
-    onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
+    onUpload: redraw, hlod: { boxes, origin, modelBounds, redraw },
     onPartsMissing: missing => { if (isActiveLayer()) onPartsMissing?.(missing); },
     onFirstPlace: ({ boundsMin, boundsMax }) => { if (isActiveLayer()) onFirstPlace?.({ boundsMinYup: [...boundsMin], boundsMaxYup: [...boundsMax] }); },
   });
-  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));
+  bindProductBounds(store, demand, origin, signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;

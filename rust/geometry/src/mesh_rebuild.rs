@@ -50,6 +50,7 @@ impl Mesh {
             local_to_world: self.local_to_world,
             welded_in_object_frame: false,
             plane_tags: None,
+            restored_needles: Vec::new(),
         }
     }
 
@@ -82,6 +83,7 @@ impl Mesh {
             local_to_world: None,
             welded_in_object_frame: false,
             plane_tags: None,
+            restored_needles: Vec::new(),
         }
     }
 }

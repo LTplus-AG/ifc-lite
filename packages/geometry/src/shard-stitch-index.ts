@@ -53,13 +53,18 @@ export function buildSortedSabIndex(
   const n = ids.length;
   let strictlyAsc = true;
   let nonDecreasing = true;
-  for (let i = 1; i < n; i++) {
-    if (ids[i] <= ids[i - 1]) {
-      strictlyAsc = false;
-      if (ids[i] < ids[i - 1]) {
-        nonDecreasing = false;
-        break;
+  if (n > 1) {
+    let prev = ids[0];
+    for (let i = 1; i < n; i++) {
+      const cur = ids[i];
+      if (cur <= prev) {
+        strictlyAsc = false;
+        if (cur < prev) {
+          nonDecreasing = false;
+          break;
+        }
       }
+      prev = cur;
     }
   }
 
@@ -68,98 +73,85 @@ export function buildSortedSabIndex(
   }
 
   if (nonDecreasing) {
-    let unique = 0;
-    for (let i = 0; i < n; i++) {
-      if (i + 1 === n || ids[i] !== ids[i + 1]) unique++;
+    let unique = 1;
+    for (let i = 1, prev = ids[0]; i < n; i++) {
+      const cur = ids[i];
+      if (cur !== prev) { unique++; prev = cur; }
     }
-    const outIds = allocU32Sab(unique);
-    const outStarts = allocU32Sab(unique);
-    const outLengths = allocU32Sab(unique);
+    const outIds = allocU32Sab(unique), outStarts = allocU32Sab(unique), outLengths = allocU32Sab(unique);
     const outTypes = typeIndices ? allocU16Sab(unique) : undefined;
-    let w = 0;
-    for (let i = 0; i < n; i++) {
-      if (i + 1 === n || ids[i] !== ids[i + 1]) {
-        outIds[w] = ids[i];
-        outStarts[w] = starts[i];
-        outLengths[w] = lengths[i];
-        if (outTypes && typeIndices) outTypes[w] = typeIndices[i];
-        w++;
+    let w = 0, curId = ids[0];
+    for (let i = 1; i < n; i++) {
+      const nextId = ids[i];
+      if (nextId !== curId) {
+        const last = i - 1;
+        outIds[w] = curId; outStarts[w] = starts[last]; outLengths[w] = lengths[last];
+        if (outTypes && typeIndices) outTypes[w] = typeIndices[last];
+        w++; curId = nextId;
       }
     }
-    return {
-      ids: outIds,
-      starts: outStarts,
-      lengths: outLengths,
-      ...(outTypes ? { typeIndices: outTypes } : {}),
-      uniqueCount: unique,
-    };
+    const last = n - 1;
+    outIds[w] = curId; outStarts[w] = starts[last]; outLengths[w] = lengths[last];
+    if (outTypes && typeIndices) outTypes[w] = typeIndices[last];
+    return { ids: outIds, starts: outStarts, lengths: outLengths, ...(outTypes ? { typeIndices: outTypes } : {}), uniqueCount: unique };
   }
 
   // Stable 2-pass 16-bit LSD radix sort on row indices [0..n).
-  const counts = new Uint32Array(65536);
+  // Compute low & high 16-bit histograms in one linear pass to skip the random gather before pass 2.
+  const countsLow = new Uint32Array(65536), countsHigh = new Uint32Array(65536);
   let order = new Uint32Array(n);
   let maxId = 0;
   for (let i = 0; i < n; i++) {
     const id = ids[i];
     if (id > maxId) maxId = id;
-    counts[id & 0xffff]++;
+    countsLow[id & 0xffff]++;
+    countsHigh[id >>> 16]++;
   }
+  const maxLow = maxId > 0xffff ? 0xffff : maxId;
   let sum = 0;
-  for (let b = 0; b < 65536; b++) {
-    const c = counts[b];
-    counts[b] = sum;
-    sum += c;
-  }
-  for (let i = 0; i < n; i++) {
-    const bucket = ids[i] & 0xffff;
-    order[counts[bucket]++] = i;
-  }
+  for (let b = 0; b <= maxLow; b++) { const c = countsLow[b]; countsLow[b] = sum; sum += c; }
+  for (let i = 0; i < n; i++) order[countsLow[ids[i] & 0xffff]++] = i;
 
-  if (maxId > 0xffff) {
-    const tmp = new Uint32Array(n);
-    counts.fill(0);
-    for (let i = 0; i < n; i++) counts[(ids[order[i]] >>> 16) & 0xffff]++;
+  const maxHigh = maxId >>> 16;
+  if (maxHigh > 0) {
+    let nonEmptyHigh = 0;
     sum = 0;
-    for (let b = 0; b < 65536; b++) {
-      const c = counts[b];
-      counts[b] = sum;
-      sum += c;
+    for (let b = 0; b <= maxHigh; b++) {
+      const c = countsHigh[b];
+      if (c > 0) nonEmptyHigh++;
+      countsHigh[b] = sum; sum += c;
     }
-    for (let i = 0; i < n; i++) {
-      const row = order[i];
-      const bucket = (ids[row] >>> 16) & 0xffff;
-      tmp[counts[bucket]++] = row;
+    if (nonEmptyHigh > 1) {
+      const tmp = new Uint32Array(n);
+      for (let i = 0; i < n; i++) {
+        const row = order[i];
+        tmp[countsHigh[ids[row] >>> 16]++] = row;
+      }
+      order = tmp;
     }
-    order = tmp;
   }
 
   // Count unique IDs keeping the LAST row for each equal ID (stable radix sort preserves file order).
-  let unique = 0;
-  for (let i = 0; i < n; i++) {
-    if (i + 1 === n || ids[order[i]] !== ids[order[i + 1]]) unique++;
+  let unique = 1;
+  for (let i = 1, prevId = ids[order[0]]; i < n; i++) {
+    const cur = ids[order[i]];
+    if (cur !== prevId) { unique++; prevId = cur; }
   }
-  const outIds = allocU32Sab(unique);
-  const outStarts = allocU32Sab(unique);
-  const outLengths = allocU32Sab(unique);
+  const outIds = allocU32Sab(unique), outStarts = allocU32Sab(unique), outLengths = allocU32Sab(unique);
   const outTypes = typeIndices ? allocU16Sab(unique) : undefined;
-  let w = 0;
-  for (let i = 0; i < n; i++) {
-    if (i + 1 === n || ids[order[i]] !== ids[order[i + 1]]) {
-      const row = order[i];
-      outIds[w] = ids[row];
-      outStarts[w] = starts[row];
-      outLengths[w] = lengths[row];
-      if (outTypes && typeIndices) outTypes[w] = typeIndices[row];
+  let w = 0, curRow = order[0], curId = ids[curRow];
+  for (let i = 1; i < n; i++) {
+    const nextRow = order[i], nextId = ids[nextRow];
+    if (nextId !== curId) {
+      outIds[w] = curId; outStarts[w] = starts[curRow]; outLengths[w] = lengths[curRow];
+      if (outTypes && typeIndices) outTypes[w] = typeIndices[curRow];
       w++;
     }
+    curRow = nextRow; curId = nextId;
   }
-  return {
-    ids: outIds,
-    starts: outStarts,
-    lengths: outLengths,
-    ...(outTypes ? { typeIndices: outTypes } : {}),
-    uniqueCount: unique,
-  };
+  outIds[w] = curId; outStarts[w] = starts[curRow]; outLengths[w] = lengths[curRow];
+  if (outTypes && typeIndices) outTypes[w] = typeIndices[curRow];
+  return { ids: outIds, starts: outStarts, lengths: outLengths, ...(outTypes ? { typeIndices: outTypes } : {}), uniqueCount: unique };
 }
 
 export interface FileShardBlockPiece {

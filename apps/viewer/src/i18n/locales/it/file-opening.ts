@@ -48,6 +48,7 @@ export const fileOpeningIt = {
   'fileOpening.phase.pointsLoaded': 'Caricamento dei punti ({loaded} / {total})',
   'fileOpening.phase.pointsComplete': 'Caricamento dei punti completato',
   'fileOpening.phase.unboundedHeader': 'Lettura dell’intestazione IFC e dei primi elementi…',
+  'fileOpening.phase.unboundedBuildingIndex': 'Indicizzazione del file IFC…',
   'fileOpening.phase.unboundedIndexing': { one: 'Indicizzazione: {countDisplay} entità…', many: 'Indicizzazione: {countDisplay} di entità…', other: 'Indicizzazione: {countDisplay} entità…' },
   'fileOpening.phase.unboundedMergeIndex': 'Unione degli indici OPFS esterni…',
   // Why a load failed (`lib/load-error-message.ts`). `subject` is the quoted file name or `theModel`
@@ -99,7 +100,7 @@ export const fileOpeningIt = {
   'fileOpening.unsupported.recap': 'Autodesk ReCap (.rwp/.rwi/.rwcx) è un formato proprietario che non possiamo decodificare. Esporta in E57 o LAS da ReCap.',
   'fileOpening.unsupported.sketchup': 'Modello SketchUp, non una nuvola di punti.',
   'fileOpening.unsupported.faro': 'Progetto Faro Scene. Esporta in E57 da Scene per caricarlo qui.',
-  'fileOpening.unsupported.bcf': 'File BCF, non un modello. Aprilo con il pulsante «Importa BCF» del pannello BCF, dopo aver caricato il modello a cui si riferisce.',
+  'fileOpening.unsupported.bcf': 'File BCF, non un modello. Aprilo con il pulsante «Importa BCF» del pannello Problemi, dopo aver caricato il modello a cui si riferisce.',
   // What a LandXML load left out (`hooks/ingest/landXmlWarnings.ts`)
   'fileOpening.landXml.degenerateFaces': { one: 'Superficie «{surface}»: {count} faccia degenere ignorata', many: 'Superficie «{surface}»: {count} di facce degeneri ignorate', other: 'Superficie «{surface}»: {count} facce degeneri ignorate' },
   'fileOpening.landXml.wideFaces': { one: 'Superficie «{surface}»: {count} faccia ignorata, troppo estesa per una visualizzazione precisa', many: 'Superficie «{surface}»: {count} di facce ignorate, troppo estese per una visualizzazione precisa', other: 'Superficie «{surface}»: {count} facce ignorate, troppo estese per una visualizzazione precisa' },

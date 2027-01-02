@@ -119,6 +119,8 @@ function scalarAttributeValue(raw: unknown): AttributeValue | undefined {
     return raw.length > 1 && raw.startsWith('.') && raw.endsWith('.') ? raw.slice(1, -1) : raw;
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    // Quoted text that only looks like a STEP token (#14568).
+    if ('literal' in raw && typeof raw.literal === 'string') return raw.literal;
     if ('real' in raw && typeof raw.real === 'number') return raw.real;
     if ('typed' in raw && raw.typed && typeof raw.typed === 'object' && 'value' in raw.typed) {
       return typedAuthoredValue(raw.typed as { type?: unknown; value: unknown });

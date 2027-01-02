@@ -30,6 +30,7 @@ export interface PlanHeaderProps {
   simplified: boolean;
   /** The cut threw: say so (an empty plan would read as an empty storey) and offer a retry. */
   failed: boolean;
+  failureReason?: string;
   onRetry: () => void;
   /** The layout on screen (the user's pick, as `model-layout.ts` resolves it). */
   layout: ModelLayout;
@@ -37,7 +38,7 @@ export interface PlanHeaderProps {
 
 const iconButton = 'inline-flex h-5 w-5 items-center justify-center rounded-sm';
 
-export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, failed, onRetry, layout }: PlanHeaderProps) {
+export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, failed, failureReason, onRetry, layout }: PlanHeaderProps) {
   const { t } = useTranslation();
   const setModelLayout = useViewerStore((s) => s.setModelLayout);
   const leaveKey = primaryShortcutLabel('edit.toggleEditMode');
@@ -53,7 +54,7 @@ export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, fai
         </span>
       )}
       {failed && (
-        <span data-plan-status="failed" className="flex shrink-0 items-center gap-1 text-2xs text-status-danger">
+        <span data-plan-status="failed" title={failureReason} className="flex shrink-0 items-center gap-1 text-2xs text-status-danger">
           {t('modelWorkspace.plan.cutFailed')}
           <PlainButton onClick={onRetry} className="rounded-sm px-1 underline hover:bg-accent">
             {t('modelWorkspace.plan.retry')}
@@ -66,7 +67,7 @@ export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, fai
         aria-label={t('modelWorkspace.plan.grid')}
         title={t('modelWorkspace.plan.grid')}
         onClick={onToggleGrid}
-        className={cn(iconButton, grid ? 'bg-overlay-accent-soft text-overlay-accent' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
+        className={cn(iconButton, grid ? 'bg-active-surface text-active' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
       >
         <Grid3x3 aria-hidden className="h-3.5 w-3.5" />
       </PlainButton>

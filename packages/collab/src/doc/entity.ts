@@ -9,6 +9,7 @@
  * Callers are expected to wrap multi-step edits in `ydoc.transact()`.
  */
 
+import { effectiveProperty } from './entity-structured.js';
 import type * as Y from 'yjs';
 import {
   ENTITY_KEY,
@@ -103,9 +104,11 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const psetsJson: Record<string, Record<string, PropertyValue>> = Object.create(null);
   if (psets) {
     for (const [psetName, pset] of psets.entries()) {
+      // An empty set is synchronization state, not IFC data: its map stays for what peers add to it (#15606).
+      if (pset.size === 0) continue;
       const props: Record<string, PropertyValue> = Object.create(null);
       for (const [propName, val] of pset.entries()) {
-        props[propName] = val;
+        props[propName] = effectiveProperty(meta, psetName, propName, val);
       }
       psetsJson[psetName] = props;
     }
@@ -114,6 +117,7 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const quantitiesJson: Record<string, Record<string, number>> = Object.create(null);
   if (quantities) {
     for (const [qsetName, qset] of quantities.entries()) {
+      if (qset.size === 0) continue;
       const qtys: Record<string, number> = Object.create(null);
       for (const [qtyName, val] of qset.entries()) {
         qtys[qtyName] = val;

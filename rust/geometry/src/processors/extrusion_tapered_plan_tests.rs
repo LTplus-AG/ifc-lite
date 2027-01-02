@@ -292,3 +292,52 @@ fn both_ends_share_one_composite_budget() {
         (2000, Some(2000))
     );
 }
+
+/// #15208: the start and end of a taper share one shift. A distant start may
+/// not round a thin end near the origin so coarsely that it loses its width.
+#[test]
+fn a_distant_start_does_not_erase_a_thin_near_end_15208() {
+    let source = "#1=IFCRECTANGLEPROFILEDEF(.AREA.,$,#11,1.,1.);
+#2=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,0.00002,1.);
+#3=IFCDIRECTION((0.,0.,1.));
+#4=IFCCARTESIANPOINT((-1.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCEXTRUDEDAREASOLIDTAPERED(#1,#5,#3,1.,#2);
+#10=IFCCARTESIANPOINT((1023.50001,0.));
+#11=IFCAXIS2PLACEMENT2D(#10,$);
+#20=IFCCARTESIANPOINT((1.,0.));
+#21=IFCAXIS2PLACEMENT2D(#20,$);";
+    let mesh = lower(source).unwrap().evaluate().unwrap();
+    let top = || mesh.positions.chunks_exact(3).filter(|p| p[2] == 1.).map(|p| p[0]);
+    let (low, high) = (top().fold(f32::MAX, f32::min), top().fold(f32::MIN, f32::max));
+    let width = f64::from(high) - f64::from(low);
+    assert!((width - 0.00002).abs() <= f64::from(1_f32.next_up() - 1.), "{low}..{high}");
+}
+
+/// #15208: a recentered oblique taper must not suffer intermediate f32 shear
+/// rounding before Position is applied.
+#[test]
+fn a_sheared_returned_taper_keeps_distinct_far_cap_edges_15208() {
+    let source = "#1=IFCRECTANGLEPROFILEDEF(.AREA.,$,#11,0.00048828125,1.);
+#2=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,0.00048828125,2.);
+#3=IFCDIRECTION((-3.,0.,4.));
+#4=IFCCARTESIANPOINT((-4998.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCEXTRUDEDAREASOLIDTAPERED(#1,#5,#3,13655.,#2);
+#10=IFCCARTESIANPOINT((5000.000244140625,0.5));
+#11=IFCAXIS2PLACEMENT2D(#10,$);
+#20=IFCCARTESIANPOINT((5000.000244140625,1.));
+#21=IFCAXIS2PLACEMENT2D(#20,$);";
+    let mesh = lower(source).unwrap().evaluate().unwrap();
+    let far_x = || {
+        mesh.positions
+            .chunks_exact(3)
+            .filter(|p| p[2] > 10_000.)
+            .map(|p| p[0])
+    };
+    let low = far_x().fold(f32::INFINITY, f32::min);
+    let high = far_x().fold(f32::NEG_INFINITY, f32::max);
+    assert!(low < high, "far cap collapsed to {low}");
+    assert_eq!(low.to_bits(), (-8191.0_f32).to_bits());
+    assert_eq!(high.to_bits(), (-8191.0_f32).next_up().to_bits());
+}

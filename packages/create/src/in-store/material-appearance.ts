@@ -2,11 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { serializeStepValue } from '@ifc-lite/export/step-records';
 import { stepString } from '@ifc-lite/data';
 import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
+import { emitSurfaceStyle, stepText, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import {
   appearanceKey, groupReplacedItems, groupReplacedRepresentations, indexMemberLayers,
   mergeSurfaceAppearance, prepareLayerReconciliation, readPresentationLayers, reconcileLayerMembership,
@@ -46,10 +45,6 @@ export function materialRefs(value: unknown): number[] {
 type Definition = { id: number; representations: number[] };
 const ref = (id: number) => `#${id}`;
 const label = (value: unknown) => typeof value === 'string' ? value : null;
-export function materialText(value: unknown): IfcAttributeValue {
-  if (typeof value !== 'string') return null;
-  return serializeStepValue(value).startsWith("'") ? value : stepString(value);
-}
 
 /**
  * A material has one definition. Keep unrelated representations and styles.
@@ -176,7 +171,7 @@ function planWithoutSurfaceStyles(
       continue;
     }
     changed = true;
-    if (others.length) kept.push({ source: itemId, styles: others, name: materialText(item.attributes[2]) });
+    if (others.length) kept.push({ source: itemId, styles: others, name: stepText(item.attributes[2]) });
   }
   if (repReplacedItems.length) {
     replacedRep({ id, context: effectiveContext, items: repReplacedItems });
@@ -185,7 +180,7 @@ function planWithoutSurfaceStyles(
   if (!kept.length) return null;
   return {
     source: id, context: effectiveContext,
-    identifier: materialText(identifier), type: materialText(type), items: kept,
+    identifier: stepText(identifier), type: stepText(type), items: kept,
   };
 }
 

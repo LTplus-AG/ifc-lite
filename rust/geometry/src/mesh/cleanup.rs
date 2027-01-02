@@ -6,35 +6,56 @@
 
 use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
+#[path = "subgrid_shells.rs"]
+mod subgrid_shells;
+#[path = "cleanup_void_host.rs"]
+mod void_host;
+
+/// Longest over shortest edge, above which a triangle is a collapse leftover.
+const MAX_ASPECT: f64 = 1.0e5;
+
 impl Mesh {
     /// Remove triangle indices that reference vertices beyond the positions array.
     /// This prevents panics from malformed IFC data (e.g. Revit exports with invalid indices).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn validate_indices(&mut self) {
         let vertex_count = self.positions.len() / 3;
         if vertex_count == 0 {
             self.forget_plane_tags_unless(self.indices.len() < 3);
             self.indices.clear();
+            self.restored_needles.clear();
             return;
         }
         let original_len = self.indices.len();
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept = 0;
         for read in (0..original_len / 3 * 3).step_by(3) {
             let chunk = [self.indices[read], self.indices[read + 1], self.indices[read + 2]];
             if (chunk[0] as usize) < vertex_count
                 && (chunk[1] as usize) < vertex_count
                 && (chunk[2] as usize) < vertex_count {
+                if let Some(ref set) = restored_set {
+                    if set.contains(&((read / 3) as u32)) {
+                        new_restored.push((kept / 3) as u32);
+                    }
+                }
                 if kept != read { self.indices[kept..kept + 3].copy_from_slice(&chunk); }
                 kept += 3;
             }
         }
         self.forget_plane_tags_unless(kept == original_len / 3 * 3);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
     }
 
     /// `plane_tags` are 1:1 with the triangles, so a compaction that dropped
     /// one leaves them describing other triangles (see `Mesh::plane_tags`).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
         if !every_triangle_kept {
             self.plane_tags = None;
@@ -68,22 +89,33 @@ impl Mesh {
     /// needle whose every edge is shared with a neighbour; dropping that one
     /// opens the mesh. The per-element funnel therefore calls
     /// [`Self::drop_degenerate_triangles_unless_closed`] (#8156).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_degenerate_triangles(&mut self) {
         if self.indices.len() < 3 {
             return;
         }
         // #3988: compact only after a drop; bound retained capacity as before.
         let original_len = self.indices.len();
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept = 0;
         for read in (0..original_len / 3 * 3).step_by(3) {
             let tri = [self.indices[read], self.indices[read + 1], self.indices[read + 2]];
             if self.is_degenerate_triangle(tri) {
                 continue;
             }
+            if let Some(ref set) = restored_set {
+                if set.contains(&((read / 3) as u32)) {
+                    new_restored.push((kept / 3) as u32);
+                }
+            }
             if kept != read { self.indices[kept..kept + 3].copy_from_slice(&tri); }
             kept += 3;
         }
         self.forget_plane_tags_unless(kept == original_len / 3 * 3);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
     }
@@ -98,22 +130,31 @@ impl Mesh {
     /// zero-area triangles, so a mesh carrying the collapse this backstop is for
     /// is not exempt. The same exemption guards the void-output hygiene
     /// (`clean_void_output`, #7292).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_degenerate_triangles_unless_closed(&mut self) {
+        self.drop_duplicate_restored_needles();
         // An incomplete trailing triangle is discarded as before (#3988).
         let candidate = !self.indices.len().is_multiple_of(3)
+            || !self.restored_needles.is_empty()
             || self
                 .indices
                 .chunks_exact(3)
                 .any(|t| self.is_degenerate_triangle([t[0], t[1], t[2]]));
         if candidate && !crate::exact_topology::strict_closed_mesh(self) {
-            self.drop_degenerate_triangles();
+            self.drop_degenerate_triangles_that_close_nothing();
         }
+        self.restored_needles.clear();
     }
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
     /// pair (exact zero area), or a longest/shortest edge ratio above 1e5.
-    fn is_degenerate_triangle(&self, [ia, ib, ic]: [u32; 3]) -> bool {
-        const MAX_ASPECT: f64 = 1.0e5;
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn is_degenerate_triangle(&self, t: [u32; 3]) -> bool {
+        self.is_collapsed_or_longer_than(t, MAX_ASPECT)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn is_collapsed_or_longer_than(&self, [ia, ib, ic]: [u32; 3], max_aspect: f64) -> bool {
         let vertex_count = self.positions.len() / 3;
         // Guard before indexing positions; invalid triangles are dropped.
         if [ia, ib, ic].iter().any(|&i| i as usize >= vertex_count) {
@@ -136,7 +177,21 @@ impl Mesh {
         let min_edge = e0.min(e1).min(e2);
         let max_edge = e0.max(e1).max(e2);
         // Catastrophic needles; bit-identical zero edges were handled above.
-        min_edge > 0.0 && max_edge / min_edge > MAX_ASPECT
+        min_edge > 0.0 && max_edge / min_edge > max_aspect
+    }
+
+    /// Whether a later cleanup may drop triangle `t` of this mesh in metres: the
+    /// aspect test above, or a height below the grid of [`Self::clean_degenerate`].
+    /// Both limits are doubled, because placing the mesh rounds its corners again.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3]) -> bool {
+        self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || self.is_below_the_grid(t)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn is_below_the_grid(&self, t: [u32; 3]) -> bool {
+        let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
+        tjunction::height(a, b, c).is_none_or(|h| h < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
     }
 
     /// Weld vertices that share a position, regardless of normal.
@@ -155,6 +210,7 @@ impl Mesh {
     ///
     /// `position_eps` is the bucket size in metres (1 µm is a safe
     /// default for IFC).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn welded_by_position(&self, position_eps: f32) -> Mesh {
         weld_impl(self, position_eps)
     }
@@ -174,6 +230,7 @@ impl Mesh {
     /// dropping it leaves a T-junction (#5313). Use
     /// [`clean_degenerate_watertight`](Self::clean_degenerate_watertight) where
     /// the surface must stay closed.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_thin_triangles(&mut self, h_eps: f64) {
         self.drop_thin_triangles_inner(h_eps, tjunction::Repair::None);
     }
@@ -212,6 +269,7 @@ impl Mesh {
     /// erodes slightly; the `longest <= 0` guard still catches full collapse at
     /// extreme scale. NaN/Inf triangles are kept (the comparison is false),
     /// i.e. non-finite geometry is left for upstream to handle, never dropped.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clean_degenerate(&mut self) {
         // The kernel's canonical reconcile grid (power-of-two for
         // bit-determinism). Sub-grid triangles are below kernel resolution.
@@ -220,6 +278,7 @@ impl Mesh {
 
     /// Cheap probe for the canonical cleanup, so void outputs without slivers
     /// avoid topology hashing and rollback snapshots.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn needs_degenerate_cleanup(&self) -> bool {
         if !self.indices.len().is_multiple_of(3) { return true; }
         let count = self.positions.len() / 3;
@@ -232,6 +291,7 @@ impl Mesh {
 
     /// Whether [`clean_degenerate`](Self::clean_degenerate) would leave a triangle:
     /// a mesh of slivers has triangles, but no surface.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn has_surface(&self) -> bool {
         let count = self.positions.len() / 3;
         self.indices.chunks_exact(3).any(|t| {
@@ -246,14 +306,45 @@ impl Mesh {
     /// untextured void-cut output: drops the same slivers, then splits the triangle
     /// across each dropped sliver's long edge at the sliver's apex whenever a
     /// kept triangle still uses that apex and the split is representable
-    /// (#5313). Void outputs additionally check exact closure before adopting
+    /// (#5313). A sliver whose place no split can close stays, so an edge two
+    /// triangles met at is never left with one: a fine round or a face
+    /// thinner than the grid is real there. A small part made of slivers alone
+    /// stays as well (#14344). Void outputs additionally check exact closure before adopting
     /// cleanup (#7292). May append vertices (an apex copy carrying the
     /// split face's normal), so it is only for meshes with no parallel
     /// per-vertex array outside `Mesh` (the textured channel's UVs rule it out
     /// there). The router's source-hygiene chokepoints and untextured void-cut
     /// outputs use it (#7292); consumers with parallel buffers retain index-only
     /// cleanup and judge the result through their own closure gates.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clean_degenerate_watertight(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Watertight);
+    }
+
+    /// As for ordinary watertight cleanup, but do not erase an entire
+    /// closed shell whose faces are all below the cutoff (#14988).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn clean_source_watertight(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SourceWatertight);
+    }
+
+    /// [`clean_degenerate_watertight`](Self::clean_degenerate_watertight), but
+    /// every sliver goes. The steps of a cut use it: they judge a candidate by
+    /// the hole its cleanup leaves and then take another way. A sliver that
+    /// stays would hide that hole from them (#14343).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn clean_degenerate_by_splits(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Split);
+    }
+
+    /// Void hosts and final void output may need deeper splits (#14763).
+    /// Restore any slivers still needed for closure, as for ordinary output.
+    pub(crate) fn clean_degenerate_watertight_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::WatertightDeep);
+    }
+
+    /// Keep gaps visible to the cut checks (#14343), even on nested fans.
+    pub(crate) fn clean_degenerate_by_splits_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SplitDeep);
     }
 }

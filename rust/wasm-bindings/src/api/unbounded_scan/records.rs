@@ -12,7 +12,7 @@ use super::core::{
 use super::parse::{
     default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at,
     parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_CONTEXT, K_DIR,
-    K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
+    K_FACE_SET, K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_POINT_LIST, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
     K_SKIP_BODY, K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
     REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_MATERIAL_DEF, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
     SPATIAL_PROJECT, SPATIAL_STOREY,
@@ -132,11 +132,12 @@ impl UnboundedStreamScannerCore {
         let id = self.rec_id as u32;
 
         // Monotonic-run block splitting: flush cleanly on any ID decrease, an oversized
-        // (>256 KiB) record, or a combined span > u32::MAX (e.g. >4 GiB comment gap).
+        // (>256 KiB) record or an oversized gap. Keep multi-record blocks
+        // small enough for the overlapping-range duplicate check (#14979).
         if self.cur_block_active
             && (id <= self.cur_block_max_id
                 || rec_bytes > BLOCK_TARGET_BYTES
-                || end_abs.saturating_sub(self.cur_block_start) > u64::from(u32::MAX))
+                || self.rec_start.saturating_sub(self.cur_block_end) > BLOCK_TARGET_BYTES)
         {
             self.flush_cur_block(out);
         }
@@ -151,7 +152,7 @@ impl UnboundedStreamScannerCore {
             self.flush_cur_block(out);
         }
         self.forget_item_class(id);
-        if self.rec_body.is_empty() && self.rec_kind != K_SKIP_BODY && self.rec_stream_rel == 0 { return; }
+        if self.rec_body.is_empty() && !matches!(self.rec_kind, K_SKIP_BODY | K_POINT_LIST) && self.rec_stream_rel == 0 { return; }
 
         if matches!(self.rec_kind, K_POINT | K_DIR | K_AXIS2D | K_AXIS3D) {
             self.invalidate_shared_input(id, out);
@@ -170,6 +171,8 @@ impl UnboundedStreamScannerCore {
             K_AXIS3D => { self.capture_axis(id, false, out, record_truncated); return; }
             K_AXIS2D => { self.capture_axis(id, true, out, record_truncated); return; }
             K_LOCAL_PLACE => { self.capture_local_placement(id, out, record_truncated); return; }
+            K_POINT_LIST => { self.finish_point_list(id); return; }
+            K_FACE_SET => { self.capture_face_set(id); return; }
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
             K_MAPPED_ITEM => {
                 match parse_opt_ref_at(body, slot::IfcMappedItem::MAPPING_SOURCE.index()) {
@@ -225,20 +228,19 @@ impl UnboundedStreamScannerCore {
         if !geometric && !spatial { return; }
         match parse_opt_ref_at(body, slot::IfcProduct::REPRESENTATION.index()) {
             RefAttr::Valid(rep_id) => {
-                let (place_id, refused) = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
-                    RefAttr::Valid(p) => (p, 0u32),
-                    RefAttr::Absent => (0u32, 0u32),
+                let place_id = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
+                    RefAttr::Valid(p) => p,
+                    RefAttr::Absent => 0,
                     RefAttr::Refused => {
                         if !counted { out.truncated_record_count += 1; }
-                        (0u32, 1u32)
+                        0
                     }
                 };
                 let ty = std::mem::replace(&mut self.rec_ifc_type, IfcType::IfcCartesianPoint);
                 let flags = if ty.is_subtype_of(IfcType::IfcStructuralMember) { PRODUCT_MEMBER } else { 0 };
                 self.v_extend(V_PRODUCTS, &[
                     id, default_rgba8_for_type(ty), place_id, rep_id,
-                    self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, refused,
-                    flags,
+                    self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, flags,
                 ]);
             }
             RefAttr::Refused if !counted => out.truncated_record_count += 1,

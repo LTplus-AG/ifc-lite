@@ -27,29 +27,41 @@ export function convertIfc5MeshesToUsd(
   const world = renderFrameWorldOffset(coordinateInfo);
   for (const mesh of meshes) {
     // Positions are in the element's local frame (world = origin + position);
-    // fold the per-mesh origin to world BEFORE the Y-up→Z-up swap. The IFCX
-    // consumer treats points as absolute, so bake into the points (no per-node
-    // xformop). No-op when origin is absent/[0,0,0].
+    // fold the per-mesh origin to world BEFORE the Y-up→Z-up swap.
     const o = mesh.origin;
     const ox = o ? o[0] : 0, oy = o ? o[1] : 0, oz = o ? o[2] : 0;
+    if (!Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz)) continue;
+    const vCount = Math.floor(mesh.positions.length / 3);
+    const triCount = Math.floor(mesh.indices.length / 3);
+    if (vCount === 0) continue;
+    let finiteVerts = true;
+    for (let i = 0; i < vCount * 3; i++) {
+      if (!Number.isFinite(mesh.positions[i])) { finiteVerts = false; break; }
+    }
+    if (!finiteVerts) continue;
+
     // Y-up (X right, Y up, Z back) -> Z-up (X right, Y forward, Z up)
-    for (let i = 0; i < mesh.positions.length; i += 3) {
+    for (let i = 0; i < vCount * 3; i += 3) {
       const x = mesh.positions[i] + ox;
       const y = mesh.positions[i + 1] + oy;   // Y-up Y = Z-up Z
       const z = mesh.positions[i + 2] + oz;   // Y-up Z = -Z-up Y
       allPoints.push([x + world.x, -z + world.y, y + world.z]);
     }
 
-    // Offset indices for merged mesh
-    for (let i = 0; i < mesh.indices.length; i += 3) {
-      allIndices.push(
-        mesh.indices[i] + indexOffset,
-        mesh.indices[i + 1] + indexOffset,
-        mesh.indices[i + 2] + indexOffset,
-      );
+    // Offset indices for merged mesh, keeping only complete in-range triangles
+    for (let t = 0; t < triCount; t++) {
+      const a = mesh.indices[t * 3];
+      const b = mesh.indices[t * 3 + 1];
+      const c = mesh.indices[t * 3 + 2];
+      if (
+        Number.isInteger(a) && Number.isInteger(b) && Number.isInteger(c)
+        && a >= 0 && b >= 0 && c >= 0 && a < vCount && b < vCount && c < vCount
+      ) {
+        allIndices.push(a + indexOffset, b + indexOffset, c + indexOffset);
+      }
     }
 
-    indexOffset += mesh.positions.length / 3;
+    indexOffset += vCount;
   }
 
   return {

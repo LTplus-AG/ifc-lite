@@ -74,15 +74,16 @@ impl fmt::Display for BoolOp {
 /// Why a boolean operation failed or was skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoolFailureReason {
-    /// HISTORICAL: at least one operand exceeded the deleted legacy BSP CSG
-    /// polygon cap. The pure-Rust exact kernel has no operand cap, so this is
-    /// no longer emitted by the boolean ops; the variant (and its JSON label)
-    /// is kept for the frozen diagnostics surface and void-router plumbing.
+    /// The cut used up a work limit of the kernel (`kernel::budget`, per boolean
+    /// or per element) and was dropped. Carries the triangle counts of its two
+    /// operands. The name and JSON label are from the deleted BSP kernel, which
+    /// had a polygon cap; they stay for the frozen diagnostics surface.
     OperandTooLarge {
         polys_a: usize,
         polys_b: usize,
     },
-    /// One or both operand meshes were empty before polygon extraction.
+    /// An operand mesh came out empty and nothing explains it. One that is empty
+    /// as authored, like the intersection of two solids apart, is no failure (#14799).
     EmptyOperand,
     /// Polygon extraction yielded an empty list (degenerate / non-finite vertices).
     DegenerateOperand,
@@ -127,21 +128,23 @@ pub enum BoolFailureReason {
     KernelError(String),
     /// A polygonal-bounded half-space removed the whole host. That is most often
     /// what the file says, and the result stands. It is on record because the
-    /// kernel takes faces within a few steps of its grid for one (about 0.12 mm
-    /// in a file in metres): a boundary that ends just short of the host removes
-    /// the strip beside it too. Until #14808 this named a half-space whose cut
+    /// kernel takes faces for one that lie within the rounding of the operands: a
+    /// boundary that ends a few micrometres short of the host can remove the strip
+    /// beside it too. Until #14988 that was 0.12 mm in a file in metres. Until #14808 this named a half-space whose cut
     /// was ignored because it emptied a host near its own faces (#821).
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch
-    /// in `BooleanClippingProcessor::leaf_operand`, so the operand
-    /// resolved to an EMPTY mesh. Carries the operand's IFC type name.
+    /// in `BooleanClippingProcessor::leaf_operand`, or (#14115) an operand
+    /// inside a SECOND operand could not be meshed, so the operand resolved to
+    /// an EMPTY mesh. In the hole of a cutter it then counts as everything, so
+    /// that the cutter never cuts too much (#14734). Carries the operand's IFC
+    /// type name.
     ///
     /// As a FIRST operand this is a real element-geometry loss: the base solid
     /// is empty, the whole boolean result is empty, and the element renders
     /// nothing from that item. As a SECOND operand it means "unsupported
-    /// cutter" — the host renders un-cut, and the pre-existing `EmptyOperand`
-    /// record for the same step is also emitted (one record for the cause, one
-    /// for the consequence).
+    /// cutter": the host renders un-cut. This is the only record of the dropped
+    /// step; no `EmptyOperand` follows it.
     UnsupportedOperand(String),
     /// #3440 step 2: the kernel result passed `validate_mesh` (finite,
     /// in-bounds) but failed the directed-edge closure audit
@@ -186,7 +189,16 @@ pub enum BoolFailureReason {
     },
 }
 
+// Keep the public, exhaustively matched enum intact. Reserve one exact
+// diagnostic string in its existing free-form error channel. A substring
+// match would silently reclassify unrelated kernel errors.
+const OPENING_VOLUME: &str = "opening cut increased the host volume or removed more than its cutters can cover";
+
 impl BoolFailureReason {
+    pub(crate) fn opening_volume() -> Self {
+        Self::KernelError(OPENING_VOLUME.to_owned())
+    }
+
     /// Stable short label for per-reason aggregation. Single home shared by
     /// the wasm console diagnostics and the server tracing summary so the
     /// two surfaces cannot drift (Rust-first).
@@ -205,6 +217,7 @@ impl BoolFailureReason {
             BoolFailureReason::UnknownBooleanOperator(_) => "UnknownBooleanOperator",
             BoolFailureReason::OperandBudgetExhausted => "OperandBudgetExhausted",
             BoolFailureReason::ManifoldOutputDegenerate { .. } => "ManifoldOutputDegenerate",
+            BoolFailureReason::KernelError(message) if message == OPENING_VOLUME => "OpeningVolumeOutOfRange",
             BoolFailureReason::KernelError(_) => "KernelError",
             BoolFailureReason::DifferenceEmptiedHost => "DifferenceEmptiedHost",
             BoolFailureReason::OpenTopologyRejected => "OpenTopologyRejected",
@@ -219,7 +232,7 @@ impl fmt::Display for BoolFailureReason {
         match self {
             BoolFailureReason::OperandTooLarge { polys_a, polys_b } => write!(
                 f,
-                "operand polygon counts ({polys_a}, {polys_b}) exceed BSP cap"
+                "cut stopped at a work limit of the geometry kernel (operands of {polys_a} and {polys_b} triangles)"
             ),
             BoolFailureReason::EmptyOperand => f.write_str("operand mesh empty"),
             BoolFailureReason::DegenerateOperand => f.write_str("operand polygons degenerate"),
@@ -252,12 +265,13 @@ impl fmt::Display for BoolFailureReason {
                 f,
                 "Manifold difference returned implausibly small result ({result_tris} triangles from {host_tris}-triangle host) — fell back to BSP"
             ),
+            BoolFailureReason::KernelError(msg) if msg == OPENING_VOLUME => f.write_str(msg),
             BoolFailureReason::KernelError(msg) => write!(f, "kernel error: {msg}"),
             BoolFailureReason::OpenTopologyRejected => f.write_str(
                 "CSG kernel output passed validate_mesh but failed the closure audit; rejected under csg_topology_gate (#3440)",
             ),
             BoolFailureReason::UnsupportedOperand(ty) => {
-                write!(f, "boolean operand type '{ty}' has no processor; operand meshed empty")
+                write!(f, "boolean operand type '{ty}' has no processor or did not mesh; operand meshed empty")
             }
             BoolFailureReason::NonManifoldRejected {
                 over_used,

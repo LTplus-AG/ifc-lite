@@ -5,18 +5,18 @@
 import {
   extractGeoreferencingOnDemand,
   extractLengthUnitScale,
+  georeferenceLengthUnitScale,
+  inferMapUnitScaleFromLabel,
   type GeoreferenceInfo,
   type IfcDataStore,
   type MapConversion,
   type ProjectedCRS,
 } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { inferMapUnitScale } from './geo-scale';
 
 export {
   detectScaleUnitMismatch,
   getEffectiveHorizontalScale,
-  inferMapUnitScale,
   type ScaleUnitMismatch,
 } from './geo-scale';
 
@@ -108,6 +108,31 @@ export function getIfcLengthUnitScale(dataStore: IfcDataStore | null | undefined
   return extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
 }
 
+/**
+ * Whether the georeference belongs to a later project whose units cannot be read (#14634): nothing places the model,
+ * an edit least of all, since its numbers would be taken in a unit nobody stated. A site keeps its latitude and longitude.
+ */
+export function hasUnreadableProjectUnit(georef: Pick<GeoreferenceInfo, 'projectLengthUnitScale' | 'source'> | null | undefined): boolean {
+  return georef?.projectLengthUnitScale === null && georef.source !== 'siteLocation';
+}
+
+/**
+ * Metres per local length unit of the model's georeference: the unit of the project it belongs to, which in a file
+ * with several projects need not be the file's {@link getIfcLengthUnitScale} (#14634). Only for map conversions.
+ */
+export function getGeoreferenceLengthUnitScale(dataStore: IfcDataStore | null | undefined): number {
+  const fileScale = getIfcLengthUnitScale(dataStore);
+  return dataStore ? georeferenceLengthUnitScale(extractGeoreferencingOnDemand(dataStore), fileScale) : fileScale;
+}
+
+/**
+ * Metres per unit of a MapUnit name, matched whole by the readers' table: `DECAMETRE` is 10, not the 1 of the `METRE` it
+ * contains, and `SQUARE METRE` is no length (#14602, #14603). `fallback` for a name that is not known.
+ */
+export function inferMapUnitScale(mapUnit: string | undefined, fallback?: number): number | undefined {
+  return inferMapUnitScaleFromLabel(mapUnit) ?? fallback;
+}
+
 export function mergeProjectedCRS(
   original: ProjectedCRS | undefined,
   mutations: Partial<ProjectedCRS> | undefined,
@@ -135,9 +160,10 @@ export function mergeProjectedCRS(
   // absent path (scale 1). A non-empty but unparseable MapUnit keeps today's
   // length-unit fallback.
   //
-  // An undo leaves the old values behind as pending ones, and those are no edits: the unit keeps the scale of the file,
-  // and the reference system what else the file says about it (#14805).
-  const unitEdited = mutations?.mapUnit !== undefined && mutations.mapUnit !== original?.mapUnit;
+  // An unchanged unit keeps the file's scale (#14805). An unreadable unit can also display as METRE:
+  // explicitly choosing METRE replaces that fallback, even though the label is identical.
+  const unitEdited = mutations?.mapUnit !== undefined
+    && (mutations.mapUnit !== original?.mapUnit || original?.mapUnitResolved === false);
   const renamed = mutations?.name !== undefined && mutations.name !== original?.name;
   const mapUnitScale = unitEdited
     ? inferMapUnitScale(mapUnit, mapUnit ? lengthUnitScale : undefined)
@@ -291,7 +317,7 @@ export function getEffectiveGeoreference(
 ): EffectiveGeoreference | null {
   if (!dataStore) return null;
   const original = extractGeoreferencingOnDemand(dataStore);
-  const lengthUnitScale = getIfcLengthUnitScale(dataStore);
+  const lengthUnitScale = georeferenceLengthUnitScale(original, getIfcLengthUnitScale(dataStore));
   const projectedCRS = mergeProjectedCRS(
     original?.projectedCRS,
     mutations?.projectedCRS,
@@ -307,7 +333,7 @@ export function getEffectiveGeoreference(
   }
   // Another name does not move the point: until they are edited, the degrees are no position in the new system, and nor
   // is a height in the unit of the old one, unless it is 0.
-  const mapConversion = mergeMapConversion(
+  const mapConversion = hasUnreadableProjectUnit(original) ? undefined : mergeMapConversion(
     original?.mapConversion,
     mutations?.mapConversion,
     mutations?.explicitMapConversion,
@@ -322,17 +348,21 @@ export function getEffectiveGeoreference(
     mapConversion,
     coordinateInfo,
     lengthUnitScale,
+    ...(original?.projectLengthUnitScale !== undefined ? { projectLengthUnitScale: original.projectLengthUnitScale } : {}),
     source: original?.source,
     transformMatrix: original?.transformMatrix,
   };
 }
 
-/** Display suffix for the map unit declared by an IfcProjectedCRS. */
-export function mapUnitDisplaySuffix(unit: string | undefined): 'm' | 'mm' | 'ftUS' | 'ft' {
-  const mapUnit = unit?.toUpperCase();
-  if (!mapUnit) return 'm';
-  if (/^MILLI(?:METRE|METER)S?$/.test(mapUnit)) return 'mm';
-  if (mapUnit.includes('US') && mapUnit.includes('FOOT')) return 'ftUS';
-  if (mapUnit.includes('FOOT') || mapUnit.includes('FEET')) return 'ft';
-  return 'm';
+const UNIT_SUFFIXES: ReadonlyArray<readonly [number, string]> = [
+  [1, 'm'], [0.001, 'mm'], [0.01, 'cm'], [1000, 'km'],
+  [0.0254, 'in'], [0.3048, 'ft'], [0.9144, 'yd'], [1609.344, 'mi'], [1200 / 3937, 'ftUS'],
+];
+
+/** Display suffix for the map unit declared by an IfcProjectedCRS; a unit without a common abbreviation shows by name. */
+export function mapUnitDisplaySuffix(unit: string | undefined): string {
+  if (!unit) return 'm';
+  const metres = inferMapUnitScaleFromLabel(unit);
+  if (metres === undefined) return unit;
+  return UNIT_SUFFIXES.find(([scale]) => Math.abs(metres - scale) <= 1e-12 * scale)?.[1] ?? unit;
 }

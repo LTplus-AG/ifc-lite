@@ -111,12 +111,7 @@ export const CANONICAL_CALL_EXPRESSIONS = [
 ];
 
 /** Comments that name the conversion contract; registered by exact line. */
-export const PROSE_MENTIONS = [
-  {
-    file: 'apps/viewer/src/hooks/useDrawingGeneration.ts',
-    text: '// the Y-up shift is (rtc.x, rtc.z, −rtc.y); the TS path instead',
-  },
-];
+export const PROSE_MENTIONS = [];
 
 const registered = [
   ...DISTINCT_FRAME_EXPRESSIONS,

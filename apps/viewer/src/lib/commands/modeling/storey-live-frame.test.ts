@@ -112,7 +112,7 @@ test('#7306 / #7791 long live placement composes every link and still refuses cy
  const state=useViewerStore.getState(),model=state.models.get(SAMPLE_MODEL)!;
  const savedPlane=buildStoreyWorkplane({...state,models:new Map([[SAMPLE_MODEL,{...model,ifcDataStore:independent}]]),mutationViews:new Map()},SAMPLE_MODEL,f.storey,0);assert.ok(isWorkplane(savedPlane));
  const plane=buildStoreyWorkplane(state,SAMPLE_MODEL,f.storey,0);assert.ok(isWorkplane(plane));
- assert.deepEqual(plane.localToRender([1,2,0]),[3856,5,-5142],'Every chain translation contributes to the analytic point; storey elevation is unchanged');
+ assert.deepEqual(plane.localToRender([1,2,0]),[3856,1285,-5142],'Every chain translation contributes to the analytic point, 257*5 metres of height included (#15348)');
  assert.deepEqual(plane.localToRender([1,2,0]),savedPlane.localToRender([1,2,0]),'Live and independently saved source compose the full chain');
  editor.setPositionalAttribute(first,0,`#${parent}`);
  const cyclic=await parseIfc(editedModelBytes(f.source,f.view));assert.equal(storeyPlanFrame(cyclic,f.storey),null,'A real cycle has no complete source frame');

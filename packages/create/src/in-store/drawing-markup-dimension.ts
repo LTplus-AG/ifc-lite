@@ -31,7 +31,7 @@
 
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { toNativeLength } from './anchor.js';
-import { emitLocalPlacement } from './_emit-helpers.js';
+import { emitLocalPlacement, stepText } from './_emit-helpers.js';
 import { emitMarkupPoint2DPlacement, emitMarkupPolyline, emitMarkupRepresentation } from './drawing-markup-geometry.js';
 import { assertFiniteNonNegative, assertFinitePoint, emitAnnotation } from './drawing-markup-emit.js';
 import { DRAWING_MARKUP_OBJECTTYPE, DRAWING_MARKUP_PSET_NAME, DRAWING_MARKUP_QSET_NAME } from './drawing-markup-tags.js';
@@ -127,7 +127,7 @@ export function addDimensionMarkupToStore(
     n(label.height),
   ]).expressId;
   const textLiteralId = editor.addEntity('IfcTextLiteralWithExtent', [
-    label.value,
+    stepText(label.value),
     `#${textPlacementId}`,
     '.RIGHT.',
     `#${extentId}`,

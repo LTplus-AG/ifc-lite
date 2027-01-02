@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "LTplus-AG/ifcx-param#94: accept a saved reading by id alone, even for a different maker, class or version. Keep the new importer available to its tests.",
+  "key": "packages/cli/src/param-etim/import.ts",
+  "mutation": "tests/evidence/ifcx-param-import-etim/regression.oracle.patch",
+  "test": "packages/cli/src/param-etim/import.test.ts"
+}

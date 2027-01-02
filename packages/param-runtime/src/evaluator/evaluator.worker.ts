@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { initWasmWithRetry } from '@ifc-lite/wasm-lifecycle';
-import { answerEvaluation, errorMessage } from './evaluator-core.js';
+import { createParamFiles, errorMessage } from './evaluator-core.js';
 import type { EvaluatorWorkerInbound, EvaluatorWorkerOutbound } from './evaluator-protocol.js';
 
-let evaluate: typeof import('@ifc-lite/wasm/ifcx-param').evaluateIfcxParamSlice | undefined;
+let files: ReturnType<typeof createParamFiles> | undefined;
 
 function post(message: EvaluatorWorkerOutbound, transfer: Transferable[] = []): void {
   self.postMessage(message, { transfer });
@@ -16,7 +16,7 @@ async function init() {
   try {
     const wasm = await import('@ifc-lite/wasm/ifcx-param');
     await initWasmWithRetry(() => wasm.default(), { label: 'ifcx-param' });
-    evaluate = wasm.evaluateIfcxParamSlice;
+    files = createParamFiles((documents, meshes) => new wasm.IfcxParamFile(documents, meshes));
     post({ type: 'ready' });
   } catch (error) {
     post({ type: 'init-error', message: errorMessage(error) });
@@ -30,12 +30,16 @@ self.onmessage = ({ data }: MessageEvent<EvaluatorWorkerInbound>) => {
     void init();
     return;
   }
-  const { id, input } = data;
-  if (!evaluate) {
+  if (data.type === 'release') {
+    files?.release(data.file);
+    return;
+  }
+  const { id } = data;
+  if (!files) {
     post({ type: 'error', id, message: 'IFCX evaluator worker has not initialized' });
     return;
   }
-  const { message, transfer } = answerEvaluation(evaluate, id, input);
+  const { message, transfer } = files.evaluate(data);
   try {
     post(message, transfer);
   } catch (error) {

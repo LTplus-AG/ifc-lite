@@ -39,6 +39,16 @@ const baseFile = layer([
 ]);
 
 describe('deriveLayerDescriptors', () => {
+  it('ifcx-param#95 checks other edits on a tombstone, including authored child removals', () => {
+    const file = layer([{
+      path: 'storey-eg', attributes: { 'ifclite::deleted': true, 'usd::xformop': null },
+      children: { Wall: null }, inherits: { type: 'new-type' },
+    }]);
+    expect(deriveLayerDescriptors(file, [baseFile]).map(op => op.capability)).toEqual([
+      'model.delete', 'model.mutate:xformop', 'model.mutate:children', 'model.mutate:inherits',
+    ]);
+  });
+
   it('derives a model.mutate:children op for a reparent with no attribute edits', () => {
     const published = layer([{ path: 'storey-eg', children: { Wall: 'wall-2' } }]);
     const ops = deriveLayerDescriptors(published, [baseFile]);

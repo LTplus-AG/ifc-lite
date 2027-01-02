@@ -45,7 +45,10 @@ import {
 } from './property-overlay-snapshot.js';
 
 function view(): MutablePropertyView {
-  return new MutablePropertyView(null, 'model-1');
+  const v = new MutablePropertyView(null, 'model-1');
+  // As in the viewer: the view can read the file, and the file has no property set here.
+  v.setOnDemandExtractor(() => []);
+  return v;
 }
 
 describe('snapshotPropertyOverlay', () => {

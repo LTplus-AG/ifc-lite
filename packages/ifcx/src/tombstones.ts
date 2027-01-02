@@ -10,10 +10,12 @@
  * (stronger layers override weaker ones), so:
  *
  * - a tombstone shadows all weaker opinions for that path, including the
- *   entity's child subtree (entity tombstones delete the subtree), and
+ *   entity's child subtree (entity tombstones delete the subtree),
  * - a stronger layer may resurrect the entity by asserting
  *   `"ifclite::deleted": false` (this is how a revert layer undoes a
- *   deletion).
+ *   deletion), and
+ * - neither opinion is inherited: deleting a node that others reach through
+ *   `inherits`, such as a type, leaves those others in the model.
  *
  * The filter runs after attribute merging, so the surviving value of
  * `ifclite::deleted` is already the strongest opinion in the stack.

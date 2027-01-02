@@ -15,7 +15,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { house } from './__test__/ifcx-models.oracle.js';
+import { bend, block, BLOCK_MESH, cut, evaluatorOf, joined, walls } from './__test__/evaluated-models.oracle.js';
+import { house, moved, rows, TETRAHEDRON } from './__test__/ifcx-models.oracle.js';
 import { exportParametricIfcx } from './export-parametric-ifcx.js';
 
 const SCRIPT = resolve(__dirname, '../../../../tools/ifcopenshell_reference/validate_export.py');
@@ -25,21 +26,28 @@ if (!canRun) console.warn(`[ifcx-export conformance] SKIPPED: ifcopenshell not i
 
 const catalog = JSON.parse(readFileSync(resolve(__dirname, '../../../../tests/vectors/ifcx-param/catalog-products.ifcx'), 'utf8')) as IfcxFile;
 
+// Solids on a map and in a mirrored element, and a body with a boolean.
+const mirrored = [moved(0, 0, 0), rows([-1, 0, 0], [0, 1, 0], [0, 0, 1], [9, 0, 0])];
+const evaluated = [walls(BLOCK_MESH), walls(BLOCK_MESH, mirrored), walls(joined(BLOCK_MESH, TETRAHEDRON))];
+
 describe.skipIf(!canRun)('exportParametricIfcx output is schema-conformant per IfcOpenShell', () => {
   it.each(['IFC4', 'IFC4X3'] as const)('%s', async schema => {
     const folder = mkdtempSync(join(tmpdir(), 'ifc-lite-ifcx-export-'));
     try {
-      const paths = await Promise.all([catalog, house()].map(async (file, i) => {
-        const { content, issues } = await exportParametricIfcx([file], { schema });
+      const paths = await Promise.all([catalog, house(), ...evaluated].map(async (file, i) => {
+        const evaluator = i < 2 ? undefined : i === 4 ? evaluatorOf(block, cut) : evaluatorOf(block, bend);
+        const { content, issues } = await exportParametricIfcx([file], { schema, evaluator });
+        const type = [undefined, undefined, 'SweptSolid', 'SweptSolid', 'Tessellation'][i];
+        if (type) expect(content).toContain(`'Body','${type}'`);
         expect(issues.filter(({ effect }) => effect === 'dropped')).toEqual(
-          i ? [{ path: 'room', code: 'unsupportedClass', effect: 'dropped', message: expect.any(String) }] : []);
+          i === 1 ? [{ path: 'room', code: 'unsupportedClass', effect: 'dropped', message: expect.any(String) }] : []);
         const path = join(folder, `${i}.ifc`);
         writeFileSync(path, content);
         return path;
       }));
       const run = spawnSync(PYTHON, [SCRIPT, ...paths], { encoding: 'utf8' });
       expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
-      expect(run.stdout).toContain('validated 2 file(s), 0 issues');
+      expect(run.stdout).toContain('validated 5 file(s), 0 issues');
     } finally {
       rmSync(folder, { recursive: true });
     }

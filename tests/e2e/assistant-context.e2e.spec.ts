@@ -9,6 +9,7 @@ import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
 import { watchGpuDeviceLoss } from './gpu-device-loss';
 import { recordViewportWitness } from './viewport-acceptance';
 import { clickPanelAction, panelHeader } from './panel-header.helpers';
+import { interceptFromStart } from './request-interception';
 
 const fixture = join(process.cwd(), 'tests/models/ara3d/AC20-FZK-Haus.ifc');
 
@@ -22,8 +23,9 @@ test.use({ video: 'on', viewport: { width: 1280, height: 720 } });
 test('native clash evidence reaches the assistant without executing model output', async ({ page }, testInfo) => {
   test.skip(!existsSync(fixture), 'AC20-FZK-Haus.ifc missing — run pnpm fixtures');
   const gpu = await watchGpuDeviceLoss(page);
+  await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'file-input' });
   await viewer.loadFile(fixture);
   await expect.poll(() => page.evaluate(() => {
     const store = (globalThis as unknown as { __ifc_lite_viewer_store__?: {
@@ -169,7 +171,7 @@ test('native clash evidence reaches the assistant without executing model output
   });
   const loadReport = page.getByRole('region', { name: 'Load report', exact: true });
   await expect(loadReport).toBeVisible();
-  await loadReport.getByRole('button', { name: 'Discuss with AI', exact: true }).click();
+  await clickPanelAction(page, panelHeader(page, 'Load report'), 'Discuss with AI');
   await assistant.getByText('Evidence details', { exact: true }).click();
   await assistant.getByText('Inspect evidence sent to the model', { exact: true }).click();
   await expect(assistant.locator('pre')).toContainText('"source":"loadReport"');

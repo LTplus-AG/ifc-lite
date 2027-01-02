@@ -5,9 +5,10 @@
 //! Project reconciled cutter caps and extrude the contributing footprints
 //! over the exact depth intervals they span.
 
-use super::{mesh_is_closed_exact, mesh_signed_volume, snap, UnionCand, NORMALIZE_EPSILON};
+use super::{mesh_is_closed_exact, mesh_signed_volume, snap, union3d, UnionCand, NORMALIZE_EPSILON};
 use crate::bool2d::union_contours_to_shapes;
 use crate::extrusion::{apply_transform, extrude_profile_watertight};
+use crate::math::tol::MIN_SIN_THETA;
 use crate::mesh::Mesh;
 use crate::program::openings::execute::Execution;
 use crate::router::GeometryRouter;
@@ -32,7 +33,8 @@ impl Execution {
     /// stretched to a through-cut. Slabs are Z-disjoint (they share only boundary
     /// planes, which the conforming N-ary subtract dissolves). Returns `None`
     /// (defer to `union_many`) when a footprint can't be recovered, the cluster has
-    /// too many distinct depths, or a re-extrude/watertight check fails.
+    /// too many distinct depths, a re-extrude/watertight check fails, or the prisms
+    /// of several slabs are too large to fuse (#14136).
     ///
     /// The third tuple element lists the `members`-relative indices that fed ≥ 1
     /// emitted slab prism; a cutter below the geometry epsilon spans no slab
@@ -106,7 +108,13 @@ impl Execution {
             0.0, 0.0, 0.0, 1.0,
         );
 
+        // `multi_slab` when the depth axis was cut into more than one slab: those
+        // prisms share coplanar boundary planes, so the subtract must FUSE them
+        // first (see `subtract_prisms`). A single slab yields footprint-disjoint
+        // prisms that the N-ary subtract handles directly.
+        let multi_slab = coalesced.len() > 2;
         let mut prisms: Vec<Mesh> = Vec::new();
+        let mut prism_tris = 0;
         // Which members (by fps/`members` position) contributed to ≥ 1 emitted slab.
         let mut contributed = vec![false; fps.len()];
         for w in coalesced.windows(2) {
@@ -146,17 +154,16 @@ impl Execution {
                 if !mesh_is_closed_exact(&prism) {
                     return None;
                 }
+                prism_tris += prism.triangle_count();
                 prisms.push(prism);
+                if multi_slab && union3d::too_large_to_fuse(prisms.len(), prism_tris) {
+                    return None;
+                }
             }
         }
         if prisms.is_empty() {
             return None;
         }
-        // `multi_slab` when the depth axis was cut into more than one slab: those
-        // prisms share coplanar boundary planes, so the subtract must FUSE them
-        // first (see `subtract_prisms`). A single slab yields footprint-disjoint
-        // prisms that the N-ary subtract handles directly.
-        let multi_slab = coalesced.len() > 2;
         let contributors: Vec<usize> = (0..fps.len()).filter(|&i| contributed[i]).collect();
         // The reconstructed union cannot remove more than the sum of its
         // prepared cutters' volumes; retain the existing 2% f32 slack. Use the
@@ -164,6 +171,72 @@ impl Execution {
         let max_removed = 1.02 * contributors.iter().map(|&i| cutter_volumes[i]).sum::<f64>();
         Some((prisms, multi_slab, contributors, max_removed))
     }
+}
+
+/// Only a source cap in local host material can justify withholding the
+/// refund. A generated slice can extend across unrelated through-openings,
+/// and the lowest point of a wedge can be well outside the grid (#15812).
+/// On uncertain geometry or exhausted probe work keep the ordinary refund.
+pub(super) fn has_interior_cap<'a>(
+    host: &Mesh,
+    cutters: impl Iterator<Item = &'a UnionCand>,
+) -> bool {
+    use crate::kernel::mesh_bridge::SNAP_GRID;
+    use crate::router::voids::{
+        flush::flush_band_at, geom::point_inside_mesh_agreed, sweep::point_mesh_distance_exceeds,
+    };
+
+    // Bound this cold check independently of the already spent kernel.
+    // Reserve a closure scan and room for at least one pair of parity
+    // rays and a surface-distance scan before building the edge ledger.
+    const MAX_VISITS: usize = 1 << 18;
+    let faces = host.triangle_count();
+    if faces > MAX_VISITS / 4 || !mesh_is_closed_exact(host) {
+        return false;
+    }
+    let mut left = MAX_VISITS - faces;
+    for cutter in cutters {
+        let (points, _) = cutter.mesh.positions.as_chunks::<3>();
+        let (tris, _) = cutter.mesh.indices.as_chunks::<3>();
+        let scan = 1 + points.len() + tris.len();
+        if scan > left {
+            return false;
+        }
+        left -= scan;
+        let vector = |p: &[f32; 3]| Vector3::from(p.map(f64::from));
+        let cell = |p: Vector3<f64>| (p.dot(&cutter.dir) / SNAP_GRID).round();
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for p in points {
+            let z = cell(vector(p));
+            lo = lo.min(z);
+            hi = hi.max(z);
+        }
+        for &tri in tris {
+            let [Some(a), Some(b), Some(c)] = tri.map(|i| points.get(i as usize).map(vector))
+            else {
+                return false;
+            };
+            let z = cell(a);
+            if (z != lo && z != hi) || cell(b) != z || cell(c) != z {
+                continue;
+            }
+            if (b - a).cross(&(c - a)).norm_squared() == 0.0 {
+                continue;
+            }
+            if 3 * faces > left {
+                return false;
+            }
+            left -= 3 * faces;
+            let centre = crate::Point3::from((a + b + c) / 3.0);
+            if point_inside_mesh_agreed(host, centre) == Some(true)
+                && point_mesh_distance_exceeds(host, &centre, flush_band_at(centre.coords.amax()))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Orthonormal frame `(u, v, d)` with `d` the unit penetration axis. The helper
@@ -199,7 +272,8 @@ pub(super) fn ortho_frame(axis: &Vector3<f64>) -> Option<(Vector3<f64>, Vector3<
 /// oriented CCW so opposing caps accumulate rather than cancel.
 ///
 /// Returns `None` (→ defer to the exact 3D union) when the cutter is NOT provably a
-/// prism along `d`: no cap facets (oblique cutter), or the recovered cross-section
+/// prism along `d`: no cap facets (oblique cutter), a side that is not parallel to
+/// `d` (|n·d| above [`MIN_SIN_THETA`], about 0.06°), or the recovered cross-section
 /// does not reconcile with the cutter's true solid volume
 /// (`area × depth ≈ |mesh volume|`). The volume reconciliation rejects tapered,
 /// slanted-cap, or otherwise non-extruded cutters whose projected caps would
@@ -253,6 +327,11 @@ pub(super) fn cutter_footprint(
         // Cap facet: normal parallel to the penetration axis.
         let nd = (n[0] * d.x + n[1] * d.y + n[2] * d.z) / nl;
         if nd.abs() < 0.985 {
+            // A sloped side keeps the volume right when the two caps average out,
+            // but the union of both caps cuts more than the opening (#15467).
+            if nd.abs() > MIN_SIN_THETA {
+                return None;
+            }
             continue;
         }
         let proj = |p: [f64; 3]| {

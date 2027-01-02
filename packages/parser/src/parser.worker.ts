@@ -21,7 +21,6 @@
 import { readPrepassFingerprint } from './prepass-source-fingerprint.js';
 import { initWasmWithRetry } from './wasm-init-retry.js';
 import { scanAndBuildColumnarStore } from './columnar-store-builder.js';
-import { addGeoreference } from './worker-georeference.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { WasmScanApi } from './entity-scanner.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
@@ -159,7 +158,7 @@ function awaitEntityIndex(
       settled = true;
       signal?.removeEventListener('abort', onAbort);
       entityIndexWaiter = null;
-      console.warn(`[parser.worker] entity-index timeout after ${timeoutMs}ms — falling back to WASM scan`);
+      console.warn(`[parser.worker] entity-index timeout: geometry did not hand over its entity index within ${timeoutMs}ms. Running a separate WASM scan. Only set waitForEntityIndex for a load that will call setEntityIndex.`);
       resolve(null);
     }, timeoutMs);
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -293,7 +292,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const wasmApi = scanner ? meterTypedArrayArgs(scanner, 'wasm') : undefined;
     const publisherMod = await publisherModPromise;
     if (!publisherMod.ok) throw publisherMod.err;
-    const { WorkerIndexPublisher } = publisherMod.mod;
+    const { WorkerIndexPublisher, addGeoreference } = publisherMod.mod;
     // An unknown transport falls back to the legacy envelope, as main did for anything but packed-index-v1.
     const transport = data.indexTransport === 'packed-index-v1' || data.indexTransport === 'columns-by-type-v1' ? data.indexTransport : false;
     const indexPublisher = new WorkerIndexPublisher(transport, data.packedLookups === true);

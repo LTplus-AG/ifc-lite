@@ -72,7 +72,8 @@ pub(in crate::router::voids) fn mesh_facets(
 /// cluster, with that cluster's axis as it stands. Returns `None` as soon as a
 /// facet would open a cluster past `max_clusters` (`usize::MAX` for no cap), so
 /// a curved mesh stops at the cap instead of clustering to the end.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn cluster_face_normals(
     facets: impl IntoIterator<Item = Facet>,
     cos_tol: f64,

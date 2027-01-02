@@ -7,6 +7,8 @@
  * for `IfcSourceBytes`. Kept free of `MutableSourceBytes` / `BlockStore` imports.
  */
 
+import type { RefBloom } from './block-ref-bloom.js';
+
 /**
  * Structured-clone-safe description of a source, for handing it to a worker
  * WITHOUT materialising it on the sending side.
@@ -23,6 +25,7 @@ export type IfcSourceTransfer =
       storedMask: Uint8Array;
       blockSize: number;
       totalLength: number;
+      refBloom?: RefBloom;
       /**
        * Required, unlike the contiguous arm's nullable key. A contiguous
        * receiver can recompute a missing key with one linear pass over bytes it

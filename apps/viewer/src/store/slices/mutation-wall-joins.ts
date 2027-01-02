@@ -16,7 +16,8 @@
  * lot ONE step. Re-meshing is the caller's: the ids come back.
  *
  * Joins are authored in IFC2X3, IFC4 and IFC4X3 models (D2); an IFC5 / IFCX
- * model keeps its walls unjoined.
+ * model keeps its walls unjoined. In a shared room a joiner's wall joins the
+ * walls drawn there, and ends on those of the file (`room-wall-joins.ts`).
  */
 
 import { editRefusal } from '@/lib/edit-refusals';
@@ -27,6 +28,7 @@ import {
   readWallJoinTarget,
   reshapeWallsInStore,
   resolveWallJoinAnchor,
+  UnownedWallError,
   type WallReshape,
   type WallReshapeOptions,
 } from '@ifc-lite/create';
@@ -37,6 +39,7 @@ import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls.js';
 import { readModelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
+import { isJoinedRoom, ownsRoomRecord, roomWallAxes } from './room-wall-joins.js';
 
 /** Why a model cannot take wall joins at all, or null. */
 export function wallJoinRefusal(state: ViewerState, modelId: string): Refusal | null {
@@ -49,12 +52,19 @@ export function wallJoinRefusal(state: ViewerState, modelId: string): Refusal | 
   return null;
 }
 
+export interface SkippedWallJoin {
+  wallId: number;
+  reason: string;
+  /** The walls meet, but the join would change this wall of a shared file, which only its owner can. */
+  sharedFile?: boolean;
+}
+
 export interface WallJoinPlacedOutcome {
   ok: true;
   /** The walls the new wall was joined to. */
   joined: number[];
   /** Candidates that did not join, with the reason (a fold-back, walls that do not meet). */
-  skipped: Array<{ wallId: number; reason: string }>;
+  skipped: SkippedWallJoin[];
 }
 
 export type WallJoinOutcome = WallJoinPlacedOutcome | Refused;
@@ -79,17 +89,21 @@ function applyWallJoins(
   dataStore: IfcDataStore,
   partners: ReadonlySet<number>,
   wallId: number,
-): { joined: number[]; skipped: Array<{ wallId: number; reason: string }> } {
+): { joined: number[]; skipped: SkippedWallJoin[] } {
   const anchor = resolveWallJoinAnchor(dataStore, draft.getMutationView());
   const joined: number[] = [];
-  const skipped: Array<{ wallId: number; reason: string }> = [];
+  const skipped: SkippedWallJoin[] = [];
+  const options = isJoinedRoom(dataStore) ? { ownsRecord: (id: number) => ownsRoomRecord(dataStore, id) } : {};
   for (const partner of partners) {
     // A pair that does not meet (a fold-back, a wall in another frame) is refused before anything is written.
     try {
-      joinWallsInStore(draft, dataStore, anchor, partner, wallId);
+      joinWallsInStore(draft, dataStore, anchor, partner, wallId, options);
       joined.push(partner);
     } catch (error) {
-      skipped.push({ wallId: partner, reason: error instanceof Error ? error.message : String(error) });
+      skipped.push({
+        wallId: partner, reason: error instanceof Error ? error.message : String(error),
+        ...(error instanceof UnownedWallError ? { sharedFile: true } : {}),
+      });
     }
   }
   return { joined, skipped };
@@ -109,9 +123,10 @@ export function joinPlacedWallIn(
   chain: readonly number[],
 ): WallJoinOutcome {
   const state = store.getState();
-  const refusal = mutationRefusal(state, modelId) ?? wallJoinRefusal(state, modelId);
-  if (refusal) return refused(refusal);
   const dataStore = state.models.get(modelId)?.ifcDataStore;
+  const room = !!dataStore && isJoinedRoom(dataStore);
+  const refusal = mutationRefusal(state, modelId) ?? (room ? null : wallJoinRefusal(state, modelId));
+  if (refusal) return refused(refusal);
   if (!dataStore) return refused(modelUnavailable(modelId));
   const view = state.mutationViews.get(modelId);
   const scale = getModelLengthUnitScale(dataStore);
@@ -121,7 +136,8 @@ export function joinPlacedWallIn(
   // Chain neighbours first, then the walls an end of this one lands on.
   const partners = new Set<number>(chain.filter((id) => id !== wallId));
   const ends = [placed.wall.start, placed.wall.end];
-  for (const axis of storeyWallAxes(dataStore, view, storeyId)) {
+  const axes = room ? roomWallAxes(state, dataStore, view, storeyId, placed, scale) : storeyWallAxes(dataStore, view, storeyId);
+  for (const axis of axes) {
     if (axis.expressId === wallId || partners.has(axis.expressId)) continue;
     const near = ends.map((end) => distanceToSegment(end, axis));
     if (Math.min(...near) > NEAR) continue;

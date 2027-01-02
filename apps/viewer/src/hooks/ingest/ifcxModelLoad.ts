@@ -22,15 +22,16 @@ import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 export interface IfcxModelLoadOptions extends LoadBranchContext {
   buffer: ArrayBuffer | SharedArrayBuffer;
-  /** A composed stack whose base is this file; it replaces the scene, so primary only (#12217). */
+  /** A composed stack whose base is this file (#12217). */
   overlays: ModelLoadOptions['ifcxOverlays'];
+  holdLayerStack: ModelLoadOptions['holdLayerStack'];
   /** `mine=…, current=…` for the stale-session log lines. */
   describeSession(): string;
 }
 
 export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
   const {
-    buffer, file, overlays, modelId, targetKind, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent,
+    buffer, file, overlays, holdLayerStack, modelId, targetKind, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent,
     showLoadError, settleLoadUi, setProgress, updateModel, setGeometryResult, setIfcDataStore, finalize, describeSession,
   } = opts;
   setProgress({ ...loadPhase('ifcx'), percent: 10 });
@@ -52,7 +53,10 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
       setIfcDataStore(result.dataStore);
     }
     await finalize(result.dataStore, result.geometryResult, result.schemaVersion, { loadPath: 'wasm' });
-    if (composed && useViewerStore.getState().models.get(modelId)?.ifcDataStore === result.dataStore) publishIfcxLayerStack(composed, modelId); // whenever the model registered
+    if (composed && useViewerStore.getState().models.get(modelId)?.ifcDataStore === result.dataStore) { // whenever the model registered
+      const publish = () => publishIfcxLayerStack(composed, modelId);
+      if (holdLayerStack) holdLayerStack(publish); else publish();
+    }
     if (isStale()) return;
     captureModelLoaded({ format: 'ifcx', file_size_mb: Math.round(fileSizeMB * 100) / 100, load_target: targetKind, load_path: 'wasm', total_elapsed_ms: Math.round(performance.now() - totalStartTime), was_hidden: wasHidden() }, snapshotFromGeometry(fileSizeMB, result.geometryResult), trace);
     settleLoadUi(LOAD_COMPLETE);

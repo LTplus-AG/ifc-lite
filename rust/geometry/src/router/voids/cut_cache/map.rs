@@ -179,6 +179,7 @@ pub(super) fn move_mesh(mesh: &Mesh, map: &RigidMap) -> Option<Mesh> {
         welded_in_object_frame: mesh.welded_in_object_frame,
         // Kernel planes are in the representative's frame; `None` is always safe.
         plane_tags: None,
+        restored_needles: mesh.restored_needles.clone(),
     })
 }
 

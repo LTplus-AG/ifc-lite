@@ -24,14 +24,29 @@ function yieldBetweenSlices(): Promise<void> {
 /**
  * Build BVH spatial index from geometry meshes
  */
+function isFiniteAABB(bounds: AABB): boolean {
+  return (
+    Number.isFinite(bounds.min[0]) &&
+    Number.isFinite(bounds.min[1]) &&
+    Number.isFinite(bounds.min[2]) &&
+    Number.isFinite(bounds.max[0]) &&
+    Number.isFinite(bounds.max[1]) &&
+    Number.isFinite(bounds.max[2])
+  );
+}
+
 export function buildSpatialIndex(meshes: MeshData[]): BVH {
-  const meshesWithBounds: MeshWithBounds[] = meshes.map(mesh => {
-    const bounds = computeMeshBounds(mesh);
-    return {
-      expressId: mesh.expressId,
-      bounds,
-    };
-  });
+  const local = new LocalBounds();
+  const meshesWithBounds: MeshWithBounds[] = [];
+  for (const mesh of meshes) {
+    const bounds = computeMeshBounds(mesh, local);
+    if (isFiniteAABB(bounds)) {
+      meshesWithBounds.push({
+        expressId: mesh.expressId,
+        bounds,
+      });
+    }
+  }
 
   return BVH.build(meshesWithBounds);
 }
@@ -55,17 +70,22 @@ export async function buildSpatialIndexAsync(
   if (!Number.isFinite(budgetMs) || budgetMs < 0) {
     throw new RangeError('budgetMs must be a finite, non-negative number');
   }
-  const meshesWithBounds: MeshWithBounds[] = new Array(meshes.length);
+  const meshesWithBounds: MeshWithBounds[] = [];
 
   // Phase 1: compute bounds in time-sliced chunks
   let i = 0;
   while (i < meshes.length) {
     const chunkStart = performance.now();
+    // The caller can edit positions while we yield. Start each slice cold.
+    const local = new LocalBounds();
     while (i < meshes.length) {
-      meshesWithBounds[i] = {
-        expressId: meshes[i].expressId,
-        bounds: computeMeshBounds(meshes[i]),
-      };
+      const bounds = computeMeshBounds(meshes[i], local);
+      if (isFiniteAABB(bounds)) {
+        meshesWithBounds.push({
+          expressId: meshes[i].expressId,
+          bounds,
+        });
+      }
       i++;
       if (i % 500 === 0 && performance.now() - chunkStart >= budgetMs) {
         await yieldBetweenSlices();
@@ -74,7 +94,11 @@ export async function buildSpatialIndexAsync(
     }
   }
 
-  for (const box of boxes) meshesWithBounds.push(box);
+  for (const box of boxes) {
+    if (isFiniteAABB(box.bounds)) {
+      meshesWithBounds.push(box);
+    }
+  }
 
   // Phase 2 also yields: its index partition and tree construction scale with
   // the number of meshes, even after the bounds pass is complete.
@@ -87,9 +111,16 @@ export async function buildSpatialIndexAsync(
  * f64 `origin + position` box of its source vertices, the one a scan gives, where reading `positions`
  * would decode it and keep the decode alive for the life of the mesh.
  */
-function computeMeshBounds(mesh: MeshData): AABB {
+function computeMeshBounds(mesh: MeshData, local: LocalBounds): AABB {
   const b = compactMeshBounds(mesh);
-  if (b) return { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] };
+  if (b) {
+    local.positions = undefined;
+    return { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] };
+  }
+  // Check before reading. A getter can refill the previous scratch view
+  // and replace itself with a data property during this very access.
+  const canReuse = local.positions !== undefined &&
+    Object.getOwnPropertyDescriptor(mesh, 'positions')?.value === local.positions;
   const positions = mesh.positions;
 
   // Positions are in the element's local frame (world = origin + position). The
@@ -103,12 +134,38 @@ function computeMeshBounds(mesh: MeshData): AABB {
   const oz = o ? o[2] : 0;
 
   if (positions.length === 0) {
+    local.positions = undefined;
     return {
       min: [ox, oy, oz],
       max: [ox, oy, oz],
     };
   }
 
+  // Material parts and terrain bands can share one vertex array with different
+  // indices. The scan covers the whole view, independent of indices and origin.
+  // Adjacent subarrays of one buffer can cover entirely different vertices.
+  // Shared memory can change on another thread.
+  if (!canReuse || positions !== local.positions || !(positions.buffer instanceof ArrayBuffer)) {
+    scanPositions(positions, local);
+  }
+  return {
+    min: [local.minX + ox, local.minY + oy, local.minZ + oz],
+    max: [local.maxX + ox, local.maxY + oy, local.maxZ + oz],
+  };
+}
+
+// One scratch record per synchronous pass, independent of the mesh count.
+class LocalBounds {
+  positions?: Float32Array;
+  minX = 0;
+  minY = 0;
+  minZ = 0;
+  maxX = 0;
+  maxY = 0;
+  maxZ = 0;
+}
+
+function scanPositions(positions: Float32Array, local: LocalBounds): void {
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -130,8 +187,11 @@ function computeMeshBounds(mesh: MeshData): AABB {
     maxZ = Math.max(maxZ, z);
   }
 
-  return {
-    min: [minX + ox, minY + oy, minZ + oz],
-    max: [maxX + ox, maxY + oy, maxZ + oz],
-  };
+  local.positions = positions;
+  local.minX = minX;
+  local.minY = minY;
+  local.minZ = minZ;
+  local.maxX = maxX;
+  local.maxY = maxY;
+  local.maxZ = maxZ;
 }

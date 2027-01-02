@@ -224,6 +224,28 @@ END-ISO-10303-21;
     expect(afterMove.quantities.sourceUnits?.totalFloorArea).toEqual(['mm²']);
   });
 
+  it('reads a later project without a length unit in the units of the file, not in SI (#14634)', async () => {
+    const { quantities, validation } = await stats(MILLI_UNITS, true, (ifc) => ifc
+      .replace("'GrossSideArea',$,$,100.", "'GrossSideArea',$,$,7000000.")
+      .replace('ENDSEC;\nEND-ISO', `#70=IFCPROJECT('0000000000000000000070',#5,'Q',$,$,$,$,$,$);
+#71=IFCBUILDING('0000000000000000000071',#5,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#72=IFCRELAGGREGATES('0000000000000000000072',#5,$,$,#70,(#71));
+#73=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000073',#5,$,$,(#40),#71);
+ENDSEC;\nEND-ISO`));
+    expect(quantities.totalWallArea).toBe(7); // 7e6 mm2, not 7e6 m2
+    expect(validation.unresolvedQuantityUnits).toBe(0);
+  });
+
+  it('keeps the area unit a later project declares when that project declares no length unit (#14634)', async () => {
+    const { quantities } = await stats(IMPERIAL_UNITS, true, (ifc) => ifc.replace('ENDSEC;\nEND-ISO', `#70=IFCPROJECT('0000000000000000000070',#5,'Q',$,$,$,$,$,#74);
+#71=IFCBUILDING('0000000000000000000071',#5,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#72=IFCRELAGGREGATES('0000000000000000000072',#5,$,$,#70,(#71));
+#73=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000073',#5,$,$,(#40),#71);
+#74=IFCUNITASSIGNMENT((#12));
+ENDSEC;\nEND-ISO`));
+    expect(quantities.totalWallArea).toBe(100); // 100 m2, not 100 ft2
+  });
+
   it('counts same-named omitted members in different quantity sets separately', async () => {
     const extraQset = `
 #55=IFCRELDEFINESBYPROPERTIES('0000000000000000000025',#5,$,$,(#50),#56);

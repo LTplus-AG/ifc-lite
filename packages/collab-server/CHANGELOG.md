@@ -1,5 +1,28 @@
 # @ifc-lite/collab-server
 
+## 0.12.2
+
+### Patch Changes
+
+- Updated dependencies [[`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f), [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f)]:
+  - @ifc-lite/ifcx@8.0.0
+  - @ifc-lite/diff@0.13.21
+  - @ifc-lite/collab@0.14.1
+  - @ifc-lite/merge@0.5.7
+
+## 0.12.1
+
+### Patch Changes
+
+- [#15765](https://github.com/LTplus-AG/ifc-lite/pull/15765) [`b8284a4`](https://github.com/LTplus-AG/ifc-lite/commit/b8284a4240a797c76319142d427375ffa2aab1e8) Thanks [@louistrue](https://github.com/louistrue)! - When several people in a shared room move the same element at once, or a script edits the relationship it is leaving, everyone now ends up with it on the same storey, in the tree and in exported files, including people who may only read. A later move by someone with an older viewer is followed. Elements that a file has on several storeys stay on all of them. `readableSnapshot` takes the document as an optional second argument for this, and `roomTreeRules` has the rules for whoever settles such moves in the document.
+
+- [#15822](https://github.com/LTplus-AG/ifc-lite/pull/15822) [`a747f4d`](https://github.com/LTplus-AG/ifc-lite/commit/a747f4da5d7c6298524da1d42b2aeec8d1fe9d4f) Thanks [@louistrue](https://github.com/louistrue)! - Reduce allocation and scanning costs for large collaborative models, room broadcasts, and persisted updates.
+- Updated dependencies [[`b8284a4`](https://github.com/LTplus-AG/ifc-lite/commit/b8284a4240a797c76319142d427375ffa2aab1e8), [`a747f4d`](https://github.com/LTplus-AG/ifc-lite/commit/a747f4da5d7c6298524da1d42b2aeec8d1fe9d4f), [`0176677`](https://github.com/LTplus-AG/ifc-lite/commit/0176677392886796932f6b1d5c90d70d9993dd56), [`7e2b133`](https://github.com/LTplus-AG/ifc-lite/commit/7e2b133e59c2b564ed481c3194161d30b9c918e9), [`9d3407c`](https://github.com/LTplus-AG/ifc-lite/commit/9d3407c9050d97641162880bef5e20c43f2b1c94), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`9d4ba59`](https://github.com/LTplus-AG/ifc-lite/commit/9d4ba593f84e238d8e4d33c59f45a20434637d2f), [`9f81d86`](https://github.com/LTplus-AG/ifc-lite/commit/9f81d86f701060075cd63cd15426aa8eebeac9d0), [`d1eabad`](https://github.com/LTplus-AG/ifc-lite/commit/d1eabad7a89585bcf19810f3b8f7399784c95306), [`ac1c46d`](https://github.com/LTplus-AG/ifc-lite/commit/ac1c46d9b804eb5beba37953d9024b5d9f9f8ebc), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`3af404b`](https://github.com/LTplus-AG/ifc-lite/commit/3af404b165274b05e348a2d468362b99963eac21), [`986f6c8`](https://github.com/LTplus-AG/ifc-lite/commit/986f6c87d541d17607c49d07511c77cd75237106), [`e577ed4`](https://github.com/LTplus-AG/ifc-lite/commit/e577ed49a5d7ddb58ccf320577b25a35f021fc43), [`6e6843b`](https://github.com/LTplus-AG/ifc-lite/commit/6e6843bccb17f8c8b01620e89d5ddba601058349), [`e29066a`](https://github.com/LTplus-AG/ifc-lite/commit/e29066adfcaa909f4adbcc2a3fce797ef46d3b21), [`6e6843b`](https://github.com/LTplus-AG/ifc-lite/commit/6e6843bccb17f8c8b01620e89d5ddba601058349), [`adc7a5e`](https://github.com/LTplus-AG/ifc-lite/commit/adc7a5e82b50d634e6707f220a902441c17778d7), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`6de35d2`](https://github.com/LTplus-AG/ifc-lite/commit/6de35d2071aea46d436921b0a55b958d46985542), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`024f3eb`](https://github.com/LTplus-AG/ifc-lite/commit/024f3eb2049ee6dd0de37128beb14d50883025e6), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`0176677`](https://github.com/LTplus-AG/ifc-lite/commit/0176677392886796932f6b1d5c90d70d9993dd56), [`969600d`](https://github.com/LTplus-AG/ifc-lite/commit/969600d119c6838eb61b6e856bf26cd3b2d7418c), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`f760319`](https://github.com/LTplus-AG/ifc-lite/commit/f760319c5884a2243123329f1289f6430d3cc3ed), [`b7f4c1c`](https://github.com/LTplus-AG/ifc-lite/commit/b7f4c1ce993523bd195b85f82e1fe2a7416a31fa), [`6a9b187`](https://github.com/LTplus-AG/ifc-lite/commit/6a9b187f8e41e0ef4ff208b3dcd6b0415e0947b4), [`0ff86ee`](https://github.com/LTplus-AG/ifc-lite/commit/0ff86ee61c480708eb062b753bf34cd69833b357), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`377ad27`](https://github.com/LTplus-AG/ifc-lite/commit/377ad274c2fe5506c0bfc67808a712072045a459), [`377ad27`](https://github.com/LTplus-AG/ifc-lite/commit/377ad274c2fe5506c0bfc67808a712072045a459)]:
+  - @ifc-lite/collab@0.14.0
+  - @ifc-lite/ifcx@7.0.0
+  - @ifc-lite/diff@0.13.20
+  - @ifc-lite/merge@0.5.6
+
 ## 0.12.0
 
 ### Minor Changes

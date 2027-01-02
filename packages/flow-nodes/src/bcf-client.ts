@@ -23,6 +23,18 @@ import type { ParamDef } from '@ifc-lite/flow';
 import { coreNetworkRequest, NetworkDeniedError } from '@ifc-lite/sandbox';
 import type { Ctx } from './host.js';
 
+// Keep the original Error text for headless callers. Only pass diagnostic
+// codes, fixed parameter names and numbers across the viewer boundary.
+type BcfDiagnostic =
+  | { kind: 'missingTitle'; row?: number }
+  | { kind: 'required'; field: string }
+  | { kind: 'invalidBaseUrl' | 'networkDenied' }
+  | { kind: 'responseLimit'; maxBytes: number };
+
+export function bcfNodeError(node: string, detail: string, diagnostic: BcfDiagnostic, options?: ErrorOptions): Error {
+  return Object.assign(new Error(`${node}: ${detail}`, options), { bcfDiagnostic: { node, ...diagnostic } });
+}
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -74,7 +86,9 @@ function gatedBcfFetch(ctx: Ctx, nodeType: string, params: Readonly<Record<strin
       ctx.host.networkTransport,
     );
     // A cut-off JSON body would surface as a confusing parse error; name the cap instead.
-    if (res.truncated) throw new Error(`${nodeType}: response from ${url} exceeded maxBytes (${maxBytes}); raise the node's maxBytes param`);
+    if (res.truncated) throw bcfNodeError(nodeType,
+      `response from ${url} exceeded maxBytes (${maxBytes}); raise the node's maxBytes param`,
+      { kind: 'responseLimit', maxBytes });
     return new Response(NULL_BODY_STATUSES.has(res.status) ? null : res.body, { status: res.status, headers: res.headers });
   };
 }
@@ -83,7 +97,7 @@ function gatedBcfFetch(ctx: Ctx, nodeType: string, params: Readonly<Record<strin
 export function requiredString(nodeType: string, params: Readonly<Record<string, unknown>>, name: string): string {
   const v = params[name];
   const s = typeof v === 'string' ? v.trim() : '';
-  if (s.length === 0) throw new Error(`${nodeType}: "${name}" is required`);
+  if (s.length === 0) throw bcfNodeError(nodeType, `"${name}" is required`, { kind: 'required', field: name });
   return s;
 }
 
@@ -97,7 +111,7 @@ export function bcfClientFor(
   try {
     new URL(baseUrl);
   } catch {
-    throw new Error(`${nodeType}: "baseUrl" is not a valid URL`);
+    throw bcfNodeError(nodeType, '"baseUrl" is not a valid URL', { kind: 'invalidBaseUrl' });
   }
   const projectId = requiredString(nodeType, params, 'projectId');
   const version = typeof params.version === 'string' && params.version.trim() !== '' ? params.version.trim() : '2.1';
@@ -116,7 +130,7 @@ export async function withBcfErrors<T>(nodeType: string, fn: () => Promise<T>): 
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof NetworkDeniedError) throw new Error(`${nodeType}: ${err.message}`, { cause: err });
+    if (err instanceof NetworkDeniedError) throw bcfNodeError(nodeType, err.message, { kind: 'networkDenied' }, { cause: err });
     throw err;
   }
 }

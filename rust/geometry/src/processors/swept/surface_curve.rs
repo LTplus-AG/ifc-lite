@@ -144,6 +144,9 @@ impl SurfaceCurveSweptAreaSolidProcessor {
             return Ok(None);
         }
 
+        let tangents =
+            super::tangents::SweepTangents::for_samples(&directrix.ifc_type, &mut points, tangents);
+
         // --- Slot 5: the section roll, in the same (placed) frame as `points` ------
         // A round section centred on the directrix is the same at any roll: it
         // keeps the RMF, so round sweeps (the #1485 duct elbows) stay unchanged.
@@ -156,13 +159,13 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         });
         let roll = match roll {
             Ok(roll) => roll,
-            Err(error) => {
+            Err(_error) => {
                 crate::diag::diag_warn!(
-                    { entity_id = entity.id, error = %error,
+                    { entity_id = entity.id, error = %_error,
                       "surface_curve: section reference not read, keeping the rotation-minimising frame" }
                     else {
                         eprintln!(
-                            "[ifc-lite][surface_curve] #{}: section reference not read ({error}); \
+                            "[ifc-lite][surface_curve] #{}: section reference not read ({_error}); \
                              keeping the rotation-minimising frame",
                             entity.id,
                         );

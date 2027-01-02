@@ -111,6 +111,7 @@ export function installViewportDebugHooks(
   renderer: Renderer,
   visibility: () => { hiddenIds: ReadonlySet<number>; isolatedIds: ReadonlySet<number> | null },
   annotationLineVertexCount: () => number,
+  gridLineVertexCount?: () => number,
 ): void {
   const host = globalThis as Record<string, unknown>;
   const restoreHook = host.__ifc_lite_geometry_restore_test__ as { backstopFires?: number; geometryRestoreBackstopFires?: () => number } | undefined;
@@ -221,6 +222,7 @@ export function installViewportDebugHooks(
     return { hiddenIds: [...current.hiddenIds], isolatedIds: current.isolatedIds ? [...current.isolatedIds] : null };
   };
   host.__ifc_lite_annotation_line_vertices__ = annotationLineVertexCount;
+  host.__ifc_lite_grid_line_vertices__ = gridLineVertexCount ?? (() => 0);
   // The adapter's own state for an exact handle taken from the store (#8565).
   host.__ifc_lite_gaussian_handle_state__ = (handle: Parameters<Renderer['gaussianSplats']['getState']>[0]) => renderer.gaussianSplats.getState(handle);
   host.__ifc_lite_visibility_reasons__ = () => activeVisibilityReasons(useViewerStore.getState())
@@ -302,6 +304,7 @@ export function clearViewportDebugHooks(): void {
   delete host.__ifc_lite_view_projection__;
   delete host.__ifc_lite_render_visibility__;
   delete host.__ifc_lite_annotation_line_vertices__;
+  delete host.__ifc_lite_grid_line_vertices__;
   delete host.__ifc_lite_gaussian_handle_state__;
   delete host.__ifc_lite_visibility_reasons__;
   delete host.__ifc_lite_scene_owner__;

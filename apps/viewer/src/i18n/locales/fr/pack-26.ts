@@ -147,7 +147,6 @@ export const pack26Fr = {
   'modelInspector.unavailable': 'Élément indisponible',
   'modelInspector.multiple': '{count} éléments sélectionnés',
   "modelInspector.panel.title": "Inspecteur du modèle",
-  "modelInspector.close": "Fermer l’inspecteur du modèle",
   "modelInspector.empty.noSession": "Entrez dans l’espace Modèle pour modifier",
   "modelInspector.empty.noModel": "Chargez ou créez d’abord un modèle",
   "modelInspector.empty.idle": "Choisissez un outil dans la barre latérale ou sélectionnez un élément",

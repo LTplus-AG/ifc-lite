@@ -3,18 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { ts7Executable, TS7_CHECKER_ARGS, ts7Env } from '../tsc7.mjs';
 
 export function runUnusedLocals(project, cwd) {
-  // #8981: this includes viewer tests and exceeds Node 22's default 4 GiB heap.
-  // Invoke Node directly: pnpm converts SIGABRT into ordinary exit status 1.
-  return spawnSync(process.execPath, [
-    '--max-old-space-size=8192',
-    fileURLToPath(new URL('../../node_modules/typescript/bin/tsc', import.meta.url)),
+  // Run native TypeScript 7 directly with the same --checkers 2 + GOMEMLIMIT
+  // budget as scripts/tsc7.mjs, avoiding TS6's 6-10 GiB Node heap and the
+  // per-package Node wrapper overhead across all 89 workspace packages.
+  return spawnSync(ts7Executable(), [
+    ...TS7_CHECKER_ARGS,
     '--noEmit', '--noUnusedLocals', '--pretty', 'false', '-p', project,
   ], {
     cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+    env: { ...ts7Env(process.env), FORCE_COLOR: '0', NO_COLOR: '1' },
   });
 }
 

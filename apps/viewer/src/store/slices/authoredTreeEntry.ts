@@ -14,7 +14,7 @@ import type { SpatialHierarchy, SpatialNode } from '@ifc-lite/data';
 import type { NewEntity } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { findSpatialNode } from '@/utils/spatialNode.js';
 
 type ModelState = Pick<ViewerState, 'models' | 'ifcDataStore' | 'activeModelId'>;
@@ -76,6 +76,5 @@ export function syncAuthoredTreeEntry(
   }
   const storeyId = hierarchy.elementToStorey.get(entityId);
   if (storeyId === undefined) return;
-  const rawName = record.attributes?.[2];
-  registerAuthoredElement(hierarchy, storeyId, entityId, record.type, typeof rawName === 'string' ? rawName : '');
+  registerAuthoredElement(hierarchy, storeyId, entityId, record.type, authoredElementName(record));
 }

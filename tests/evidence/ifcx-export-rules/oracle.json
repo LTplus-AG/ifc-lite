@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Reverse the occurrence versus type restriction and keep the new property set reader available to the test.",
+  "key": "packages/create/src/ifcx-export/standard-sets.ts",
+  "mutation": "tests/evidence/ifcx-export-rules/regression.oracle.patch",
+  "test": "packages/create/src/ifcx-export/standard-sets.test.ts"
+}

@@ -6,9 +6,8 @@
  * BCF server connection dialog: sign in to a BCF API (OpenCDE) server (a
  * known public one or a custom URL, via password grant, pasted access
  * token, or client credentials — see BCFServerConnectForm), pick a
- * project, and pull its topics into the BCF panel. Read path only — topics
- * load into the same in-memory `BCFProject` the file import uses, so the
- * whole existing BCF UI works on server data unchanged.
+ * project, and load its topics. Only a live pull can bind the panel to a
+ * write target. A file import with the same project id remains local.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -44,6 +43,10 @@ import {
   subscribeBcfServer,
   type BcfServerConfig,
 } from '@/services/bcf-server';
+import { isBimcollabServerUrl } from '@ifc-lite/source-bimcollab/lite';
+import { isSameBcfAccount } from '@/services/bcf-server-config';
+import { readPublications } from '@/lib/bcf-publication/outbox-store';
+import { keepClearedCreates } from '@/lib/bcf-publication/panel-topic';
 import { BCFServerConnectForm } from './BCFServerConnectForm';
 
 interface BCFServerDialogProps {
@@ -171,8 +174,9 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
 
   const handlePull = useCallback(async () => {
     const project = projects?.find((p) => p.project_id === selectedProjectId);
-    if (!project) return;
-    // Loading replaces the panel's project wholesale; local topics may be
+    const account = loadBcfServerConfig();
+    if (!project || !account || !config || !isSameBcfAccount(config, account)) return;
+    // Loading replaces the project except for cleared panel creates. Local topics may be
     // unexported work, so overwriting them needs an explicit second click.
     const localTopics = useViewerStore.getState().bcfProject?.topics.size ?? 0;
     if (localTopics > 0 && replaceCount === null) {
@@ -194,7 +198,19 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
           signal,
         );
         if (!isCurrent()) return;
-        setBcfProject(result.project);
+        const recover = isBimcollabServerUrl(account.serverUrl) && account.userId
+          && useViewerStore.getState().bcfProject?.projectId === project.project_id;
+        const records = recover ? await readPublications() : [];
+        if (!isCurrent()) return;
+        const current = loadBcfServerConfig();
+        if (!current || !isSameBcfAccount(account, current)) return;
+        const { userId, serverUrl, clientId } = account;
+        const source = isBimcollabServerUrl(serverUrl) && userId ? {
+          id: crypto.randomUUID(), clientId, topics: result.project.topics,
+          target: { userId, serverUrl, projectId: project.project_id, projectName: project.name || project.project_id },
+        } : undefined;
+        const local = useViewerStore.getState().bcfProject;
+        setBcfProject(source ? keepClearedCreates(result.project, local, source, records) : result.project, source);
         posthog.capture('bcf_server_synced', {
           topic_count: result.project.topics.size,
           warning_count: result.warnings.length,
@@ -218,7 +234,7 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
         if (isCurrent()) setProgress(null);
       }
     });
-  }, [runPull, projects, selectedProjectId, replaceCount, setBcfProject, setBcfError, onOpenChange, t]);
+  }, [runPull, config, projects, selectedProjectId, replaceCount, setBcfProject, setBcfError, onOpenChange, t]);
 
   useEffect(() => () => {
     sessionGenerationRef.current += 1;
@@ -254,6 +270,9 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
                   {t('bcf.serverDialog.signedInAs', { user: config.userId, server: config.serverUrl })}
                 </span>
               </div>
+              {isBimcollabServerUrl(config.serverUrl) && (
+                <p className="text-xs text-muted-foreground">{t('bcf.topicPublish.hint')}</p>
+              )}
               <div className="flex flex-col gap-1.5">
                 <Label id="bcf-server-project-label">{t('bcf.serverDialog.projectLabel')}</Label>
                 {projects === null ? (

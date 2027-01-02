@@ -45,4 +45,5 @@ export const editRefusalsFr = {
   'editRefusal.element': '{id} : {reason}',
   'editRefusal.nothingWritten': 'Rien n’a été écrit',
   'editRefusal.noValuesChanged': 'Aucune valeur n’a été modifiée',
+  'editRefusal.setRenameConflict': 'Impossible de renommer « {oldName} » en « {newName} » : #{entityId} possède déjà « {memberName} » dans un autre jeu « {newName} ». Choisissez un autre nom ou annulez d’abord la modification de « {memberName} ».',
 } as const;

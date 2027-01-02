@@ -31,7 +31,16 @@ fn enum_source(tokens: &[(&str, &str)], declared_data_type: Option<Option<&str>>
 }
 
 fn prop(ty: u8, value: &str, data_type: Option<&str>) -> Prop {
-    Prop { name: "Status".to_string(), ty, value: Value::String(value.to_string()), unit: None, data_type: data_type.map(str::to_string) }
+    let src = Source::index(FIXTURE);
+    let mut base = BaseSets::new(&src, "IFC4", &[8].into_iter().collect());
+    let mut status = base.psets(&Overlay::default(), 8).into_iter()
+        .flat_map(|set| set.properties)
+        .find(|property| property.name == "Status")
+        .expect("fixture Status property");
+    status.ty = ty;
+    status.value = Value::String(value.to_string());
+    status.data_type = data_type.map(str::to_string);
+    status
 }
 
 #[test]

@@ -28,6 +28,7 @@ import {
   syncPanelWindowsTheme,
   type PanelWindowEntry,
 } from '@/services/panel-windows';
+import { panelIcon } from '../house-icons';
 
 export function PanelWindowHost() {
   const windows = useSyncExternalStore(
@@ -65,7 +66,7 @@ function PanelWindowChrome({ entry }: { entry: PanelWindowEntry }) {
     <PortalContainerProvider container={entry.win.document.body}>
       {/* Radix closes a hoverable tooltip from `pointermove` on the main document, which never sees this window's pointer. */}
       <TooltipProvider delayDuration={300} disableHoverableContent>
-        <PanelWindowChromeShell title={title} Icon={def?.Icon} kind={entry.kind} onDock={dock} onClose={close}>
+        <PanelWindowChromeShell title={title} Icon={panelIcon(entry.id)} kind={entry.kind} onDock={dock} onClose={close}>
           {renderPanelBody(entry.id, close)}
         </PanelWindowChromeShell>
       </TooltipProvider>

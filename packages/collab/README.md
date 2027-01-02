@@ -88,7 +88,7 @@ Plus low-level helpers under `@ifc-lite/collab`:
 - Placement: `setEntityPlacement` / `getEntityPlacement` (the `usd::xformop` attribute)
 - CSG trees: `ensureCSGTree`, `getCSGOps`, `appendCSGOp`, `insertCSGOp`, `removeCSGOp`, `moveCSGOp`
 - `seedFromIfcx / snapshotToIfcx / extractUserLayer`
-- `readableSnapshot` - a room snapshot for an IFCX reader: elements added after sharing are under their storey or parent
+- `readableSnapshot` - a room snapshot for an IFCX reader: elements added after sharing are under their storey or parent. Pass the document too, to have elements that several people moved at once where its editors put them
 - `createIndexedDbProvider / createWebSocketProvider`
 - `createPresence` (awareness-backed presence)
 - `createUndoManager`

@@ -153,7 +153,7 @@ function git(repo, ...args) {
   return r.stdout.trim();
 }
 
-/** Write `files` (null deletes) and commit; returns the sha. */
+/** Write `files` (null deletes) and commit. */
 function save(repo, files, subject) {
   for (const [p, content] of Object.entries(files)) {
     const full = join(repo, p);
@@ -163,7 +163,6 @@ function save(repo, files, subject) {
   }
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', subject);
-  return git(repo, 'rev-parse', 'HEAD');
 }
 
 const v = (name, n) => `${name} version ${n}\n`;

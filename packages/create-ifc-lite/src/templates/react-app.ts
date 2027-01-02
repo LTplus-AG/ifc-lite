@@ -8,8 +8,9 @@ import { join } from 'path';
 /** Write the standalone React + Vite `src/App.tsx` viewer component. */
 export function writeReactAppSource(targetDir: string, projectName: string): void {
   writeFileSync(join(targetDir, 'src/App.tsx'), `import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import type { GeometryProcessor } from '@ifc-lite/geometry';
 import { Renderer } from '@ifc-lite/renderer';
+import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 
 type ViewerSession = {
   renderer: Renderer;
@@ -137,7 +138,7 @@ export default function App() {
       }
 
       try {
-        const processor = new GeometryProcessor();
+        const processor = createGeometryProcessor();
         await processor.init();
         if (cancelled || initId !== loadIdRef.current) {
           processor.dispose();
@@ -202,20 +203,21 @@ export default function App() {
       let loadedMeshes = 0;
       setStatus('Streaming geometry...');
 
-      for await (const event of processor.processStreaming(bytes)) {
+      for await (const meshes of streamModelMeshes(processor, bytes)) {
         if (loadId !== loadIdRef.current) return;
 
-        if (event.type === 'batch') {
-          renderer.addMeshes(event.meshes, true);
-          loadedMeshes = event.totalSoFar;
-          setStatus('Loaded ' + loadedMeshes + ' meshes...');
-        }
-
-        if (event.type === 'complete') {
-          renderer.fitToView();
-          setStatus(file.name + ' loaded with ' + event.totalMeshes + ' meshes.');
-        }
+        renderer.addMeshes(meshes, true);
+        loadedMeshes += meshes.length;
+        setStatus('Loaded ' + loadedMeshes + ' meshes...');
       }
+      if (loadId !== loadIdRef.current) return;
+      if (loadedMeshes === 0) {
+        setStatus(file.name + ' has no drawable parts.');
+        return;
+      }
+
+      renderer.fitToView();
+      setStatus(file.name + ' loaded with ' + loadedMeshes + ' meshes.');
     } catch (error) {
       console.error(error);
       if (loadId === loadIdRef.current) {

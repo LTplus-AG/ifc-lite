@@ -323,7 +323,7 @@ describe('saveDrawingMarkupToModel reads relationships with session edits applie
     assert.equal(saveDrawingMarkupToModel('m1', NO_MARKUP).previousRemoved, 1);
     const saved = exportStep(store);
     assertKept(saved, relId, psetId, 9004);
-    assert.match(saved, new RegExp(`^#${relId}=IFCRELDEFINESBYPROPERTIES\\([^;]*,#9004,#${psetId}\\);`, 'm'));
+    assert.match(saved, new RegExp(`^#${relId}=IFCRELDEFINESBYPROPERTIES\\([^;]*,\\(#9004\\),#${psetId}\\);`, 'm'));
     assert.deepEqual(danglingRefs(saved), []);
   });
 

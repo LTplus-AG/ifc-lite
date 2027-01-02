@@ -160,6 +160,34 @@ describe('mergeEntry', () => {
     expect(sleeps).toEqual([]);
   });
 
+  it('rejects a GitHub native stacked PR with 403 before calling PUT /merge or reading siblings', async () => {
+    const { gh, client } = harness();
+    setup(gh, { pull: { stack: { id: 5869298, number: 15520, position: 1, size: 3 } } });
+    expect(
+      await mergeEntry(client, {
+        ...INPUT,
+        deferOnHoldOrDraft: { holdLabel: 'queue:hold' },
+        siblingPrs: [{ pr: 43, headSha: sha('sib') }],
+      }),
+    ).toEqual({
+      kind: 'rejected',
+      pr: 42,
+      status: 403,
+      message: 'Merging stacked PRs via this endpoint is not supported (PR belongs to a GitHub stack).',
+    });
+    expect(gh.calls('PUT', /merge$/)).toHaveLength(0);
+    expect(gh.calls('GET', `${API}/pulls/43`)).toHaveLength(0);
+  });
+
+  it('returns rejected 403 when PUT /merge refuses a stacked PR whose stack field was absent on GET', async () => {
+    const { gh, client, sleeps } = harness();
+    const message = 'Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint instead.';
+    setup(gh, { merge: { status: 403, body: { message } } });
+    expect(await mergeEntry(client, INPUT)).toEqual({ kind: 'rejected', pr: 42, status: 403, message });
+    expect(gh.calls('PUT', /merge$/)).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
   it('returns unknown, never retries, on a 5xx or a dropped connection during the merge', async () => {
     for (const merge of [{ status: 502, body: { message: 'Bad gateway' } }, new TypeError('socket hang up')]) {
       const { gh, client } = harness();

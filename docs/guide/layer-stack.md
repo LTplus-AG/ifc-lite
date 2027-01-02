@@ -1,6 +1,6 @@
 # Layer Stack
 
-An IFC5 (IFCX) model can be composed from several files, each a **layer** that adds to or overrides the layers below it. The **Layer stack** panel shows that composition, who wrote each layer, what each layer changes, and lets you publish your own edits as a new layer and merge layers into a ref. Open it from the **Check** group of the panel rail. A deployment can switch it off with the `data.layers` feature (see [Configuring a Deployment](./viewer-deployment-config.md)).
+An IFC5 (IFCX) model can be composed from several files, each a **layer** that adds to or overrides the layers below it. The **Layer stack** panel shows that composition, who wrote each layer, what each layer changes, and lets you publish your own edits as a new layer and merge layers into a ref. Open it from the **Coordinate** group of the panel rail. A deployment can switch it off with the `data.layers` feature (see [Configuring a Deployment](./viewer-deployment-config.md)).
 
 The same layer model is available on the command line as `ifc-lite layer` (see [CLI Toolkit](./cli.md)). [Layer PRs](../architecture/layer-prs/index.md) describes the design.
 
@@ -28,8 +28,9 @@ Edit properties of the composed model as usual (see [Mutations](./mutations.md))
 
 - The edits become a new content-addressed layer on the browser's local ref `local`, and the layer is stacked on top.
 - Edits to entities without a stable identity, or with no layer representation, stay out of the layer. The layer is still published to `local`, but it is not stacked, and the pending edits are kept.
-- With other models open, **Publish** is disabled: stacking the layer loads the composition again as the only model, which would close the others. Export the changes to keep in them, close them, and publish then. While a model is still loading, **Publish** waits until it has loaded. The draft stays as it is.
-- In a live collaboration session, **Publish session edits** freezes the session's edits since joining (or since the last publish). When other peers have been in the session since then, the author kind is **Hybrid**.
+- Other open models stay open. The stack is loaded again in its place, and the other models keep their pending edits, visibility and position. Only the edits of the stack are cleared, because the new layer holds them. If the stack cannot be loaded again, the old one stays open with its draft.
+- While a model is still loading, **Publish** waits until it has loaded.
+- In a live collaboration session, **Publish session edits** freezes the session's edits since joining (or since the last publish). When other peers have been in the session since then, the author kind is **Hybrid**. A session that also shares another open model cannot be published this way, because the layer would take that model's edits too.
 
 Published layers and refs are stored in the browser's IndexedDB, so they survive a reload. Without IndexedDB they last only for the session.
 

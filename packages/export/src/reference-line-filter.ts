@@ -46,10 +46,9 @@ export const BARE_REF_RE = new RegExp(`^${STEP_TRIVIA}#(\\d+)${STEP_TRIVIA}$`); 
  * index means what per type.
  *
  *  - A `#N` inside a NESTED parenthesised list (`RelatedObjects`,
- *    `RelatedElements`, …): drop just that member. If every member of the
- *    list was hidden, the list is empty — a SET attribute of a real IFC schema
- *    is never empty, so an empty list is not "no forward reference", it is a
- *    second, different kind of invalid file. Withhold the whole line instead.
+ *    `RelatedElements`, …): drop just that member. Withhold the record
+ *    when the list empties, except for IfcPresentationLayerWithStyle.LayerStyles,
+ *    which permits SET [0:?] even though AssignedItems requires SET [1:?].
  *  - A bare top-level `#N` (`RelatingSpace`, `RelatedOpeningElement`, …): a
  *    single-valued STEP attribute has no spelling for "omitted but this one
  *    was mandatory", so a hidden reference here withholds the whole line —
@@ -114,7 +113,8 @@ export function filterHiddenRefsFromRelationshipLine(
         return !(refMatch && isExcluded(Number(refMatch[1])));
       });
       if (survivors.length !== items.length) {
-        if (survivors.length === 0) return null;
+        const emptyLayerStyles = entityType === 'IFCPRESENTATIONLAYERWITHSTYLE' && attrs.length === 8 && index === 7;
+        if (survivors.length === 0 && !emptyLayerStyles) return null;
         if (schemaVersion !== undefined) {
           const lowerBound = readRelationshipSlotLowerBound(entityType, index, schemaVersion);
           if (lowerBound !== undefined && survivors.length < lowerBound) {

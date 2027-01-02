@@ -251,6 +251,7 @@ pub fn record_refs_at(bytes: &[u8], index: usize) -> Vec<u32> {
 pub struct Discovery {
     pub prepass_spans: PrepassSpans,
     pub project_id: Option<u32>,
+    pub project_ids: Vec<u32>,
     pub site_entity_pos: Option<(usize, usize)>,
     pub building_entity_pos: Option<(usize, usize)>,
     pub mapped_item_plan: FxHashMap<u32, (u32, u32)>,
@@ -322,6 +323,7 @@ impl Discovery {
             }
             ScanClass::Project => {
                 self.project_id.get_or_insert(id);
+                self.project_ids.push(id);
             }
             ScanClass::Site => {
                 self.site_entity_pos.get_or_insert((start, end));

@@ -86,6 +86,52 @@ describe('@ifc-lite/wasm UnboundedStreamScanner', () => {
     }
   });
 
+  it('tells where the points of a product are when its placement does not (#14545)', async (t) => {
+    if (!existsSync(wasmPath) || !existsSync(wasmJsPath)) {
+      t.skip('wasm bundle not built — run `bash scripts/build-wasm.sh` first');
+      return;
+    }
+    const { UnboundedStreamScanner } = await loadScanner();
+    const scanner = new UnboundedStreamScanner(true);
+    try {
+      const out = scanner.pushChunk(new TextEncoder().encode(
+        '#1=IFCCARTESIANPOINT((0.,0.,10.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCLOCALPLACEMENT($,#2);' +
+        '#4=IFCCARTESIANPOINTLIST3D(((3000.,400.,1.),(3005.,390.,0.),(3001.,401.,8.)));#5=IFCTRIANGULATEDFACESET(#4,$,.T.,((1,2,3)),$);' +
+        "#6=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#5));#7=IFCPRODUCTDEFINITIONSHAPE($,$,(#6));" +
+        '#8=IFCBUILDINGELEMENTPROXY($,$,$,$,$,#3,#7,$,$);'), 0, 0);
+      assert.deepEqual([...out.prodWorldXyz], [0, 0, 10]);
+      assert.ok(out.prodPoints instanceof Float32Array);
+      assert.deepEqual([...out.prodPoints], [3000, 400, 11, 3000, 390, 10, 3005, 401, 18], 'first point, lowest corner, highest corner');
+    } finally {
+      scanner.free();
+    }
+  });
+
+  it('includes a ninth-vertex extremum in one push and across a split coordinate (#14545)', async (t) => {
+    if (!existsSync(wasmPath) || !existsSync(wasmJsPath)) {
+      t.skip('wasm bundle not built — run `bash scripts/build-wasm.sh` first');
+      return;
+    }
+    const { UnboundedStreamScanner } = await loadScanner();
+    const src = '#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCLOCALPLACEMENT($,#2);'
+      + '#4=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),'
+      + '(1.,0.,1.),(1.,1.,1.),(0.,1.,1.),(5000.,-42.,30.),(2.,2.,2.)));'
+      + '#5=IFCTRIANGULATEDFACESET(#4,$,.F.,((1,2,3),(4,5,6),(7,8,9),(8,9,10)),$);'
+      + "#6=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#5));#7=IFCPRODUCTDEFINITIONSHAPE($,$,(#6));"
+      + '#8=IFCBUILDINGELEMENTPROXY($,$,$,$,$,#3,#7,$,$);';
+    const bytes = new TextEncoder().encode(src);
+    for (const cut of [0, src.indexOf('5000.') + 2]) {
+      const scanner = new UnboundedStreamScanner(true);
+      try {
+        if (cut) scanner.pushChunk(bytes.subarray(0, cut), 0, 0);
+        const out = scanner.pushChunk(bytes.subarray(cut), cut, 0);
+        assert.deepEqual([...out.prodPoints], [0, 0, 0, 0, -42, 0, 5000, 2, 30], `cut at ${cut}`);
+      } finally {
+        scanner.free();
+      }
+    }
+  });
+
   it('streams chunks with 64-bit offsets, spatial hierarchy, and exact JS marshalling', async (t) => {
     if (!existsSync(wasmPath) || !existsSync(wasmJsPath)) {
       t.skip('wasm bundle not built — run `bash scripts/build-wasm.sh` first');
@@ -109,6 +155,7 @@ describe('@ifc-lite/wasm UnboundedStreamScanner', () => {
       const blocks = [];
       const prodIds = [];
       const prodRepMaps = [];
+      const prodPoints = [];
 
       for (let off = 0; off < bytes.length; off += 19) {
         const piece = bytes.subarray(off, Math.min(bytes.length, off + 19));
@@ -131,6 +178,7 @@ describe('@ifc-lite/wasm UnboundedStreamScanner', () => {
         }
         prodIds.push(...out.prodIds);
         prodRepMaps.push(...out.prodRepMapIds);
+        prodPoints.push(...out.prodPoints);
       }
 
       const tail = scanner.finish();
@@ -150,6 +198,7 @@ describe('@ifc-lite/wasm UnboundedStreamScanner', () => {
       assert.equal(containCounts.get(8), 1);
       assert.deepEqual(prodIds, [30]);
       assert.deepEqual(prodRepMaps, [20]);
+      assert.deepEqual(prodPoints, Array(9).fill(NaN), 'the points of a map are not in the frame of the product');
       assert.equal(blocks[0].start, base64 + BigInt(SAMPLE_IFC.indexOf('#1=IFCPROJECT')));
     } finally {
       scanner.free();

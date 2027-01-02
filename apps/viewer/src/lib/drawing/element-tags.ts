@@ -6,6 +6,7 @@ import { effectiveMetadataRecord, extractPropertiesOnDemand, extractQuantitiesOn
 import { QuantityType } from '@ifc-lite/data';
 import { findQuantityInSets } from '@ifc-lite/query';
 import { resolveQuantityDisplay } from '@/lib/units/display';
+import { entityUnitContexts } from '@/lib/units/entity-project-units';
 import { escapeXml } from '@ifc-lite/drawing-2d';
 import type { Drawing2D, DrawingPolygon } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
@@ -38,8 +39,8 @@ export function resolveElementTagLabel(tag: TagAnnotation2D): string | null {
   const longName = attr('LongName');
   const title = [name, longName === name ? '' : longName].filter(Boolean).join(' ') || 'IfcSpace';
   if (!quantity || typeof quantity.value !== 'number' || !Number.isFinite(quantity.value)) return title;
-  // The value is in the file's own AREAUNIT (or the quantity's explicit Unit), never pre-converted to m².
-  const context = readCurrentProjectUnits(store, view);
+  // The value is in the AREAUNIT of the space's own project (or the quantity's explicit Unit), never pre-converted to m².
+  const context = entityUnitContexts(store, view, readCurrentProjectUnits).of(tag.entityId);
   const units = context.value ?? ProjectUnits.empty();
   const { unit } = resolveQuantityDisplay(quantity.value, QuantityType.Area, units, {}, quantity, context.status === 'available');
   // Declared but unreadable units show no area rather than a number under a guessed unit.

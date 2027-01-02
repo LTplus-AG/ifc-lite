@@ -18,6 +18,8 @@ import { isMeshTypeVisible, isTypeVisible } from './typeVisibilityFilter.js';
 import { instancedPassDrawn } from '../lib/visibility/visible-bounds';
 import { getGlobalRenderer, readInstancedMembershipRevision } from '../lib/renderer-ref.js';
 import { objectIdentity } from '../utils/objectIdentity.js';
+import { opfsFlatEntityIds } from '../services/opfs-cache/opfs-analysis-backing.js';
+import { toGlobalIdFromModels } from './globalId.js';
 import {
   basketToGlobalIds,
   dedupeRefs,
@@ -130,7 +132,18 @@ function getVisibleGlobalIds(state: ViewerStateSnapshot): Set<number> {
     collect(state.geometryResult);
   } else {
     for (const model of state.models.values()) {
-      if (model.visible) collect(model.geometryResult);
+      if (!model.visible) continue;
+      collect(model.geometryResult);
+      const store = model.ifcDataStore;
+      if (!store) continue;
+      // A model reopened from its stored copy draws its flat shapes from there, without a mesh in memory.
+      const edits = state.mutationViews.get(model.id);
+      for (const expressId of opfsFlatEntityIds(store)) {
+        if (edits?.isDeleted(expressId)) continue;
+        const id = toGlobalIdFromModels(state.models, model.id, expressId);
+        const ifcType = retyped.get(id) ?? store.entities.getTypeName(expressId);
+        if (isTypeVisible(ifcType, state.typeVisibility, state.structuralViewMode)) addVisible(id);
+      }
     }
   }
   if (instancedPassDrawn(state)) {

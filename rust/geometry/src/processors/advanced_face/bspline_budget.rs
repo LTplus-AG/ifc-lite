@@ -78,10 +78,31 @@ pub(super) const MAX_BSPLINE_CURVE_CONTROL_POINTS: usize = 8192;
 /// or a surface profile) may take at `Medium`, scaled by the quality's
 /// density factor. The sampler halves a span while its chord misses the
 /// quality's chord tolerance (`TessellationQuality::chord_tolerance`) and it
-/// turns more than `tol::EDGE_SEGMENT_ANGLE`, each grid span at most
-/// `log2(cap / grid)` times. 128 segments of 12 degrees is about four full
-/// turns; the basin rim in the buildingSMART Annex E sample takes 44.
+/// turns more than `tol::EDGE_SEGMENT_ANGLE`, each span only as deep as its
+/// share of this cap allows (`curve_breaks::span_depths`). 128 segments of
+/// 12 degrees is about four full turns; the basin rim in the buildingSMART
+/// Annex E sample takes 44.
 pub(super) const MAX_BSPLINE_EDGE_SEGMENTS: usize = 128;
+
+/// An upper bound on the curve evaluations one sampled curve takes at
+/// `Medium`: its segments, their refinement tests, and the probes round its
+/// knots, each of them capped by the segment count.
+const CURVE_EVALUATIONS: u64 = 16 * MAX_BSPLINE_EDGE_SEGMENTS as u64;
+
+/// Evaluation terms that count as one curve visit of a profile's traversal
+/// budget. An arc written as a NURBS costs 3 visits, a cubic with 100 control
+/// points 64.
+pub(super) const CURVE_TERMS_PER_VISIT: u64 = 16384;
+
+/// What sampling a curve of `degree` over `points` control points charges to
+/// a profile's traversal budget, in curve visits: an upper bound on its basis
+/// tables and weighted sums, at least 1. A count, never a timer, so every
+/// target refuses the same file.
+pub(super) fn curve_visits(degree: usize, points: usize) -> u32 {
+    let (p, n) = (degree.min(MAX_BSPLINE_DEGREE) as u64, points.min(MAX_BSPLINE_CURVE_CONTROL_POINTS) as u64);
+    let terms = CURVE_EVALUATIONS * ((p + 1) * (n + p) + n);
+    terms.div_ceil(CURVE_TERMS_PER_VISIT).max(1) as u32
+}
 
 // ───────────────────────── curve-cap diagnostic relay ─────────────────────
 //
@@ -103,14 +124,13 @@ pub(super) const MAX_BSPLINE_EDGE_SEGMENTS: usize = 128;
 // floor already used there for the analogous capped-surface case, #4901
 // review). Thread-local, not global: each rayon worker's element is
 // independent, matching every other per-thread counter in this crate
-// (`kernel::budget::COUNT`, `cdt::RECOVERY_EXHAUSTED`).
+// (`kernel::budget::COUNT`, `trial_counts::TOTALS`).
 thread_local! {
     static CURVE_CAPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Record that a curve's degree or control-point count tripped its bound
-/// (#4901) and was rejected rather than sampled. Call at the point of
-/// rejection, before returning the degraded (single-vertex) result.
+/// Record an over-budget curve (#4901), including a trim point search
+/// that had to leave a potentially closer part of the curve unsearched.
 pub(super) fn note_curve_capped() {
     CURVE_CAPPED.with(|c| c.set(true));
 }

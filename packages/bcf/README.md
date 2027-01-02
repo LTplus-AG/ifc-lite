@@ -1,6 +1,6 @@
 # @ifc-lite/bcf
 
-BCF (BIM Collaboration Format) support for IFClite. Reads and writes BCF 2.1 and 3.0 files — the topic-tracking format every BIM tool speaks (Revit, Archicad, Solibri, BIMcollab, etc.).
+BCF (BIM Collaboration Format) support for IFClite. Reads and writes `.bcf` (BCF 2.1 and 3.0; `.bcfzip` files can also be read) — the topic-tracking format every BIM tool speaks (Revit, Archicad, Solibri, BIMcollab, etc.). For live OpenCDE BCF REST servers, use [`@ifc-lite/bcf-api`](https://www.npmjs.com/package/@ifc-lite/bcf-api); in scripts, use `bim.bcf` from [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk).
 
 ## Installation
 
@@ -13,7 +13,9 @@ npm install @ifc-lite/bcf
 ```typescript
 import { readBCF } from '@ifc-lite/bcf';
 
-const buffer = await fetch('coordination.bcf').then(r => r.arrayBuffer());
+const response = await fetch('coordination.bcf');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
 const project = await readBCF(buffer);
 
 console.log(`${project.topics.size} topics, version ${project.version}`);
@@ -115,4 +117,4 @@ See the [BCF Guide](https://ifclite.dev/docs/guide/bcf/) and [API Reference](htt
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

@@ -15,6 +15,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { buildIfcxDataStore, IfcParser, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
 import { sourceModelIdentity } from '@ifc-lite/cache';
+import type { EvaluationFile } from '@ifc-lite/ifcx';
 import { createBimContext, type BimContext } from '@ifc-lite/sdk';
 import type { LoadedModel, ModelRegistry } from './context.js';
 import { HeadlessLikeBackend } from './headless-backend.js';
@@ -90,6 +91,7 @@ export async function loadIfcModelFromBytes(bytes: Uint8Array, name: string, mod
   // Kept, not silenced with the console: a `scan:` line says the model is
   // missing records, which the caller has to hear (#7610).
   const scanWarnings: string[] = [];
+  let embedded: EvaluationFile | undefined;
   try {
     const arrayBuffer = buffer.buffer.slice(
       buffer.byteOffset,
@@ -97,7 +99,7 @@ export async function loadIfcModelFromBytes(bytes: Uint8Array, name: string, mod
     ) as ArrayBuffer;
     if (isIfcx) {
       const { parseIfcx } = await import('@ifc-lite/ifcx');
-      store = buildIfcxDataStore(await parseIfcx(arrayBuffer), arrayBuffer);
+      store = buildIfcxDataStore(await parseIfcx(arrayBuffer, { onEmbeddedDocuments: (file) => { embedded = file; } }), arrayBuffer);
     } else {
       store = await parser.parseColumnar(arrayBuffer, {
         onDiagnostic: (m) => { if (m.startsWith('scan: ')) scanWarnings.push(m); },
@@ -125,6 +127,7 @@ export async function loadIfcModelFromBytes(bytes: Uint8Array, name: string, mod
     // the STEP it contains — the viewer's rule (#5138).
     sourceFingerprint: sourceModelIdentity(name, buffer),
     ...(scanWarnings.length > 0 ? { scanWarnings } : {}),
+    ...(embedded ? { embedded } : {}),
     loadedAt: Date.now(),
   };
 }

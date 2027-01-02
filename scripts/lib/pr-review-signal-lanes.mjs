@@ -126,6 +126,50 @@ export function rollupSettled(lanes) {
   return lanes.every((l) => TERMINAL.has(String(l.state ?? '').toLowerCase()));
 }
 
+/** Outcomes that mean a run was cancelled or has failed, so its missing lanes may never come. */
+const BROKEN = new Set(['failure', 'cancelled', 'timed_out', 'action_required', 'stale', 'startup_failure', 'error']);
+
+/**
+ * The unfinished job each missing lane waits for, or null unless EVERY missing
+ * lane waits for one in the newest run of `workflow`.
+ *
+ * GitHub publishes a job's check run when its `needs` finish. So a missing lane
+ * behind a job that is queued or running is on its way, and waiting out the
+ * budget could only end in the same "unknown". One missing lane without such a
+ * job is the absence this gate exists for, and keeps the poll going.
+ *
+ * ONE RUN, STILL WHOLE. A commit can carry several runs of the workflow, and
+ * another workflow can use the same job name, so only the newest run counts.
+ * Once one of its jobs failed or was cancelled, nothing ends early: a cancelled
+ * run leaves lanes that never appear, and that has to stay red.
+ *
+ * @param {string[]} missing
+ * @param {Array<{ name: string, state?: string, workflow?: string, runId?: number }>} lanes
+ * @param {Map<string, string[]>} upstream - from `upstreamLanes`.
+ * @param {string | null} workflow - the workflow's own name, from `workflowName`.
+ * @returns {Map<string, string> | null} missing lane -> unfinished job.
+ */
+export function lanesBehindUnfinishedJobs(missing, lanes, upstream, workflow) {
+  if (!workflow) return null;
+  const ours = lanes.filter((l) => l.workflow === workflow && Number.isFinite(l.runId));
+  if (ours.length === 0) return null;
+  const newest = Math.max(...ours.map((l) => l.runId));
+  const run = ours
+    .filter((l) => l.runId === newest)
+    .map((l) => ({ name: l.name, state: String(l.state ?? '').toLowerCase() }));
+  if (run.some((l) => BROKEN.has(l.state))) return null;
+  const unfinished = new Set(
+    run.filter((l) => l.state === 'in_progress' || l.state === 'queued').map((l) => l.name),
+  );
+  const out = new Map();
+  for (const name of missing) {
+    const behind = (upstream.get(name) ?? []).find((n) => unfinished.has(n));
+    if (behind === undefined) return null;
+    out.set(name, behind);
+  }
+  return out.size > 0 ? out : null;
+}
+
 /**
  * How long a settled-but-incomplete rollup must STAY settled, unchanged, before
  * its absence is accepted as proof.
@@ -191,18 +235,23 @@ function laneSignature(lanes) {
  * the fan-out race below is replayed from a real run's timestamps rather than
  * argued about.
  *
- * The three stopping conditions, in the order they are checked:
+ * The four stopping conditions, in the order they are checked:
  *   1. every required lane has appeared -- the question is answered `yes`;
  *   2. the rollup has SETTLED AND STAYED SETTLED, unchanged, for
  *      `settleHoldSeconds` -- every lane that has appeared is terminal and no
  *      new one arrived in that window, so a name still absent is absent for
  *      good -- answered `no`, fast. The HOLD is what keeps a 1 s fan-out window
  *      from being read as proof; see `SETTLE_HOLD_SECONDS`;
- *   3. the deadline passed -- answered `unknown`, which the caller renders as a
- *      FAILURE. A timeout is never a pass.
+ *   3. every absent lane waits for an unfinished job of the newest, unbroken run
+ *      (`lanesBehindUnfinishedJobs`) -- answered `unknown`, at once: `behind`
+ *      names those jobs;
+ *   4. the deadline passed -- answered `unknown`, after the whole budget.
  *
  * @param {object} opts
  * @param {string[]} opts.required - lane names that must appear.
+ * @param {Map<string, string[]>} [opts.upstream] - from `upstreamLanes`. Empty
+ *   means condition 3 never holds, i.e. the poll waits longer, never shorter.
+ * @param {string | null} [opts.workflow] - from `workflowName`; null likewise.
  * @param {{ lanes: Array<{ name: string, state: string }>, sha: string }} opts.initialState
  * @param {() => { lanes: Array<{ name: string, state: string }>, sha: string }} opts.fetchState
  * @param {number} opts.deadline - epoch ms after which the wait is over.
@@ -212,11 +261,13 @@ function laneSignature(lanes) {
  * @param {() => number} [opts.now] - injected clock.
  * @param {(ms: number) => void} opts.sleep - injected wait.
  * @param {(line: string) => void} [opts.log]
- * @returns {{ state: object, timedOut: boolean }}
+ * @returns {{ state: object, timedOut: boolean, behind?: Map<string, string> }}
  */
 export function pollForLanes({
   required,
   aliases,
+  upstream = new Map(),
+  workflow = null,
   initialState,
   fetchState,
   deadline,
@@ -279,6 +330,9 @@ export function pollForLanes({
       settledSince = null;
       settledSignature = null;
     }
+
+    const behind = lanesBehindUnfinishedJobs(stillMissing, state.lanes, upstream, workflow);
+    if (behind) return { state, timedOut: true, behind };
 
     if (now() >= deadline) return { state, timedOut: true };
     log(

@@ -13,10 +13,10 @@
  * grouping, `props`) go through {@link withTypeInheritedValues} so every one of
  * them answers from the same merged sets and cannot disagree with another.
  *
- * The merge is the parser's `mergeInherited*Sets` (the one the IDS bridge
- * uses): per property or quantity, the occurrence winning a same-named
- * collision. The occurrence side is `bim.properties()`, which already carries
- * the session's queued edits, so an edited occurrence value still wins.
+ * The merge is the parser's `mergeInherited*Sets`: per property or quantity,
+ * the occurrence winning a same-named collision. The IDS bridge has its own.
+ * The occurrence side is `bim.properties()`, which already carries the
+ * session's queued edits, so an edited occurrence value still wins.
  */
 
 import { mergeInheritedPropertySets, mergeInheritedQuantitySets } from '@ifc-lite/parser';

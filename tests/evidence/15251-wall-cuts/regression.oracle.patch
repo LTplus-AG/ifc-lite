@@ -1,0 +1,8 @@
+diff --git a/packages/create/src/in-store/wall-section.ts b/packages/create/src/in-store/wall-section.ts
+--- a/packages/create/src/in-store/wall-section.ts
++++ b/packages/create/src/in-store/wall-section.ts
+@@ -93,3 +93,3 @@
+   if (points === 0 || points > MAX_POINTS || !(to > from)) return null;
+-  const profile = profileOf(rings.slice(0, 1), metre);
++  const profile = profileOf(rings, metre);
+   if (!profile) return null;

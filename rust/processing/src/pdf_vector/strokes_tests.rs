@@ -134,3 +134,37 @@ fn issue_14048_each_round_join_is_charged_once_per_side() {
         4 * 32 + joins + 4 * vertices * vertices + vertices,
     );
 }
+
+// #13373: a close restores the subpath origin. A second close is inert,
+// and the following line starts there, even under a reflection.
+#[test]
+fn reflected_closed_outline_keeps_its_hole_and_resumes_at_the_origin() {
+    let mut style = state([-1., 0., 0., 1., 0., 0.]);
+    style.line_cap = 0;
+    style.line_join = 0;
+    let commands = [
+        0., 0., 0., 1., 8., 0., 1., 8., 8., 1., 0., 8., 4., 4., 1., -4., 0.,
+    ];
+    let solid = rings(&commands, false, None, &style, &mut 4_000_000, 0.01).unwrap();
+    let [hole, outer, line] = solid.rings.as_slice() else {
+        panic!("expected two square boundaries and one open stroke");
+    };
+    // Independent shoelace areas in model space: a 6x6 hole, a 10x10
+    // exterior and a 4x2 butt-capped line.
+    let area = |ring: &Ring2D| {
+        ring.iter()
+            .zip(ring.iter().cycle().skip(1))
+            .map(|(a, b)| a[0] * b[1] - a[1] * b[0])
+            .sum::<f64>() / 2.
+    };
+    assert_eq!([area(hole), area(outer), area(line)], [-36., 100., 8.]);
+    assert!(line.contains(&[0., 1.]) && line.contains(&[4., -1.]));
+
+    // A single on-interval covers both subpaths. The dash seam must use
+    // the same closed boundary and leave the following open line intact.
+    style.dash_lengths = vec![100., 1.];
+    let dashed = rings(
+        &commands, false, Some(PdfDashClosure::Joined), &style, &mut 4_000_000, 0.01,
+    ).unwrap();
+    assert_eq!(dashed.rings, solid.rings);
+}

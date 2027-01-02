@@ -4,6 +4,7 @@
 
 /** #6232 / #6539: immutable source ownership is indexed once on demand;
  * effective ownership is always rechecked through the live overlay. */
+import { recordSchemaOf } from '@ifc-lite/data';
 import { getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { AnchorEntityReader } from './resolve-anchor.js';
@@ -17,16 +18,17 @@ interface SourceOwners {
 const indices = new WeakMap<IfcDataStore, SourceOwners>();
 
 function sourceOwners(store: IfcDataStore): Map<string, number[]> {
+  const schema = recordSchemaOf(store) ?? store.schemaVersion;
   const cached = indices.get(store);
   // @raw-entity-enumeration-ok Cache identity compares the immutable source index; effective ownership is rechecked below.
-  if (cached?.entities === store.entities && cached.byId === store.entityIndex.byId && cached.schema === store.schemaVersion) {
+  if (cached?.entities === store.entities && cached.byId === store.entityIndex.byId && cached.schema === schema) {
     return cached.owners;
   }
   // The display table's GlobalId index omits relationship GUIDs. Index ALL
   // schema-declared IfcRoot classes, never unrelated points/geometry records.
   // @raw-entity-enumeration-ok Source class keys seed the immutable IfcRoot GUID index; live retypes and creations are checked separately.
   const rootTypes = [...store.entityIndex.byType.keys()].filter(type =>
-    getAttributeNamesForSchema(type, store.schemaVersion)[0] === 'GlobalId');
+    getAttributeNamesForSchema(type, schema)[0] === 'GlobalId');
   const reader = new AnchorEntityReader(store, null);
   const owners = new Map<string, number[]>();
   // An empty type filter means every entity to the canonical iterator.
@@ -39,7 +41,7 @@ function sourceOwners(store: IfcDataStore): Map<string, number[]> {
     else owners.set(guid, [expressId]);
   }
   // @raw-entity-enumeration-ok Retain source-index identity only for cache invalidation, never as live session membership.
-  indices.set(store, { entities: store.entities, byId: store.entityIndex.byId, schema: store.schemaVersion, owners });
+  indices.set(store, { entities: store.entities, byId: store.entityIndex.byId, schema, owners });
   return owners;
 }
 

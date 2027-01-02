@@ -46,10 +46,14 @@ export interface SymbolicOverlayHost {
 export class SymbolicOverlays {
     private fillPipeline: SymbolicFillPipeline | null = null;
     private textPipeline: SymbolicTextPipeline | null = null;
+    private hasExtentFills = false;
+    private hasExtentTexts = false;
 
     constructor(private readonly host: SymbolicOverlayHost) {}
 
     getPickGlyphs() { return this.textPipeline?.pickGlyphs ?? []; }
+
+    hasExtentOverlays(): boolean { return this.hasExtentFills || this.hasExtentTexts; }
 
     hasGeometry(): boolean {
         return (this.fillPipeline?.hasGeometry() ?? false) || (this.textPipeline?.hasGeometry() ?? false);
@@ -76,6 +80,8 @@ export class SymbolicOverlays {
         this.fillPipeline = null;
         this.textPipeline?.destroy();
         this.textPipeline = null;
+        this.hasExtentFills = false;
+        this.hasExtentTexts = false;
     }
 
     /** Background layer: painted before the 3D line overlays. */
@@ -191,6 +197,7 @@ export class SymbolicOverlays {
             }
             expanded = true;
         }
+        this.hasExtentFills = expanded;
         // Only re-fit the camera when something actually moved the bounds. The
         // old code synced on every call including a clear, which pushed an
         // unchanged AABB back at the camera; `setLineOverlay` has always been
@@ -209,7 +216,7 @@ export class SymbolicOverlays {
         // A clear allocates nothing. Main guarded this behind `texts.length > 0`
         // and the rewrite lost it, which matters here: "every text waived" is
         // this change's own scenario (annotations off, grid on).
-        if (texts.length === 0) { this.host.requestRender(); return; }
+        if (texts.length === 0) { this.hasExtentTexts = false; this.host.requestRender(); return; }
         // Text anchors are single points. Written straight into a worst-case
         // buffer and passed on as a subarray: filtering first would allocate a
         // second array holding every framing text just to read its length, and
@@ -238,6 +245,7 @@ export class SymbolicOverlays {
             this.host.expandModelBoundsWithFlatVertices(buf.subarray(0, legacyCount * 3), 3);
             expanded = true;
         }
+        this.hasExtentTexts = expanded;
         if (expanded) {
             this.host.syncCameraSceneBounds();
         }

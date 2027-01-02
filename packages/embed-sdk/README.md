@@ -8,20 +8,67 @@ A lightweight SDK for embedding the ifc-lite 3D viewer in any web page. `IFCLite
 npm install @ifc-lite/embed-sdk
 ```
 
-## Usage
+## Load an IFC file and inspect a selection
+
+Give the iframe a container with a height. Add these elements before your
+browser module runs.
+
+```html
+<input id="model" type="file" accept=".ifc" disabled>
+<div id="viewer" style="height: 60vh"></div>
+```
+
+`create()` resolves when the iframe finishes its handshake. A model supplied
+through `modelUrl` can still be loading then. This example starts empty and
+awaits the load itself, so it can use the returned statistics immediately.
 
 ```ts
 import { IFCLiteEmbed } from '@ifc-lite/embed-sdk';
 
-const viewer = await IFCLiteEmbed.create({
-  container: '#viewer',
-  modelUrl: 'https://example.com/model.ifc',
-  theme: 'dark',
+const picker = document.querySelector<HTMLInputElement>('#model')!;
+const viewer = await IFCLiteEmbed.create({ container: '#viewer', theme: 'dark' });
+const unsubscribe = viewer.on('entity-selected', ({ id, ifcType }) => {
+  console.log('Selected', id, ifcType);
 });
 
-await viewer.select([42, 43]);
-viewer.on('entity-selected', (data) => console.log(data));
+picker.onchange = async () => {
+  const file = picker.files?.[0];
+  if (!file) return;
+  picker.disabled = true;
+  try {
+    const stats = await viewer.loadModelBuffer(await file.arrayBuffer());
+    console.log(stats.entities, 'entities', stats.triangles, 'triangles');
+  } catch (error) {
+    console.error('Could not load the IFC file', error);
+  } finally {
+    picker.value = '';
+    picker.disabled = false;
+  }
+};
+picker.disabled = false;
+
+// Call when removing this viewer from your application.
+function disposeViewer() {
+  picker.onchange = null;
+  unsubscribe();
+  viewer.destroy();
+}
 ```
+
+Choose a file and click a visible element. The console should show the model
+counts followed by the selected numeric ID and, when available, its IFC type.
+Use that ID with `viewer.select([id])`. For an IFC `GlobalId` string, use
+`viewer.selectByGuid([guid])` and check the returned `resolved` array.
+
+- The iframe receives ownership of the buffer. To retry, read the file again.
+  The hosted viewer rejects buffers larger than 500 MiB.
+- For a URL the iframe can fetch, use `await viewer.loadModel(url)` in place
+  of the buffer call. Both calls replace the scene. Use `addModel` to keep
+  the current model and add another.
+- If the handshake times out, check that the embed page can load and call
+  `create()` again. The SDK removes the timed-out iframe. The `timeout`
+  option only controls the handshake. Commands have a separate 30-second
+  response timeout.
 
 ## Features
 

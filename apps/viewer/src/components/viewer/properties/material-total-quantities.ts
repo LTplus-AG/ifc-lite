@@ -34,28 +34,18 @@ import { resolveQuantityDisplay } from '@/lib/units/display';
  * still degrades to "no value" rather than a wrong one when it is the only
  * candidate present — the honest outcome PR #2777 traded away.
  */
-function pickQuantity(
-  byName: Map<string, number>,
-  candidates: string[],
-  deny: ReadonlySet<string> = EMPTY_DENY,
-): number | undefined {
-  for (const c of candidates) {
-    const v = byName.get(c);
-    if (v !== undefined) return v;
-  }
-  const fallbackNames = [...byName.keys()].filter((n) => !deny.has(n)).sort();
-  if (fallbackNames.length === 0) return undefined;
-  return byName.get(fallbackNames[0]);
+function candidateRankMap(candidates: readonly string[]): ReadonlyMap<string, number> {
+  const map = new Map<string, number>();
+  for (let i = 0; i < candidates.length; i++) map.set(candidates[i], i);
+  return map;
 }
 
-const EMPTY_DENY: ReadonlySet<string> = new Set();
-
-const VOLUME_CANDIDATES = ['netvolume', 'grossvolume', 'volume'];
+const VOLUME_CANDIDATE_RANKS = candidateRankMap(['netvolume', 'grossvolume', 'volume']);
 // Most-specific first: the true extents (net/gross *surface* area) are tried
 // before the generic "area" name, so a beam/column/member carrying a
 // standard `NetSurfaceArea`/`OuterSurfaceArea` quantity resolves BY NAME and
 // never reaches the by-type fallback at all (louistrue, PR #2777 review 2).
-const AREA_CANDIDATES = [
+const AREA_CANDIDATE_RANKS = candidateRankMap([
   'netarea',
   'grossarea',
   'netsidearea',
@@ -66,40 +56,86 @@ const AREA_CANDIDATES = [
   'grosssurfacearea',
   'outersurfacearea',
   'area',
-];
+]);
 // `CrossSectionArea` (IfcBeam/IfcColumn/IfcMember/IfcFooting/IfcPile/duct
 // and pipe segments' Qto_*BaseQuantities) is an `IfcQuantityArea` but a
 // section/profile property, not an extent — the by-type fallback must never
-// select it. See `pickQuantity`'s docstring.
+// select it. See the module comment above.
 const AREA_TYPE_FALLBACK_DENY: ReadonlySet<string> = new Set(['crosssectionarea']);
-const WEIGHT_CANDIDATES = ['netweight', 'grossweight', 'weight'];
+const WEIGHT_CANDIDATE_RANKS = candidateRankMap(['netweight', 'grossweight', 'weight']);
 
 /**
- * Build per-name quantity maps from an element's (or its type's) qsets and
- * pick one value of each quantity kind — the single place all three call
- * sites (volume/area/weight) share, so the "match a candidate name, else by
- * type" rule from `pickQuantity`'s docstring is applied identically to all
- * three instead of three copies that can silently drift apart (as they did:
- * only the volume call site implemented the fallback).
+ * Pick one value of each quantity kind (volume / area / weight) from an
+ * element's (or its type's) qsets in a single zero-allocation pass: exact
+ * candidate-priority match (last-wins on duplicate names) else alphabetically
+ * first non-denied fallback name — the single rule all three kinds share.
  */
 export function aggregateQuantitiesFromQsets(
   qsets: ReadonlyArray<{ quantities: ReadonlyArray<{ name: string; type: number; value: number }> }>,
 ): { volume?: number; area?: number; weight?: number } {
-  const volByName = new Map<string, number>();
-  const areaByName = new Map<string, number>();
-  const weightByName = new Map<string, number>();
-  for (const qset of qsets) {
-    for (const q of qset.quantities) {
-      const key = q.name.toLowerCase();
-      if (q.type === QuantityType.Volume) volByName.set(key, q.value);
-      else if (q.type === QuantityType.Area) areaByName.set(key, q.value);
-      else if (q.type === QuantityType.Weight) weightByName.set(key, q.value);
+  let volRank = Number.POSITIVE_INFINITY;
+  let volVal: number | undefined;
+  let volFbName: string | undefined;
+  let volFbVal: number | undefined;
+
+  let areaRank = Number.POSITIVE_INFINITY;
+  let areaVal: number | undefined;
+  let areaFbName: string | undefined;
+  let areaFbVal: number | undefined;
+
+  let weightRank = Number.POSITIVE_INFINITY;
+  let weightVal: number | undefined;
+  let weightFbName: string | undefined;
+  let weightFbVal: number | undefined;
+
+  for (let i = 0; i < qsets.length; i++) {
+    const quantities = qsets[i].quantities;
+    for (let j = 0; j < quantities.length; j++) {
+      const q = quantities[j];
+      const type = q.type;
+      if (type === QuantityType.Volume) {
+        const key = q.name.toLowerCase();
+        const rank = VOLUME_CANDIDATE_RANKS.get(key);
+        if (rank !== undefined) {
+          if (rank <= volRank) {
+            volRank = rank;
+            volVal = q.value;
+          }
+        } else if (volFbName === undefined || key <= volFbName) {
+          volFbName = key;
+          volFbVal = q.value;
+        }
+      } else if (type === QuantityType.Area) {
+        const key = q.name.toLowerCase();
+        const rank = AREA_CANDIDATE_RANKS.get(key);
+        if (rank !== undefined) {
+          if (rank <= areaRank) {
+            areaRank = rank;
+            areaVal = q.value;
+          }
+        } else if (!AREA_TYPE_FALLBACK_DENY.has(key) && (areaFbName === undefined || key <= areaFbName)) {
+          areaFbName = key;
+          areaFbVal = q.value;
+        }
+      } else if (type === QuantityType.Weight) {
+        const key = q.name.toLowerCase();
+        const rank = WEIGHT_CANDIDATE_RANKS.get(key);
+        if (rank !== undefined) {
+          if (rank <= weightRank) {
+            weightRank = rank;
+            weightVal = q.value;
+          }
+        } else if (weightFbName === undefined || key <= weightFbName) {
+          weightFbName = key;
+          weightFbVal = q.value;
+        }
+      }
     }
   }
   return {
-    volume: pickQuantity(volByName, VOLUME_CANDIDATES),
-    area: pickQuantity(areaByName, AREA_CANDIDATES, AREA_TYPE_FALLBACK_DENY),
-    weight: pickQuantity(weightByName, WEIGHT_CANDIDATES),
+    volume: volRank !== Number.POSITIVE_INFINITY ? volVal : volFbVal,
+    area: areaRank !== Number.POSITIVE_INFINITY ? areaVal : areaFbVal,
+    weight: weightRank !== Number.POSITIVE_INFINITY ? weightVal : weightFbVal,
   };
 }
 

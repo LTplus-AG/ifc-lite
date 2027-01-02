@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/kernel/arrangement/classify/interface.rs b/rust/geometry/src/kernel/arrangement/classify/interface.rs
+--- a/rust/geometry/src/kernel/arrangement/classify/interface.rs
++++ b/rust/geometry/src/kernel/arrangement/classify/interface.rs
+@@ -41,3 +41,3 @@ pub(super) fn point_inside_bvh(
+         % 2
+-        == 0
++        == 1
+ }

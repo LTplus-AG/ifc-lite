@@ -53,13 +53,13 @@ export type OmissionEvaluation =
       readonly mayNameOmittedRefs: boolean;
     };
 
-export function evaluateOmissionPredicates(
+export function* evaluateOmissionPredicates(
   pass: ExportPass,
   options: StepExportOptions,
   applyMutations: boolean,
   excludeGeometry: boolean,
   mutationView: MutablePropertyView | null,
-): OmissionEvaluation {
+): Generator<void, OmissionEvaluation> {
   /**
    * "Does this model hold a record whose bytes this export cannot read?" —
    * the one disjunct of {@link mayNameOmittedRefs} that is not already a
@@ -117,12 +117,14 @@ export function evaluateOmissionPredicates(
    * has to go, the safe shape is a memoized derivation the index computes
    * from its own arrays on demand — not a field set at build time.
    */
-  const hasAnyUnreadableSourceRef = (): boolean => {
+  function* hasAnyUnreadableSourceRef(): Generator<void, boolean> {
+    let checked = 0;
     for (const [, ref] of pass.effective) {
+      if ((++checked & 4095) === 0) yield;
       if (!pass.isReadableSourceRef(ref)) return true;
     }
     return false;
-  };
+  }
 
   // If delta only, only export modified entities. Overlay-created entities
   // also count — without this, `createEntity()`-only edits would silently
@@ -333,8 +335,13 @@ export function evaluateOmissionPredicates(
     || pass.overlayActive
     || excludeGeometry
     || pass.enums.boundaries.any // an IFC2X3 IfcRelSpaceBoundary the upgrade leaves out (#11457)
-    || hasAnyUnreadableSourceRef();
+    || (yield* hasAnyUnreadableSourceRef());
   return { kind: 'continue', isOmittedFromOutput, mayNameOmittedRefs };
+}
+
+export function isDecompositionRelation(pass: ExportPass, id: number): boolean {
+  const type = pass.effective.typeOf(id);
+  return type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS';
 }
 
 /**
@@ -345,6 +352,9 @@ export function evaluateOmissionPredicates(
  * still has an owner, so the two cannot disagree (#5794).
  */
 export function isOmittedFromPassOutput(pass: ExportPass, id: number): boolean {
+  // #15350. A skipped set assignment can be rewritten under its old id.
+  // An explicitly unlinked decomposition has no replacement for references to name.
+  if (pass.skipRelationshipIds.has(id) && isDecompositionRelation(pass, id)) return true;
   // An IfcRelSpaceBoundary the schema upgrade leaves out is omitted like a deleted record (#11457).
   return (pass.effective.has(id) || pass.effective.isDeleted(id)) && (!pass.willBeEmitted(id) || pass.enums.boundaries.leftOut(id));
 }

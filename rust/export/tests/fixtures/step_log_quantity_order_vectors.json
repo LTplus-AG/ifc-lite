@@ -1,0 +1,20 @@
+{
+  "source": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('1AAAAAAAAAAAAAAAAAA001',$,'Wall',$,$,$,$,$,$);",
+    "#10=IFCQUANTITYLENGTH('First',$,$,3.,$);",
+    "#11=IFCQUANTITYLENGTH('Edited',$,$,5.,$);",
+    "#12=IFCQUANTITYLENGTH('Last',$,$,9.,$);",
+    "#30=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA030',$,'Qto_C',$,$,(#10));",
+    "#31=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA031',$,'Qto_C',$,$,(#11));",
+    "#32=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA032',$,'Qto_C',$,$,(#12));"
+  ],
+  "cases": [
+    { "sets": [31, 32], "members": ["Edited", "Last"] },
+    { "sets": [30, 31, 32], "members": ["First", "Edited", "Last"] }
+  ]
+}

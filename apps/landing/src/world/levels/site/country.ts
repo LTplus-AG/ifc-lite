@@ -41,13 +41,12 @@ const focused = (axis: 'x' | 'z'): string => {
 };
 
 const RELIEF_GLSL = /* glsl */ `
+/** 1 for the Alps. A value, for a define would make a program of its own. */
+uniform float focused;
 /** Where a place lies on its ring's pictures. */
 vec2 onRing(vec2 k, float half1) {
-#ifdef FOCUSED
-  return vec2(${focused('x')}, ${focused('z')});
-#else
+  if (focused > 0.5) return vec2(${focused('x')}, ${focused('z')});
   return k / (2.0 * half1) + 0.5;
-#endif
 }
 
 /** Sun and sky on open land, from the baked maps. */
@@ -221,8 +220,7 @@ export async function createCountry(context: LevelContext, unit: number, options
     const mesh = firstMesh(model.scene);
     const material = new ShaderMaterial({
       name: `land ${ring}`,
-      defines: ring === 'alps' ? { FOCUSED: '' } : {},
-      uniforms: { ...shared, colourMap: { value: colour }, lightMap: { value: light }, reach: { value: REACH[ring] }, grain: { value: ring === 'home' ? 0.12 : 0.22 } },
+      uniforms: { ...shared, focused: { value: Number(ring === 'alps') }, colourMap: { value: colour }, lightMap: { value: light }, reach: { value: REACH[ring] }, grain: { value: ring === 'home' ? 0.12 : 0.22 } },
       vertexShader: VERTEX,
       fragmentShader: LAND,
     });
@@ -236,7 +234,7 @@ export async function createCountry(context: LevelContext, unit: number, options
   const water = new ShaderMaterial({
     name: 'lakes',
     defines: { STEPS: context.quality === 'low' ? 14 : 34 },
-    uniforms: { ...shared, colourMap: { value: base.colour }, lightMap: { value: base.light }, heightMap, reach: { value: REACH[base.ring] }, heightReach: { value: REACH.mid }, ripple: { value: 1 } },
+    uniforms: { ...shared, focused: { value: 0 }, colourMap: { value: base.colour }, lightMap: { value: base.light }, heightMap, reach: { value: REACH[base.ring] }, heightReach: { value: REACH.mid }, ripple: { value: 1 } },
     vertexShader: VERTEX,
     fragmentShader: WATER,
   });

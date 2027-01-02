@@ -77,6 +77,7 @@ impl ParseResponse {
 
 /// Model metadata extracted from the IFC file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ModelMetadata {
     /// IFC schema version (e.g., "IFC2X3", "IFC4", "IFC4X3").
     pub schema_version: String,
@@ -92,9 +93,9 @@ pub struct ModelMetadata {
     /// `extractLengthUnitScale` (issue #900).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_unit_scale: Option<f64>,
-    /// The model's length-unit factor is unusable (zero, negative or
-    /// non-finite), so no geometry was meshed (#7678, D3). Holds the express
-    /// id of the offending `IfcSIUnit` / `IfcConversionBasedUnit` record.
+    /// No geometry was meshed because the length unit could not be used.
+    /// Holds the project id for an unreadable declaration (#15025), or
+    /// the record id of an unusable conversion factor (#7678, D3).
     /// `length_unit_scale` is then `None`, not an invented `1.0`. `None` for a
     /// usable unit. Mirrors the wasm wire's `unitRefused`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +105,58 @@ pub struct ModelMetadata {
     /// `extractGeoreferencing` (issue #900).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub georeferencing: Option<Georeferencing>,
+    /// Metres per length unit of the later `IfcProject` the georeference
+    /// belongs to, when it is not `length_unit_scale` (#14634): the unit to
+    /// read the map conversion with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub georeferencing_length_unit_scale: Option<f64>,
+    /// The later `IfcProject` the georeference belongs to, when its units
+    /// cannot be read: the coordinate operation is dropped and its CRS kept,
+    /// or the site elevation is left out (#14634).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub georeferencing_units_refused: Option<u32>,
+    /// Area unit scale to square metres when the first project declares
+    /// AREAUNIT. Absent when undeclared or unreadable. A declared square
+    /// metre is `1.0` with `area_unit_status` = `declared`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_unit_status: Option<String>,
+    /// Every `IfcProject` in file order, with that project's declared units.
+    /// Absent when the file has no project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<ProjectUnitsMeta>>,
+}
+
+/// Declared units of one `IfcProject`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ProjectUnitsMeta {
+    pub project_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_unit_status: Option<String>,
 }
 
 /// Coordinate system information.

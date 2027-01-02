@@ -223,6 +223,7 @@ export const pack15De = {
   'exportDialog.ifcxGeoref.invalid': 'Die IFCX-Datei erhält keine Georeferenzierung: Scale muss größer als 0 sein, kein Faktor darf 0 sein, die X-Achse braucht eine Richtung und jeder Wert muss eine Zahl sein.',
   'exportDialog.ifcxGeoref.factors': 'Die IFCX-Datei erhält keine Georeferenzierung: Das Format hat einen einzigen Maßstab, die Faktoren unterscheiden sich aber je Achse.',
   'exportDialog.ifcxGeoref.recordEdits': 'Die IFCX-Datei erhält keine Georeferenzierung: Die zugehörigen IFC-Datensätze wurden direkt bearbeitet. Die Georeferenzierung stattdessen im Eigenschaftenbereich bearbeiten.',
+  'exportDialog.ifcxGeoref.unusedRecords': 'Die IFCX-Datei enthält keine Änderungen an ungenutzten Datensätzen zur Georeferenzierung.',
   'exportDialog.georefNotWrittenNote': 'Nicht alle Änderungen an der Georeferenzierung lassen sich in die Datei schreiben.',
   'exportDialog.progressCount': '{processed} / {total} Entitäten',
   'exportDialog.resultSuccessTitle': 'Erfolgreich',

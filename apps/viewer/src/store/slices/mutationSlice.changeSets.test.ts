@@ -12,10 +12,14 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
+import { ChangeSetManager, MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
+import { createStore } from 'zustand/vanilla';
 import { useViewerStore, type ViewerState } from '@/store/index.js';
 import { fixtureModel } from '@/test/store-fixture';
 import { markCostRelationshipMutation, pushCreateEntityUndo } from './mutation-cost-undo.js';
+import { recordHistory } from './mutation-history-record.js';
+import { mutationsSince, undoStackLengths } from './mutation-batch-tags.js';
+import { createMutationSlice as createColdMutationSlice } from './mutationSlice.lazy.js';
 
 const UNSAVED_CHANGE_SET_NAME = 'Unsaved changes';
 const initial = useViewerStore.getState();
@@ -49,6 +53,89 @@ function edit(entityId: number, value: string): Mutation {
 describe('change sets collect the edits that enter history (#6232 D4)', () => {
   beforeEach(install);
   afterEach(() => useViewerStore.setState(initial));
+
+  for (const collection of ['undo stack', 'change set']) {
+    it(`#15259 recording successive edits bounds old ${collection} entries copied by spread`, () => {
+      const id = store().createChangeSet('Script');
+      let state: Parameters<typeof recordHistory>[0] = {
+        undoStacks: new Map(), redoStacks: new Map(), dirtyModels: new Set(), mutationVersion: 0,
+        changeSets: store().changeSets, activeChangeSetId: id,
+      };
+      const count = 256;
+      const edits = Array.from({ length: count }, (_, i): Mutation => ({
+        id: String(i), type: 'UPDATE_ATTRIBUTE', attributeName: 'Name', newValue: String(i),
+        modelId: 'A', entityId: i + 1, timestamp: i,
+      }));
+
+      // Both old spreads consume the entire iterator. Count just the previous
+      // published array, excluding incoming edits and unrelated store work.
+      const iterate = Array.prototype[Symbol.iterator];
+      let watched: Mutation[] | undefined;
+      let visits = 0;
+      try {
+        Array.prototype[Symbol.iterator] = function (this: unknown[]) {
+          if (this === watched) visits += this.length;
+          return iterate.call(this);
+        };
+        for (let i = 0; i < count; i++) {
+          watched = collection === 'undo stack' ? state.undoStacks.get('A') : state.changeSets.get(id)?.mutations;
+          state = { ...state, ...recordHistory(state, 'A', [edits[i]]) };
+        }
+      } finally {
+        Array.prototype[Symbol.iterator] = iterate;
+      }
+      assert.ok(visits <= 4 * count, `copied ${visits} old ${collection} entries for ${count} edits`);
+      assert.deepEqual(state.undoStacks.get('A')?.map(m => m.id), edits.map(m => m.id));
+      assert.deepEqual(state.changeSets.get(id)?.mutations.map(m => m.id), edits.map(m => m.id));
+    });
+  }
+
+  it('#15259 publishes each suffix immediately and keeps old snapshots across batch, undo, redo and branch', () => {
+    const id = store().createChangeSet('Script');
+    const mutations = Array.from({ length: 64 }, (_, i) => edit(i + 1, String(i)));
+    const before = store();
+    const stack = before.undoStacks.get('A')!;
+    const set = before.changeSets.get(id)!;
+    const updates: ViewerState[] = [];
+    const unsubscribe = useViewerStore.subscribe((next, prev) => {
+      if (next.undoStacks !== prev.undoStacks) updates.push(next);
+    });
+    try {
+      mutations.push(edit(65, 'next'));
+      store().editTogether(() => mutations.push(edit(66, 'a'), edit(67, 'b')));
+    } finally {
+      unsubscribe();
+    }
+    assert.equal(updates.length, 2);
+    for (const [i, next] of updates.entries()) {
+      const previous = i === 0 ? before : updates[0];
+      const end = i === 0 ? 65 : 67;
+      const added = mutations.slice(i === 0 ? 64 : 65, end);
+      assert.deepEqual(mutationsSince(next.undoStacks, undoStackLengths(previous.undoStacks)), added.map(m => m.id));
+      assert.notEqual(next.undoStacks.get('A'), previous.undoStacks.get('A'));
+      assert.notEqual(next.changeSets, previous.changeSets);
+      assert.notEqual(next.changeSets.get(id), previous.changeSets.get(id));
+      assert.equal(next.changeSets.get(id)?.mutations.length, end);
+      assert.equal(next.undoStacks.get('A')?.at(-1), added.at(-1));
+      assert.equal(next.mutationVersion, previous.mutationVersion + 1);
+      assert.ok(next.dirtyModels.has('A'));
+    }
+    const other = store().createChangeSet('Other');
+    store().undo('A');
+    assert.deepEqual(ids(id), mutations.slice(0, -1).map(m => m.id));
+    store().redo('A');
+    assert.deepEqual(ids(id), mutations.map(m => m.id));
+    assert.deepEqual(ids(other), []);
+    store().undo('A');
+    const branch = edit(68, 'branch');
+    assert.equal(store().canRedo('A'), false);
+    assert.deepEqual(ids(other), [branch.id]);
+    assert.deepEqual([stack].flat(), mutations.slice(0, 64));
+    assert.equal(JSON.stringify(set.mutations), JSON.stringify(mutations.slice(0, 64)));
+    assert.deepEqual(Object.keys(set.mutations), mutations.slice(0, 64).map((_, i) => String(i)));
+    assert.deepEqual(updates[0].undoStacks.get('A')?.slice(), mutations.slice(0, 65));
+    assert.deepEqual(updates[1].changeSets.get(id)?.mutations.map(m => m.id), mutations.map(m => m.id));
+  });
 
   it('the first edit with no active set starts "Unsaved changes" and makes it active', () => {
     const first = edit(1, 'a');
@@ -190,8 +277,53 @@ describe('change set actions (#6232 D4)', () => {
     useViewerStore.setState({ changeSets: new Map([['source', { id: 'source', name: 'Own export', createdAt: 9, mutations: rows as unknown as Mutation[], applied: false }]]) });
     const imported = store().importChangeSet(store().exportChangeSet('source')!);
     assert.ok(imported);
-    // The export is plain JSON, so non-finite numbers come back as null and every name survives.
-    assert.deepEqual(store().changeSets.get(imported)?.mutations, JSON.parse(JSON.stringify(rows)));
+    assert.deepEqual(store().changeSets.get(imported)?.mutations, rows, 'every number and name survives');
+  });
+
+  it('keeps non-finite and finite numbers when an imported set is exported again (#15630)', () => {
+    const base = { timestamp: 10, modelId: 'A', entityId: 4, psetName: 'Qto_Test' };
+    const mutations: Mutation[] = [
+      { ...base, id: 'nan', type: 'UPDATE_QUANTITY', propName: 'Area', oldValue: Number.NEGATIVE_INFINITY, newValue: Number.NaN },
+      { ...base, id: 'inf', type: 'UPDATE_QUANTITY', propName: 'Length', oldValue: 5, newValue: Number.POSITIVE_INFINITY },
+      { ...base, id: 'neg', type: 'CREATE_QUANTITY', propName: 'Depth', newValue: Number.NEGATIVE_INFINITY },
+      { ...base, id: 'five', type: 'CREATE_QUANTITY', propName: 'Count', newValue: 5 },
+    ];
+    let id = 'source';
+    useViewerStore.setState({ changeSets: new Map([[id, { id, name: 'Saved', createdAt: 9, mutations, applied: false }]]) });
+    for (let round = 1; round <= 2; round++) {
+      const json = store().exportChangeSet(id);
+      assert.ok(json);
+      const file: { version: number; changeSet: { id: string; name: string; createdAt: number } } = JSON.parse(json);
+      assert.deepEqual([file.version, file.changeSet.id, file.changeSet.name, file.changeSet.createdAt], [1, id, 'Saved', 9]);
+      const imported = store().importChangeSet(json);
+      assert.ok(imported);
+      assert.deepEqual(store().changeSets.get(imported)?.mutations, mutations, `round ${round}`);
+      id = imported;
+    }
+    assert.equal(store().exportChangeSet('missing'), null);
+  });
+
+  it('refuses to export a set without the authoring runtime rather than lose its numbers (#15630)', () => {
+    const cold = createStore<ViewerState>((...args) => ({ ...createColdMutationSlice(...args) } as ViewerState));
+    assert.equal(cold.getState().exportChangeSet('missing'), null);
+    cold.setState({ changeSets: new Map([['s', { id: 's', name: 'S', createdAt: 1, mutations: [], applied: false }]]) });
+    assert.throws(() => cold.getState().exportChangeSet('s'), /not loaded yet \(exportChangeSet\)/);
+  });
+
+  it('imports the non-finite numbers of a ChangeSetManager export beside its other edits (#15630)', () => {
+    const base = { timestamp: 10, modelId: 'A', entityId: 4, psetName: 'Qto_Test' };
+    const mutations: Mutation[] = [
+      { ...base, id: 'inf', type: 'UPDATE_QUANTITY', propName: 'Length', oldValue: Number.NaN, newValue: Number.POSITIVE_INFINITY },
+      { ...base, id: 'nan', type: 'CREATE_QUANTITY', propName: 'Area', newValue: Number.NaN },
+      { ...base, id: 'real', type: 'UPDATE_PROPERTY', propName: 'Load', newValue: Number.NEGATIVE_INFINITY },
+      { ...base, id: 'name', type: 'UPDATE_ATTRIBUTE', attributeName: 'Name', newValue: 'Wall' },
+    ];
+    const manager = new ChangeSetManager();
+    const { id } = manager.createChangeSet('Shared');
+    for (const mutation of mutations) manager.addMutation(mutation);
+    const imported = store().importChangeSet(manager.exportChangeSet(id));
+    assert.ok(imported);
+    assert.deepEqual(store().changeSets.get(imported)?.mutations, mutations);
   });
 
   it('still refuses an empty IFC class or entity type on import (#10795 review)', () => {

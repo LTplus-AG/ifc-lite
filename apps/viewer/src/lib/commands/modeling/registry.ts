@@ -13,19 +13,20 @@ import type { ViewerState } from '@/store';
 import type { Refusal } from '@/lib/refusal';
 import type { CommandId, ModelingCommand, Workplane, WorkplaneSpec } from './types.js';
 
-const COMMANDS = new Map<CommandId, ModelingCommand>();
+type RegisteredModelingCommand = Pick<ModelingCommand, 'id' | 'labelKey' | 'snap' | 'workplane'>;
+
+const COMMANDS = new Map<CommandId, RegisteredModelingCommand>();
 
 /** Register a command; returns the unregister function. Duplicate ids throw. */
 export function registerModelingCommand<G>(command: ModelingCommand<G>): () => void {
   if (COMMANDS.has(command.id)) throw new Error(`Modeling command already registered: ${command.id}`);
-  // The map holds commands of every gesture type G; each command only ever receives the gesture it created itself.
-  const erased = command as unknown as ModelingCommand;
-  COMMANDS.set(command.id, erased);
-  return () => { if (COMMANDS.get(command.id) === erased) COMMANDS.delete(command.id); };
+  COMMANDS.set(command.id, command);
+  return () => { if (COMMANDS.get(command.id) === command) COMMANDS.delete(command.id); };
 }
 
 export function getModelingCommand(id: CommandId): ModelingCommand | undefined {
-  return COMMANDS.get(id);
+  // The map holds commands of every gesture type G; each command only ever receives the gesture it created itself.
+  return COMMANDS.get(id) as ModelingCommand | undefined;
 }
 
 export type WorkplaneResolver = (s: ViewerState, modelId: string, spec: WorkplaneSpec) => Workplane | { refused: Refusal };

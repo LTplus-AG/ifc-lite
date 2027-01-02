@@ -152,3 +152,61 @@ it('#9537 an earlier initialize response cannot release a later initialization b
     second.release(); await tick(); expect(f.ids()).toEqual([0, 1, 2]);
   } finally { first.release(); second.release(); f.transport.close(); }
 });
+
+// #15259: count the input actually searched for delimiters, independently
+// of engine speed. Only instrument the synchronous writes, never an await.
+function newlineSearchWork(write: () => void): number {
+  const original = String.prototype.indexOf;
+  let searched = 0;
+  String.prototype.indexOf = function (this: string, needle: string, from = 0) {
+    const hit = original.call(this, needle, from);
+    if (needle === '\n') searched += (hit < 0 ? this.length : hit + 1) - from;
+    return hit;
+  };
+  try {
+    write();
+  } finally {
+    String.prototype.indexOf = original;
+  }
+  return searched;
+}
+
+it.each([16, 64, 256])('#15259 scans a fragmented request once across %i payload chunks', async chunks => {
+  const seen: JsonRpcMessage[] = [];
+  const f = await fixture(async message => { seen.push(message); return null; });
+  try {
+    const block = 'x'.repeat(1024);
+    const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { text: block.repeat(chunks) } };
+    const wire = JSON.stringify(request) + '\n';
+    const searched = newlineSearchWork(() => {
+      for (let i = 0; i < wire.length; i += block.length) f.input.write(wire.slice(i, i + block.length));
+    });
+    expect(seen).toEqual([request]);
+    expect(searched).toBeLessThanOrEqual(wire.length);
+  } finally { f.transport.close(); }
+});
+
+it('#15259 preserves split UTF-8, CRLF, blank lines and the next partial request', async () => {
+  const seen: JsonRpcMessage[] = [];
+  const f = await fixture(async message => { seen.push(message); return null; });
+  try {
+    const first = { jsonrpc: '2.0', id: 1, method: 'ping', params: { text: '🔧\nFenêtre' } };
+    const second = { jsonrpc: '2.0', id: 2, method: 'ping' };
+    const bytes = Buffer.from(JSON.stringify(first) + '\r\n  \n' + JSON.stringify(second));
+    const split = bytes.indexOf('🔧') + 1;
+    f.input.write(bytes.subarray(0, split));
+    f.input.write(bytes.subarray(split));
+    expect(seen).toEqual([first]);
+    f.input.write('\n{bad json}\n' + JSON.stringify(second) + '\n');
+    await tick();
+    expect(seen).toEqual([first, second, second]);
+    expect(f.ids()).toEqual([null]);
+  } finally { f.transport.close(); }
+});
+
+it('#15259 stops scanning partial input after close', async () => {
+  const f = await fixture(async () => null);
+  f.input.write('{"jsonrpc":');
+  f.transport.close();
+  expect(newlineSearchWork(() => { f.input.write('x'.repeat(1024)); })).toBe(0);
+});

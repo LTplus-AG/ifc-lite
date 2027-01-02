@@ -94,6 +94,16 @@ pub(super) struct StagedKeyPlanner {
     index: FxHashMap<u128, u32>,
 }
 
+// The plan limit applies after ordering. A row here indexes the entire stage.
+#[cfg(target_pointer_width = "64")]
+type StageRow = u128;
+#[cfg(not(target_pointer_width = "64"))]
+type StageRow = u64;
+
+fn stage_row(min_id: u32, row: usize) -> StageRow {
+    StageRow::from(min_id) << usize::BITS | row as StageRow
+}
+
 impl StagedKeyPlanner {
     pub(super) fn new(gate: u32) -> Self {
         Self { gate: gate.max(1), groups: FxHashMap::default(), index: FxHashMap::default() }
@@ -120,10 +130,14 @@ impl StagedKeyPlanner {
                 }
             }
         }
-        let mut fresh: Vec<(u32, u128)> = touched.into_iter().map(|k| (self.groups[&k].1, k)).collect();
+        // By lowest element id, then by key: rows of the sorted keys break ties.
+        touched.sort_unstable();
+        let mut fresh: Vec<StageRow> =
+            touched.iter().enumerate().map(|(row, k)| stage_row(self.groups[k].1, row)).collect();
         fresh.sort_unstable();
         fresh.truncate(KEY_PLAN_MAX_KEYS.saturating_sub(self.index.len()));
-        for (_, k) in fresh {
+        for packed in fresh {
+            let k = touched[packed as usize];
             let next = self.index.len() as u32;
             self.index.insert(k, next);
         }
@@ -265,3 +279,29 @@ pub(super) fn to_local(
 #[cfg(test)]
 #[path = "global_key_plan_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod stage_row_tests {
+    use super::stage_row;
+
+    #[test]
+    fn stage_row_orders_by_min_id_then_row() {
+        let mut keys = [stage_row(1, 0), stage_row(0, 7), stage_row(0, 2), stage_row(u32::MAX, 0)];
+        keys.sort_unstable();
+        assert_eq!(keys.map(|key| key as usize), [2, 7, 0, 0]);
+        assert_eq!(keys.map(|key| (key >> usize::BITS) as u32), [0, 0, 1, u32::MAX]);
+    }
+
+    // #13918. Truncation happens after ordering, so even rows above the plan limit
+    // must retain all bits while the stage chooses the first keys.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn stage_order_preserves_full_rows_before_truncation() {
+        let high = 1usize << 32;
+        let mut keys =
+            [stage_row(1, 0), stage_row(0, high), stage_row(0, high - 1), stage_row(0, 0)];
+        keys.sort_unstable();
+        assert_eq!(keys.map(|key| key as usize), [0, high - 1, high, 0]);
+        assert_eq!(keys.map(|key| (key >> usize::BITS) as u32), [0, 0, 0, 1]);
+    }
+}

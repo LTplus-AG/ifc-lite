@@ -10,11 +10,12 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString } from '@ifc-lite/encoding';
+import type { DescriptionReader } from './columnar-description.js';
 import type { EntityRef } from './types.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
+import { getRootAttrIndices } from './root-attribute-indices.js';
 import {
   findQuotedAttrRange,
   hasAttrValueAt,
@@ -99,13 +100,13 @@ export function refuseTooWideAtLoad(source: Uint8Array | IfcSourceBytes, ref: En
 }
 
 export interface BlockedRootMetadataResult {
-  metadata: Map<number, { globalId: string; name: string | undefined }>;
+  metadata: Map<number, { globalId: string; name: string | undefined; description: string }>;
   geomHasRep: Uint8Array;
   otherHasRep: Uint8Array;
 }
 
 /**
- * Extract GlobalId, Name, and per-row `hasRepresentation` flags across all
+ * Extract GlobalId, Name, Description, and per-row `hasRepresentation` flags across all
  * three buckets in ONE file-offset-sorted sweep over a non-resident
  * {@link IfcSourceBytes} so the block cache inflates each compressed block
  * once instead of 5x.
@@ -121,9 +122,10 @@ export async function batchExtractRootMetadataFromBlockedSource(
   otherRelevantRefs: EntityRef[],
   hasOwnRepSlot: (typeUpper: string) => boolean,
   getTypeUpper: (type: string) => string,
+  readDescription: DescriptionReader,
   yieldIfNeeded?: () => Promise<void>,
 ): Promise<BlockedRootMetadataResult> {
-  const metadata = new Map<number, { globalId: string; name: string | undefined }>();
+  const metadata = new Map<number, { globalId: string; name: string | undefined; description: string }>();
   const geomLen = geometryRefs.length;
   const typeLen = typeObjectRefs.length;
   const otherLen = otherRelevantRefs.length;
@@ -181,11 +183,13 @@ export async function batchExtractRootMetadataFromBlockedSource(
     if (prevRank !== undefined && prevRank > rank) continue;
     winnerIndex.set(ref.expressId, rank);
 
+    const description = readDescription(ref.type, rec, 0, rec.byteLength);
     if (commentSuspect) {
       const attrs = (fallback ??= new EntityExtractor(source)).extractEntity(ref)?.attributes ?? [];
       const globalId = attrs[gidIndex];
       const name = attrs[nameIndex];
       metadata.set(ref.expressId, {
+        description,
         globalId: typeof globalId === 'string' ? globalId : '',
         name: typeof name === 'string' ? name : undefined,
       });
@@ -202,7 +206,7 @@ export async function batchExtractRootMetadataFromBlockedSource(
         : '';
       name = rawName ? decodeIfcString(rawName.replace(/''/g, "'")) : '';
     }
-    metadata.set(ref.expressId, { globalId, name });
+    metadata.set(ref.expressId, { globalId, name, description });
   }
 
   return { metadata, geomHasRep, otherHasRep };

@@ -169,20 +169,6 @@ impl<const N: usize> GeomScalar for Dual<N> {
             self
         }
     }
-    fn min(self, o: Self) -> Self {
-        if self.v <= o.v {
-            self
-        } else {
-            o
-        }
-    }
-    fn max(self, o: Self) -> Self {
-        if self.v >= o.v {
-            self
-        } else {
-            o
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -369,7 +355,7 @@ fn rings<S: GeomScalar>(x: &[S], with_hole: bool) -> (Vec<Point2<S>>, Vec<Vec<Po
 ///
 /// Every step between the profile ring and the volume is production code:
 /// `extrusion_local_transform` (the `ExtrudedAreaSolid` direction handling),
-/// `extrude_rings_into` (the mesher: aspect-ratio veto, ear-clipped caps,
+/// `extrude_rings_into` (the mesher: ear-clipped caps,
 /// side walls, hole walls, placement transform) and `divergence_volume`.
 fn forward<S: GeomScalar>(x: &[S], with_hole: bool) -> S {
     let (outer, holes) = rings(x, with_hole);

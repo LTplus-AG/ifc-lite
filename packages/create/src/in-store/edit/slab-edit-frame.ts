@@ -177,3 +177,57 @@ export function resolveSolidPositionXform(
 
   return (p) => [ox + p[0] * xv[0] + p[1] * yv[0], oy + p[0] * xv[1] + p[1] * yv[1]];
 }
+
+export interface ProfilePosition2D {
+  readonly origin: [number, number];
+  /** Unit local X axis in the profile plane; local Y is `[-axisX[1], axisX[0]]`. */
+  readonly axisX: [number, number];
+}
+
+const IDENTITY_PROFILE_2D: ProfilePosition2D = { origin: [0, 0], axisX: [1, 0] };
+
+/**
+ * Read `IfcParameterizedProfileDef.Position` (`IfcAxis2Placement2D`):
+ *   [0] Location (`IfcCartesianPoint`) · [1] RefDirection (optional 2D `IfcDirection`).
+ *
+ * Returns identity when `positionAttr` is omitted (`null` / `undefined`), and
+ * `null` when an explicit placement, location, or `RefDirection` is unreadable,
+ * non-finite, or zero-length (#15602).
+ */
+export function resolveProfilePosition2D(
+  dataStore: IfcDataStore,
+  view: MutablePropertyView,
+  editor: StoreEditor,
+  positionAttr: unknown,
+): ProfilePosition2D | null {
+  if (positionAttr === null || positionAttr === undefined) return IDENTITY_PROFILE_2D;
+  const posId = asExpressIdRef(positionAttr);
+  if (posId === null) return null;
+  const posType = editor.getEntityType(posId)?.toUpperCase();
+  if (posType && posType !== 'IFCAXIS2PLACEMENT2D') return null;
+  const posAttrs = readAttributes(dataStore, view, editor, posId);
+  if (!posAttrs) return null;
+
+  const locId = asExpressIdRef(posAttrs[0]);
+  if (locId === null) return null;
+  const locType = editor.getEntityType(locId)?.toUpperCase();
+  if (locType && locType !== 'IFCCARTESIANPOINT') return null;
+  const locAttrs = readAttributes(dataStore, view, editor, locId);
+  const loc = locAttrs ? asCoordinateTriple(locAttrs[0]) : null;
+  if (!loc || !Number.isFinite(loc[0]) || !Number.isFinite(loc[1])) return null;
+
+  const rawRefDir = posAttrs[1];
+  if (rawRefDir === null || rawRefDir === undefined) {
+    return { origin: [loc[0], loc[1]], axisX: [1, 0] };
+  }
+  const refDirId = asExpressIdRef(rawRefDir);
+  if (refDirId === null) return null;
+  const refDirType = editor.getEntityType(refDirId)?.toUpperCase();
+  if (refDirType && refDirType !== 'IFCDIRECTION') return null;
+  const refDirAttrs = readAttributes(dataStore, view, editor, refDirId);
+  const ratios = refDirAttrs ? asDirectionRatios(refDirAttrs[0]) : null;
+  if (!ratios || !Number.isFinite(ratios[0]) || !Number.isFinite(ratios[1])) return null;
+  const len = Math.hypot(ratios[0], ratios[1]);
+  if (!Number.isFinite(len) || len < 1e-9) return null;
+  return { origin: [loc[0], loc[1]], axisX: [ratios[0] / len, ratios[1] / len] };
+}

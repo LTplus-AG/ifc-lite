@@ -46,10 +46,25 @@ describe('undo and redo that name their record', () => {
       undo(second, 'New');
       expect(view.getMutationsForEntity(1).map(row => Boolean(row.undone))).toEqual([false, true]);
 
-      // Distinct properties on one entity: `hides` inspects earlier rows without building the overlay.
+      // Distinct properties on one entity: `hides` and `keepDeletion` inspect only this member's rows without building the overlay.
       const props = names.map(name => [name, view.setProperty(200, 'Pset_A', name, 'v', PropertyValueType.String)] as const);
       expect(steps(() => { for (const [name, row] of props) view.replayRecord(row, 'undo', () => view.removePropertyMutation(200, 'Pset_A', name)); })).toBe(0);
       expect(view.getMutationsForEntity(200).every(each => each.undone)).toBe(true);
+
+      // Blind undo (`keepDeletion`) stays linear in distinct members rather than scanning all earlier edits on the entity (#14977).
+      const countReads = (withReader: boolean) => {
+        const v = new MutablePropertyView(null, 'm');
+        if (withReader) v.setOnDemandExtractor(() => []);
+        const batch = Array.from({ length: 100 }, (_, i) => v.setProperty(300, 'Pset_A', `K${i}`, 'v', PropertyValueType.String));
+        let reads = 0;
+        for (const row of batch) {
+          const val = row.psetName;
+          Object.defineProperty(row, 'psetName', { get() { reads++; return val; }, enumerable: true, configurable: true });
+        }
+        for (const row of [...batch].reverse()) v.replayRecord(row, 'undo', () => v.removePropertyMutation(300, 'Pset_A', row.propName!));
+        return reads;
+      };
+      expect(countReads(false) - countReads(true)).toBeLessThanOrEqual(500); // quadratic scan adds ~4,950 reads for 100 newest-first undos
 
       // Restoring a record's own snapshot names it (#15136) and needs no overlay when no earlier edit can show.
       const snapshots = names.flatMap((_, i) => {

@@ -13,7 +13,7 @@ const BGT_ENDPOINT = 'https://api.pdok.nl/kadaster/bgt/ogc/v1';
 // The Dutch national map sheets, joined into 25 km northing bands. BGT publishes one
 // common collection box that also covers parts of Belgium and Germany. The band at 51.13
 // leaves out Antwerp; its third part is the border strip near Putte.
-const DUTCH_BANDS: ContextBounds[] = [
+export const DUTCH_BANDS: ContextBounds[] = [
   [5.59, 50.74, 6.10, 50.92], [5.67, 50.91, 6.18, 51.14],
   [3.30, 51.18, 4.25, 51.37], [5.10, 51.13, 6.25, 51.37], [4.25, 51.30, 4.50, 51.37],
   [3.30, 51.34, 6.26, 51.59], [3.43, 51.57, 6.19, 51.82], [3.79, 51.80, 6.85, 52.04],

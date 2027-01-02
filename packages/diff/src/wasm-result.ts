@@ -4,6 +4,11 @@
 import type { ContentMatch, DiffEntry, EntityFingerprint, ModelDiff, SplitMergeClaim, SuccessorClaim } from './types.js';
 
 type IndexedEntry = Omit<DiffEntry, 'key' | 'base' | 'head'> & { key?: string; base?: number; head?: number };
+type RestorableEntry<TRef> = Omit<DiffEntry<TRef>, 'key' | 'base' | 'head'> & {
+  key?: string;
+  base?: number | EntityFingerprint<TRef>;
+  head?: number | EntityFingerprint<TRef>;
+};
 type IndexedContent = Omit<ContentMatch, 'base' | 'head'> & { base: number[]; head: number[] };
 type IndexedSplit = Omit<SplitMergeClaim, 'whole' | 'pieces' | 'excluded'> & { whole: number; pieces: number[]; excluded?: number };
 type IndexedSuccessor = Omit<SuccessorClaim, 'base' | 'head'> & { base: number; head: number };
@@ -19,19 +24,22 @@ export type IndexedDiff = Omit<ModelDiff, 'entries' | 'byKey' | 'appliedKeyAlias
 export function restoreDiffReferences<TRef>(raw: IndexedDiff, base: readonly EntityFingerprint<TRef>[], head: readonly EntityFingerprint<TRef>[], keys?: readonly [readonly string[], readonly string[]]): ModelDiff<TRef> {
   // The decoded records are owned by this call. Restore in place so a second
   // object graph and an intermediate Map tuple array never become live (#8042).
-  // The casts follow from that: the loop turns each indexed record into its final type in place.
-  const entries = raw.entries as unknown as DiffEntry<TRef>[];
+  // RestorableEntry<TRef> is a supertype of both IndexedEntry and DiffEntry<TRef>,
+  // so each record is restored in place and narrowed without double casts.
+  const restorable: RestorableEntry<TRef>[] = raw.entries;
   const byKey = new Map<string, DiffEntry<TRef>>();
   for (const indexed of raw.entries) {
     const baseIndex = indexed.base, headIndex = indexed.head;
-    const entry = indexed as unknown as DiffEntry<TRef>;
-    entry.key = indexed.key ?? (baseIndex === undefined
+    const entry: RestorableEntry<TRef> = indexed;
+    const key = indexed.key ?? (baseIndex === undefined
       ? (keys ? keys[1][headIndex!] : head[headIndex!].key)
       : (keys ? keys[0][baseIndex] : base[baseIndex].key));
+    entry.key = key;
     if (baseIndex !== undefined) entry.base = base[baseIndex];
     if (headIndex !== undefined) entry.head = head[headIndex];
-    byKey.set(entry.key, entry);
+    byKey.set(key, entry as DiffEntry<TRef>);
   }
+  const entries = restorable as DiffEntry<TRef>[];
   return {
     scope: raw.scope,
     excludedTypes: raw.excludedTypes,

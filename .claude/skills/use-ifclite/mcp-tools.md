@@ -6,13 +6,19 @@ call BIM operations as typed tools instead of shelling out to the CLI.
 
 ## Launching
 
+With the CLI installed, run `ifc-lite mcp` (or set it up with `ifc-lite mcp install --client <claude-code|claude-desktop|cursor|vscode>`). Without the CLI installed, run `npx -y @ifc-lite/mcp`.
+
 ```bash
 ifc-lite mcp ./model.ifc                       # stdio (default transport)
 ifc-lite mcp ./model.ifc --read-only           # hide all mutation tools
-ifc-lite mcp ./arch.ifc ./struct.ifc            # several files, one session
-ifc-lite mcp --transport http --port 8765 --token <secret>
-ifc-lite mcp ./model.ifc --viewer              # auto-open the 3D viewer
+ifc-lite mcp ./arch.ifc ./struct.ifc           # several files, one session
+ifc-lite mcp ./model.ifc --bridge              # also drive an open browser viewer tab
+ifc-lite mcp --transport http --port 8765 --token "${MCP_TOKEN:?Set MCP_TOKEN first}"
+ifc-lite mcp ./model.ifc --viewer              # serve a viewer for a preloaded model. Add --open to launch the browser.
+npx -y @ifc-lite/mcp ./model.ifc               # without the CLI installed
 ```
+
+HTTP sessions start empty. Use `model_load`. For stdio with `--bridge`, call `bridge_status`, give the pairing link to the user and wait for the tab to pair before using `tab_` tools. Headless tools still address the server's models.
 
 The standalone binary `ifc-lite-mcp …` accepts the same flags. Useful options:
 `--read-only`, `--transport stdio|http`, `--port`, `--host`
@@ -22,7 +28,7 @@ whole server read-only), `--read-only-token` (repeatable, the `--read-only` pres
 `--bsdd <url>`, `--allow <path>` (restrict filesystem access), and the
 `--bridge` flags.
 
-Register it with Claude Code via your MCP config, e.g.:
+To preload a file and set read-only mode manually:
 
 ```json
 {
@@ -52,13 +58,14 @@ allows. The main families:
 
 `model_diff` compares by GlobalId, so two revisions of the same building read as
 "everything deleted and re-added" whenever the second was re-exported from
-scratch. Pass `by_content: true` to match entities by content instead. It
-answers at data scope only (no geometry pipeline in the server) and reports
-`duplicated` / `deduplicated` / `ambiguous` matches as groups of candidates —
-those need a human, so do not collapse them to a single pairing. Long groups are
-cut to `max_group_members` (default 20) per side, with `baseCount` / `headCount`
-reporting the whole size. Any mutation you have queued but not saved is part of
-the answer, and `contentDiff.pendingMutations` says how many.
+scratch. `by_content: true` adds a data-only `contentDiff`. Set `by_entity: false`
+to omit the GlobalId comparison. The default limit is 20 candidates per side. It
+reports `duplicated` / `deduplicated` / `ambiguous` matches as groups of
+candidates — those need a human, so do not collapse them to a single pairing.
+Long groups are cut to `max_group_members` (default 20) per side, with
+`baseCount` / `headCount` reporting the whole size. Any mutation you have queued
+but not saved is part of the answer, and `contentDiff.pendingMutations` says how
+many.
 
 **Discovery & metadata** — `schema_describe`, `units`, `georeferencing`, `georeferencing_check`,
 `classifications_list`, `materials_list`, `spatial_hierarchy`,
@@ -68,15 +75,18 @@ the answer, and `contentDiff.pendingMutations` says how many.
 **Query** — `query_entities`, `count_entities`, `get_entity`,
 `get_entities_bulk`, `properties_unique`, `quantity_diff`.
 
-**Geometry** — `geometry_get`, `geometry_bbox`, `geometry_area`,
-`geometry_volume`, `raycast`.
+**Geometry** — `geometry_bbox`, `geometry_area`, `geometry_volume` (all read
+from `IfcElementQuantity`). `geometry_get` and `raycast` are declared in the
+schema, but these handlers always throw `UNSUPPORTED_OPERATION`. Skip them.
 
 **Validation** — `ids_validate`, `ids_explain`, `check_rules` (a `.rules.json`
 rule set), `review_findings`, `cost_evaluate`.
 
 **IDS authoring** — `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`,
-`ids_read`, `ids_apply_ops`, `ids_write`, `ids_lint`, `ids_audit`, `ids_diff`,
-`ids_preview`, `ids_test`, `ids_coverage`, `ids_infer`.
+`ids_read`, `ids_apply_ops`, `ids_write`, `ids_lint`, `ids_audit`, `ids_diff`.
+`ids_preview`, `ids_test`, `ids_coverage`, and `ids_infer` are declared in the
+schema, but these handlers always throw `UNSUPPORTED_OPERATION`. Skip them; use
+`ids_validate` and `ids_lint` instead.
 
 **Parametric definitions** (ifcx-param; no model needed, nothing saved) —
 `param_examples`, `param_check`, `param_edit`, `param_flex`, `param_cases`,
@@ -108,8 +118,8 @@ One script replaces many single-purpose calls.
 
 **Export** — `export_csv`, `export_json`, `export_ifc`, `export_ifcx`,
 `export_glb`, `export_gltf`, `export_obj`, `export_jsonld`, `export_usd`,
-`export_3dm`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`,
-`export_dfjson`.
+`export_usdz`, `export_radiance`, `export_3dm`, `export_cityjson`,
+`export_cityjsonseq`, `export_hbjson`, `export_dfjson`.
 
 **Model transforms** (write to `file_path`, replacing a file already there, never a loaded model's source; the loaded model is untouched):
 `model_merge`, `model_convert` (schema version, with a loss report),
@@ -124,7 +134,8 @@ publication: `bcf_publications_list`, `bcf_publication_check`,
 **Draft layers and review** — `create_draft_layer`, `draft_apply_ops`,
 `diff_layer`, `dry_run_merge`, `list_conflicts`, `publish_layer`,
 `request_review`, `respond_to_review`, `add_review_topic`,
-`add_review_feedback`, `get_review_feedback`.
+`add_review_feedback`, `get_review_feedback`. Use `draft_apply_param_ops` for
+atomic parametric edits to a draft (`mutate` scope).
 
 **Flow** — `describe_flow`, `run_flow`, `propose_flow`, `resume_flow`.
 
@@ -144,7 +155,7 @@ the viewer compute them.
 - File-serving server: `present_query` (query + column paths, optional
   `groupBy`), `present_ids_results`, `present_clash_results`. Hosts that render
   MCP Apps show a table with stats; every host gets a text summary.
-- Bridge (`ifc-lite-mcp --bridge`, paired to a viewer tab): `tab_show_ui`
+- Bridge (`ifc-lite mcp --bridge`, paired to a viewer tab): `tab_show_ui`
   with a builder spec, e.g.
 
   ```json

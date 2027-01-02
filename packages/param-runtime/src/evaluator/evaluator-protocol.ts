@@ -2,14 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Evaluator } from '@ifc-lite/ifcx';
+import type { EvaluationFile, EvaluationRequest, EvaluationResult } from '@ifc-lite/ifcx';
 
-export type WorkerInput = Omit<Parameters<Evaluator['evaluate']>[0], 'occurrence'>;
-export type WorkerResult = Awaited<ReturnType<Evaluator['evaluate']>>;
+export interface WorkerInput extends Pick<EvaluationRequest, 'definitionDigest' | 'nodesJson' | 'profile'> {
+  /** The node path of the occurrence. */
+  path: string;
+}
+export type WorkerResult = EvaluationResult;
 
 export type EvaluatorWorkerInbound =
   | { type: 'init' }
-  | { type: 'evaluate'; id: number; input: WorkerInput };
+  /** `open` holds what the file embeds, with each request of `file` until this worker answers one with a result. */
+  | { type: 'evaluate'; id: number; file: number; open?: EvaluationFile; input: WorkerInput }
+  | { type: 'release'; file: number };
 
 export type EvaluatorWorkerOutbound =
   | { type: 'ready' }

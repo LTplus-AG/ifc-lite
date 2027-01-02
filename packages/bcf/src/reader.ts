@@ -10,6 +10,7 @@
 
 import type JSZip from 'jszip';
 import { BCFArchiveFormatError, BCFResourceLimitError, loadBcfArchive } from './archive-errors.js';
+import { attachKeptFiles } from './archive-kept.js';
 import { extractElement, unescapeXml, parseLabels } from './xml-text.js';
 import type {
   BCFProject,
@@ -18,7 +19,7 @@ import type {
   BCFExtensions,
 } from './types.js';
 import {
-  discoverTopicMarkupPaths, findArchiveEntry, indexTopicViewpointPaths, normalizeEntrySeparators, resolveArchiveRoot,
+  discoverTopicMarkupPaths, findArchiveEntry, indexTopicFiles, normalizeEntrySeparators, resolveArchiveRoot,
 } from './reader-archive-root.js';
 import { createWarningReporter, reportVersionWarning, type ReportWarning } from './reader-warning.js';
 import {
@@ -38,6 +39,7 @@ import {
   parseHeaderFiles,
 } from './reader-markup.js';
 import { parseViewpoints } from './reader-viewpoints.js';
+import { isXsdInt } from './numeric.js';
 
 /**
  * Parse a BCF file (.bcfzip) into a BCFProject
@@ -78,23 +80,20 @@ export async function readBCF(
   assertArchiveWithinLimits(zip, maxEntries, maxExpandedBytes);
   const budget: ExpansionBudget = { used: 0, limit: maxExpandedBytes };
   const root = resolveArchiveRoot(zip);
+  const usedEntries = new Set<string>();
 
   // Read version file
-  const version = await readVersionFile(zip, budget, root, limits?.onWarning);
+  const version = await readVersionFile(zip, budget, root, usedEntries, limits?.onWarning);
 
   // Read project file (optional)
-  const { projectId, name, extensions } = await readProjectFile(zip, budget, root);
+  const { projectId, name, extensions } = await readProjectFile(zip, budget, root, usedEntries);
 
   // Read topics
-  const topics = await readTopics(zip, budget, version.versionId, root, warn);
+  const { topics, topicOwners } = await readTopics(zip, budget, version.versionId, root, warn, usedEntries);
 
-  return {
-    version: version.versionId,
-    projectId,
-    name,
-    topics,
-    extensions,
-  };
+  const project: BCFProject = { version: version.versionId, projectId, name, topics, extensions };
+  attachKeptFiles(project, zip, root, topicOwners, usedEntries, { maxEntries, maxExpandedBytes }, warn);
+  return project;
 }
 
 /**
@@ -104,12 +103,14 @@ async function readVersionFile(
   zip: JSZip,
   budget: ExpansionBudget,
   root: string,
+  usedEntries: Set<string>,
   onWarning?: (message: string, kind: 'skipped' | 'version') => void,
 ): Promise<BCFVersion> {
   const versionFile = findArchiveEntry(zip, `${root}bcf.version`);
   if (!versionFile) {
     throw new BCFArchiveFormatError('Invalid BCF file: missing bcf.version');
   }
+  usedEntries.add(versionFile.name);
 
   const content = await readEntryCapped(versionFile, 'string', budget);
   const versionMatch = content.match(/VersionId="([^"]+)"/);
@@ -132,7 +133,7 @@ async function readVersionFile(
 /**
  * Read project.bcfp file (optional)
  */
-async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string): Promise<{
+async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string, usedEntries: Set<string>): Promise<{
   projectId?: string;
   name?: string;
   extensions?: BCFExtensions;
@@ -141,6 +142,7 @@ async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string
   if (!projectFile) {
     return {};
   }
+  usedEntries.add(projectFile.name);
 
   const content = await readEntryCapped(projectFile, 'string', budget);
 
@@ -160,18 +162,26 @@ async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string
 /**
  * Read all topics from the BCF archive
  */
-async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' | '3.0', root: string, warn: ReportWarning): Promise<Map<string, BCFTopic>> {
+async function readTopics(
+  zip: JSZip, budget: ExpansionBudget, versionId: '2.1' | '3.0', root: string, warn: ReportWarning, usedEntries: Set<string>,
+): Promise<{ topics: Map<string, BCFTopic>; topicOwners: Map<string, BCFTopic | undefined> }> {
   const topics = new Map<string, BCFTopic>();
+  const topicOwners = new Map<string, BCFTopic | undefined>();
 
   // Match at any depth so zipped project folders are read. Deduplicate on
   // parsed Guid below when two folders refer to the same topic (#3960).
   const topicFolders = discoverTopicMarkupPaths(zip, root, warn);
-  const viewpointPaths = indexTopicViewpointPaths(zip, topicFolders.keys());
+  const topicFiles = indexTopicFiles(zip, topicFolders.keys());
 
   // Parse each topic
   for (const [topicGuid, markupPath] of topicFolders) {
+    usedEntries.add(markupPath);
+    topicOwners.set(topicGuid, undefined);
     try {
-      const topic = await readTopic(zip, topicGuid, markupPath, viewpointPaths.get(topicGuid) ?? [], budget, versionId, warn);
+      const files = topicFiles.get(topicGuid);
+      const topic = await readTopic(
+        zip, topicGuid, markupPath, files?.viewpoints ?? [], files?.entries, budget, versionId, warn, usedEntries,
+      );
       if (topic) {
         // A second topic folder whose internal Topic/@Guid collides with one
         // already parsed must not silently overwrite it in the map -- that
@@ -188,6 +198,7 @@ async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' 
           continue;
         }
         topics.set(topic.guid, topic);
+        topicOwners.set(topicGuid, topic);
       }
     } catch (error) {
       if (error instanceof BCFResourceLimitError) throw error;
@@ -195,7 +206,7 @@ async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' 
     }
   }
 
-  return topics;
+  return { topics, topicOwners };
 }
 
 /**
@@ -203,7 +214,8 @@ async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' 
  */
 async function readTopic(
   zip: JSZip, topicFolder: string, markupPath: string, viewpointPaths: readonly string[],
-  budget: ExpansionBudget, versionId: '2.1' | '3.0', warn: ReportWarning,
+  topicEntries: ReadonlyMap<string, JSZip.JSZipObject | null> | undefined,
+  budget: ExpansionBudget, versionId: '2.1' | '3.0', warn: ReportWarning, usedEntries: Set<string>,
 ): Promise<BCFTopic | null> {
   const markupFile = zip.file(markupPath);
   if (!markupFile) {
@@ -215,7 +227,7 @@ async function readTopic(
   // Parse Topic element. Attributes are captured generically (not anchored to
   // Guid being first) and pulled out with extractAttr, so a spec-legal file
   // that orders attributes differently from our own writer still parses.
-  const topicMatch = markupContent.match(/<Topic\b([^>]*)>([\s\S]*?)<\/Topic>/);
+  const topicMatch = markupContent.match(/<Topic\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/Topic>/);
   if (!topicMatch) {
     warn(`Invalid markup.bcf in ${topicFolder}: missing Topic element`);
     return null;
@@ -272,7 +284,7 @@ async function readTopic(
   const comments = parseComments(markupContent);
 
   // Parse viewpoints
-  const viewpoints = await parseViewpoints(zip, topicFolder, viewpointPaths, markupContent, budget, versionId, warn);
+  const viewpoints = await parseViewpoints(zip, topicFolder, viewpointPaths, markupContent, budget, versionId, warn, topicEntries, usedEntries);
 
   return {
     guid,
@@ -282,8 +294,8 @@ async function readTopic(
     topicStatus,
     priority,
     // Preserve integer parsing: accepting fractions makes re-export throw.
-    // Guard malformed/overflowed tokens instead of storing NaN/Infinity (#3961).
-    index: Number.isFinite(parsedIndex) ? parsedIndex : undefined,
+    // Drop malformed or over-32-bit tokens the writer could not store again (#3961, #15994).
+    index: isXsdInt(parsedIndex) ? parsedIndex : undefined,
     creationDate,
     creationAuthor,
     modifiedDate,

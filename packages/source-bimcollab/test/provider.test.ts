@@ -93,6 +93,31 @@ describe('BIMcollab source provider (fake transport only)', () => {
     expect(fetchPublic).toHaveBeenCalledWith(expect.stringContaining('https://storage.blob.core.windows.net/'), { signal });
     expect(onProgress).toHaveBeenLastCalledWith(3, 3);
   });
+  it('never turns a malformed link into a public request or an index lookup (#15514)', async () => {
+    for (const downloadUrl of [null, 'bad-link?sig=private', 'http://cdn.invalid/file', 'https://user:private@cdn.invalid/file']) {
+      const { ctx, fetchFn, fetchPublic } = setup();
+      fetchFn.mockResolvedValueOnce(json({ downloadUrl }));
+      const provider = new BimcollabProvider({ session, canFetchPublicHost: () => false });
+      await expect(provider.download(ctx, ref)).rejects.toThrow(/^BIMcollab returned an invalid HTTPS download URL\.$/);
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(fetchPublic).not.toHaveBeenCalled();
+    }
+  });
+  it('a blocked link cannot bypass disabled fallback, download permission or unique matching (#15514)', async () => {
+    for (const [enabled, records, message] of [
+      [false, [record], 'host is not allowed'],
+      [true, [{ ...record, allowDownload: false }], 'does not allow'],
+      [true, [record, { ...record, versionId: 43 }], 'cannot tell these documents apart'],
+    ] as const) {
+      const { ctx, fetchFn, fetchPublic } = setup({ records: [...records] });
+      fetchFn.mockResolvedValueOnce(json({ downloadUrl: 'https://cdn.invalid/file?sig=private' }));
+      const provider = new BimcollabProvider({ session, canFetchPublicHost: () => false, legacyDownloadFallback: enabled });
+      await expect(provider.download(ctx, ref)).rejects.toThrow(message);
+      expect(fetchPublic).not.toHaveBeenCalled();
+      if (!enabled) expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(fetchFn.mock.calls.some(([path]) => String(path).includes('/space/demo/download/'))).toBe(false);
+    }
+  });
   it('never attaches bearer credentials to a SAS URL in the concrete fetchPublic adapter', async () => {
     const { provider, ctx } = setup({ legacy: false });
     // Pass the provider's init through untouched, so a regression that adds
@@ -266,6 +291,41 @@ describe('BIMcollab source provider (fake transport only)', () => {
     const broken = setup({ indexStatus: { 7: 502 } });
     await expect(broken.provider.download(broken.ctx, ref)).rejects.toThrow(BimcollabHttpError);
     expect(broken.fetchFn.mock.calls.some(call => /\/space\/demo\/download\//.test(String(call[0])))).toBe(false);
+  });
+  it('explains an over-limit index 502 without reflecting upstream details (#15947)', async () => {
+    const { provider, ctx, fetchFn } = setup();
+    const baseImpl = fetchFn.getMockImplementation()!;
+    fetchFn.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('locationId=3')) {
+        return json({ error: 'upstream_error', detail: 'index_too_large: 6123 records exceed 5000 secret-token' }, 502);
+      }
+      return baseImpl(input, init);
+    });
+    const error = await provider.download(ctx, ref).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(BimcollabHttpError);
+    expect((error as BimcollabHttpError).status).toBe(502);
+    expect(String(error)).toContain('5,000-document limit');
+    expect(String(error)).not.toContain('secret-token');
+    expect(String(error)).not.toContain('6123');
+  });
+  it('preserves status-bearing BimcollabHttpError when a 404 or 502 body read fails, while rethrowing aborts (#15947)', async () => {
+    const { provider, ctx, fetchFn } = setup();
+    // Settle the EU region first so a 404 does not retry UK.
+    await provider.listProjects(ctx);
+    for (const status of [404, 502] as const) {
+      const brokenBody = new ReadableStream<Uint8Array>({
+        start(controller) { controller.error(new TypeError('stream truncated')); },
+      });
+      fetchFn.mockResolvedValueOnce(new Response(brokenBody, { status }));
+      const error = await provider.listProjects(ctx).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(BimcollabHttpError);
+      expect((error as BimcollabHttpError).status).toBe(status);
+    }
+    const abortedBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new DOMException('aborted', 'AbortError')); },
+    });
+    fetchFn.mockResolvedValueOnce(new Response(abortedBody, { status: 502 }));
+    await expect(provider.listProjects(ctx)).rejects.toMatchObject({ name: 'AbortError' });
   });
   it('refuses (never guesses) when two projects have a same-named phase holding the same document number', async () => {
     const phaseRecord = { ...record, projectId: null, projectName: null, projectPhaseName: 'Design' };

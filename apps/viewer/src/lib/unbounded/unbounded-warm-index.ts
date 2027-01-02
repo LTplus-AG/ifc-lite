@@ -4,12 +4,27 @@
 
 import { deserializeBlocksFromBuffer, type SerializedEntityBlocks } from './entity-block-index.js';
 import type { WarmCheckResult } from './opfs-storage-host.js';
+import { restoreUnitClasses } from './project-unit-classes.js';
 import { readStepPreamble } from './step-record-decode.js';
 import { deserializeTilesMeta } from './tile-codec.js';
 import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
 import { expectedStripeCount, STRIPE_SAMPLE_BYTES, verifyFileStripeHashes } from './unbounded-stripe-hash.js';
+
+// The streamed index only samples bytes. Two downloads can share every
+// sample and still need independent scans and folder locks (#15259).
+// Keep the same folder when this immutable File is admitted again.
+const undatedFiles = new WeakMap<File, string>();
+function fileRevision(file: File): number | string {
+  if (file.lastModified) return file.lastModified; // zero or absent: unknown
+  let id = undatedFiles.get(file);
+  if (!id) {
+    id = crypto.randomUUID();
+    undatedFiles.set(file, id);
+  }
+  return id;
+}
 
 /** The key names the storage directory. Keep `local-ifc-v1`: another key would leave the old directory behind until
  * `opfs-folder-cleanup.ts` needs its space. An entry is retired in place by its manifest: raise `GEOMETRY_OUTPUT_REVISION`
@@ -19,7 +34,7 @@ export async function streamingFileKey(file: File): Promise<string> {
   const size = file.size;
   if (!Number.isSafeInteger(size) || size <= 0) throw new RangeError('Invalid IFC file size');
   const parts = new Blob([
-    JSON.stringify(['local-ifc-v1', file.name, file.lastModified, size]),
+    JSON.stringify(['local-ifc-v1', file.name, fileRevision(file), size]),
     file.slice(0, STRIPE_SAMPLE_BYTES),
     file.slice(Math.max(STRIPE_SAMPLE_BYTES, size - STRIPE_SAMPLE_BYTES)),
   ]);
@@ -68,6 +83,9 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
     ![m.lengthScale, m.planeAngleToRadians].every(x => x > 0 && Number.isFinite(x)) ||
     !validBounds(m.boundsMinYup, m.boundsMaxYup) || m.stripeHashes.length !== expectedStripeCount(m.fileSize) ||
     typeof m.preambleBase64 !== 'string' || m.preambleBase64.length > 4 * Math.ceil((16 * 1024 * 1024) / 3)) return null;
+  const projectUnits = m.projectUnits === undefined ? undefined : restoreUnitClasses(m.projectUnits, m);
+  const { projectIds } = m;
+  if (projectUnits === null || (projectIds !== undefined && !(Array.isArray(projectIds) && projectIds.every(id => id === (id >>> 0))))) return null;
   const blocks = deserializeBlocksFromBuffer(blocksBuf);
   const tiles = deserializeTilesMeta(tilesMetaBuf);
   const spatialTree = deserializeSpatialTree(spatialTreeBuf);
@@ -93,8 +111,9 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
   for (const report of m.unitReports ?? []) console.warn(report);
   return {
     schema,
-    frame: { preamble, lengthScale, planeAngleToRadians, rtcZup, needsShift, repMapIds: knownRepMapIds },
+    frame: { preamble, lengthScale, planeAngleToRadians, rtcZup, needsShift, repMapIds: knownRepMapIds, ...(projectUnits && { projectUnits }) },
     result: { totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts, stripeHashes, knownRepMapIds,
+      shadowedRecords: warm.shadowedRecords, ...(projectIds && { projectIds }), ...(m.unresolvedDuplicates && { unresolvedDuplicates: true as const }),
       blocks, tiles, boundsMinYup, boundsMaxYup, spatialTree },
   };
 }

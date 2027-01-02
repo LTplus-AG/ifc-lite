@@ -24,6 +24,8 @@ interface Vector {
   lengthUnitScale: number;
   /** Set when a conversion factor is unusable: the unit is then unknown and read as metres. */
   unusableFactor?: number;
+  /** Set beside `unusableFactor` when the factor is a number, but the chain of units it is given in leads to no metre. */
+  unfollowedChain?: true;
   /** An SI prefix that is not an `IfcSIPrefix` member: the unit is read without it, and reported. */
   unknownPrefix?: string;
 }
@@ -78,7 +80,9 @@ describe.skipIf(!existsSync(fixturePath))('extractLengthUnitScale shared parity 
       const unit = resolveLengthUnit(source, entityIndex, undefined, (message) => reports.push(message));
       expect(unit.scale).toBeCloseTo(c.lengthUnitScale, 12);
       if (c.unusableFactor !== undefined) {
-        expect([unit.source, unit.reason]).toEqual(['default', 'ConversionFactor is not a positive finite number']);
+        expect([unit.source, unit.reason]).toEqual(['default', c.unfollowedChain
+          ? 'The units that the ConversionFactor is given in cannot be followed to metres'
+          : 'ConversionFactor is not a positive finite number']);
       }
       if (c.unknownPrefix !== undefined) {
         expect(unit.source).toBe('default');
@@ -147,7 +151,7 @@ describe('malformed # reference prefixes never follow a decoy valid #12 in unit 
     expect(unit.unusableFactor).toBeUndefined();
   });
 
-  it('ignores malformed UnitComponent ref #12abc instead of following decoy #12 millimetres', () => {
+  it('refuses malformed UnitComponent ref #12abc instead of following decoy #12 millimetres', () => {
     const { source, entityIndex } = indexIfc(`
 #1=IFCPROJECT('Project',$,$,$,$,$,$,$,#2);
 #2=IFCUNITASSIGNMENT((#3));
@@ -156,8 +160,8 @@ describe('malformed # reference prefixes never follow a decoy valid #12 in unit 
 #12=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
 `);
     const unit = resolveLengthUnit(source, entityIndex);
-    expect(unit.scale).toBe(2.0);
-    expect(unit.source).toBe('declared');
+    // Neither the millimetre of #12 nor, since #15458, a metre that the file does not name.
+    expect([unit.scale, unit.source, unit.unusableFactor]).toEqual([1.0, 'default', true]);
   });
 
   it('refuses malformed #12abc / IFCLENGTHMEASURE(#12.5) ValueComponent instead of reading 12', () => {

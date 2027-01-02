@@ -11,6 +11,14 @@
 use super::{GeometryFingerprint, MeshCollection, MeshDataJs};
 use ifc_lite_geometry::Mesh;
 
+/// Native read access for `api` tests, beside `MeshCollection::test_meshes`.
+impl MeshCollection {
+    /// Y-up vertex normals of each mesh, in `test_meshes` order (#14582).
+    pub(crate) fn test_normals(&self) -> impl Iterator<Item = &[f32]> {
+        self.meshes.iter().map(|m| m.normals.as_slice())
+    }
+}
+
 fn fp(express_id: u32, hash: u64, aabb: Option<[f64; 6]>) -> GeometryFingerprint {
     GeometryFingerprint {
         express_id,

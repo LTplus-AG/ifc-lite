@@ -14,9 +14,10 @@
 //! and an incompatible-unit model is federated (kept as its own project) rather
 //! than silently mis-scaled.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use ifc_lite_core::EntityDecoder;
+use ifc_lite_processing::project_units::ProjectOwners;
 
 use super::declared_units::{DeclaredUnit, DeclaredUnits};
 use super::unit_values::holds_value_in;
@@ -118,6 +119,28 @@ pub fn resolve_model_modes(
         .collect()
 }
 
+/// Which entities of the first model belong to a project whose units differ from
+/// its first project's (#14634). The twin of `inOtherUnits` in
+/// `packages/export/src/merged-first-model-units.ts`.
+pub(super) fn in_other_units(content: &[u8], primary_scale: f64, reconciliation: UnitReconciliation) -> impl Fn(u32) -> bool {
+    let mut projects = DeclaredUnits::by_project(content);
+    let mut other = HashSet::new();
+    let mut owners = None;
+    if projects.len() > 1 && reconciliation != UnitReconciliation::AssumeShared {
+        let (_, first) = projects.remove(0);
+        for (id, units) in projects {
+            let length = if units.is_empty() { primary_scale } else { units.get("LENGTHUNIT").map_or(1.0, |unit| unit.scale) };
+            if !differing_units(&[(units, length)], &first, primary_scale, |unit| holds_value_in(content, unit)).is_empty() {
+                other.extend(id);
+            }
+        }
+        if !other.is_empty() {
+            owners = Some(ProjectOwners::resolve(content, &mut EntityDecoder::new(content)));
+        }
+    }
+    move |id| owners.as_ref().and_then(|owners| owners.of(id)).is_some_and(|project| other.contains(&project))
+}
+
 /// A project unit [`differing_units`] compares, in the order warnings name them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ComparedUnit {
@@ -151,6 +174,26 @@ fn agree(a: Option<&DeclaredUnit>, b: Option<&DeclaredUnit>) -> bool {
     scales_equal(a.scale, b.scale, DECLARED_SCALE_TOLERANCE)
 }
 
+/// What an undeclared area or volume unit follows: the square or cube of a
+/// project's declared length unit (#14995); unitless projects and other kinds stay SI.
+fn effective_unit(units: &DeclaredUnits, unit_type: &str) -> DeclaredUnit {
+    if let Some(declared) = units.get(unit_type) {
+        return DeclaredUnit { scale: declared.scale, name: declared.name.clone() };
+    }
+    if let Some(length) = units.get("LENGTHUNIT") {
+        let derived_name = |sup: &str| {
+            if length.name.is_empty() { String::new() } else { format!("{}{sup}", length.name) }
+        };
+        let readable = |scale: f64| if scale.is_finite() && scale > 0.0 { scale } else { f64::NAN };
+        match unit_type {
+            "AREAUNIT" => return DeclaredUnit { scale: readable(length.scale.powi(2)), name: derived_name("\u{00B2}") },
+            "VOLUMEUNIT" => return DeclaredUnit { scale: readable(length.scale.powi(3)), name: derived_name("\u{00B3}") },
+            _ => {}
+        }
+    }
+    DeclaredUnit { scale: SI.scale, name: String::new() }
+}
+
 /// The compared units in which a project of the `later` model differs from
 /// `first`; each comes with its length scale. Area and volume are compared only
 /// between models of one length unit, since a differing length already decides.
@@ -163,7 +206,8 @@ fn differing_units(
 ) -> Vec<ComparedUnit> {
     let same_length = later.iter().all(|&(_, length)| units_compatible(length, first_length));
     let differ = |unit_type: &str, unit| {
-        later.iter().any(|(units, _)| !agree(units.get(unit_type), first.get(unit_type))) && holds(unit)
+        let first_unit = effective_unit(first, unit_type);
+        later.iter().any(|(units, _)| !agree(Some(&effective_unit(units, unit_type)), Some(&first_unit))) && holds(unit)
     };
     [
         (ComparedUnit::Length, !same_length),

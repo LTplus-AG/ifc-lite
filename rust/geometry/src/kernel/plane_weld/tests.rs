@@ -132,3 +132,34 @@ fn issue_7292_axis_rescue_finishes_independent_flush_planes_869305() {
         }
     }
 }
+
+/// #15111: the guard's work for one opening must not grow with what the host
+/// has elsewhere. It asked every host face about every copy of a corner, so a
+/// slab with many cavities ran out of its allowance on repeats.
+#[test]
+fn issue_15111_faraway_faces_cost_the_guard_nothing() {
+    use crate::kernel::arrangement::box_mesh;
+    use crate::kernel::budget::{self, incidence_work};
+    let mut host = box_mesh([0., 0., 0.], [8., 8., 0.25]);
+    for i in 0..200 {
+        // Off every plane of the slab and of the opening.
+        let x = 20. + 2. * f64::from(i);
+        host.extend(box_mesh([x, 20., 20.], [x + 1., 21., 21.]));
+    }
+    // An opening that ends a grid step above the slab: its corners move.
+    let opening = box_mesh([1., 1., -0.125], [2., 2., 0.25 + 1. / 65_536.]);
+    let weld = |limit| {
+        let mut cutter = opening.clone();
+        let moved = incidence_work::with_limit(limit, || {
+            budget::begin();
+            let moved = super::promote_subtract_cutter_onto_host_faces(&mut cutter, &host);
+            assert!(!budget::tripped(), "the opening spent more than {limit}");
+            moved
+        });
+        (moved, cutter)
+    };
+    let welded = weld(1024);
+    assert!(welded.0 > 0, "the fixture must ask the guard");
+    assert_eq!(welded, weld(incidence_work::OP_LIMIT));
+    assert!(welded.1.iter().flatten().all(|p| p[2] == -0.125 || p[2] == 0.25));
+}

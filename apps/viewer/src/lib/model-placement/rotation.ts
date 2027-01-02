@@ -143,3 +143,48 @@ export function workspacePointToModelFrame(point: Translation, placement: PointP
   const untranslated = subtractTranslation(point, placement.translation);
   return rotateWorkspacePoint(untranslated, { angle: -placement.rotation.angle, pivot: placement.rotation.pivot });
 }
+
+/**
+ * A vertex read from a DRAWN (live `geometryResult.meshes`) mesh into the
+ * workspace point it renders at (#14913).
+ *
+ * Live meshes normally already carry `placement.rotation` baked into their
+ * vertices (`ModelRotationBaker`), leaving only `placement.translation` for the
+ * renderer. Pass `baked` (the heading currently baked into the mesh, defaulting
+ * to `placement.rotation`) when a turn may still be in flight: any gap between
+ * `baked` and `placement.rotation` is bridged without double-turning an already
+ * baked mesh.
+ *
+ * Contrast with {@link modelPointToWorkspacePoint}, which is for UNTURNED
+ * model-frame shapes (IFC source, stored OPFS copies, unbaked baselines).
+ */
+export function drawnMeshPointToWorkspacePoint(
+  point: Translation,
+  placement: PointPlacement,
+  baked: ModelRotation = placement.rotation,
+): Translation {
+  if (equalRotation(baked, placement.rotation)) {
+    return addTranslation(point, placement.translation);
+  }
+  const unbaked = isZeroRotation(baked)
+    ? point
+    : rotateWorkspacePoint(point, { angle: -baked.angle, pivot: baked.pivot });
+  return modelPointToWorkspacePoint(unbaked, placement);
+}
+
+/**
+ * Inverse of {@link drawnMeshPointToWorkspacePoint}: a workspace point into the
+ * frame of a live drawn mesh whose vertices currently carry `baked` rotation
+ * (`placement.rotation` once reconciled).
+ */
+export function workspacePointToDrawnMeshFrame(
+  point: Translation,
+  placement: PointPlacement,
+  baked: ModelRotation = placement.rotation,
+): Translation {
+  if (equalRotation(baked, placement.rotation)) {
+    return subtractTranslation(point, placement.translation);
+  }
+  const modelFrame = workspacePointToModelFrame(point, placement);
+  return isZeroRotation(baked) ? modelFrame : rotateWorkspacePoint(modelFrame, baked);
+}

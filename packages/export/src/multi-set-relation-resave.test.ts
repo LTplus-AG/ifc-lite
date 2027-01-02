@@ -139,8 +139,8 @@ ${records}ENDSEC;`);
   it('writes a repeated number whose last record is a wall once, as that wall', async () => {
     const text = file(rel(10) + rel(30) + wall(20) + wall(10));
     const { store, view } = await open(text);
-    // The parser still lists #10 as a relation, which is what misled the save.
-    expect(store.entityIndex.byType.get('IFCRELDEFINESBYPROPERTIES')).toContain(10);
+    expect(store.entityIndex.byType.get('IFCRELDEFINESBYPROPERTIES')).toEqual([30]);
+    expect(store.entityIndex.byType.get('IFCWALL')).toContain(10);
     const expected = ['30 RELDEFINESBYPROPERTIES', '20 WALL', '10 WALL'];
     expect(written(save({ store, view }, 'IFC4')), 'save').toEqual(expected);
     expect(cut(text), 'subset').toEqual(expected);
@@ -155,7 +155,7 @@ ${records}ENDSEC;`);
   });
 
   it.each([
-    // The parser keeps property values in an index of their own here, so the number is in both. Its last record is the one written (#14624).
+    // The last record moves the number to the deferred property index (#14624, #15456).
     ['a number in the middle of its index', 10, ['30 RELDEFINESBYPROPERTIES', '20 RELDEFINESBYPROPERTIES', '10 PROPERTYSINGLEVALUE']],
     ['the relation written right before it', 30, ['10 RELDEFINESBYPROPERTIES', '20 RELDEFINESBYPROPERTIES', '30 PROPERTYSINGLEVALUE']],
   ] as const)('saves a file that repeats a relation number for a property value, %s', async (_case, id, expected) => {

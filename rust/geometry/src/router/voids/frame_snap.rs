@@ -16,14 +16,13 @@
 //! The fix restores the invariant the frame exists for: per frame axis, every
 //! coordinate of the host and its cutters within the world quantum of another
 //! is moved to one shared value. Coordinates that differ by more than that are
-//! untouched, so real features are never merged. It is a RETRY: the caller
-//! runs it only when the unsnapped cut came back open, or closed with slivers
-//! from an opening that only touches the host ([`touching_openings`]), and keeps
-//! it only when it is closed and consistently wound, so every clean cut stays
+//! untouched. A pair of half-depth boxes can leave a closed wall sheet,
+//! so this also retries closed cuts with split boxes. Otherwise snapping remains
+//! a retry for open cuts or slivers at host contact. Other clean cuts stay
 //! byte-identical (snapping unconditionally regressed the geometry census,
 //! #5905).
 
-use super::CutterKind;
+use super::{CutterKind, VoidContext};
 use crate::mesh_check::strictly_paired_at;
 use crate::{Mesh, Point3};
 
@@ -161,6 +160,63 @@ pub(super) fn touching_openings(host: &Mesh, openings: &[CutterKind], tol: f64) 
             && (0..3).any(|k| (hi[k] - host_lo[k]).abs() <= tol || (host_hi[k] - lo[k]).abs() <= tol)
     };
     (0..openings.len()).filter(|&i| touches(&openings[i])).collect()
+}
+
+/// Recompute the rectangular union from the shared planes. Reusing the
+/// pre-snap union would leave the two depth caps in the cutting program.
+pub(super) fn snapped_context(
+    host: &mut Mesh,
+    ctx: &VoidContext,
+    only: Option<&[usize]>,
+    tol: f64,
+) -> VoidContext {
+    let mut openings = ctx.openings.clone();
+    snap_to_frame_planes(host, &mut openings, only, tol);
+    let merged_openings = crate::GeometryRouter::merge_rectangular_openings(&openings);
+    VoidContext { merged_openings, openings, param: None, bool2d: None }
+}
+
+/// Store the shared footprint through both halves independently of whether
+/// the rectangular union succeeds. A rejected retry still needs this probe.
+#[derive(Default)]
+pub(super) struct SplitBoxes {
+    pub(super) indices: Vec<usize>,
+    pub(super) spans: Vec<(Point3<f64>, Point3<f64>)>,
+}
+
+/// #14697. Two parts of one opening have the same run and height and
+/// opposing depth caps. Only pick rectangular wall-normal cutters. Snapping
+/// arbitrary nearby bounds could turn a recess or a curved opening into a
+/// through-cut. Exact pairs already merge without a second cut.
+pub(super) fn split_boxes(openings: &[CutterKind], tol: f64) -> SplitBoxes {
+    let mut split = SplitBoxes::default();
+    for (i, op) in openings.iter().enumerate() {
+        let CutterKind::Rectangular(lo, hi, Some(depth)) = op else { continue };
+        if depth.z.abs() < super::WALL_NORMAL_DEPTH_COS || (0..3).any(|k| hi[k] - lo[k] <= tol) {
+            continue;
+        }
+        let pair = openings.iter().enumerate().find_map(|(j, other)| {
+            let CutterKind::Rectangular(a, b, Some(dir)) = other else { return None };
+            if i == j || dir.z.abs() < super::WALL_NORMAL_DEPTH_COS || (0..3).any(|k| b[k] - a[k] <= tol) {
+                return None;
+            }
+            let gap = (lo.z - b.z).max(a.z - hi.z);
+            let matches = gap.abs() <= tol
+                && (0..2).all(|k| (lo[k] - a[k]).abs() <= tol && (hi[k] - b[k]).abs() <= tol)
+                && (gap != 0.0 || (0..2).any(|k| lo[k] != a[k] || hi[k] != b[k]));
+            matches.then_some((j, a, b))
+        });
+        if let Some((j, a, b)) = pair {
+            split.indices.push(i);
+            if i < j {
+                split.spans.push((
+                    Point3::new(lo.x.max(a.x) + tol, lo.y.max(a.y) + tol, lo.z.min(a.z) + tol),
+                    Point3::new(hi.x.min(b.x) - tol, hi.y.min(b.y) - tol, hi.z.max(b.z) - tol),
+                ));
+            }
+        }
+    }
+    split
 }
 
 /// Every undirected edge is used exactly once in each direction (closed,

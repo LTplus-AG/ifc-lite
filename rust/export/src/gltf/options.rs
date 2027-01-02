@@ -45,13 +45,20 @@ pub struct GltfOptions {
     /// Opt into material-layer wall slicing; default false.
     pub layer_slicing: bool,
     /// Bytes the bounded single-GLB assembler may spend keeping the distinct
-    /// shapes of its first pass so pass 2 writes them from memory. Default `0`.
+    /// shapes of its first pass, so it writes them from memory instead of meshing
+    /// the model again. A model whose shapes do not fit is meshed twice; `0`
+    /// always meshes twice. The output is the same. Default 512 MiB. On wasm32
+    /// the shapes are also dropped once the memory passes 2 GiB.
     pub single_pass_budget_bytes: u64,
     /// Export IFC surface textures (#7955 J5). Supported by the in-memory GLB assembler only.
     pub textures: bool,
     /// Group each element's part nodes under one node per IFC element named by `GlobalId` (#9011).
     pub name_by_global_id: bool,
 }
+
+/// See [`GltfOptions::single_pass_budget_bytes`]. The four files of 169 to
+/// 327 MiB measured for #16045 need 90 to 440 MiB.
+const DEFAULT_SINGLE_PASS_BUDGET_BYTES: u64 = 512 << 20;
 
 impl Default for GltfOptions {
     fn default() -> Self {
@@ -66,7 +73,7 @@ impl Default for GltfOptions {
             quantize: false,
             tessellation_quality: TessellationQuality::Medium,
             layer_slicing: false,
-            single_pass_budget_bytes: 0,
+            single_pass_budget_bytes: DEFAULT_SINGLE_PASS_BUDGET_BYTES,
             textures: false,
             name_by_global_id: false,
         }

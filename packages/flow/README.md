@@ -61,9 +61,18 @@ npm install @ifc-lite/flow
 ## Usage
 
 ```ts
-import { NodeRegistry, runFlow, parseFlowDocument, list } from '@ifc-lite/flow';
+import { NodeRegistry, runFlow, parseFlowDocument } from '@ifc-lite/flow';
 
 const registry = new NodeRegistry<{ names: string[] }>().register({
+  type: 'demo.names',
+  title: 'Names',
+  category: 'demo',
+  inputs: [],
+  outputs: [{ name: 'names', type: { kind: 'scalar', access: 'list' } }],
+  params: [],
+  capabilities: [],
+  run: (ctx) => ({ names: [...ctx.host.names] }),
+}).register({
   type: 'demo.upper',
   title: 'Upper-case',
   category: 'demo',
@@ -76,11 +85,12 @@ const registry = new NodeRegistry<{ names: string[] }>().register({
 
 const doc = parseFlowDocument(JSON.stringify({
   flowVersion: 1, id: 'demo', name: 'demo', capabilities: [], inputs: [], outputs: [],
-  nodes: [{ id: 'u', type: 'demo.upper' }], edges: [],
+  nodes: [{ id: 'n', type: 'demo.names' }, { id: 'u', type: 'demo.upper' }],
+  edges: [{ from: ['n', 'names'], to: ['u', 'text'] }],
 }));
 
-const result = await runFlow(doc, { host: { names: [] }, registry });
-console.log(result.ok, result.reports);
+const result = await runFlow(doc, { host: { names: ['wall', 'slab'] }, registry });
+console.log(result.ok, result.outputs.get('u')?.get('upper'), result.reports);
 ```
 
 Node libraries over the ifc-lite SDK live in `@ifc-lite/flow-nodes`.

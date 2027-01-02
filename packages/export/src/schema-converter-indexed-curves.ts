@@ -35,6 +35,7 @@ import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, type SourceRecords } from './schema-converter-structural-source.js';
 import { parseStepNumber } from './step-slot-grammar.js';
 import { withoutComments } from './step-comment-skip.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 const CURVE = 'IFCINDEXEDPOLYCURVE';
 const POINT_LISTS: Readonly<Record<string, number>> = { IFCCARTESIANPOINTLIST2D: 2, IFCCARTESIANPOINTLIST3D: 3 };
@@ -184,8 +185,8 @@ export class IndexedCurveConversion {
   /** Records written so far, to append after the source records. */
   added(): string[] { return this.pending.splice(0); }
 
-  warnings(): string[] {
-    return indexedCurveWarnings(this.written, this.droppedFlags, this.droppedTags);
+  warnings(details: ExportWarningDetail[] = []): string[] {
+    return indexedCurveWarnings(this.written, this.droppedFlags, this.droppedTags, details);
   }
 
   /**
@@ -216,10 +217,10 @@ export class IndexedCurveConversion {
 }
 
 /** The export's report of the conversion; the Rust twin writes the same lines. */
-function indexedCurveWarnings(written: number, flags: number, tags: number): string[] {
+function indexedCurveWarnings(written: number, flags: number, tags: number, details: ExportWarningDetail[]): string[] {
   if (written === 0) return [];
-  const out = [`${written} IfcIndexedPolyCurve(s) were written as IfcPolyline through the same points, which IFC2X3 lacks the indexed form of (#12611).`];
-  if (flags + tags > 0) out.push(`${flags} SelfIntersect flag(s) and ${tags} point-list TagList(s) were dropped: IfcPolyline and IfcCartesianPoint have no slot for them (#12611).`);
+  const out = [codedLine(details, 'curvesAsPolylines', { count: written })];
+  if (flags + tags > 0) out.push(codedLine(details, 'curveExtras', { flags, tags }));
   return out;
 }
 

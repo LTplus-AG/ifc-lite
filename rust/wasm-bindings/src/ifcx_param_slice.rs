@@ -28,7 +28,7 @@ extern "C" {
 #[wasm_bindgen(typescript_custom_section)]
 const IFCX_PARAM_SLICE_TYPES: &str = r#"
 export type IfcxParamSliceResult =
-    | { status: 'ok'; sourceHash: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
+    | { status: 'ok'; sourceHash: string; bakeProfileDigest: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
     | { status: 'load-error' | 'evaluation-error'; message: string; code?: string; path?: string; at?: string }
     | { status: 'pending'; message: string; path: string };
 
@@ -42,7 +42,7 @@ export interface IfcxParamBakedChild {
 }
 "#;
 
-/// Evaluate an ifcx-param 0.5.0 slice definition and bake the requested representations.
+/// Evaluate an ifcx-param 0.6.0 slice definition and bake the requested representations.
 /// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
 /// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
 #[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
@@ -83,16 +83,16 @@ pub(crate) fn evaluate_slice(
     Ok((evaluation, bake))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Diagnostic {
-    status: &'static str,
-    message: String,
+    pub(crate) status: &'static str,
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<&'static str>,
+    pub(crate) code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    path: Option<String>,
+    pub(crate) path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    at: Option<String>,
+    pub(crate) at: Option<String>,
 }
 
 /// How many load errors a diagnostic message lists before it counts the rest.
@@ -102,7 +102,7 @@ const LISTED_LOAD_ERRORS: usize = 10;
 const LOAD_LIST_CAP: usize = 1_000;
 
 impl Diagnostic {
-    fn new(status: &'static str, message: String) -> Self {
+    pub(crate) fn new(status: &'static str, message: String) -> Self {
         Self {
             status,
             message,
@@ -112,7 +112,7 @@ impl Diagnostic {
         }
     }
 
-    fn located(mut self, code: Option<&'static str>, path: String) -> Self {
+    pub(crate) fn located(mut self, code: Option<&'static str>, path: String) -> Self {
         self.code = code;
         self.path = Some(path);
         self
@@ -121,7 +121,7 @@ impl Diagnostic {
     /// The first invalid member by field path locates the diagnostic and leads the message; an
     /// unsupported member does so only when nothing is invalid, since it is no error of the
     /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
-    fn load(errors: LoadErrors) -> Self {
+    pub(crate) fn load(errors: LoadErrors) -> Self {
         // The total counts the invalid members, past the 1,000 the list holds too. Unsupported
         // ones are only known from the list, so a full list of them gives a lower bound.
         let unsupported = errors
@@ -165,7 +165,7 @@ impl Diagnostic {
     }
 
     /// A watchdog stopped the work: the instance is neither evaluated nor wrong.
-    fn pending(self, path: String) -> Self {
+    pub(crate) fn pending(self, path: String) -> Self {
         Self {
             status: "pending",
             ..self
@@ -185,7 +185,7 @@ impl Diagnostic {
         }
     }
 
-    fn evaluation(error: Failure) -> Self {
+    pub(crate) fn evaluation(error: Failure) -> Self {
         let mut diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
             Failure::Evaluation { code, path, at, .. } => {
@@ -206,6 +206,11 @@ impl Diagnostic {
             Failure::NestedCheck { site, id } => {
                 diagnostic.located(None, site + &field_path("checks", &id))
             }
+            // The error that reached the check locates it. The message names the check.
+            Failure::CheckError { error, .. } => Self {
+                message: diagnostic.message,
+                ..Self::evaluation(*error)
+            },
             Failure::Slot {
                 code, key, path, ..
             } => Self {
@@ -230,7 +235,7 @@ impl Diagnostic {
         }
     }
 
-    fn bake(error: BakeError) -> Self {
+    pub(crate) fn bake(error: BakeError) -> Self {
         let diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
             BakeError::Evaluation { code, path } => diagnostic.located(Some(code), path),
@@ -249,7 +254,19 @@ fn field_path(section: &str, name: &str) -> String {
     format!("#/{section}/{}", name.replace('~', "~0").replace('/', "~1"))
 }
 
-fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
+/// Hash the effective profile used for this evaluation, as Evaluation::derived does.
+/// A requested representation can be absent from this particular definition.
+pub(crate) fn profile_digest(evaluation: &Evaluation) -> Result<String, String> {
+    let Value::Object(source) = evaluation.source_preimage() else {
+        return Err("Expected an ifcx-param source preimage".into());
+    };
+    let profile = source
+        .get("bakeProfile")
+        .ok_or("Missing effective bake profile")?;
+    ifcx_param::hash::bake_profile_digest(profile).map_err(|error| error.to_string())
+}
+
+pub(crate) fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
     let records =
         jcs::canonical_string(&evaluation.records()).map_err(|error| error.to_string())?;
     parse_records_into(&records)?;
@@ -261,6 +278,7 @@ fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
     object([
         ("status", "ok".into()),
         ("sourceHash", evaluation.source_hash().into()),
+        ("bakeProfileDigest", profile_digest(evaluation)?.into()),
         ("records", records),
         ("children", children.into()),
     ])

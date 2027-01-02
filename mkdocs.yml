@@ -15,6 +15,8 @@ validation:
 not_in_nav: |
   # Release-owner review inputs and draft opt-in deployment; not general installation guidance.
   architecture/retained-licensing.md
+  contributing/retained-release.md
+  contributing/retained-installation.md
   guide/retained-release.md
   guide/retained-installation.md
   # Maintainer API-pruning proposal with an embedded scan script; not general user documentation.
@@ -132,6 +134,7 @@ nav:
     - Quick Start: guide/quickstart.md
     - Developer Workflows: guide/developer-workflows.md
     - Web Viewer Controls: guide/web-viewer-controls.md
+    - Parametric Products: guide/parametric-products.md
     - Configuring a Deployment: guide/viewer-deployment-config.md
     - Embedding the Viewer: guide/embedding.md
     - Environment Variables: guide/environment-variables.md
@@ -161,7 +164,7 @@ nav:
     - Multi-Model Federation: guide/federation.md
     - Georeferencing: guide/georeferencing.md
     - LandXML: guide/landxml.md
-    - Site Context (Switzerland): guide/site-context.md
+    - Site Context (Worldwide): guide/site-context.md
     - Site Context (Berlin): guide/berlin-context.md
     - Rhino .3dm: guide/rhino-3dm.md
     - Gaussian Splat Captures: guide/gaussian-captures.md
@@ -345,6 +348,7 @@ nav:
     - CI Cache Measurements: contributing/ci-cache-measurements.md
     - Queue Cutover and Rollback: contributing/queue-cutover-rollback-rehearsal.md
     - Collaboration Testing: contributing/collaboration-testing.md
+    - Site Context (Berlin) Qualification: contributing/berlin-context-qualification.md
     - Release Process: contributing/release.md
     - Queue Shadow Comparison: contributing/queue-shadow-comparison.md
     - Contributor License Agreement: contributing/cla.md

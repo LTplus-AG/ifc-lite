@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { createCollabDoc } from '../src/doc/schema.js';
-import { getAttribute, getEntity, getPropertyValue } from '../src/doc/entity.js';
+import { entityToJSON, getAttribute, getEntity, getPropertyValue } from '../src/doc/entity.js';
 import {
   seedFromStep,
   guidToPath,
@@ -57,6 +57,17 @@ describe('seedFromStep', () => {
 
     // GUID-less entity was not created.
     expect(getEntity(doc, guidToPath(''))).toBeUndefined();
+  });
+
+  it('keeps every classification of an entity, also two codes of one system (#15609)', () => {
+    const doc = createCollabDoc();
+    const classifications = [
+      { system: 'Uniclass', code: 'Ss_25' },
+      { system: 'Uniclass', code: 'Pr_20', uri: 'https://example.org/Pr_20' },
+    ];
+    const guid = '0aBcDeFgHiJkLmNoPqRsT1';
+    seedFromStep(doc, { entities: [{ guid, ifcClass: 'IfcWall', classifications }] });
+    expect(entityToJSON(getEntity(doc, guidToPath(guid))!).classifications).toEqual(classifications);
   });
 
   it('stamps the schema version from the header', () => {

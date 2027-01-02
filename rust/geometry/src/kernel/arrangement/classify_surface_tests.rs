@@ -17,7 +17,7 @@ fn issue_7292_tilted_front_cannot_make_an_interior_patch_a_near_shared_face() {
     let normal = cross3(sub_f64(own[1], own[0]), sub_f64(own[2], own[0]));
     assert!(near_shared_patch(c, normal, &own, own.map(e).each_ref(), &[other], 0, &band, &OnceCell::new()).is_none());
     let exact = [[0.0, 110.0, 0.0], [3750.0, 110.0, 0.0], [0.0, 110.0, 3250.0]];
-    assert!(on_surface_normal(c, [0.0, 1.0, 0.0], &[exact]).is_some(), "exact coincidence retains its established path");
+    assert!(on_surface_normal(c, [0.0, 1.0, 0.0], &[exact], &[0]).is_some(), "exact coincidence retains its established path");
 }
 
 #[test]
@@ -419,9 +419,9 @@ fn issue_7292_actual_489647_near_face_cannot_own_a_cell_outside_its_finite_outli
         let d = dot3(sub_f64(p, other[0][0]), n);
         d * d <= band.scaled_band2(n, dot3(n, n))
     }), "original whole-cell band must remain eligible");
-    assert!(on_surface_normal(c, n_own, &other).is_none(), "this exercises near, not exact shared ownership");
-    assert!(near_on_surface_normal(c, n_own, &own, exact.each_ref(), &other, &band, &std::cell::OnceCell::new()).is_none());
-    assert!(!has_nonopposed_surface(c, n_own, &own, exact.each_ref(), &other, &band, &std::cell::OnceCell::new()));
+    assert!(on_surface_normal(c, n_own, &other, &[0]).is_none(), "this exercises near, not exact shared ownership");
+    assert!(near_on_surface_normal(c, n_own, &own, exact.each_ref(), &other, &[0], &band, &std::cell::OnceCell::new()).is_none());
+    assert!(!has_nonopposed_surface(c, n_own, &own, exact.each_ref(), &other, &[0], &band, &std::cell::OnceCell::new()));
     let tree = crate::kernel::broadphase::Bvh::build(&other);
     assert!(surface_normal_near_a(c, n_own, &own, exact.each_ref(), &other, &tree, &band, &mut Vec::new(), &std::cell::OnceCell::new()).is_none());
     let components = [&other[..]];
@@ -453,9 +453,9 @@ fn issue_7292_symbolic_boundary_point_must_not_be_tested_as_rounded_f64() {
     assert!(!point_in_tri_proj(own[0], &other[0], n_other), "the actual rounded point is strictly outside");
     let c = std::array::from_fn(|k| (own[0][k] + own[1][k] + own[2][k]) / 3.0);
     let band = NearBand::from_operands(&[own], &other);
-    assert!(on_surface_normal(c, n_own, &other).is_none());
-    assert!(near_on_surface_normal(c, n_own, &own, points.each_ref(), &other, &band, &std::cell::OnceCell::new()).is_some());
-    assert!(has_nonopposed_surface(c, n_own, &own, points.each_ref(), &other, &band, &std::cell::OnceCell::new()));
+    assert!(on_surface_normal(c, n_own, &other, &[0]).is_none());
+    assert!(near_on_surface_normal(c, n_own, &own, points.each_ref(), &other, &[0], &band, &std::cell::OnceCell::new()).is_some());
+    assert!(has_nonopposed_surface(c, n_own, &own, points.each_ref(), &other, &[0], &band, &std::cell::OnceCell::new()));
     let tree = crate::kernel::broadphase::Bvh::build(&other);
     assert!(surface_normal_near_a(c, n_own, &own, points.each_ref(), &other, &tree, &band, &mut Vec::new(), &std::cell::OnceCell::new()).is_some());
     let components = [&other[..]];

@@ -21,7 +21,9 @@ import {
   type MutationStoreShape,
 } from '@ifc-lite/mutations';
 import type { HostAnchor } from './anchor.js';
-import { resolveHostAnchor } from './resolve-host.js';
+import { addHostedElementInStore } from './hosted-element.js';
+import { editHostedElementInStore } from './hosted-element-edit.js';
+import { placedBodyExtent, resolveHostAnchor } from './resolve-host.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { addOpeningToStore } from './opening.js';
 import { addHostedDoorToStore, addHostedWindowToStore } from './hosted-fill.js';
@@ -32,8 +34,9 @@ const WALL = 1222;
 const WALL_PLACEMENT = 1235;
 const STOREY = 42;
 
-async function session() {
-  const bytes = await readFile(SAMPLE);
+async function session(rewrite?: (step: string) => string) {
+  const source = await readFile(SAMPLE);
+  const bytes = rewrite ? Buffer.from(rewrite(source.toString('latin1')), 'latin1') : source;
   const store = await new IfcParser().parseColumnar(
     bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
     { disableWorkerScan: true },
@@ -112,6 +115,16 @@ describe('addOpeningToStore', () => {
       .toThrow(/shallower/);
     expect(() => addOpeningToStore(editor, host, { Position: [1, 1], Width: 1, Depth: 1 }))
       .toThrow(/is a wall/);
+  });
+
+  it('takes a CutDepth that is a slab but for rounding, and cuts all of the slab', async () => {
+    const { store, view, editor } = await session();
+    const slab = addSlabToStore(editor, resolveSpatialAnchor(store, STOREY, view), { Position: [0, 0, 3], Width: 6, Depth: 4, Thickness: 0.25 });
+    const host = resolveHostAnchor(store, slab.slabId, view);
+    const cut = (CutDepth: number) => addOpeningToStore(editor, host, { Position: [2, 1], Width: 0.8, Depth: 0.6, CutDepth }).cutDepth;
+    expect(cut(0.25 - 5e-7)).toBe(host.hostBounds!.max[2] - host.hostBounds!.min[2]);
+    expect(cut(0.3)).toBe(0.3);
+    expect(() => cut(0.25 - 2e-6)).toThrow(/shallower/);
   });
 
   it('cuts a slab authored earlier in the same session along +Z around its body', async () => {
@@ -203,5 +216,66 @@ describe('schema and unit handling', () => {
     const { editor, host } = syntheticHost({ hostBounds: null });
     expect(() => addOpeningToStore(editor, host, { Offset: 1, Width: 1, Height: 1 })).toThrow(/pass CutDepth/);
     expect(addOpeningToStore(editor, host, { Offset: 1, Width: 1, Height: 1, CutDepth: 0.4 }).cutDepth).toBe(0.4);
+  });
+
+  // 0.2 m thick; in feet neither that nor the caller's depth is a round number.
+  for (const [unit, scale] of [['m', 1], ['mm', 0.001], ['ft', 0.3048], ['in', 0.0254]] as const) for (const hostKind of ['wall', 'slab'] as const) {
+    it(`judges the CutDepth of a ${hostKind} alike in every unit (${unit})`, () => {
+      const native = (x: number) => x / scale;
+      const max = hostKind === 'wall' ? [native(5), native(0.2), native(3)] : [native(5), native(5), native(0.2)];
+      const { editor, view, host } = syntheticHost({ hostKind, lengthUnitScale: scale, hostBounds: { min: [0, 0, 0], max: max as [number, number, number] } });
+      const cut = (CutDepth: number) => addOpeningToStore(editor, host, (hostKind === 'wall'
+        ? { Offset: 1, Width: 0.9, Height: 2, CutDepth } : { Position: [1, 1, 0], Width: 0.9, Depth: 0.9, CutDepth }) as never).cutDepth;
+      for (const depth of [0.2, 0.199999]) expect(cut(depth)).toBeGreaterThanOrEqual(native(0.2));
+      expect(cut(0.3) * scale).toBeCloseTo(0.3, 9);
+      const before = view.getNewEntities().length;
+      expect(() => cut(0.199998)).toThrow(/shallower/);
+      expect(view.getNewEntities()).toHaveLength(before);
+    });
+  }
+});
+
+describe('wall support after placing or sliding an opening (#15251)', () => {
+  const clearOpenings = (step: string) => step.replace(/^#(1328|1457)=IFCRELVOIDSELEMENT.*$/gm, '');
+  const params = { Offset: 8, Width: 0.9, Height: 2, Sill: 0 };
+  for (const depth of [0.6, 0.8]) for (const kind of ['door', 'window'] as const) {
+    it(`keeps the ${kind} in the ${depth} m section when its cut alone would fit the thin section`, async () => {
+      const { store, view, editor } = await session(step => clearOpenings(step).replace(/^#1252=.*$/m,
+        `#1252=IFCCARTESIANPOINTLIST2D(((0.,0.),(10.,0.),(10.,${depth}),(6.,${depth}),(6.,0.2),(0.,0.2),(0.,0.)));`));
+      const { expressId, openingId } = addHostedElementInStore(store, editor, WALL, { kind, params });
+      // In the opening frame +Z is host -Y, measured from the far face of the cut.
+      const footprint = () => {
+        const cut = placedBodyExtent(store, openingId, view)!;
+        const fill = placedBodyExtent(store, expressId, view)!;
+        return [cut.min[0] + 0.45, cut.max[1] - fill.max[2], cut.max[1] - fill.min[2]];
+      };
+      const expected = [8, depth / 2 - 0.025, depth / 2 + 0.025];
+      closeTo(footprint(), expected);
+      const writes = view.getMutations().length;
+      expect(() => editHostedElementInStore(store, editor, expressId, { Offset: 3 })).toThrow(/outside the wall/);
+      closeTo(footprint(), expected);
+      expect(view.getMutations()).toHaveLength(writes);
+      editHostedElementInStore(store, editor, expressId, { Offset: 7 });
+      closeTo(footprint(), [7, expected[1], expected[2]]);
+    });
+  }
+
+  it('rejects an empty span between two extrusions on add and move', async () => {
+    const { store, view, editor } = await session(step => clearOpenings(step)
+      .replace(/^#1252=.*$/m, '#1252=IFCCARTESIANPOINTLIST2D(((0.,0.),(4.,0.),(4.,0.2),(0.,0.2),(0.,0.)));')
+      .replace(/^#1261=.*$/m, `#99001=IFCCARTESIANPOINT((6.,0.,0.));
+#99002=IFCAXIS2PLACEMENT3D(#99001,#1257,#1258);
+#99003=IFCEXTRUDEDAREASOLID(#1255,#99002,#1254,3.);
+#1261=IFCSHAPEREPRESENTATION(#15,'Body','SweptSolid',(#1260,#99003));`));
+    for (const kind of ['door', 'window', 'opening'] as const) {
+      expect(() => addHostedElementInStore(store, editor, WALL, { kind, params: { ...params, Offset: 5 } })).toThrow(/gap in the wall/);
+    }
+    expect(view.getNewEntities()).toEqual([]);
+    const { openingId } = addHostedElementInStore(store, editor, WALL, { kind: 'opening', params });
+    const before = placedBodyExtent(store, openingId, view);
+    expect(() => editHostedElementInStore(store, editor, openingId, { Offset: 5 })).toThrow(/gap in the wall/);
+    expect(placedBodyExtent(store, openingId, view)).toEqual(before);
+    editHostedElementInStore(store, editor, openingId, { Offset: 3 });
+    expect(placedBodyExtent(store, openingId, view)!.min[0]).toBeCloseTo(2.55, 6);
   });
 });

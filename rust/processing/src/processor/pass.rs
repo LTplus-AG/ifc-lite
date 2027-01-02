@@ -41,10 +41,9 @@ pub(super) struct PassContext<'c> {
     pub(super) entity_index: ProcessingIndex,
     pub(super) unit_scale: f64,
     pub(super) rtc_offset: (f64, f64, f64),
-    /// Resolved once on the warm shared decoder and seeded into every
-    /// per-element decoder, which is cold-cached: without it every arc-bearing
-    /// element would re-pay an O(file) IFCPROJECT scan.
     pub(super) seed_plane_angle_to_radians: f64,
+    pub(super) project_units: crate::project_units::ProjectUnitPlan,
+    pub(super) extra_mapped_item_caches: Vec<ifc_lite_geometry::SharedMappedItemCache>,
     pub(super) quality: TessellationQuality,
     /// Door topology reads Reference-only openings (#12540).
     pub(super) reference_openings: bool,
@@ -161,7 +160,7 @@ impl<'c> PassContext<'c> {
         // renderer to instance in the site frame too, verified in a browser; #4118
         // part B deliberately does not touch it.
         let instancing_plan: Option<ifc_lite_geometry::MappedInstancePlan> =
-            (req.instancing && req.retain_meshes && coord_space != MeshCoordinateSpace::SiteLocal)
+            (req.instancing && req.retain_meshes && coord_space != MeshCoordinateSpace::SiteLocal && facts.project_units.is_uniform())
                 .then(|| {
                     Arc::new(
                         mapped_item_plan
@@ -196,6 +195,8 @@ impl<'c> PassContext<'c> {
             unit_scale,
             rtc_offset,
             seed_plane_angle_to_radians: facts.unit_scales.plane_angle_to_radians,
+            extra_mapped_item_caches: (1..facts.project_units.class_count()).map(|_| GeometryRouter::new_mapped_item_cache()).collect(),
+            project_units: facts.project_units.clone(),
             quality: req.quality,
             reference_openings: req.door_topology,
             drop_non_finite: req.drop_non_finite,
@@ -213,8 +214,6 @@ impl<'c> PassContext<'c> {
             indexed_colour_split_ids,
             raw_instance_collector: std::sync::Mutex::new(Vec::new()),
             worker_point_caches: new_worker_point_caches(),
-            // Sized identically to `worker_point_caches`: memoizes each worker's
-            // resolved placements and representation contexts across the model.
             worker_decoder_caches: new_worker_decoder_caches(),
             cancel: req.cancel.clone(),
             foreign_resource_scope: std::sync::atomic::AtomicBool::new(false),

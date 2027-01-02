@@ -6,11 +6,29 @@ use ifc_lite_landxml::{
     classify_landxml_version, parse_landxml_tin_with_cancel, LandXmlCancellation,
     LandXmlCancellationFlag, LandXmlCapabilityDiagnosticCode, LandXmlCrossSectionPointDataFormat,
     LandXmlDiagnosticCode, LandXmlLimits, LandXmlProfileKind, LandXmlSurface,
-    LandXmlTerrainDiagnosticCode, LandXmlTopologyOrigin, LandXmlVersionCapability,
-    LandXmlVerticalCurveKind, LANDXML_10_NAMESPACE, LANDXML_11_NAMESPACE, LANDXML_12_NAMESPACE,
+    LandXmlTerrainDiagnostic, LandXmlTerrainDiagnosticCode, LandXmlTopologyOrigin,
+    LandXmlVersionCapability, LandXmlVerticalCurveKind, LANDXML_10_NAMESPACE, LANDXML_11_NAMESPACE,
+    LANDXML_12_NAMESPACE,
 };
 use quick_xml::{events::Event, Reader};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+// Compile the validator in this test crate with a counting predicate that
+// forwards to the real one. The linked LandXML library uses the predicate directly.
+extern crate geometry_predicates as robust_predicates;
+extern crate self as geometry_predicates;
+#[path = "../src/terrain_validation.rs"]
+mod terrain_validation;
+
+thread_local! {
+    static SPLIT_ORIENTATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn orient2d(a: [f64; 2], b: [f64; 2], point: [f64; 2]) -> f64 {
+    SPLIT_ORIENTATIONS.set(SPLIT_ORIENTATIONS.get() + 1);
+    robust_predicates::orient2d(a, b, point)
+}
 
 #[test]
 fn pr_5106_quick_xml_events_expose_utf8_strings() {
@@ -257,6 +275,60 @@ fn issue_5043_preserves_positive_near_collinear_slope_faces_and_repeat_determini
         assert!((elevation - (northing + 2.0 * easting)).abs() < 1e-9);
     }
     Ok(())
+}
+
+#[test]
+fn issue_15259_only_tests_orientation_inside_inclusive_segment_bounds() {
+    use terrain_validation::{validate_split_elevations, SplitElevationValidationError};
+
+    let mut vertices = [
+        (5_200_000.0, 650_020.0, 20.0),
+        (5_200_000.0, 650_000.0, 0.0),
+        (5_200_000.0, 649_990.0, 99.0), // Collinear extension.
+        (5_200_001.0, 650_005.0, 99.0), // In range on easting only.
+        (5_200_000.0, 650_030.0, 99.0),
+        (5_200_000.0, 650_005.0, 5.0), // On the zero-width northing range.
+    ];
+    let segments = [(0, 1)];
+    let mut polls = 0;
+    SPLIT_ORIENTATIONS.set(0);
+    let result = validate_split_elevations(&vertices, &segments, &mut || {
+        polls += 1;
+        Ok(())
+    });
+    assert!(result.is_ok());
+    assert_eq!(polls, vertices.len());
+    assert_eq!(
+        SPLIT_ORIENTATIONS.get(),
+        1,
+        "only the in-bounds split needs orientation"
+    );
+
+    vertices[5].2 = 6.0;
+    let result = validate_split_elevations(&vertices, &segments, &mut || Ok(()));
+    assert!(matches!(
+        result,
+        Err(SplitElevationValidationError::Diagnostic(diagnostic))
+            if diagnostic.code == LandXmlTerrainDiagnosticCode::ConflictingElevation
+    ));
+
+    // The last poll cancels before the conflicting split reaches orientation.
+    SPLIT_ORIENTATIONS.set(0);
+    polls = 0;
+    let result = validate_split_elevations(&vertices, &segments, &mut || {
+        polls += 1;
+        if polls == vertices.len() {
+            return Err(ifc_lite_geometry::TerrainCdtError::Cancelled);
+        }
+        Ok(())
+    });
+    assert!(matches!(
+        result,
+        Err(SplitElevationValidationError::Progress(
+            ifc_lite_geometry::TerrainCdtError::Cancelled
+        ))
+    ));
+    assert_eq!(SPLIT_ORIENTATIONS.get(), 0);
 }
 
 #[test]

@@ -350,6 +350,7 @@ export function decodeOpfsMeta(
 
   const storeData: IfcStoreData = {
     schemaVersion: table.schemaVersion,
+    sourceKind: 'step',
     entityCount: table.entityCount,
     fileSize: table.fileSize,
     parseTime: 0,

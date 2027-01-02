@@ -83,6 +83,7 @@ impl RectParam {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn shell(host: &Mesh, indices: &[u32]) -> Mesh {
     let mut positions = Vec::new();
     let mut normals = Vec::new();

@@ -7,7 +7,10 @@
  */
 
 import type { ShapelessEdit } from './overlay-revisions.js';
-import { attached, type DetachedSets } from './detached-sets.js';
+import { attached, withSetRecordId, type DetachedSets } from './detached-sets.js';
+import { quantityOwners } from './set-rename-ownership.js';
+import { readOverrideName, type SetRenameContext } from './set-rename-edits.js';
+import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { findQuantityInBaseSets, rememberQuantitySource } from './base-qset-lookup.js';
@@ -16,7 +19,8 @@ import { inheritedFileUnit, keptExplicitUnit, resolveRecordedQuantityUnit, settl
 export { settlePendingQuantityUnits };
 import { ownUnitSize, type RecordedUnit } from './quantity-unit-size.js';
 export { deleteQuantityOverlay, deleteQuantitySetOverlayOp } from './quantity-member-delete.js';
-import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
+import { findNamedMember, upsertNamedMember } from './overlay-member-index.js';
+import { overlayRowKey, overlayRowsOfSet } from './overlay-row-key.js';
 import { dropReplacedQuantities } from './replaced-set-members.js';
 import { historyRows, type QuantityRow } from './set-history-rows.js';
 import {
@@ -24,7 +28,7 @@ import {
   type Mutation, type QuantityMutation, type SetOverlaySnapshot,
 } from './types.js';
 
-export interface QuantityOverlayContext {
+export interface QuantityOverlayContext extends Pick<SetRenameContext, 'attributeMutations' | 'positionalAttrMutations' | 'newEntities'> {
   detachedSets: DetachedSets;
   originalQuantitySets(id: number): QuantitySet[];
   modelId: string;
@@ -32,6 +36,7 @@ export interface QuantityOverlayContext {
   quantityKeysByEntity: Map<number, Set<string>>;
   quantityTargets: Map<string, readonly [string, string]>;
   deletedQsets: Set<string>;
+  deletedQsetRecords?: DeletedSetRecords;
   newQsets: Map<number, Map<string, QuantitySet>>;
   refuseParameterValues: (entityId: number, name: string, action: string) => void;
   resolveBaseEntityId: (entityId: number) => number;
@@ -43,6 +48,31 @@ export interface QuantityOverlayContext {
   captureSetOverlay: (kind: 'quantity', entityId: number, setName: string) => SetOverlaySnapshot;
   stampSetOverlay: (mutation: Mutation, before: SetOverlaySnapshot) => void;
   pushHistory: (mutation: Mutation) => void;
+}
+
+/** Give each file record its own edits before applying member claims.
+ * A redirect to #17 RQ.W must never replace a direct edit to #16 RQ.W.
+ * Fresh names absent from the file are still listed by newQsets. */
+function quantityRowsForRead(ctx: QuantityOverlayContext, id: number, sets: QuantitySet[]) {
+  const keys = ctx.quantityKeysByEntity.get(id);
+  if (!keys?.size || sets.length < 2 || (!ctx.attributeMutations.size && !ctx.positionalAttrMutations.size)) return;
+  const eligible = sets.filter(set => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, id, set));
+  const owners = quantityOwners(eligible, setId => readOverrideName(ctx, setId));
+  if (!owners.stale) return;
+  const byRecord = new Map<QuantitySet, Map<string, QuantityMutation>>();
+  for (const key of keys) {
+    const edit = ctx.quantityMutations.get(key);
+    const target = ctx.quantityTargets.get(key);
+    if (!edit || !target || !owners.file.has(target[0])) continue;
+    const owner = owners.owner(target[0], target[1], edit.retainedSetId);
+    if (!owner) continue;
+    let rows = byRecord.get(owner);
+    if (!rows) byRecord.set(owner, rows = new Map());
+    const address = overlayRowKey(id, owner.name, target[1]);
+    // A later write through the live name supersedes this record's retained row.
+    if (edit.retainedSetId === undefined || !rows.has(address)) rows.set(address, edit);
+  }
+  return byRecord;
 }
 
 /** Merge base quantity sets with overlay mutations and newly created quantity sets. */
@@ -59,7 +89,12 @@ export function readQuantitiesForEntity(
     ? attached(ctx.detachedSets, entityId, 'quantity', baseProvider(ctx.resolveBaseEntityId(entityId)),
       () => ctx.originalQuantitySets(entityId))
     : ctx.getBaseQuantitiesForEntity(entityId);
-  const claims = computeSetClaims(baseQsets, qset => qset.quantities);
+  const byRecord = quantityRowsForRead(ctx, entityId, baseQsets);
+  const claims = byRecord ? undefined : computeSetClaims(
+    baseQsets,
+    qset => qset.quantities,
+    qset => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, qset),
+  );
 
   const checkPending = baseProvider !== undefined || ctx.hasQuantityBase();
   const resolvePendingRow = (qsetName: string, quantName: string, qType: QuantityType, mutation: QuantityMutation, own: Quantity | undefined): QuantityMutation => {
@@ -69,16 +104,17 @@ export function readQuantitiesForEntity(
   };
 
   for (const qset of baseQsets) {
-    if (ctx.deletedQsets.has(`${entityId}:${qset.name}`)) continue;
+    if (isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, qset)) continue;
     seenQsets.add(qset.name);
 
+    const rows = byRecord ? byRecord.get(qset) ?? new Map<string, QuantityMutation>() : ctx.quantityMutations;
     const mutatedQuantities = mutatedMembersForInstance<QuantitySet, Quantity, QuantityMutation, Quantity>(
       entityId,
       qset,
       qset.quantities,
-      claims,
-      ctx.quantityMutations,
-      ctx.quantityKeysByEntity.get(entityId),
+      claims ?? computeSetClaims([qset], set => set.quantities),
+      rows,
+      byRecord ? new Set(rows.keys()) : ctx.quantityKeysByEntity.get(entityId),
       (q, mutation) => {
         const effective = resolvePendingRow(qset.name, q.name, (mutation.quantityType ?? q.type) as QuantityType, mutation, q);
         return {
@@ -102,7 +138,7 @@ export function readQuantitiesForEntity(
     );
 
     if (mutatedQuantities.length > 0 || includeEmptyInstances) {
-      result.push({ name: qset.name, globalId: qset.globalId, quantities: mutatedQuantities });
+      result.push(withSetRecordId(qset, { name: qset.name, globalId: qset.globalId, quantities: mutatedQuantities }));
     }
   }
 
@@ -118,14 +154,14 @@ export function readQuantitiesForEntity(
           }
         }
       }
-      result.push(qset);
+      result.push({ ...qset, quantities: qset.quantities.map(q => ({ ...q })) });
     }
   }
 
   if (baseQsets.length && ctx.quantityKeysByEntity.has(entityId)) {
     // A deleted member can still regain its file unit. A deleted set cannot.
-    rememberQuantitySource(result, ctx.deletedQsets.size
-      ? baseQsets.filter(set => !ctx.deletedQsets.has(`${entityId}:${set.name}`))
+    rememberQuantitySource(result, ctx.deletedQsets.size || ctx.deletedQsetRecords?.has(entityId)
+      ? baseQsets.filter(set => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, set))
       : baseQsets);
   }
   return result;
@@ -208,7 +244,10 @@ export function writeQuantityOverlay(
   const key = overlayRowKey(entityId, qsetName, quantName);
   const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
 
-  const own = ctx.deletedQsets.has(`${entityId}:${qsetName}`) ? undefined : findQuantityInBaseSets(baseQsets, qsetName, quantName);
+  const liveBaseQsets = baseQsets.filter(q => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, q));
+  const qsetExistsInBase = liveBaseQsets.some(q => q.name === qsetName);
+  const setMasked = !qsetExistsInBase && ctx.deletedQsets.has(`${entityId}:${qsetName}`);
+  const own = setMasked ? undefined : findQuantityInBaseSets(liveBaseQsets, qsetName, quantName);
   const existing = ctx.quantityMutations.get(key);
   const hasSource = ctx.hasQuantityBase();
   let effectiveRecorded = typeof requested === 'object' && requested !== null ? requested : undefined;
@@ -222,10 +261,11 @@ export function writeQuantityOverlay(
   const fromFile = resolved?.fromFile ?? false;
   const unit = resolved ? resolved.unit : (requested as string | null | undefined);
 
+  const existingNewQset = ctx.newQsets.get(entityId)?.get(qsetName);
   const before = quantityHistoryBefore(
     existing,
-    baseQsets,
-    ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName),
+    setMasked ? [] : liveBaseQsets, // A new set takes nothing from the deleted one, no unit either (#14827).
+    findNamedMember(existingNewQset?.quantities, quantName),
     qsetName,
     quantName,
     own,
@@ -244,8 +284,8 @@ export function writeQuantityOverlay(
   const rowSiScale = effectiveUnit !== undefined && ownUnitSize(own, qType, effectiveUnit) === undefined
     ? recordedScale : undefined;
 
-  const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
-  const qsetExistsInNew = ctx.newQsets.get(entityId)?.has(qsetName);
+  // `qsetExistsInBase` resolved above against unmasked base sets.
+  const qsetExistsInNew = existingNewQset !== undefined;
 
   if (!qsetExistsInBase && !qsetExistsInNew) {
     let entityQsets = ctx.newQsets.get(entityId);
@@ -257,11 +297,8 @@ export function writeQuantityOverlay(
       name: qsetName,
       quantities: [{ name: quantName, type: qType, value, unit: effectiveUnit }],
     });
-  } else if (qsetExistsInNew) {
-    const qset = ctx.newQsets.get(entityId)!.get(qsetName)!;
-    const idx = qset.quantities.findIndex(q => q.name === quantName);
-    if (idx >= 0) qset.quantities[idx] = { name: quantName, type: qType, value, unit: effectiveUnit };
-    else qset.quantities.push({ name: quantName, type: qType, value, unit: effectiveUnit });
+  } else if (existingNewQset) {
+    upsertNamedMember(existingNewQset.quantities, { name: quantName, type: qType, value, unit: effectiveUnit });
   }
 
   ctx.setQuantityMutation(entityId, key, {
@@ -331,10 +368,5 @@ export function removeQuantityMutationOverlay(
     entityQsets.delete(qsetName);
     if (entityQsets.size === 0) ctx.newQsets.delete(entityId);
   }
-  deleteRowsOfSet(ctx, entityId, qsetName);
-}
-
-function deleteRowsOfSet(ctx: QuantityOverlayContext, entityId: number, qsetName: string): void {
-  const prefix = overlayRowPrefix(entityId, qsetName);
-  for (const key of ctx.quantityKeysByEntity.get(entityId) ?? []) if (key.startsWith(prefix)) ctx.deleteQuantityMutation(entityId, key);
+  for (const key of overlayRowsOfSet(ctx.quantityKeysByEntity.get(entityId), entityId, qsetName)) ctx.deleteQuantityMutation(entityId, key);
 }

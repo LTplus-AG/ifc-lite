@@ -20,6 +20,7 @@ import { createRoomSpatialContext } from './room-spatial-context';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import { IfcParser } from '@ifc-lite/parser';
 import { prepareAppearanceSerialization } from '@/lib/appearance/serialization';
+import { assertBoundInPlace, bindStoredModels, readStoredModels, withStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import { mapStepSchema } from '@/lib/export/artifact-naming';
 import { packagePortableIfcAsync } from '@/lib/export/portable-ifc';
 import type { CollabSeedInput, CollabSeedModel } from './owner-seed';
@@ -192,6 +193,10 @@ export function buildShareSeed(
  * IfcAnnotation roots and every representation row they own. Materialize and
  * reparse changed models once, then let the existing seed path use that
  * self-consistent store/id space for both entity paths and meshes.
+ *
+ * A model reopened from its stored copy has no flat mesh in memory, so they
+ * are read back here. Throws a `ModelShapesUnreadableError`, whose message is
+ * for the user, rather than share such a model without some of its shapes.
  */
 export async function prepareShareSeed(
   models: ReadonlyMap<string, FederatedModel>,
@@ -201,6 +206,8 @@ export async function prepareShareSeed(
   georefMutations?: ReadonlyMap<string, GeorefMutationDataLike>,
 ): Promise<CollabSeedInput> {
   const seed = buildShareSeed(models, activeModelId, scope, georefMutations);
+  const bound = bindStoredModels(seed.models.filter((item) => !item.isIfcx).map((item) => item.modelId));
+  const stored = bound && await readStoredModels(bound);
   for (const item of seed.models) {
     if (item.isIfcx) continue;
     const view = mutationViews.get(item.modelId);
@@ -242,6 +249,13 @@ export async function prepareShareSeed(
         ? new TextEncoder().encode(artifact.content)
         : artifact.content;
       item.portableStepSourceFormat = artifact.ext === 'ifczip' ? 'ifczip' : 'step';
+    }
+  }
+  if (bound && stored) {
+    assertBoundInPlace(bound);
+    for (const item of seed.models) {
+      const geometry = bound.has(item.modelId) ? models.get(item.modelId)?.geometryResult : undefined;
+      if (geometry) item.meshes = withStoredFlatMeshes(geometry, stored, item.modelId).meshes;
     }
   }
   return seed;

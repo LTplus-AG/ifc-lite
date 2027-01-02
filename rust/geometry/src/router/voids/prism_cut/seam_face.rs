@@ -56,6 +56,8 @@ impl Conflicts<'_> {
     }
 
     pub(super) fn retriangulate(&self, mut mesh: Mesh, fans: &[Range<usize>]) -> Option<Mesh> {
+        let restored_set = mesh.restored_index_set();
+        let mut new_restored = Vec::new();
         let previous = std::mem::take(&mut mesh.indices);
         let mut next = Vec::with_capacity(previous.len());
         let mut cursor = 0;
@@ -71,15 +73,42 @@ impl Conflicts<'_> {
             {
                 continue;
             }
+            if let Some(ref set) = restored_set {
+                let dst = next.len() / 3;
+                let src = cursor / 3;
+                for t in src..range.start / 3 {
+                    if set.contains(&(t as u32)) {
+                        new_restored.push((dst + (t - src)) as u32);
+                    }
+                }
+            }
             next.extend_from_slice(&previous[cursor..range.start]);
+            let fan_out_start = (next.len() / 3) as u32;
             interior_fan(self, &mut mesh, fan, &mut next)?;
+            if let Some(ref set) = restored_set {
+                if (range.start / 3..range.end / 3).any(|t| set.contains(&(t as u32))) {
+                    new_restored.extend(fan_out_start..(next.len() / 3) as u32);
+                }
+            }
             cursor = range.end;
         }
         if cursor == 0 {
             return None;
         }
+        if let Some(ref set) = restored_set {
+            let dst = next.len() / 3;
+            let src = cursor / 3;
+            for t in src..previous.len() / 3 {
+                if set.contains(&(t as u32)) {
+                    new_restored.push((dst + (t - src)) as u32);
+                }
+            }
+        }
         next.extend_from_slice(&previous[cursor..]);
         mesh.indices = next;
+        if restored_set.is_some() {
+            mesh.restored_needles = new_restored;
+        }
         Some(mesh)
     }
 }
@@ -272,5 +301,50 @@ mod tests {
             "the unsafe centroid is not selected"
         );
         assert!(!conflicts.splits_existing_edge(center));
+    }
+
+    #[test]
+    fn interior_fan_retriangulate_remaps_restored_needles() {
+        let mut mesh = Mesh::new();
+        for p in [
+            [0.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [1.5, 1.5, 0.0],
+            [0.0, 3.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ] {
+            mesh.add_vertex(nalgebra::Point3::from(p), nalgebra::Vector3::z());
+        }
+        // Fan occupies tris 0..2 (indices 0..6); trailing face occupies tri 2 (indices 6..9).
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        mesh.add_triangle(0, 1, 4);
+        let keys = [VertexKey::BitsZeroFolded, VertexKey::GridMul(1.0e3)];
+        let prior = keys.map(|key| EdgeLedger::build(&mesh, key, Degenerate::SkipTriangle));
+        let increased = keys.map(|key| {
+            let a = key.point([0.0, 0.0, 0.0]).unwrap();
+            let m = key.point([1.5, 1.5, 0.0]).unwrap();
+            (key, [(a.min(m), a.max(m))].into_iter().collect())
+        });
+        let conflicts = Conflicts {
+            increased,
+            existing: [(keys[0], &prior[0]), (keys[1], &prior[1])],
+        };
+
+        let fan = 0..6;
+        let mut trailing = mesh.clone();
+        trailing.restored_needles = vec![2];
+        let out_trailing = conflicts
+            .retriangulate(trailing, std::slice::from_ref(&fan))
+            .expect("retriangulated");
+        assert_eq!(out_trailing.triangle_count(), 5, "2-tri fan grows to 4 tris (+2)");
+        assert_eq!(out_trailing.restored_needles, vec![4], "trailing face 2 shifts to 4 (+2)");
+
+        let mut fan_marked = mesh;
+        fan_marked.restored_needles = vec![0, 2];
+        let out_fan = conflicts
+            .retriangulate(fan_marked, std::slice::from_ref(&fan))
+            .expect("retriangulated");
+        assert_eq!(out_fan.restored_needles, vec![0, 1, 2, 3, 4], "fan spreads across 0..4 and trailing shifts to 4");
     }
 }

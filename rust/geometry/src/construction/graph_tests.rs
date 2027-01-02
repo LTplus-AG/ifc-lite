@@ -162,6 +162,35 @@ fn committed_csg_fixture_matches_raw_production_buffers_and_diagnostics() {
     }
 }
 
+/// #14799: the planned graph and the production walk agree on which empty
+/// operand is a loss: one that is empty as authored is none.
+#[test]
+fn issue_14799_an_operand_empty_as_authored_matches_production_diagnostics() {
+    use crate::processors::BooleanClippingProcessor;
+    const BLOCKS: &str = "#1=IFCBLOCK($,1.,1.,1.);#2=IFCBLOCK(#3,1.,1.,1.);#3=IFCAXIS2PLACEMENT3D(#4,$,$);\
+        #4=IFCCARTESIANPOINT((3.,0.,0.));#5=IFCBLOCK($,2.,2.,2.);#6=IFCPOLYLINE(());\
+        #7=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#6);#8=IFCEXTRUDEDAREASOLID(#7,$,$,$);";
+    for (inner, outer, losses) in [
+        ("INTERSECTION.,#1,#2", "DIFFERENCE.,#5,#10", 0),
+        ("INTERSECTION.,#1,#2", "UNION.,#10,#5", 0),
+        ("DIFFERENCE.,#1,#5", "DIFFERENCE.,#5,#10", 0),
+        // #8 has no outline: it meshes empty with nothing said about why.
+        ("INTERSECTION.,#1,#8", "DIFFERENCE.,#5,#10", 1),
+    ] {
+        let source = format!("{BLOCKS}#10=IFCBOOLEANRESULT(.{inner});#11=IFCBOOLEANRESULT(.{outer});");
+        let mut decoder = EntityDecoder::new(&source);
+        let entity = decoder.decode_by_id(11).unwrap();
+        let boolean = BooleanClippingProcessor::new();
+        let expected = boolean.process(&entity, &mut decoder, &IfcSchema::new(), TessellationQuality::Medium).unwrap();
+        let result = GeometryRouter::new().plan_construction_items(&mut EntityDecoder::new(&source), &[11], 1)
+            .unwrap().evaluate().unwrap();
+        let diagnostics = boolean.take_bool_failures();
+        assert_eq!(diagnostics.len(), losses, "{inner} / {outer}: {diagnostics:?}");
+        assert_eq!(result.diagnostics[0], diagnostics, "{inner} / {outer}");
+        assert!((volume(&result.definitions[0]) - 8.).abs() < 1e-6 && (volume(&expected) - 8.).abs() < 1e-6);
+    }
+}
+
 #[test]
 fn empty_first_operations_skip_numeric_second_without_orphaning_later_roots() {
     let mut source = "#1=IFCPOLYLINE(());#2=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#1);\

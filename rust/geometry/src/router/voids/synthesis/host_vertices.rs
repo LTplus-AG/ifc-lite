@@ -75,9 +75,9 @@
 //! * The step is not widened where f32 is itself coarser than the grid
 //!   (coordinates past 256 units). Two roundings can differ by more than a
 //!   step there, and such a pair is left alone. No model was measured there.
-//! * It does not decide whether the opening removes anything. An opening that
-//!   fills a hole exactly is still cut; it no longer misses the hole's
-//!   corners.
+//! * It does not decide whether the opening removes anything. One that fills a
+//!   hole exactly can still be cut, beside others that have to be
+//!   (`prism_cut::idle`); it no longer misses the hole's corners.
 
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::aabb::Aabb3f32;
@@ -136,7 +136,8 @@ fn depth_edges(cutter: &Mesh, depth: Vector3<f64>) -> Vec<(Cell, Cell)> {
 /// opening that shares no corner with its host. Where two host vertices snap
 /// to one position, the first in the host's order supplies the coordinates;
 /// the kernel's snap makes them the same vertex either way.
-pub(in crate::router::voids) fn reconcile_with_host_vertices(
+#[cfg(test)]
+fn reconcile_with_host_vertices(
     mut cutter: Mesh,
     host: &Mesh,
     depth: Vector3<f64>,

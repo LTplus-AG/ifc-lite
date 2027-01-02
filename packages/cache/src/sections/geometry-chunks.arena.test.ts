@@ -24,7 +24,7 @@ function meshes(): MeshData[] {
   return Array.from({ length: 300 }, (_, i) => {
     const v = 3 + (i % 50);
     return { expressId: i + 1, positions: Float32Array.from({ length: v * 3 }, (_, k) => i + k / 7), normals: new Float32Array(v * 3).fill(i % 3),
-      indices: Uint32Array.from({ length: v * 2 }, (_, k) => (k * 5) % v), color: [0.1, 0.2, 0.3, 1], ifcType: 'IfcWall'.slice(0, 3 + (i % 5)) } as MeshData;
+      indices: Uint32Array.from({ length: v * 3 }, (_, k) => (k * 5) % v), color: [0.1, 0.2, 0.3, 1], ifcType: 'IfcWall'.slice(0, 3 + (i % 5)) } as MeshData;
   });
 }
 

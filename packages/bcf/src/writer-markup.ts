@@ -39,6 +39,30 @@ export function snapshotExt(viewpoint: BCFViewpoint): 'png' | 'jpg' {
 }
 
 /**
+ * True when a BCF 3.0 viewpoint carries a writable snapshot and no
+ * visualization-info payload (no camera, components, lines, clipping planes,
+ * or bitmaps). BCF 3.0 `markup.xsd` allows omitting `<Viewpoint>`
+ * (`Viewpoint minOccurs="0"`), avoiding a camera-less `.bcfv` file that
+ * BCF 3.0 `visinfo.xsd` rejects, while BCF 2.1 keeps writing `.bcfv`.
+ */
+export function isSnapshotOnlyViewpoint(
+  viewpoint: BCFViewpoint,
+  snapshot: Uint8Array | undefined,
+  version: '2.1' | '3.0',
+): boolean {
+  return (
+    version === '3.0' &&
+    snapshot !== undefined &&
+    !viewpoint.perspectiveCamera &&
+    !viewpoint.orthogonalCamera &&
+    !viewpoint.components &&
+    !(viewpoint.lines && viewpoint.lines.length > 0) &&
+    !(viewpoint.clippingPlanes && viewpoint.clippingPlanes.length > 0) &&
+    !(viewpoint.bitmaps && viewpoint.bitmaps.length > 0)
+  );
+}
+
+/**
  * Resolve a viewpoint's snapshot to the exact bytes/string that will be
  * written to the archive, or `undefined` when there is nothing writable --
  * computed once, up front, so both the markup `<Snapshot>` reference and the
@@ -268,8 +292,11 @@ export function writeMarkupFile(
         const filename = viewpointFileNames[i].viewpointFile;
         const snapshotName = `${viewpointFileNames[i].snapshotBase}.${snapshotExt(viewpoint)}`;
 
+        const snapshotOnly = isSnapshotOnlyViewpoint(viewpoint, snapshotBytes[i], version);
         let v = `\n${indent}<${viewpointEntryTag} Guid="${escapeXml(bcfGuid(viewpoint.guid, version))}">`;
-        v += `\n${indent}  <Viewpoint>${filename}</Viewpoint>`;
+        if (!snapshotOnly) {
+          v += `\n${indent}  <Viewpoint>${filename}</Viewpoint>`;
+        }
         // Driven off the ALREADY-resolved snapshot bytes (see
         // writeTopicFolder), not off `viewpoint.snapshot`/`snapshotData`'s
         // mere presence -- so this reference is only emitted when the entry

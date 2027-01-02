@@ -1229,7 +1229,7 @@ const tileAt = (tileId: number, at: number) => encodeTilePayload({
  */
 function serveStreamingIndex({
   open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, scout = Promise.resolve(), release = Promise.resolve(),
-  fails = () => undefined, unplacedAt,
+  fails = () => undefined, unplacedAt, projectIds,
 }: {
   open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number;
   scout?: Promise<void>; release?: Promise<void>;
@@ -1237,9 +1237,11 @@ function serveStreamingIndex({
   fails?: (kind: string) => { name: string; error: string } | undefined;
   /** The scan finds no position for any object, and gives its usual box for that. The tiles 1, 2, ... are 10 m boxes at these places. */
   unplacedAt?: readonly number[];
+  /** Named by the scan, and in the saved index, when there are several. */
+  projectIds?: number[];
 } & Awaited<ReturnType<typeof makeWarmFixture>>) {
   const warm = open === 'warm'
-    ? { ...warmPayload, manifest: { ...warmPayload.manifest, lengthScale, totalEntities, ...(unplacedAt && { ...NOWHERE, tileCount: unplacedAt.length }) },
+    ? { ...warmPayload, manifest: { ...warmPayload.manifest, lengthScale, totalEntities, ...(projectIds && { projectIds }), ...(unplacedAt && { ...NOWHERE, tileCount: unplacedAt.length }) },
       spatialTreeBuf: spatialTree, ...(unplacedAt && { tilesMetaBuf: serializeTilesMeta(unplacedTiles(unplacedAt)) }) }
     : { hit: false };
   const none = new Uint32Array(0);
@@ -1272,7 +1274,7 @@ function serveStreamingIndex({
           blocks, knownRepMapIds: none, stripeHashes: ['0123456789abcdef'], spatialTree: { nodes },
           tiles: unplacedAt ? unplacedTiles(unplacedAt) : [{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }],
           ...(unplacedAt ? NOWHERE : { boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1] }),
-          totalEntities, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+          totalEntities, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0, ...(projectIds && { projectIds }),
         } });
       }, (error: Error) => reply({ kind: 'error', error: error.message }));
       else if (msg.id !== undefined) reply({ id: msg.id, ok: true });
@@ -1356,6 +1358,7 @@ for (const [open, scanFails] of [['cold', false], ['cold', true], ['warm', false
       markGlobalRendererConfigured(renderer);
       setGlobalRendererRef({ current: renderer });
       useViewerStore.getState().clearAllModels();
+      localStorage.setItem('ifc-lite:properties:section:model-technical-details', 'open');
       const panel = render(createElement(LoadedModelInfo));
       const row = (label: string) => [...panel.querySelectorAll('.inspector-kv')]
         .find((el) => el.children[0]?.textContent === label)?.children[1]?.textContent;
@@ -1975,7 +1978,7 @@ async function withTwoProjects(
     const fixture = await makeWarmFixture(`mixed-${open}.ifc`, 21, twoProjects(second));
     const nodes = [1, 2].map((expressId) => (
       { expressId, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'P', parentId: 0, containedCount: 0 }));
-    serveStreamingIndex({ ...fixture, lengthScale: 1, ...gates, open, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+    serveStreamingIndex({ ...fixture, lengthScale: 1, ...gates, open, nodes, spatialTree: tree.serializeSpatialTree({ nodes }), projectIds: [1, 2] });
     const { renderer } = makeStubRenderer(device);
     markGlobalRendererConfigured(renderer);
     setGlobalRendererRef({ current: renderer });
@@ -2167,3 +2170,70 @@ for (const open of ['cold', 'warm'] as const) {
     });
   });
 }
+
+it('opens the model on a cold scan and warns the user when repeated records could not be resolved (#14979)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const fixture = await makeWarmFixture('unresolved-dups.ifc', 100);
+    const empty = new Uint32Array();
+    const preamble = new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;");
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 ** 3, usage: 0 }), persist: async () => true },
+    });
+    Object.defineProperty(globalThis, 'Worker', {
+      configurable: true,
+      value: class {
+        onmessage?: (event: MessageEvent) => void;
+        postMessage(msg: { id?: number; kind?: string }) {
+          queueMicrotask(() => {
+            if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+            else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, hit: false } }));
+            else if (msg.kind === 'beginCold') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, folder: 'm_test' } }));
+            else if (msg.kind === 'scout') {
+              this.onmessage?.(new MessageEvent('message', { data: {
+                kind: 'scoutDone',
+                scout: {
+                  schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
+                  blocks: fixture.blocks, preamble, firstProductIds: empty, repMapIds: empty,
+                  voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty,
+                  matKeys: empty, matVals: empty, typeKeys: empty, typeVals: empty,
+                  window0BoundsMin: [0, 0, 0], window0BoundsMax: [1, 1, 1],
+                },
+              } }));
+            } else if (msg.kind === 'scanFull') {
+              this.onmessage?.(new MessageEvent('message', { data: { kind: 'scanBatch', batch: {}, bytesScanned: fixture.file.size, totalEntities: 1 } }));
+              this.onmessage?.(new MessageEvent('message', { data: {
+                kind: 'scanComplete',
+                result: {
+                  totalEntities: 1, oversizedIdCount: 0, truncatedRecordCount: 0, totalProducts: 0,
+                  stripeHashes: ['0123456789abcdef'], knownRepMapIds: empty,
+                  blocks: fixture.blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1],
+                  spatialTree: { nodes: [], truncated: false }, unresolvedDuplicates: true,
+                },
+              } }));
+            } else this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+          });
+        }
+        terminate() {}
+      },
+    });
+    const { renderer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    try {
+      const outcome = await loadUnboundedIfc({
+        file: fixture.file, modelId: 'unresolved-dups', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('unresolved-dups'),
+        publish: () => {}, settle: () => {}, onError: message => assert.fail(message),
+      });
+      assert.equal(outcome, 'handled');
+      await waitFor(() => useViewerStore.getState().models.get('unresolved-dups')?.metadataLoadState === 'lazy', 'index installed');
+      const notice = translate('unboundedStreaming.warning.unresolvedDuplicates');
+      assert.ok(getToasts().some(item => item.message === notice), 'user sees unresolved duplicates notice');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});

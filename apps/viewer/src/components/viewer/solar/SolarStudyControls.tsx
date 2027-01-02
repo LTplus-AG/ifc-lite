@@ -6,6 +6,8 @@ import { useId, useState, useSyncExternalStore } from 'react';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Field } from '@/components/ui/field';
+import { CompactSelect } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { setStudyEnabled } from '@/lib/solar-enable';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
@@ -77,16 +79,14 @@ function PlaybackControls() {
         </fieldset>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <label className="flex items-center gap-1.5">
-          {t('viewportLighting.sunStudyControls.speed')}
-          <select className="rounded border bg-background px-1 py-1" value={speed} onChange={(event) => {
+        <Field label={t('viewportLighting.sunStudyControls.speed')} className="flex-row items-center gap-1.5"
+          labelClassName="text-xs font-normal">
+          <CompactSelect className="w-auto px-1" value={speed} onValueChange={value => {
             const state = useViewerStore.getState();
             state.setSolarPlaying(false);
-            state.setSolarPlaybackSpeed(Number(event.currentTarget.value));
-          }}>
-            {[0.25, 0.5, 1, 2, 4].map((value) => <option key={value} value={value}>{number.format(value)}×</option>)}
-          </select>
-        </label>
+            state.setSolarPlaybackSpeed(value);
+          }} options={[0.25, 0.5, 1, 2, 4].map(value => ({ value, label: `${number.format(value)}×` }))} />
+        </Field>
         <label className="flex items-center gap-1.5">
           <Checkbox disabled={!located && !daylightOnly} checked={daylightOnly} onCheckedChange={(on) => {
             const state = useViewerStore.getState();
@@ -144,8 +144,8 @@ function SceneControls({ onReset }: { onReset: () => void }) {
       {allowed && <Button type="button" variant="toggle" size="segment" className="min-h-7" disabled={!worldAvailable && !osmEnabled} aria-pressed={osmEnabled} onClick={() => {
         if (!isFeatureEnabled('privacy.third-party')) return;
         const state = useViewerStore.getState();
-        state.setSolarPlaying(false);
         if (!state.cesiumAvailable) return;
+        state.setSolarPlaying(false);
         if (!state.cesiumEnabled || osmEnabled) toggleWorldContext();
         if (!osmEnabled && useViewerStore.getState().cesiumEnabled) state.setCesiumDataSource('osm-buildings');
       }}>

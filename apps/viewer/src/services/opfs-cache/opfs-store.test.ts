@@ -8,6 +8,7 @@ import { encodeInstancedShard } from '@ifc-lite/geometry';
 import { compressSource } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, type SceneSnapshot } from '@ifc-lite/renderer';
 import { QUOTA_HEADROOM_BYTES } from '../ifc-cache.js';
+import { isOutOfMemory } from './out-of-memory.js';
 import type { OpfsWorkerCall, OpfsWorkerRequest, OpfsWorkerResponse } from './opfs-io.worker.js';
 import {
   computeHeadHash,
@@ -216,7 +217,7 @@ describe('OPFS worker manifest transactions', () => {
     function openFile(files: Map<string, ArrayBuffer>, name: string, create = false) {
       if (!files.has(name) && !create) throw new DOMException(name, 'NotFoundError');
       return {
-        async getFile() { return { async arrayBuffer() { return files.get(name)?.slice(0) ?? new ArrayBuffer(0); } }; },
+        async getFile() { return { async arrayBuffer() { if (outOfMemory) throw new RangeError('Array buffer allocation failed'); return files.get(name)?.slice(0) ?? new ArrayBuffer(0); } }; },
         async createWritable() {
           let bytes = new ArrayBuffer(0);
           return {
@@ -258,6 +259,7 @@ describe('OPFS worker manifest transactions', () => {
       },
     };
 
+    let outOfMemory = false;
     const locks = new Map<string, Promise<unknown>>();
     const held = new Set<string>();
     const readers = new Map<string, number>();
@@ -347,6 +349,19 @@ describe('OPFS worker manifest transactions', () => {
           manifestFiles.set('manifest.bak', manifestBytes(valid));
           assert.deepEqual(await read(0), valid);
         }
+        await send(0, { kind: 'clearAll' });
+      });
+
+      await t.test('#14787 tells memory that ran out apart from a missing file, for which the entry would be deleted', async () => {
+        const written = await write(0, 'large');
+        assert.ok(written.kind === 'manifest' && written.written);
+        const readFiles = () => send(0, { kind: 'readFiles', dirName: written.manifest.entries.large.dirName, files: ['gpu.bin'] });
+        outOfMemory = true;
+        let reply: OpfsWorkerResponse;
+        try { reply = await readFiles(); } finally { outOfMemory = false; }
+        assert.ok(reply.kind === 'error', reply.kind);
+        assert.equal(isOutOfMemory(new Error(reply.message)), true, 'the page can tell it by the message');
+        assert.equal((await readFiles()).kind, 'fileReady');
         await send(0, { kind: 'clearAll' });
       });
 

@@ -144,4 +144,121 @@ impl EntityDecoder<'_> {
         self.refused_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
             .drain().collect()
     }
+
+    /// Fast, zero-allocation refusal check for a skipped `(id, start, end)`
+    /// span. When the raw bytes are provably free of unrepresentable reals
+    /// (under [`Self::with_strict_reals`]), width-limit breaches, and active
+    /// read-failure tracking, returns without tokenizing or touching the entity
+    /// cache; otherwise delegates to [`Self::decode_at_with_id`] so
+    /// `refused_record_ids()` matches full decoding exactly.
+    #[inline]
+    pub fn check_span_refusal(&mut self, id: u32, start: usize, end: usize) {
+        if self.span_may_refuse(start, end) {
+            let _ = self.decode_at_with_id(id, start, end);
+        }
+    }
+
+    /// [`Self::check_span_refusal`] by entity ID for callers holding IDs rather
+    /// than byte spans.
+    #[inline]
+    pub fn check_id_refusal(&mut self, id: u32) {
+        if (self.entity_index.is_some() || self.is_injected_override(id))
+            && self.cache.contains_key(&id)
+        {
+            return;
+        }
+        if self.read_failures.is_some() {
+            let _ = self.decode_by_id(id);
+            return;
+        }
+        let Some(raw) = self.get_raw_bytes(id) else {
+            return;
+        };
+        if raw_record_may_refuse(raw, self.strict_reals) {
+            let _ = self.decode_by_id(id);
+        }
+    }
+
+    /// Whether `(start, end)` could possibly trigger a refusal or read-failure
+    /// diagnostic when decoded.
+    #[inline]
+    pub fn span_may_refuse(&self, start: usize, end: usize) -> bool {
+        if self.read_failures.is_some() {
+            return true;
+        }
+        self.content
+            .get(start..end)
+            .is_some_and(|raw| raw_record_may_refuse(raw, self.strict_reals))
+    }
+}
+
+/// Conservative, zero-allocation check for whether a raw STEP record could
+/// trigger [`Error::UnrepresentableReal`] or [`Error::RecordTooWide`].
+///
+/// Returns `false` only when the record is provably below both width budgets
+/// and (when `check_reals` is set) contains no ASCII digits outside `'...'`
+/// string literals and `#<digits>` entity references. Any ambiguity returns
+/// `true` so the caller falls back to full decoding.
+fn raw_record_may_refuse(raw: &[u8], check_reals: bool) -> bool {
+    if !check_reals && raw.len() < 2 * crate::limits::MAX_STEP_RECORD_ATTRIBUTES {
+        return false;
+    }
+    if raw.len() >= crate::limits::MAX_STEP_RECORD_TOKENS {
+        return true;
+    }
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            b'(' => {
+                i += 1;
+                break;
+            }
+            b'/' if raw.get(i + 1) == Some(&b'*') => return true,
+            b'\'' => return true,
+            _ => i += 1,
+        }
+    }
+    if i >= raw.len() {
+        return true;
+    }
+    let mut depth = 0usize;
+    let mut top_commas = 0usize;
+    while i < raw.len() {
+        match raw[i] {
+            b'\'' => match crate::step_encoding::step_string_literal_end(raw, i) {
+                Some(next) => {
+                    i = next;
+                    continue;
+                }
+                None => return true,
+            },
+            b'/' if raw.get(i + 1) == Some(&b'*') => return true,
+            b'#' => {
+                i += 1;
+                while i < raw.len() && raw[i].is_ascii_digit() {
+                    i += 1;
+                }
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            b',' => {
+                if depth == 0 {
+                    top_commas += 1;
+                    if top_commas >= crate::limits::MAX_STEP_RECORD_ATTRIBUTES {
+                        return true;
+                    }
+                }
+            }
+            b'0'..=b'9' if check_reals => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    true
 }

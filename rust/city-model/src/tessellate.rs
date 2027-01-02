@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::bag::{check_boundary_edges, PlaneBand, SourcePrecision};
+use crate::decimals::plane_band;
 use crate::limits::{check, Budget};
 use crate::quantize::{check_surface, localize, widest_view, Movement};
 use crate::{CityError, CityMesh};
@@ -157,6 +158,18 @@ fn quantize_and_validate_triangles(
     Ok((local.into_flattened(), indices))
 }
 
+/// What the source says about the rounding of its vertices.
+#[derive(Clone, Copy)]
+pub(crate) enum Rounding {
+    /// Nothing. Only the strict tolerance applies.
+    Unknown,
+    /// The grid that a 3DBAG page declares. It applies to every surface.
+    Page(SourcePrecision),
+    /// Coordinates are multiples of this, by their decimals. Only surfaces
+    /// outside the strict tolerance need it.
+    Step(f64),
+}
+
 pub(crate) struct SurfaceOutput {
     pub index_count: usize,
     pub accepted_band: Option<PlaneBand>,
@@ -169,7 +182,7 @@ pub(crate) fn append_surface(
     origin: &mut Option<Point>,
     mesh: &mut CityMesh,
     budget: &mut Budget<'_>,
-    precision: Option<SourcePrecision>,
+    rounding: Rounding,
 ) -> Result<SurfaceOutput, CityError> {
     let rings = surface_rings(surface, vertices, budget)?;
     let n = normal(&rings[0])?;
@@ -185,17 +198,18 @@ pub(crate) fn append_surface(
         (min.min(distance), max.max(distance))
     });
     let exceeds_strict = min.abs().max(max) > span * 1e-6;
-    let accepted_band = match precision {
-        Some(grid) => {
+    let accepted_band = match rounding {
+        Rounding::Page(grid) => {
             let band = grid.plane_band(n, min, max)?;
             exceeds_strict.then_some(band)
         }
-        None if exceeds_strict => {
+        _ if !exceeds_strict => None,
+        Rounding::Step(step) => Some(plane_band(&points, n, step)?),
+        Rounding::Unknown => {
             return Err(CityError::Invalid(
                 "non-planar surface exceeds relative tolerance 1e-6".into(),
             ));
         }
-        None => None,
     };
     let project = |r: &[Point]| {
         r.iter()
@@ -243,7 +257,10 @@ pub(crate) fn append_surface(
         (n, axes),
         base,
         budget.limits.max_bytes,
-        accepted_band.is_some(),
+        // Not for decimals: published roofs have vertices along straight edges.
+        // A triangle between them can face away, but is no wider than twice the
+        // band, and one such sliver is no reason to leave out the whole roof.
+        matches!(rounding, Rounding::Page(_)) && accepted_band.is_some(),
     )?;
     // Charged only now: a refused surface adds nothing to the output.
     budget.output(points.len(), indices.len())?;

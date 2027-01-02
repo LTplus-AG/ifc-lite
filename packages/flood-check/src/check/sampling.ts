@@ -19,7 +19,7 @@
  * would start reading flow paths that do not touch the façade.
  */
 
-import { closestOutlinePoint, nearestRing, outsideBy, signedDistance, type PreparedFootprint } from '../region.js';
+import { closestOutlinePoint, nearestRing, outsideBy, sampleDirections, signedDistance, type PreparedFootprint } from '../region.js';
 import type { CandidateFact } from '../model/facts.js';
 import {
   CELL_NO_RUNOFF,
@@ -133,8 +133,12 @@ export function planSamples(candidate: CandidateFact, fp: PreparedFootprint, s: 
   let rejected = 0;
   for (const ring of s.ringDistances) {
     for (let k = 0; k < s.directions; k++) {
-      const a = (2 * Math.PI * k) / s.directions;
-      const p = { x: anchor.x + ring * Math.cos(a), y: anchor.y + ring * Math.sin(a) };
+      const direction = s.directions === sampleDirections.length ? sampleDirections[k] : undefined;
+      const angle = direction ? 0 : (2 * Math.PI * k) / s.directions;
+      const p = {
+        x: anchor.x + ring * (direction?.x ?? Math.cos(angle)),
+        y: anchor.y + ring * (direction?.y ?? Math.sin(angle)),
+      };
       // No footprint (null): every ring point is taken; nothing is known to be inside, and the footprint withholds.
       if (outsideBy(fp, p, s.minOutsideDistance) !== false) points.push({ point: p, ring });
       else rejected++;
@@ -194,12 +198,10 @@ export function terrainSamplerFromGrid(grid: TerrainGrid, options: { verticalAcc
       const ty = fy - r0;
       // Only nodes with a non-zero weight count, so a no-data neighbour does not poison an exact hit.
       let h = 0;
-      for (const [c, r, weight] of [
-        [c0, r0, (1 - tx) * (1 - ty)],
-        [c0 + 1, r0, tx * (1 - ty)],
-        [c0, r0 + 1, (1 - tx) * ty],
-        [c0 + 1, r0 + 1, tx * ty],
-      ] as const) {
+      for (let i = 0; i < 4; i++) {
+        const c = i & 1 ? c0 + 1 : c0;
+        const r = i >= 2 ? r0 + 1 : r0;
+        const weight = (i & 1 ? tx : 1 - tx) * (i >= 2 ? ty : 1 - ty);
         if (weight === 0) continue;
         const v = grid.values[r * grid.width + c];
         if (v === undefined || !Number.isFinite(v)) return null;

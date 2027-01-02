@@ -12,7 +12,7 @@
  *  1. the federation id offset (`applyFederationOffsetToMesh`, as at
  *     finalize), so express ids are global;
  *  2. the JS origin shift, when the load needed one on top of the wasm RTC
- *     (`CoordinateHandler.shiftPositions`, same outlier rule);
+ *     (`CoordinateHandler.shiftMesh`, the call the load makes);
  *  3. for a model the federation re-aligned onto another model's CRS
  *     ('same-crs' / 'reprojected'), the same `alignGeometryToReference` the
  *     load ran, from the model's pre-alignment frame, into the reference the
@@ -70,7 +70,7 @@ export function applyLoadFrame(meshes: MeshData[], model: FederatedModel): void 
   const shift = sourceCoordinateInfo(model)?.originShift;
   for (const mesh of meshes) {
     applyFederationOffsetToMesh(mesh, model.idOffset);
-    if (!isZero(shift)) coordinateHandler.shiftPositions(mesh.positions, shift!);
+    if (!isZero(shift)) coordinateHandler.shiftMesh(mesh, shift!);
   }
 }
 

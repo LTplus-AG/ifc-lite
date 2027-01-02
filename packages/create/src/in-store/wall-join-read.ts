@@ -18,6 +18,7 @@
 import { wallBaseSolid } from './edit/wall-base-solid.js';
 import { createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { orderedWallJoinCandidates } from './wall-join-order.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import type { WallJoinTarget } from './wall-join-apply.js';
@@ -153,7 +154,7 @@ function wallReader(store: IfcDataStore, view: MutablePropertyView | null | unde
 function readWallBase(store: IfcDataStore, view: MutablePropertyView | null | undefined, wallId: number,
   reader = wallReader(store, view)) {
   const wall = reader.entity(wallId);
-  if (!wall || !WALL_TYPES.has(wall.type.toUpperCase())) return null;
+  if (!wall || !WALL_TYPES.has(wall.type.toUpperCase()) || elementUnitRefusal(store, view, wallId)) return null;
 
   // Placement: the wall's Location and RefDirection (explicit: the join keeps the frame).
   const placementId = refId(wall.attributes[5]);
@@ -180,9 +181,11 @@ function readWallBase(store: IfcDataStore, view: MutablePropertyView | null | un
   const representationIds = (productShape.attributes[2] as unknown[]).map(refId);
   if (representationIds.length === 0 || representationIds.some((id) => id === null)) return null;
   const ids = representationIds as number[];
-  const repOf = (identifier: string) => ids.find((id) => reader.entity(id)?.attributes[1] === identifier) ?? null;
-  const bodyRepId = repOf('Body') ?? ids[0];
-  const axisRepId = repOf('Axis');
+  const bodyReps = ids.filter((id) => reader.entity(id)?.attributes[1] === 'Body');
+  if (bodyReps.length > 1) return null;
+  const bodyRepId = bodyReps[0] ?? (ids.length === 1 ? ids[0] : null);
+  if (bodyRepId === null) return null;
+  const axisRepId = ids.find((id) => reader.entity(id)?.attributes[1] === 'Axis') ?? null;
   return { reader, placement, axisPlacementId, locationPointId, refDirectionId, location, dir, productShapeId, ids, bodyRepId, axisRepId };
 }
 
@@ -233,7 +236,7 @@ function readWallJoinRecord(
   if (!base) return null;
   const { reader, placement, axisPlacementId, locationPointId, refDirectionId, location, dir, productShapeId, ids, bodyRepId, axisRepId } = base;
   const bodyItems = reader.entity(bodyRepId)?.attributes[3];
-  const solidId = wallBaseSolid(reader, view, wallId, Array.isArray(bodyItems) && bodyItems.length > 0 ? refId(bodyItems[0]) : null);
+  const solidId = wallBaseSolid(reader, view, wallId, Array.isArray(bodyItems) && bodyItems.length === 1 ? refId(bodyItems[0]) : null);
   const solid = solidId === null ? null : reader.entity(solidId);
   if (solidId === null || solid?.type.toUpperCase() !== 'IFCEXTRUDEDAREASOLID') return null;
   const profileId = refId(solid.attributes[0]);

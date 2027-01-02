@@ -23,9 +23,8 @@ export interface MatchOptions {
    * The actual value's declared type is string-flavoured (IfcLabel,
    * IfcText, IfcIdentifier, …): disable the numeric/boolean coercion
    * fallback in `matchSimpleValue`/`matchEnumeration` so an
-   * exact-string comparison is the only way to match (#6117). The
-   * property facet is the only caller that knows enough about the
-   * value's declared type to set this.
+   * exact-string comparison is the only way to match (#6117). This
+   * applies to text properties, classification names and codes.
    */
   stringOnly?: boolean;
 }

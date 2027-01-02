@@ -37,7 +37,7 @@ const end = 'ENDSEC;END-ISO-10303-21;';
 const wasmPath = new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url);
 const skip = !existsSync(wasmPath) && 'Run pnpm build:wasm to exercise real sparse tiles';
 
-async function run(records: string, products: Uint32Array, source = geometry) {
+async function run(records: string, products: Uint32Array, source = geometry, discoverOrigin = false) {
   const wasm = await import('@ifc-lite/wasm');
   wasm.initSync({ module: readFileSync(wasmPath) });
   const { scoutFile } = await import('./unbounded-file-scan.js');
@@ -46,13 +46,14 @@ async function run(records: string, products: Uint32Array, source = geometry) {
   const scout = await scoutFile(file);
   const lookup = scoutLookup(scout);
   const visited = new Set<number>();
+  const task = { tileId: 1, productIds: products, originYup: [0, 0, 0] as [number, number, number], discoverOrigin };
   const result = await meshSparseTile({
     file, index: EntityBlockIndex.fromSerialized(scout.blocks),
     lookup(ids) {
       for (const id of ids) visited.add(id);
       return lookup(ids);
     },
-  }, scout, { tileId: 1, productIds: products, originYup: [0, 0, 0] });
+  }, scout, task);
   assert.equal(result.missingDependencies, 0);
   assert.equal(result.missingProducts.length, 0);
   assert.equal(result.failedProducts.length, 0);
@@ -113,6 +114,22 @@ describe('real scanner to sparse tile (#13165)', { skip }, () => {
     assert.equal(group.instances.length, products.length * 56);
     const view = new DataView(group.instances.buffer, group.instances.byteOffset, group.instances.byteLength);
     assert.deepEqual(Array.from(products, (_, i) => view.getUint32(i * 56 + 52, true)), Array.from(products));
+  });
+
+  it('requests a split when a later batch of unplaced products needs a distant origin (#14994)', async () => {
+    const ids = Uint32Array.from({ length: 33 }, (_, i) => i + 100);
+    const walls = Array.from(ids, id => `#${id}=IFCWALL($,$,$,$,$,$,#${id === 132 ? 54 : 23},$);`).join('');
+    const far = `
+#50=IFCCARTESIANPOINT((2000000.,0.,0.));
+#51=IFCAXIS2PLACEMENT3D(#50,#2,#3);
+#52=IFCEXTRUDEDAREASOLID(#20,#51,#2,2.0);
+#53=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#52));
+#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));`;
+    const source = geometry.slice(0, geometry.indexOf('#24='));
+    await assert.rejects(run(far + walls, ids, source, true), /IFC tile mesh budget exceeded/);
+    const { tile } = await run(far + walls, ids.slice(32), source, true);
+    assert.equal(tile.originYup[0], 2_000_000);
+    assert.deepEqual([...tile.productIds], [132]);
   });
 
   it('splits a batch on side-data budget RangeError and isolates a single oversized product', async () => {

@@ -221,6 +221,7 @@ function resolveGeorefLinearParams(georeference: DxfExportGeoreference): {
     georeference.mapConversion,
     mapUnitScale,
     georeference.coordinateInfo,
+    lengthUnitScale,
   );
   // Guard the pathological IfcMapConversion.Scale = 0 (or negative/NaN):
   // getEffectiveAxisScales passes an explicit 0 through, which would

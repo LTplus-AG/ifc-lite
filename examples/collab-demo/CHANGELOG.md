@@ -1,5 +1,19 @@
 # ifc-lite-collab-demo
 
+## 1.0.18
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/collab@0.14.1
+
+## 1.0.17
+
+### Patch Changes
+
+- Updated dependencies [[`b8284a4`](https://github.com/LTplus-AG/ifc-lite/commit/b8284a4240a797c76319142d427375ffa2aab1e8), [`a747f4d`](https://github.com/LTplus-AG/ifc-lite/commit/a747f4da5d7c6298524da1d42b2aeec8d1fe9d4f), [`0176677`](https://github.com/LTplus-AG/ifc-lite/commit/0176677392886796932f6b1d5c90d70d9993dd56), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`0176677`](https://github.com/LTplus-AG/ifc-lite/commit/0176677392886796932f6b1d5c90d70d9993dd56), [`969600d`](https://github.com/LTplus-AG/ifc-lite/commit/969600d119c6838eb61b6e856bf26cd3b2d7418c), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`f760319`](https://github.com/LTplus-AG/ifc-lite/commit/f760319c5884a2243123329f1289f6430d3cc3ed), [`6a9b187`](https://github.com/LTplus-AG/ifc-lite/commit/6a9b187f8e41e0ef4ff208b3dcd6b0415e0947b4), [`377ad27`](https://github.com/LTplus-AG/ifc-lite/commit/377ad274c2fe5506c0bfc67808a712072045a459)]:
+  - @ifc-lite/collab@0.14.0
+
 ## 1.0.16
 
 ### Patch Changes

@@ -10,6 +10,7 @@
 import { Globe } from 'lucide-react';
 import type { GeoreferenceInfo } from '@ifc-lite/parser';
 import { useTranslation } from '@/i18n';
+import { hasUnreadableProjectUnit } from '@/lib/geo/effective-georef';
 import { GeorefRow } from './georef-rows';
 
 /**
@@ -21,7 +22,9 @@ export function isReadOnlyCoordinateOperation(georef: GeoreferenceInfo | null | 
   return georef?.source === 'rigidOperation'
     // An ePSet_RigidOperation reports the ePSet source; its operation says what it is.
     || georef?.mapConversion?.operation === 'rigidOperation'
-    || Boolean(georef?.projectedCRS?.wellKnownText);
+    || Boolean(georef?.projectedCRS?.wellKnownText)
+    // The check below the data says why (`notJudgedUnreadable`).
+    || hasUnreadableProjectUnit(georef);
 }
 
 function Notice({ children }: { children: React.ReactNode }) {
@@ -53,7 +56,7 @@ export function GeorefReadOnlyNotices({ georef, schemaNotice }: {
             : t('properties.georef.unsupportedSchemaNotice')}
         </Notice>
       )}
-      {isReadOnlyCoordinateOperation(georef) && <Notice>{t('properties.georef.coordinateOperationReadOnlyNotice')}</Notice>}
+      {isReadOnlyCoordinateOperation(georef) && !hasUnreadableProjectUnit(georef) && <Notice>{t('properties.georef.coordinateOperationReadOnlyNotice')}</Notice>}
     </>
   );
 }

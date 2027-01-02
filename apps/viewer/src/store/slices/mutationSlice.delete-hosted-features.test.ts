@@ -158,6 +158,39 @@ for (const [name, remove] of CALLERS) describe(`deleting a host takes its featur
     assert.deepEqual(hidden(), []);
   });
 
+  it('brings back records that have no published id, without an error, and takes them out again on redo (#14903)', async (t) => {
+    await seed();
+    const state = useViewerStore.getState, { toGlobalId } = state(), errors: string[] = [];
+    t.after(() => useViewerStore.setState({ toGlobalId }));
+    remove(WALL);
+    const deleted = state().undoStacks.get(MODEL)!.filter(({ type }) => type === 'DELETE_ENTITY').map(({ entityId }) => entityId);
+    const products = [WALL, OPENING, PROJECTION, MARKING], plain = deleted.filter(id => !products.includes(id));
+    assert.ok(plain.length > 0, 'its placement, shape and relationships go with it');
+    // As in a room model that was built again: the registry refuses the records it has not published.
+    useViewerStore.setState({ toGlobalId: (modelId, id) => {
+      if (plain.includes(id)) throw new Error(`Local ID ${id} is not published for model ${modelId}`);
+      return toGlobalId(modelId, id);
+    } });
+    t.mock.method(console, 'error', (message: unknown) => { errors.push(String(message)); });
+    const gone = () => deleted.filter(id => state().mutationViews.get(MODEL)!.isDeleted(id));
+
+    state().undo(MODEL);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(gone(), []);
+    assert.deepEqual(drawn(), [WALL, OTHER_WALL, PROJECTION, MARKING, SHARED_MARKING]);
+    state().redo(MODEL);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(gone(), deleted);
+    assert.deepEqual(hidden(), []);
+  });
+
+  it('leaves nothing hidden after undo of deleting a record that is never drawn (#14903)', async () => {
+    await seed();
+    assert.equal(remove(62), true);
+    useViewerStore.getState().undo(MODEL);
+    assert.deepEqual(hidden(), []);
+  });
+
   it('hides an opening that got its shape in the session', async () => {
     await seed();
     modelEditTarget(useViewerStore.getState(), MODEL)!.editor.setPositionalAttribute(OPENING, 6, '#80');

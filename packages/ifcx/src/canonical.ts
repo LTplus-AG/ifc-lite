@@ -127,7 +127,7 @@ export function canonicalizeLayer(file: IfcxFile): Uint8Array {
   // verified against `file.header.id` after publishing.
   delete header.id;
   const manifest = header[PROVENANCE_KEY];
-  if (manifest && typeof manifest === 'object') {
+  if (manifest && typeof manifest === 'object' && !Array.isArray(manifest)) {
     const cleaned: Record<string, unknown> = { ...(manifest as Record<string, unknown>) };
     delete cleaned.signatures;
     header[PROVENANCE_KEY] = cleaned;
@@ -148,15 +148,13 @@ function stripDerivedAttributes(node: IfcxNode): IfcxNode {
     key.startsWith(IFCLITE_ATTR.DERIVED)
   );
   if (!hasDerived) return node;
-  const attributes: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(node.attributes)) {
-    if (key.startsWith(IFCLITE_ATTR.DERIVED)) continue;
-    attributes[key] = value;
-  }
+  const kept = Object.entries(node.attributes).filter(
+    ([key]) => !key.startsWith(IFCLITE_ATTR.DERIVED)
+  );
   const out: IfcxNode = { path: node.path };
   if (node.children) out.children = node.children;
   if (node.inherits) out.inherits = node.inherits;
-  if (Object.keys(attributes).length > 0) out.attributes = attributes;
+  if (kept.length > 0) out.attributes = Object.fromEntries(kept);
   return out;
 }
 

@@ -176,21 +176,22 @@ function chunkCountOf(buffer: ArrayBuffer): number {
 }
 
 /**
- * Cut the buffer through the MIDDLE of chunk 1 so chunk 0 decodes cleanly and
- * chunk 1 throws. Chopping a fixed number of bytes off the tail is not enough:
- * that only breaks the LAST chunk, which a superseded load never reaches (the
- * in-loop guard breaks out first), so the error path would never run.
+ * Corrupt chunk 1's payload in-place while retaining valid outer section bounds
+ * so metadata validation succeeds, chunk 0 decodes and lands cleanly, and
+ * chunk 1 throws during streaming decode.
  */
-function truncateThroughSecondChunk(buffer: ArrayBuffer): ArrayBuffer {
+function corruptSecondChunk(buffer: ArrayBuffer): ArrayBuffer {
   const { open, section } = openGeometry(buffer);
-  assert.ok(open.chunks.length >= 2, 'need at least two chunks to truncate the second');
+  assert.ok(open.chunks.length >= 2, 'need at least two chunks to corrupt the second');
   const first = open.chunks[0];
   const second = open.chunks[1];
   assert.ok(
     second.byteOffset >= first.byteOffset + first.byteLength,
     'chunk 0 must be stored entirely before chunk 1',
   );
-  return buffer.slice(0, section.offset + second.byteOffset + Math.ceil(second.byteLength / 2));
+  const copy = buffer.slice(0);
+  new Uint8Array(copy, section.offset + second.byteOffset, second.byteLength).fill(0xff);
+  return copy;
 }
 
 // ─── Harness: the real hook, rendered ────────────────────────────────────
@@ -429,7 +430,7 @@ describe('loadFromCache — a superseded load writes nothing (#2301)', () => {
     // NEWER model's, so rolling it back would blank the file the user is
     // looking at — and this load's own fallback reparse is abandoned anyway.
     const entry = await buildCacheEntry({ withShards: false });
-    const truncated = truncateThroughSecondChunk(entry.buffer as ArrayBuffer);
+    const corrupted = corruptSecondChunk(entry.buffer as ArrayBuffer);
     useViewerStore.setState({ geometryResult: null });
     let stale = false;
     const unsubscribe = useViewerStore.subscribe((s) => {
@@ -437,11 +438,11 @@ describe('loadFromCache — a superseded load writes nothing (#2301)', () => {
     });
     let result: CacheLoadResult;
     try {
-      result = await load({ ...entry, buffer: truncated }, () => stale);
+      result = await load({ ...entry, buffer: corrupted }, () => stale);
     } finally {
       unsubscribe();
     }
-    assert.ok(stale, 'a chunk must have landed before the truncated one threw');
+    assert.ok(stale, 'a chunk must have landed before the corrupted one threw');
     assert.equal(result.success, false);
     // Whatever is in the slot at this point belongs to the load that owns it,
     // not to this one — it must still be there.
@@ -612,15 +613,24 @@ describe('loadFromCache — bounding controls: the fix must not disable caching'
     assert.ok(useViewerStore.getState().ifcDataStore, 'the data store must be written');
   });
 
-  it('a truncated entry still rolls partial geometry back for the load that OWNS the slot', async () => {
-    // The other half of the rollback guard — and the proof that the truncated
-    // fixture really does throw mid-stream (without that, the superseded-load
-    // version of this test would pass vacuously).
+  it('a corrupt mid-stream entry still rolls partial geometry back for the load that OWNS the slot', async () => {
+    // The other half of the rollback guard — and the proof that the corrupted
+    // fixture really does land chunk 0 before throwing mid-stream.
     const entry = await buildCacheEntry({ withShards: false });
-    const truncated = truncateThroughSecondChunk(entry.buffer as ArrayBuffer);
+    const corrupted = corruptSecondChunk(entry.buffer as ArrayBuffer);
     useViewerStore.setState({ geometryResult: null });
-    const result = await load({ ...entry, buffer: truncated }, () => false);
-    assert.equal(result.success, false, 'a truncated entry must fail the load');
+    let landed = false;
+    const unsubscribe = useViewerStore.subscribe((s) => {
+      if (s.geometryResult && s.geometryResult.meshes.length > 0) landed = true;
+    });
+    let result: CacheLoadResult;
+    try {
+      result = await load({ ...entry, buffer: corrupted }, () => false);
+    } finally {
+      unsubscribe();
+    }
+    assert.ok(landed, 'chunk 0 must have landed before chunk 1 threw');
+    assert.equal(result.success, false, 'a corrupt entry must fail the load');
     assert.equal(
       snapshot().geometryResultIsNull,
       true,

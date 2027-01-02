@@ -15,10 +15,12 @@ import { geometryForOwningModel } from '../owningModelMeshes.js';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import { extentAlong, storeyMoveInModel } from '@/lib/model-placement/copy-offset';
 import { alignedMove } from '@/lib/model-placement/displayed-move';
+import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { revealAddedGeometryInModelView } from './authoredGeometryCompletion.js';
 import { copyElements, copySources, withHostedFillings } from '@/lib/commands/modeling/copy-elements';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
+import { drawRoomElement } from './roomElementGeometry.js';
 import { applyDuplicatePreAlignmentBaseline } from './mutation-duplicate-prealign.js';
 import { newMutationBatchId } from './mutation-batch-tags.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
@@ -102,7 +104,9 @@ export const createDuplicateActions = (set: MutationSet, get: MutationGet, api: 
     const owningMeshes = owningGeometry?.meshes.filter((m) => shownSet.has(m.expressId)).map((m) => modelRotationBaker.inModelFrame(m));
     const meshed = new Set(owningMeshes?.map((m) => m.expressId));
     const boxes = shownGlobalIds.flatMap((id) => {
-      const box = meshed.has(id) || !owningGeometry ? undefined : modelRotationBaker.instancedBoundsInModelFrame(owningGeometry, id);
+      const box = meshed.has(id) || !owningGeometry ? undefined
+        : storedFlatRenderBox(state, modelId, id) // its mesh is in the stored copy of a reopened model (#14770)
+          ?? modelRotationBaker.instancedBoundsInModelFrame(owningGeometry, id);
       return box && [...box.min, ...box.max].every(Number.isFinite) ? [box] : [];
     });
     // The copy is offset along the axes of its storey, and those may be turned in the model, and
@@ -131,11 +135,14 @@ export const createDuplicateActions = (set: MutationSet, get: MutationGet, api: 
     for (const id of copied.meshed) {
       const source = copied.copiedFrom.get(id);
       if (source === undefined) continue;
+      // In a joined room, an element drawn from its records also reaches the others; a mesh added here alone would not (#14903).
+      if (drawRoomElement(get, modelId, id)) continue;
       const sourceGlobalId = toGlobalIdFromModels(state.models, modelId, source);
       const clonedMeshes = cloneMeshesWithOffset(owningMeshes, sourceGlobalId, toGlobalIdFromModels(state.models, modelId, id), sceneDelta);
       if (clonedMeshes.length === 0) continue;
       get().appendGeometryBatch(modelId, clonedMeshes);
       applyDuplicatePreAlignmentBaseline(set, modelId, sourceGlobalId, clonedMeshes.length, { x: modelDelta[0], y: modelDelta[1], z: modelDelta[2] });
+      if (dataStore.sharedFile && !state.models.get(modelId)?.preAlignment) get().mirrorEntityGeometry(modelId, id, clonedMeshes);
     }
     remeshAfterCommit(get, modelId, batchId, copied.meshed, 'created');
 

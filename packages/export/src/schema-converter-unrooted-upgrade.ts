@@ -3,7 +3,8 @@
 import { StructuralDiagnostics } from './schema-converter-structural-diagnostics.js';
 import type { InverseClaims } from './merged-inverse-claims.js';
 import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
-import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { splitStepListBody, splitTopLevelStepArguments } from './step-argument-parser.js';
+import { unwrapReferenceListSlot } from './step-reference-list-slot.js';
 import { frameArgs, stepRecordHead, stepRecordFrame, withFrameArgs, type StepRecordFrame } from './step-record-frame.js';
 import { forEachExpressRef, referencesAnyExpressId } from './step-ref-scan.js';
 import { isRootedEntityType, missingTypeRoute, VERBATIM_UPGRADE } from './schema-untranslatable.js';
@@ -13,14 +14,17 @@ import { convertEntityType, convertStepLine, type IfcSchemaVersion } from './sch
 import { EnumReconciliation } from './schema-converter-enums.js';
 import { getCompleteEntityIndex, getMaxExpressId } from './entity-iteration.js';
 import { SourceRecords, type SourceStore } from './schema-converter-structural-source.js';
+import type { ExportWarningDetail as UpgradeWarningDetail } from './export-warning-details.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { isStepValue, skipStepTrivia } from './step-slot-grammar.js';
+import { finishStepWork } from './step-work.js';
 import { recordsNamedBy } from './record-warnings.js';
 import { isOmittedQuantityNumber, omittedQuantityWarnings, omitsQuantityNumber } from './quantity-number-omission.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 type OutputRecord = { id: number; type: string; line: string; raw: string; frame: StepRecordFrame | null };
 type Attribute = { optional: boolean; isList: boolean; isSet: boolean; arrayBounds?: readonly [number, number] };
-type Slot = { value: string; optional: boolean; members: string[] | null; minimum: number };
+type Slot = { value: string; optional: boolean; members: string[] | null; minimum: number; leading?: string; trailing?: string };
 type Group = { id: number; remaining: number; minimum: number };
 type Member = { group: Group; lost: boolean };
 
@@ -60,16 +64,13 @@ function record(line: string): OutputRecord | undefined {
   return { id, type, line, raw, frame };
 }
 
-/** Collect direct omissions only from the source model that is being upgraded. */
-function noteUpgradeSeed(line: string, seeds: Set<number>, from: IfcSchemaVersion, to: IfcSchemaVersion, varying?: Set<number>): void {
-  if (isOmittedQuantityNumber(line, to)) {
-    seeds.add(outputRecordId(line));
-    return;
-  }
+/** Collect obsolete resources from the source schema. The caller owns any quantity omissions. */
+function noteResourceUpgrade(line: string, seeds: Set<number>, from: IfcSchemaVersion, to: IfcSchemaVersion, varying?: Set<number>): void {
   if (!removesObsoleteResources(from, to)) return;
   const head = stepRecordHead(line);
   if (!head) return;
   const type = line.slice(head.typeStart, head.typeEnd).toUpperCase();
+  if (type === 'IFCQUANTITYNUMBER') return;
   if (varying && from === 'IFC2X3' && to === 'IFC4' && varyingTarget(type)) varying.add(outputRecordId(line));
   if (from === 'IFC5' || to === 'IFC5') return;
   const route = missingTypeRoute(type, from, to, attributes(type, from) !== undefined, attributes(type, to) !== undefined);
@@ -96,12 +97,16 @@ function listMembers(value: string): string[] | null {
   return null;
 }
 
-function slot(value: string, attribute?: Attribute, narrowAggregates = true): Slot {
+function slot(value: string, attribute?: Attribute, narrowAggregates = true, definitionSet = false): Slot {
+  if (definitionSet) {
+    const list = unwrapReferenceListSlot(value);
+    if (list) return { value, members: splitStepListBody(list.body), optional: false, minimum: 1, leading: list.leading, trailing: list.trailing };
+  }
   const members = narrowAggregates && (attribute?.isList || attribute?.isSet) ? listMembers(value) : null;
   return { value, members, optional: attribute?.optional ?? false, minimum: members ? attribute?.arrayBounds?.[0] ?? 1 : 1 };
 }
 
-function readSlots(rec: OutputRecord, to: RegistrySchema): Slot[] | undefined {
+function readSlots(rec: OutputRecord, to: RegistrySchema, editing = false): Slot[] | undefined {
   const values = rec.frame ? splitTopLevelStepArguments(rec.raw, Number.MAX_SAFE_INTEGER) : null;
   const target = attributes(rec.type, to);
   // Verbatim records and varying actions left unconverted in IFC4 keep their
@@ -109,15 +114,19 @@ function readSlots(rec: OutputRecord, to: RegistrySchema): Slot[] | undefined {
   const retainedLegacy = target === undefined
     && (VERBATIM_UPGRADE.has(rec.type) || (to === 'IFC4' && varyingTarget(rec.type) !== undefined));
   const layout = target ?? (retainedLegacy ? attributes(rec.type, 'IFC2X3') : undefined);
-  if (!values || !layout || values.length !== layout.length) return undefined;
+  if (!values || !layout || values.length > layout.length) return undefined;
+  // A short source record can still clear an optional OwnerHistory (#15065).
+  // Keep the supplied positions only when the entire absent suffix is optional.
+  if (values.length < layout.length && (!editing || layout.slice(values.length).some(attr => !attr.optional))) return undefined;
   // Sectioned-spine sections and positions correspond by index. Withhold on any loss.
   const narrow = target !== undefined && rec.type !== 'IFCSECTIONEDSPINE';
-  return values.map((value, index) => slot(value, layout[index], narrow));
+  return values.map((value, index) => slot(value, layout[index], narrow, editing && rec.type === 'IFCRELDEFINESBYPROPERTIES' && index === 5));
 }
 
-function indexRequiredMembers(rec: OutputRecord, users: Map<number, Member[]>, to: RegistrySchema): void {
+function indexRequiredMembers(rec: OutputRecord, users: Map<number, Member[]>, to: RegistrySchema, editing: boolean): void {
   // Without a usable layout a lost reference makes the record unsafe to keep.
-  for (const part of readSlots(rec, to) ?? [slot(rec.raw)]) {
+  const parts = readSlots(rec, to, editing) ?? [slot(rec.raw)];
+  for (const part of parts) {
     if (part.optional || part.minimum === 0) continue;
     const members = part.members ?? [part.value];
     const group = { id: rec.id, remaining: members.length, minimum: part.minimum };
@@ -135,20 +144,54 @@ function indexRequiredMembers(rec: OutputRecord, users: Map<number, Member[]>, t
 
 function cascadeOmissions(records: Iterable<OutputRecord | undefined>, seeds: ReadonlySet<number>, to: RegistrySchema): Set<number> {
   const dropped = new Set(seeds);
+  finishStepWork(propagateOmissions(records, dropped, to, false));
+  return dropped;
+}
+
+function* propagateOmissions(records: Iterable<OutputRecord | undefined>, dropped: Set<number>, to: RegistrySchema, editing: boolean): Generator<void, void> {
+  let processed = 0;
   const users = new Map<number, Member[]>();
   for (const rec of records) {
-    if (rec && !dropped.has(rec.id)) indexRequiredMembers(rec, users, to);
+    if ((++processed & 511) === 0) yield;
+    if (rec && !dropped.has(rec.id)) indexRequiredMembers(rec, users, to, editing);
   }
   // Set iteration visits newly inserted ids. Each reference edge is visited
   // once. A member that names several dropped records counts as one loss.
   for (const id of dropped) {
+    if ((++processed & 511) === 0) yield;
     for (const member of users.get(id) ?? []) {
+      if ((++processed & 511) === 0) yield;
       if (member.lost || dropped.has(member.group.id)) continue;
       member.lost = true;
       if (--member.group.remaining < member.group.minimum) dropped.add(member.group.id);
     }
   }
-  return dropped;
+}
+
+/** Settle edits before conversion, with the same member counts and schema bounds as upgrades.
+ * Return the original positions of surviving rows for the header and quantity anchors. */
+export function* settleEditedRecords(
+  lines: string[], missing: Set<number>, schema: IfcSchemaVersion,
+  report: (id: number, type: string, line: string) => void,
+): Generator<void, Int32Array> {
+  const layout = schema === 'IFC5' ? 'IFC4X3' : schema;
+  const records: (OutputRecord | undefined)[] = [];
+  for (const line of lines) {
+    records.push(record(line));
+    if ((records.length & 511) === 0) yield;
+  }
+  yield* propagateOmissions(records, missing, layout, true);
+  const before = new Int32Array(lines.length + 1);
+  let count = 0;
+  for (const [i, rec] of records.entries()) {
+    if ((i & 511) === 511) yield;
+    before[i] = count;
+    if (rec && missing.has(rec.id)) report(rec.id, rec.type, rec.line);
+    else lines[count++] = rec ? rewrite(rec, missing, layout, true) : lines[i];
+  }
+  before[lines.length] = count;
+  lines.length = count;
+  return before;
 }
 
 /** Preview required-reference losses on the target layouts of an unedited source. */
@@ -190,39 +233,46 @@ export function previewUpgradeDependents(store: SourceStore, from: IfcSchemaVers
   return dropped;
 }
 
-function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySchema): string {
+function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySchema, editing = false): string {
   if (!rec.frame || !referencesAnyExpressId(rec.raw, dropped)) return rec.line;
-  const parts = readSlots(rec, to);
+  const parts = readSlots(rec, to, editing);
   if (!parts) return rec.line;
-  const kept = parts.map(({ value, members, minimum }) => {
+  const kept = parts.map(({ value, members, minimum, leading = '', trailing = '' }) => {
     if (!referencesAnyExpressId(value, dropped)) return value;
     const filtered = members?.filter((member) => !referencesAnyExpressId(member, dropped));
-    return filtered && filtered.length >= minimum ? `(${filtered.join(',')})` : '$';
+    return filtered && filtered.length >= minimum ? `${leading}(${filtered.join(',')})${trailing}` : '$';
   });
   return withFrameArgs(rec.line, rec.frame, kept.join(','));
 }
 
 /** A line about an omitted record, and the kept records it matters to: the elements of its set or relation. */
-type PruneWarning = { message: string; recordIds: readonly number[] };
+type PruneWarning = { line: string | ExportWarningDetail; recordIds: readonly number[]; quantityId?: number };
+
+/** Quantity warnings need the model labels and the values before records are pruned. */
+interface PruneSeeds {
+  ids: ReadonlySet<number>;
+  details: UpgradeWarningDetail[];
+  labels?: ReadonlyMap<number, string>;
+}
 
 /** Run after conversion so every reference is in the final id space and slot. */
-function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchemaVersion, onOmitted?: (id: number) => void, issue = to === 'IFC4' ? 10970 : 10971): PruneWarning[] {
+function pruneUpgrade(lines: string[], { ids: seeds, details, labels }: PruneSeeds, to: IfcSchemaVersion, onOmitted?: (id: number) => void, issue = to === 'IFC4' ? 10970 : 10971): PruneWarning[] {
   if (seeds.size === 0) return [];
   // IFC5-labelled STEP uses IFC4X3 mappings. Only the assignment pass has
   // concrete omitted IDs for this target; there is no IFC5 EXPRESS registry.
   const layout = to === 'IFC5' ? 'IFC4X3' : to;
   const records = lines.map(record);
   const dropped = cascadeOmissions(records, seeds, layout);
-  const quantities = omittedQuantityWarnings(records, seeds, to);
+  const quantities = omittedQuantityWarnings(records, seeds, to, details, labels);
   const warnings: PruneWarning[] = [];
   let next = 0;
   for (const [index, rec] of records.entries()) {
     if (rec && dropped.has(rec.id)) {
       onOmitted?.(rec.id);
-      const reason = seeds.has(rec.id) ? `the ${to} schema does not declare its type` : `a required ${to} attribute lost a reference`;
-      const message = quantities.warnings.get(rec.id) ?? `#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`;
+      const quantityWarning = quantities.warnings.get(rec.id);
+      const line = quantityWarning ?? warningDetail(seeds.has(rec.id) ? 'recordUndeclared' : 'recordLostReference', { id: rec.id, type: rec.type, schema: to, issue });
       const recordIds = quantities.owners.get(rec.id) ?? (rec.type.startsWith('IFCREL') ? recordsNamedBy(rec.line, (id) => dropped.has(id)) : []);
-      warnings.push({ message, recordIds });
+      warnings.push({ line, recordIds, quantityId: quantityWarning === undefined ? undefined : rec.id });
     } else {
       lines[next++] = rec ? rewrite(rec, dropped, layout) : lines[index];
     }
@@ -234,15 +284,23 @@ function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchema
 /** Keep records that will be omitted out of the next model's GlobalId reconciliation. */
 export class MergedUpgradePruning {
   private readonly varying = new Set<number>();
-  private readonly seeds = new Set<number>();
+  private readonly seeds = { ids: new Set<number>(), labels: new Map<number, string>(), details: new Array<UpgradeWarningDetail>() };
+
+  get upgradeDetails(): readonly UpgradeWarningDetail[] { return this.seeds.details; }
   private omitted = new Set<number>();
 
   constructor(private readonly target: IfcSchemaVersion) {}
 
-  noteOmitted(id: number): void { this.seeds.add(id); }
+  noteOmitted(id: number): void { this.seeds.ids.add(id); }
 
-  note(line: string, from: IfcSchemaVersion): void {
-    noteUpgradeSeed(line, this.seeds, from, this.target, this.varying);
+  note(line: string, from: IfcSchemaVersion, label: string): void {
+    if (isOmittedQuantityNumber(line, this.target)) {
+      const id = outputRecordId(line);
+      this.seeds.ids.add(id);
+      this.seeds.labels.set(id, label);
+      return;
+    }
+    noteResourceUpgrade(line, this.seeds.ids, from, this.target, this.varying);
   }
 
   /**
@@ -256,9 +314,9 @@ export class MergedUpgradePruning {
     guids: Map<string, T> & { releaseOmitted?(omitted: ReadonlySet<number>): void },
     claims: InverseClaims,
   ): void {
-    if (!this.seeds.size || this.target === 'IFC5') return;
+    if (!this.seeds.ids.size || this.target === 'IFC5') return;
     const previousCount = this.omitted.size;
-    for (const id of this.seeds) this.omitted.add(id);
+    for (const id of this.seeds.ids) this.omitted.add(id);
     // Model offsets keep emitted ids disjoint. Remaps can refer back to an
     // earlier model, so index this model with the omissions already known.
     this.omitted = cascadeOmissions(lines.slice(start).map(record), this.omitted, this.target);
@@ -269,15 +327,44 @@ export class MergedUpgradePruning {
     }
   }
 
-  finish(lines: string[], claims?: InverseClaims, guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void }): string[] {
+  finish(
+    lines: string[],
+    claims?: InverseClaims,
+    guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void },
+    details: ExportWarningDetail[] = [],
+  ): { warnings: string[]; quantityWarnings: string[] } {
     const pruned = new Set<number>();
-    const warnings = this.target === 'IFC5' ? [] : pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id)).map(({ message }) => message);
+    const warnings: string[] = [];
+    const quantityWarnings: string[] = [];
+    if (this.target !== 'IFC5') {
+      for (const { line, quantityId } of pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id))) {
+        const message = typeof line === 'string' ? line : line.message;
+        if (typeof line !== 'string') details.push(line);
+        if (quantityId === undefined) warnings.push(message);
+        else {
+          const label = this.seeds.labels.get(quantityId);
+          quantityWarnings.push(label === undefined ? message : `${label}: ${message}`);
+        }
+      }
+    }
     if (pruned.size > 0) {
       claims?.releaseOmitted(pruned);
       guids?.releaseOmitted?.(pruned);
     }
-    if (this.varying.size) finishEffectiveVarying(lines, true, warning => warnings.push(warning), this.varying);
-    return warnings;
+    if (this.varying.size) {
+      // A merge lists each structural warning once. Count its occurrences before the Set drops repeats.
+      const losses = new Map<string, { detail: UpgradeWarningDetail; total: number }>();
+      finishEffectiveVarying(lines, true, detail => {
+        const entry = losses.get(detail.message);
+        if (entry) entry.total++;
+        else losses.set(detail.message, { detail, total: 1 });
+      }, this.varying);
+      for (const { detail, total } of losses.values()) {
+        warnings.push(detail.message);
+        this.seeds.details.push({ ...detail, params: { ...detail.params, total } });
+      }
+    }
+    return { warnings, quantityWarnings };
   }
 }
 
@@ -286,10 +373,10 @@ export class MergedUpgradePruning {
  * `assignments`: ids to leave out whatever the schemas, such as a type assignment
  * a retype broke (#11500) or a quantity the target has no class for (#14882).
  */
-export function pruneUpgradeFromSource(lines: string[], from: IfcSchemaVersion, to: IfcSchemaVersion, omitted: Iterable<number>, assignments: ReadonlySet<number>, onOmitted: (id: number) => void, issue: number): PruneWarning[] {
-  if (!removesObsoleteResources(from, to)) return pruneUpgrade(lines, assignments, to, onOmitted, issue);
+export function pruneUpgradeFromSource(lines: string[], from: IfcSchemaVersion, to: IfcSchemaVersion, omitted: Iterable<number>, assignments: ReadonlySet<number>, details: UpgradeWarningDetail[], onOmitted: (id: number) => void, issue: number): PruneWarning[] {
+  if (!removesObsoleteResources(from, to)) return pruneUpgrade(lines, { ids: assignments, details }, to, onOmitted, issue);
   const seeds = new Set(omitted);
   for (const id of assignments) seeds.add(id);
-  for (const line of lines) noteUpgradeSeed(line, seeds, from, to);
-  return pruneUpgrade(lines, seeds, to, onOmitted);
+  for (const line of lines) noteResourceUpgrade(line, seeds, from, to);
+  return pruneUpgrade(lines, { ids: seeds, details }, to, onOmitted);
 }

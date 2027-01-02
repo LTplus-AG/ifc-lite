@@ -130,7 +130,13 @@ export function useGanttBarDrag(opts: UseGanttBarDragOptions): UseGanttBarDragRe
     if (!sess) return;
     const store = useViewerStore.getState();
     if (commit) {
-      store.endScheduleTransaction();
+      const unchanged = sess.liveStartMs === sess.originalStartMs
+        && sess.liveFinishMs === sess.originalFinishMs;
+      if (unchanged) {
+        store.abortScheduleTransaction();
+      } else {
+        store.endScheduleTransaction();
+      }
       if (sess.resumePlayback) store.playSchedule();
     } else {
       store.abortScheduleTransaction();
@@ -175,6 +181,8 @@ export function useGanttBarDrag(opts: UseGanttBarDragOptions): UseGanttBarDragRe
         }
         break;
     }
+
+    if (liveStart === sess.liveStartMs && liveFinish === sess.liveFinishMs) return;
 
     // A bar dragged outside years 0000-9999 stays where it last fit (#13128).
     const startIso = toIsoUtc(liveStart);

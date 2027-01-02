@@ -86,6 +86,14 @@ export function sparseArenaReserveBytes(budgetBytes: number, preambleBytes: numb
   return Math.min(MAX_RESERVE_BYTES, Math.ceil(budgetBytes * 1.25), preambleBytes + sourceBytes);
 }
 
+/**
+ * The records a batch needs could not be read or completed. Skipping the element
+ * would present an incomplete model as a finished one, so the worker fails the load.
+ */
+export class SparseSourceError extends Error {
+  override readonly name = 'SparseSourceError';
+}
+
 export class WorkerSparseSession {
   private readonly source: OutOfCoreByteSource;
   private readonly index: OutOfCoreIndex;
@@ -134,6 +142,18 @@ export class WorkerSparseSession {
     this.arenaAfterBatch = this.arenaBaseline = api.sparseStats()[0] ?? 0;
   }
 
+  /** Install `ids` and everything they reach. A trap stays a trap: the worker rebuilds its engine and tries again. */
+  private fetchClosure(api: SparseBatchApi, ids: Uint32Array): void {
+    const start = performance.now();
+    try {
+      ensureSparseClosure(api, this.source, this.index, ids, this.stats, undefined, this.scratch);
+    } catch (error) {
+      if (isWasmRuntimeTrap(error)) throw error;
+      throw new SparseSourceError(`out-of-core read failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+    this.stats.fetchMs += performance.now() - start;
+  }
+
   private voidLookup(keys: Uint32Array, counts: Uint32Array, values: Uint32Array): Map<number, Uint32Array> {
     if (this.voidColumns !== keys) {
       this.voidColumns = keys;
@@ -159,7 +179,8 @@ export class WorkerSparseSession {
    * output that is replaced is freed here.
    *
    * @throws when the batch still misses records after `MAX_MISS_RETRIES` runs:
-   *   its output would not be the whole-file output, so it is not returned.
+   *   its output would not be the whole-file output, so it is not returned
+   *   ({@link SparseSourceError}, as for a failed read).
    */
   runBatch<T extends { free(): void }>(
     api: SparseBatchApi,
@@ -170,9 +191,7 @@ export class WorkerSparseSession {
     // Reset BEFORE a batch whose expected growth would cross the budget, so the arena peaks near the budget rather than one
     // batch's closure past it (an after-the-fact reset let 1 GB loads peak at 115-138 MiB on a 96 MiB budget).
     if (this.arenaAfterBatch > this.arenaBaseline && this.arenaAfterBatch + this.maxBatchGrowth > this.setup.budgetBytes) this.resetArena(api);
-    const fetchStart = performance.now();
-    ensureSparseClosure(api, this.source, this.index, batchRoots(jobs, this.voidLookup(voids.keys, voids.counts, voids.values)), this.stats, undefined, this.scratch);
-    this.stats.fetchMs += performance.now() - fetchStart;
+    this.fetchClosure(api, batchRoots(jobs, this.voidLookup(voids.keys, voids.counts, voids.values)));
     this.stats.batches++;
     // The output is a wasm handle this method owns until it returns it: every other way out frees it.
     let output: T | undefined = call();
@@ -184,12 +203,10 @@ export class WorkerSparseSession {
         output.free();
         output = undefined;
         if (attempt === MAX_MISS_RETRIES) {
-          throw new Error(`out-of-core batch still misses ${misses.length} record(s) after ${MAX_MISS_RETRIES} retries (first #${misses[0]})`);
+          throw new SparseSourceError(`out-of-core batch still misses ${misses.length} record(s) after ${MAX_MISS_RETRIES} retries (first #${misses[0]})`);
         }
         this.stats.retries++;
-        const retryStart = performance.now();
-        ensureSparseClosure(api, this.source, this.index, misses, this.stats, undefined, this.scratch);
-        this.stats.fetchMs += performance.now() - retryStart;
+        this.fetchClosure(api, misses);
         api.sparseInvalidateDerived();
         output = call();
       }

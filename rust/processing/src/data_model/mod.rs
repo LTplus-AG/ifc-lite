@@ -30,6 +30,7 @@ mod scan;
 mod slots;
 mod spatial;
 mod types;
+mod units;
 
 pub(crate) use material_rows::extract_materials_from_spans;
 pub(crate) use property_value::property_reference_label;
@@ -180,7 +181,7 @@ where
     // `IfcMaterial` by `definition_id` / `material_id`, rows that carry no
     // GlobalId and that nothing else references. See `rooted::metadata_jobs`.
     let Associations {
-        length_unit_scale,
+        material_units,
         classifications,
         materials,
         documents,
@@ -209,9 +210,11 @@ where
         &entities,
         content,
         &entity_index,
-        length_unit_scale,
+        &material_units,
         &refusals,
     );
+    let unreadable_length_project = material_units.unreadable_project;
+    drop(material_units);
     refusals.warn(content);
 
     let extract_time = extract_start.elapsed();
@@ -245,13 +248,21 @@ where
     // needs the extracted row, so it runs here -- on the narrowed table rather
     // than on every instance in the file. A no-op for `All`.
     options.entities.apply(&mut model);
-    DataModelExtraction { model, total_entities }
+    units::fill_units(
+        content,
+        &entity_index,
+        &buckets.project_libraries,
+        &model.relationships,
+        &mut model.property_sets,
+        &mut model.quantity_sets,
+    );
+    DataModelExtraction { model, total_entities, unreadable_length_project }
 }
 
 /// The `IfcRelAssociates*` tables, with the length-unit scale they resolve
 /// against.
 struct Associations {
-    length_unit_scale: f64,
+    material_units: MaterialUnitContext,
     classifications: Vec<ClassificationAssociation>,
     materials: Vec<MaterialAssociation>,
     documents: Vec<DocumentAssociation>,
@@ -269,21 +280,12 @@ fn extract_associations(
     relationships: &[Relationship],
     refusals: &RefusedRecords,
 ) -> Associations {
-    // Extract length unit scale (e.g., 0.001 for millimeters) from the model's
-    // project, found by the one locator. Data path: main's value, never a
-    // refusal (#7678); the decoder is lossless.
+    // A scalar alone cannot distinguish absent units from failed reads.
+    // Use the same verified project order as the metadata (#15311).
     let mut unit_decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
     refusals.watch(&mut unit_decoder);
-    let project_ids = ifc_lite_core::find_project_ids(content);
-    let length_unit_scale = unit_decoder.length_unit_scale();
-    tracing::debug!(
-        length_unit_scale = length_unit_scale,
-        "Extracted length unit scale"
-    );
-    // Materials need the length-unit scale to report layer thickness in metres.
-    let material_units = MaterialUnitContext::new(
-        &project_ids, relationships, &mut unit_decoder, length_unit_scale,
-    );
+    let project_ids = unit_decoder.project_ids();
+    let material_units = MaterialUnitContext::new(&project_ids, relationships, &mut unit_decoder);
     refusals.collect(&unit_decoder);
 
     let ((classifications, materials), documents) = rayon::join(
@@ -312,12 +314,16 @@ fn extract_associations(
     };
 
     Associations {
-        length_unit_scale,
+        material_units,
         classifications,
         materials,
         documents,
         refused,
     }
+}
+
+pub(crate) fn unreadable_length_message(id: u32) -> String {
+    format!("This file's length unit cannot be read (IfcProject #{id}).")
 }
 
 /// Collect the `RelatedObjects` (attribute 4) entity ids of an `IfcRelAssociates*`.

@@ -11,6 +11,7 @@ import { useViewerStore } from '@/store';
 import { loadCesium } from '../cesium/cesium-module';
 import { CesiumViewerLifetime } from '../cesium/cesium-viewer-lifetime';
 import { createCesiumViewer } from '../cesium/initCesiumViewer';
+import { createOpenTerrain } from '../cesium/open-terrain';
 import { addDataSourceLayer } from '../cesium/addDataSourceLayer';
 import { createOsmBaseMap } from '../cesium/base-map-credit';
 import { buildCesiumModelMatrix, loadCesiumModel, type CesiumModelGlbCache } from '../cesium/cesium-model-load';
@@ -63,8 +64,10 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
       const pin = entities.add({
         position: position(location),
         label: { text: location.name, font: 'bold 15px sans-serif', showBackground: true,
+          heightReference: C.HeightReference.CLAMP_TO_GROUND,
           pixelOffset: new C.Cartesian2(0, -23), distanceDisplayCondition: new C.DistanceDisplayCondition(5000, 24_000_000) },
         point: { color: C.Color.CYAN, pixelSize: 10, outlineWidth: 2, outlineColor: C.Color.BLACK,
+          heightReference: C.HeightReference.CLAMP_TO_GROUND,
           distanceDisplayCondition: new C.DistanceDisplayCondition(5000, 24_000_000) },
       });
       pins.set(pin.id, location);
@@ -104,9 +107,12 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
       }
     }, C.ScreenSpaceEventType.LEFT_CLICK);
     const source = state.cesiumDataSource;
+    // This dialog can stay open across token changes.
+    const tokenIsCurrent = () => useViewerStore.getState().cesiumIonToken === state.cesiumIonToken;
     let credits: import('cesium').Credit[] = [];
     const search = async (query: string) => {
-      if (source !== 'google-photorealistic') return geocodeSearch(query);
+      if (!lifetime.isLive(viewer)) return [];
+      if (source !== 'google-photorealistic' || !state.cesiumIonToken || !tokenIsCurrent()) return geocodeSearch(query);
       const service = new C.IonGeocoderService({ scene, geocodeProviderType: C.IonGeocodeProviderType.GOOGLE });
       const results = await service.geocode(query);
       if (!lifetime.isLive(viewer)) return [];
@@ -119,14 +125,15 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         return { display_name: displayName, lat: C.Math.toDegrees(centre.latitude), lon: C.Math.toDegrees(centre.longitude) };
       });
     };
-    if (state.cesiumIonToken && state.cesiumTerrainEnabled) {
+    if (state.cesiumTerrainEnabled && !state.cesiumIonToken) viewer.terrainProvider = createOpenTerrain(C, lifetime.host());
+    else if (state.cesiumTerrainEnabled) {
       void C.createWorldTerrainAsync().then(terrain => {
         if (lifetime.isLive(viewer)) viewer.terrainProvider = terrain;
       }).catch(error => console.warn('[placement] Terrain unavailable', error));
     }
-    if (source === 'google-photorealistic' || (state.cesiumIonToken && source === 'osm-buildings')) {
-      void addDataSourceLayer(C, viewer, source, state.cesiumIonToken, lifetime, warn).then(layer => {
-        if (!lifetime.isLive(viewer)) return;
+    if (state.cesiumIonToken && (source === 'google-photorealistic' || source === 'osm-buildings')) {
+      void addDataSourceLayer(C, viewer, source, state.cesiumIonToken, lifetime, warn, tokenIsCurrent).then(layer => {
+        if (!lifetime.isLive(viewer) || !tokenIsCurrent()) return;
         if (layer) {
           if (source === 'google-photorealistic') scene.globe.show = false;
           scene.requestRender();

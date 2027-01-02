@@ -73,6 +73,7 @@ generated/ifc4/
 ├── enums.ts             ← enum definitions
 ├── selects.ts           ← SELECT union types
 ├── schema-registry.ts   ← runtime metadata (parent, attributes, ...)
+├── schema-registry-decoder.ts ← decoder that schema-registry.ts imports
 ├── type-ids.ts          ← numeric type-id lookup tables
 ├── serializers.ts       ← STEP serializer bound to the schema registry
 ├── test-compile.ts      ← compile smoke test (excluded from the published build)
@@ -94,7 +95,7 @@ A construct the translator cannot compile is listed with its reason in `coverage
 
 ```typescript
 import { parseExpressSchema, generateTypeScript } from '@ifc-lite/codegen';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 // The bundled schemas ship in the package: node_modules/@ifc-lite/codegen/schemas/
 const schema = parseExpressSchema(
@@ -105,6 +106,7 @@ console.log(`Parsed ${schema.entities.length} entities, ${schema.types.length} t
 
 const generated = generateTypeScript(schema);
 
+await mkdir('./generated/ifc4', { recursive: true });
 await writeFile('./generated/ifc4/entities.ts', generated.entities);
 await writeFile('./generated/ifc4/schema-registry.ts', generated.schemaRegistry);
 ```

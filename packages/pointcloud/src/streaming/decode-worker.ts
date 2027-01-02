@@ -157,7 +157,7 @@ async function handleReopen(msg: Extract<WorkerRequest, { kind: 'reopen' }>): Pr
       info = await open.source.reopen({ stride, originOffset: msg.originOffset }, open.abort.signal);
     } else {
       open.source.close();
-      open.source = await sourceFor(open.request, stride, msg.originOffset);
+      open.source = await sourceFor(open.request, stride, msg.originOffset, true);
       info = await open.source.open(open.abort.signal);
     }
     // A `close` that arrived mid-reopen has already dropped this entry.
@@ -234,8 +234,9 @@ function sourceFor(
   request: OpenRequest,
   stride: number,
   originOffset: readonly [number, number, number] | undefined,
+  reopening = false,
 ): Promise<StreamingPointSource> {
-  return createSource(request.format, request.blob, { label: request.label, downsample: { stride }, originOffset });
+  return createSource(request.format, request.blob, { label: request.label, downsample: { stride }, originOffset }, reopening);
 }
 
 /**
@@ -257,6 +258,7 @@ async function createSource(
      *  LAS/LAZ support). */
     originOffset?: readonly [number, number, number];
   },
+  reopening: boolean,
 ): Promise<StreamingPointSource> {
   switch (format) {
     case 'las': {
@@ -279,13 +281,12 @@ async function createSource(
       const { E57StreamingSource } = await import('./e57-source.js');
       return new E57StreamingSource(blob, opts);
     }
-    case 'pts': {
-      const { AsciiPointsStreamingSource } = await import('./ascii-points-source.js');
-      return new AsciiPointsStreamingSource(blob, 'pts', opts);
-    }
+    case 'pts':
     case 'xyz': {
-      const { AsciiPointsStreamingSource } = await import('./ascii-points-source.js');
-      return new AsciiPointsStreamingSource(blob, 'xyz', opts);
+      const { AsciiPointsStreamingSource, markAsciiReopen } = await import('./ascii-points-source.js');
+      const source = new AsciiPointsStreamingSource(blob, format, opts);
+      if (reopening) markAsciiReopen(source);
+      return source;
     }
     default:
       throw new Error(`decode-worker: unknown format "${format}"`);

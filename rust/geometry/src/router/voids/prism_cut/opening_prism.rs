@@ -197,18 +197,7 @@ fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
     // Weld by position for exact edge stitching of the cap boundary
     // (coordinates are bounded by `MAX_WELD_COORD`, so the key cannot
     // saturate).
-    let mut wverts: Vec<V3> = Vec::new();
-    let mut wmap: FxHashMap<(i64, i64, i64), usize> = FxHashMap::default();
-    let q = |x: f64| (x / 1.0e-6).round() as i64;
-    let mut idx_of = vec![0usize; raw.len()];
-    for (i, p) in raw.iter().enumerate() {
-        let key = (q(p[0]), q(p[1]), q(p[2]));
-        let id = *wmap.entry(key).or_insert_with(|| {
-            wverts.push(*p);
-            wverts.len() - 1
-        });
-        idx_of[i] = id;
-    }
+    let (wverts, idx_of) = weld_points(&raw, |x| (x / 1.0e-6).round() as i64);
     let mut wtris: Vec<[usize; 3]> = Vec::with_capacity(m.indices.len() / 3);
     for t in m.indices.chunks_exact(3) {
         let a = idx_of[t[0] as usize];
@@ -219,6 +208,22 @@ fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
         }
     }
     detect_prism(&wverts, &wtris, vol6 / 6.0)
+}
+
+/// One point for all of `raw` whose coordinates have the same `key`, and the
+/// index of each.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn weld_points(raw: &[V3], key: fn(f64) -> i64) -> (Vec<V3>, Vec<usize>) {
+    let mut points: Vec<V3> = Vec::new();
+    let mut known: FxHashMap<(i64, i64, i64), usize> = FxHashMap::default();
+    let mut ids = vec![0usize; raw.len()];
+    for (id, p) in ids.iter_mut().zip(raw) {
+        *id = *known.entry((key(p[0]), key(p[1]), key(p[2]))).or_insert_with(|| {
+            points.push(*p);
+            points.len() - 1
+        });
+    }
+    (points, ids)
 }
 
 #[cfg(test)]

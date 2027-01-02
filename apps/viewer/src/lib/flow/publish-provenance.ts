@@ -44,8 +44,9 @@ export function flowPublishEligibility(
 
 /**
  * How many pending edits would be lost by clearing after a publish of this
- * run: every edit outside the run's window, on any model, plus any pending
- * georeferencing change (`clearAllMutations` drops those too).
+ * run: every one of `mutations` outside the run's window, plus the pending
+ * georeferencing changes (the clear drops those too). The caller passes the
+ * edits of the layer stack only (`stackPendingEdits`): others are kept.
  */
 export function countPendingOutsideRun(
   mutations: readonly { id: string }[], window: RunMutations | null, otherPending: number,

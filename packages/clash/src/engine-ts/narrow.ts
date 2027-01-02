@@ -9,6 +9,7 @@ import { triTriIntersect } from '../math/triangle-intersect.js';
 import { triTriDistance } from '../math/triangle-distance.js';
 import type { TriMesh } from './tri-mesh.js';
 import { boxPenetration, clearlyInside, containedSolidIsBuried, crossingVertexPenetration, depthClashResult, type VertexPenetration } from './depth.js';
+import { findBuriedShellBounds } from './shells.js';
 
 export interface NarrowResult {
   status: ClashStatus;
@@ -232,6 +233,28 @@ export function testPair(
       null,
       elA, elB, rule, center(overlap), overlap,
     );
+  }
+
+  // Disconnected shell burial (#15596): when neither whole AABB contains the
+  // other (e.g. a sibling shell extends outside the host AABB), a contained
+  // shell can still be buried inside the other solid with zero crossings.
+  // Return early only on a genuine `hard` verdict so a zero-thickness sheet
+  // cannot swallow a clearance or shared-volume hit below.
+  if (signedGap(elA.bounds, elB.bounds) < 0) {
+    const buriedInB = findBuriedShellBounds(triA, triB, elB.bounds, elA.bounds, elB.bounds);
+    const buriedShell = buriedInB ?? findBuriedShellBounds(triB, triA, elA.bounds, elA.bounds, elB.bounds);
+    if (buriedShell !== null) {
+      const hostBounds = buriedInB !== null ? elB.bounds : elA.bounds;
+      const buriedRes = depthClashResult(
+        null,
+        Math.max(0, -signedGap(buriedShell, hostBounds)),
+        null,
+        elA, elB, rule, center(buriedShell), buriedShell,
+      );
+      if (buriedRes !== null && buriedRes.status === 'hard') {
+        return buriedRes;
+      }
+    }
   }
 
   if (minDist === Infinity) {

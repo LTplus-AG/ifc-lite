@@ -1,7 +1,7 @@
 <!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
-<title>Big files, in seconds.</title>
+<title>How fast does a model load?</title>
 <lead>
-  <p>In {{bench.month}}, IFClite {{bench.version}} turned a {{tower.size}} MB tower with {{tower.products}} products into triangles in {{tower.native}} s on ten native threads.</p>
+  <p>The first geometry of Snowdon Towers appeared in <strong>{{tower.first}} ms</strong>. The full structural model loaded in {{tower.load}} s.</p>
 </lead>
 <what>
   <p>The first geometry appears before the whole model is processed. In the browser a pool of workers does the meshing, so the page stays responsive.</p>
@@ -23,14 +23,12 @@ for await (const e of g.processAdaptive(bytes))
 </how>
 <proof>
   <table class="bars">
-    <caption>{{tower.size}} MB tower, seconds, shorter is better</caption>
+    <caption>Total viewer load time in seconds</caption>
     <tbody>
-      <tr><th scope="row">Native, 10 threads</th><td><i style="width:{{tower.native.share}}"></i><b>{{tower.native}}</b></td></tr>
-      <tr><th scope="row">web-ifc, 1 thread</th><td><i class="other" style="width:{{tower.webifc.share}}"></i><b>{{tower.webifc}}</b></td></tr>
-      <tr><th scope="row">WebAssembly, 1 thread</th><td><i style="width:{{tower.wasm.share}}"></i><b>{{tower.wasm}}</b></td></tr>
+      <tr><th scope="row">FZK-Haus, {{house.size}} MiB</th><td><i style="width:{{house.share}}"></i><b>{{house.load}}</b></td></tr>
+      <tr><th scope="row">Snowdon, {{tower.size}} MiB</th><td><i style="width:{{tower.share}}"></i><b>{{tower.load}}</b></td></tr>
     </tbody>
   </table>
-  <p><strong>Thread for thread, web-ifc was faster</strong> on {{bench.wasm.slower}} of {{bench.models}} models. It approximates boolean cuts, IFClite computes them exactly.</p>
-  <p class="fine">IFClite {{bench.version}} and {{bench.webifc}} on {{bench.hardware}}. One cold run per file, {{bench.recorded}}. IFClite is at {{engine.version}} now, not measured here.</p>
-  <p class="more"><a href="#results">All {{bench.models}} models</a> <a href="https://github.com/louistrue/profiling/tree/apples-to-apples-with-native">Method and raw runs</a></p>
+  <p class="fine">Production viewer in headless Chrome with SwiftShader. <a href="{{viewer.source}}">CI run · {{viewer.recorded}}</a></p>
+  <p class="more"><a href="#results">Benchmark details</a> <a href="/docs/guide/performance/#viewer-benchmark-reference">Performance guide</a></p>
 </proof>

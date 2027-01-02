@@ -80,22 +80,22 @@ describe('a quantity that names a unit whose record the session changed (#14775)
     expect(await both(session)).toEqual(edited);
   });
 
-  it.each<[string, (session: Session) => unknown, [string, number, string]?]>([
+  it.each<[string, (session: Session) => unknown, [string, number, string]?, Parameters<typeof open>[0]?]>([
     ['the assigned length is renamed', s => s.view.setPositionalAttribute(35, 2, 'HAND'), ['Plain', Length, 'SPAN']],
     ['the assigned length is deleted', s => editor(s).removeEntity(35), ['Plain', Length, 'SPAN']],
     ['the project has another assignment', s => s.view.setPositionalAttribute(1, 8, `#${add(s, 'IfcUnitAssignment', [['#2', '#3']])}`)],
     ['the assignment has another area unit', s => assignArea(s, '#3')],
-    ['the assignment has no area unit', s => s.view.setPositionalAttribute(8, 0, ['#35'])],
+    ['the assignment has no area unit', s => s.view.setPositionalAttribute(8, 0, ['#2'])],
     ['the project has no assignment', s => s.view.setPositionalAttribute(1, 8, null)],
     ['the length in the assigned area unit is renamed', s => s.view.setPositionalAttribute(35, 2, 'HAND')],
-    ['the assigned area unit is deleted', s => editor(s).removeEntity(71)],
+    ['the assigned area unit is deleted', s => editor(s).removeEntity(71), undefined, { assigned: '#2,#71', extra: AREA_IN_SPAN.extra }],
     ['the project is replaced by one in m²', s => {
       const units = add(s, 'IfcUnitAssignment', [['#2', '#3']]);
       editor(s).removeEntity(1);
       add(s, 'IfcProject', ['1ProjectGlobalId000001', null, 'Second', null, null, null, null, null, `#${units}`]);
     }],
-  ])('names the project\'s former unit, no record of which a quantity can take: %s', async (_, change, [name, type, unit] = ['Sibling', Area, 'SPAN²']) => {
-    const session = await open(AREA_IN_SPAN);
+  ])('names the project\'s former unit, no record of which a quantity can take: %s', async (_, change, [name, type, unit] = ['Sibling', Area, 'SPAN²'], init = AREA_IN_SPAN) => {
+    const session = await open(init);
     const before = await both(session);
     const written = [edits(session, () => change(session)), edits(session, () => session.view.setQuantity(TYPE, SET, name, 35, type, unit))];
     // 35 without a unit would be read in the project's new one. The card says it of this quantity only, and nothing is saved.
@@ -122,6 +122,16 @@ describe('a quantity that names a unit whose record the session changed (#14775)
   it('says without a unit what the project assigns now, also when that is the unit the edit names', async () => {
     const session = await open({ extra: AREA_IN_SPAN.extra });
     assignArea(session, '#71');
+    session.view.setQuantity(TYPE, SET, 'Sibling', 35, Area, 'SPAN²');
+    const result = await both(session);
+    agree(result);
+    expect(result.card.find(row => row.name === 'Sibling')).toEqual({ set: SET, name: 'Sibling', type: Area, value: 35 });
+    expect(result.units.unitForMeasure('IfcAreaMeasure')?.symbol).toBe('SPAN²');
+  });
+
+  it('derives the project area unit from LENGTHUNIT when AREAUNIT is dropped (#14995)', async () => {
+    const session = await open(AREA_IN_SPAN);
+    session.view.setPositionalAttribute(8, 0, ['#35']);
     session.view.setQuantity(TYPE, SET, 'Sibling', 35, Area, 'SPAN²');
     const result = await both(session);
     agree(result);

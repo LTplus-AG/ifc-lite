@@ -18,15 +18,26 @@
  * `overlay-accent` is the section-plane preview (one accent tint for every
  * axis, #5484). Passive
  * marks are ink, so every overlay LINE channel (section-cut outline,
- * IfcAnnotation, alignment, IfcGrid, DXF / LandXML) takes `overlay-ink`.
+ * IfcAnnotation, alignment, IfcGrid, DXF / LandXML) takes `overlay-ink`, but
+ * for the roads.
  */
 
 import type { OverlayTheme as RendererOverlayTheme } from '@ifc-lite/renderer';
 import type { ThemeMode } from '@/store/slices/uiSlice';
 import { OVERLAY_PALETTES, tokenToLinearRgba, tokenToRgba } from './overlay-theme';
 
-/** The renderer `OverlayTheme` for `theme`, sourced entirely from the design tokens. */
-export function rendererOverlayTheme(theme: ThemeMode): RendererOverlayTheme {
+/**
+ * The roads on a terrain. They are background, so they stay grey: asphalt on the pale ground of
+ * the site-context styles, and a light line with a dark edge on an image, which can have any
+ * colour. Not tokens: the ground does not change with the theme.
+ */
+const ROADS = {
+  onSurface: { line: [0.29, 0.27, 0.25, 1] },
+  onImage: { line: [0.93, 0.91, 0.87, 1], casing: [0.27, 0.26, 0.24, 1] },
+} as const;
+
+/** The renderer `OverlayTheme` for `theme`, from the design tokens. `roadsOnImage`: an image is drawn on the terrain. */
+export function rendererOverlayTheme(theme: ThemeMode, roadsOnImage = false): RendererOverlayTheme {
   const palette = OVERLAY_PALETTES[theme];
   return {
     selection: tokenToLinearRgba(palette['highlight-primary']),
@@ -37,5 +48,6 @@ export function rendererOverlayTheme(theme: ThemeMode): RendererOverlayTheme {
     clashA: tokenToRgba(palette['clash-a']),
     clashB: tokenToRgba(palette['clash-b']),
     clashOverlap: tokenToRgba(palette['clash-overlap']),
+    roads: roadsOnImage ? ROADS.onImage : ROADS.onSurface,
   };
 }

@@ -4,6 +4,7 @@
 
 //! Swept-disk, revolved, and surface-curve sweep emission into `GpuParametricWriter`.
 
+use super::sanitization::sweep_change_allowed;
 use crate::gpu_parametric_wire::{
     far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_finite, is_f32_pos,
     mat4_mul, mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite,
@@ -17,7 +18,11 @@ use crate::profile::Profile2D;
 use nalgebra::{Matrix3, Matrix4, Point2, Point3, Vector3};
 
 #[inline(never)]
-fn validated_sweep_profile(mut region: Profile2D, bridges_caps: bool) -> Option<(usize, Profile2D)> {
+fn validated_sweep_profile(
+    mut region: Profile2D,
+    bridges_caps: bool,
+    axis: Option<[f32; 3]>,
+) -> Option<(usize, Profile2D)> {
     // Sanitize after conversion: distinct f64 points can coincide on the wire.
     for ring in std::iter::once(&mut region.outer).chain(&mut region.holes) {
         for p in ring {
@@ -28,6 +33,9 @@ fn validated_sweep_profile(mut region: Profile2D, bridges_caps: bool) -> Option<
     let (count, _, profile) = validate_profile_2d(
         &region, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_PTS, false, bridges_caps,
     )?;
+    if !sweep_change_allowed(&region, &profile, axis) {
+        return None;
+    }
     Some((count, profile))
 }
 
@@ -304,7 +312,7 @@ pub(super) fn emit_revolved(
                 return false;
             }
         }
-        let Some((total_pts, region_f32)) = validated_sweep_profile(region, !full_circle) else {
+        let Some((total_pts, region_f32)) = validated_sweep_profile(region, !full_circle, Some(ax_dir)) else {
             return false;
         };
         if total_pts * segments > GPU_SWEEP_MAX_WORK {
@@ -364,7 +372,7 @@ pub(super) fn emit_surface_sweep(
         if region.holes.iter().any(|h| !h.is_empty()) {
             return false;
         }
-        let Some((total_pts, region_f32)) = validated_sweep_profile(region, !closed) else {
+        let Some((total_pts, region_f32)) = validated_sweep_profile(region, !closed, None) else {
             return false;
         };
         if total_pts * strips > GPU_SWEEP_MAX_WORK {
@@ -383,3 +391,7 @@ pub(super) fn emit_surface_sweep(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "gpu_parametric_sweep_tests.rs"]
+mod tests;

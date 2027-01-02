@@ -2,7 +2,7 @@
 //! **IFC5 / IFCX** exporter — the USD-style node graph (`path` / `children` /
 //! `attributes`) used by ifcx.dev. Ports the structural half of
 //! `packages/export/src/ifc5-exporter.ts`: spatial hierarchy + `bsi::ifc::class` +
-//! Name/Description + known IFC5 properties (`bsi::ifc::prop::*`). USD geometry
+//! Name/Description + properties (`ifc5_properties.rs`). USD geometry
 //! (`usd::usdgeom::mesh`) is the geometry follow-on, mirroring how glTF stays separate.
 
 use std::collections::{HashMap, HashSet};
@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, EntityScanner};
 use serde_json::{json, Map, Value};
 
-use crate::json::typed_value;
+use crate::ifc5_properties::write_properties;
 use crate::model::{build_export_model, EntityRow};
 use ifc_lite_processing::data_model::spatial_walk;
 
@@ -27,19 +27,13 @@ const IFCX_VERSION: &str = "ifcx_alpha";
 const IMPORT_CORE: &str = "https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx";
 const IMPORT_PROP: &str = "https://ifcx.dev/@standards.buildingsmart.org/ifc/core/prop@v5a.ifcx";
 
-/// Property names with official IFC5 schema definitions (prop@v5a.ifcx). IFC4 props
-/// outside this set are dropped — the viewer flags "Missing schema" otherwise.
-const KNOWN_PROPS: &[&str] = &[
-    "UsageType", "TypeName", "IsExternal", "RefElevation", "ElevationOfRefHeight",
-    "ElevationOfTerrain", "NumberOfStoreys", "Height", "Width", "Length", "Depth",
-    "Volume", "NetVolume", "NetArea", "NetSideArea", "CrossSectionArea", "Station",
-];
-
 /// Options for IFC5/IFCX export.
 pub struct Ifc5Options {
     pub author: String,
     pub data_version: String,
-    /// Keep only properties with a known IFC5 schema (default true).
+    /// Keep only properties with a known IFC5 schema (default true). A value that
+    /// property sets of one element disagree on is also written under the name of
+    /// its set, `bsi::ifc::v5a::<Set>::<Name>`; when false, every property is.
     pub only_known_properties: bool,
     pub pretty: bool,
 }
@@ -56,9 +50,7 @@ impl Default for Ifc5Options {
 }
 
 /// Deterministic UUID-shaped path for an express id (no RNG/clock — wasm-safe).
-/// Fallback only — used when the entity has no `GlobalId` to carry forward
-/// (e.g. the `IfcProject` root, decoded separately from the product rows
-/// `path_for_id` below reads from).
+/// Fallback only — used when the entity has no `GlobalId` to carry forward.
 fn uuid_from_id(id: u32) -> String {
     let a = (id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xABCD_EF01_2345_6789;
     let b = (id as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ 0x0F1E_2D3C_4B5A_6978;
@@ -127,13 +119,42 @@ pub(crate) fn decode_one(content: &[u8], id: u32) -> Option<DecodedEntity> {
     None
 }
 
-/// Decode the IfcProject node (id, name) — it is not an IfcProduct so the export
-/// model doesn't carry it. Shared with the USD exporter (`crate::usd`).
+/// The name of the IfcProject for the USD exporter (`crate::usd`) — it is not an
+/// IfcProduct so the export model doesn't carry it.
 pub(crate) fn project_name(content: &[u8], project_id: u32) -> String {
     decode_one(content, project_id)
         .and_then(|e| e.string_at(slot::IfcProject::NAME).map(|s| s.to_string()))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Project".to_string())
+}
+
+/// The row of the `IfcProject`, which is no `IfcProduct` and so has none in the
+/// export model (#15569). Without a readable record the row holds only the id.
+fn project_row(content: &[u8], id: u32, products: &[EntityRow]) -> EntityRow {
+    let record = decode_one(content, id);
+    let text = |at: slot::Slot<slot::kind::Text>| {
+        record
+            .as_ref()?
+            .string_at(at)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    EntityRow {
+        express_id: id,
+        ifc_type: "IfcProject".to_string(),
+        // A reader merges nodes of one path, and would make the project its own
+        // descendant if a product repeats its GlobalId.
+        global_id: text(slot::IfcProject::GLOBAL_ID)
+            .filter(|own| products.iter().all(|e| e.global_id.as_ref() != Some(own))),
+        name: text(slot::IfcProject::NAME),
+        description: text(slot::IfcProject::DESCRIPTION),
+        object_type: None,
+        has_geometry: false,
+        placement: None,
+        property_sets: Vec::new(),
+        quantity_sets: Vec::new(),
+        attributes: Vec::new(),
+    }
 }
 
 fn build_node_attributes(row: Option<&EntityRow>, ifc_type: &str, opts: &Ifc5Options) -> Map<String, Value> {
@@ -146,14 +167,7 @@ fn build_node_attributes(row: Option<&EntityRow>, ifc_type: &str, opts: &Ifc5Opt
         if let Some(d) = &r.description {
             attrs.insert("bsi::ifc::prop::Description".into(), json!(d));
         }
-        for ps in &r.property_sets {
-            for p in &ps.properties {
-                if opts.only_known_properties && !KNOWN_PROPS.contains(&p.name.as_str()) {
-                    continue;
-                }
-                attrs.insert(format!("bsi::ifc::prop::{}", p.name), typed_value(p));
-            }
-        }
+        write_properties(&mut attrs, &r.property_sets, opts.only_known_properties);
     }
     attrs
 }
@@ -161,13 +175,15 @@ fn build_node_attributes(row: Option<&EntityRow>, ifc_type: &str, opts: &Ifc5Opt
 /// Export the model in `content` as an IFCX (IFC5) document string.
 pub fn export_ifc5(content: &[u8], opts: &Ifc5Options) -> String {
     let model = build_export_model(content);
-    let by_id: HashMap<u32, &EntityRow> = model.entities.iter().map(|e| (e.express_id, e)).collect();
     let (children, project) = spatial_children(content);
+    // Products come from the model; the project is decoded separately.
+    let project_row = project.map(|pid| project_row(content, pid, &model.entities));
+    let rows = || model.entities.iter().chain(&project_row);
+    let by_id: HashMap<u32, &EntityRow> = rows().map(|e| (e.express_id, e)).collect();
 
-    // Names/types for prim-name + class. Products come from the model; the project
-    // is decoded separately.
+    // Names/types for prim-name + class.
     let mut name_of: HashMap<u32, (String, String)> = HashMap::new(); // id -> (name, type)
-    for e in &model.entities {
+    for e in rows() {
         name_of.insert(e.express_id, (e.name.clone().unwrap_or_default(), e.ifc_type.clone()));
     }
 
@@ -176,9 +192,6 @@ pub fn export_ifc5(content: &[u8], opts: &Ifc5Options) -> String {
     let mut emit: Vec<u32> = Vec::new();
     let mut seen: HashSet<u32> = HashSet::new();
     if let Some(pid) = project {
-        name_of
-            .entry(pid)
-            .or_insert_with(|| (project_name(content, pid), "IfcProject".to_string()));
         // D48: the one walk the other formats use, in source order.
         for visit in spatial_walk::walk(&children, pid) {
             seen.insert(visit.id);

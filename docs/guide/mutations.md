@@ -62,6 +62,38 @@ Use `view.propertyPathStatus(entityId, from)` to filter owners before a rename. 
 
 The operation reads effective values, including earlier edits. It creates a missing destination set and removes an emptied source. A missing or ambiguous source or an occupied destination aborts the whole selection. STEP export separates selected owners from others sharing the set. For type properties, supply the type object's express ID and an extractor that reads its directly owned sets.
 
+### Changing a set record's Name
+
+Changing the `Name` of an `IfcPropertySet` or `IfcElementQuantity` affects
+every occurrence and type that owns the record. For example, if you edit
+`P.N` to `z` and then rename the set record to `Safety`, the edit follows
+it to `Safety.N`. Undoing the rename restores `P.N` with the value `z`.
+
+A local rename throws `SetRenameConflictError` if a pending edit or deletion
+could land in another set. This can happen when the destination already
+contains the same member, or when an earlier set would receive a newly added
+member. Choose a different name or undo the conflicting edit. The error
+identifies the owner (`entityId`), set (`setId`), `memberName`, `oldName` and
+`newName`. Its `kind` has type `SetRenameKind`, either `'property'` or `'quantity'`.
+
+The SDK does not catch it: `bim.store.setPositionalAttribute` and
+`bim.mutate.setAttribute` throw the same error to the script. See
+[Renaming a property set with pending edits](scripting-sdk.md#renaming-a-property-set-with-pending-edits).
+
+Undo, redo, journal import and remote changes apply the rename, leave a
+conflicting edit under the old name and warn about it. Room integrations
+can wrap a synchronous incoming write in `withRemoteApply(view, fn)`.
+`isRemoteApply(view)` is true inside that callback. For a late edit,
+`getPriorSetNames(view, setId)` returns the earlier names the view has
+observed for that record. Atomic edits publish those names on commit.
+Rolling back restores the previous names, and `view.clear()` forgets them.
+Check the current sets and the original file name too, since the view may
+have no earlier edit for the record.
+
+For metadata and export, `view.getMutationsForCurrentSets(entityId?)` returns
+member edits under the names their overlay rows moved to. Use
+`view.getMutations()` for replay so that edits retain their original addresses.
+
 ### Detaching one of several same-named sets
 
 Pass the source set's `globalId` from `view.getForEntity(entityId)` or
@@ -118,6 +150,8 @@ GlobalId later leaves it detached even if another set takes the old values.
 Readers without native record IDs rely on the selector and cannot follow
 arbitrary identity edits. Use a full STEP export for this operation. Name-based layer
 components cannot express a selective removal, so `changeSetToOps` rejects it.
+A set that was deleted by name and then written again gives a `tombstone-component`
+and after it a `set-component`: apply the ops in the order given.
 
 ### Changing a property's declared IFC type
 
@@ -165,6 +199,79 @@ after `valueType`, `unit` and `skipHistory`. It is not validated there, and the
 exporter writes it only when it agrees with `valueType`'s shape (a `Real` for
 a real measure) and the value fits; otherwise the source token wins as above.
 
+### Writing a property list to STEP
+
+Pass a flat array of strings, numbers, or booleans and `PropertyValueType.List`
+to `MutablePropertyView.setProperty`. The TypeScript STEP exporter keeps
+homogeneous compatible numeric and boolean lists typed in an
+`IfcPropertyListValue`. When the eighth argument (`dataType`) is omitted, an
+existing list keeps its compatible declared type from the file (for example,
+replacing an existing length list keeps its measure and unit, and an existing
+`IfcInteger` list keeps `IfcInteger`). Only when neither an explicit `dataType`
+nor a compatible declaration from the file exists do numeric lists such as
+`[1, 2]` become `IfcReal`, boolean lists become `IfcBoolean`, and string lists
+use `IfcLabel` up to 255 characters or `IfcText` for the whole list if any
+member is longer. Pass a declared type such as `'IFCINTEGER'` as the eighth
+argument to request whole numbers.
+
+If a flat list mixes value kinds, if a source list's unit is uncertain (for
+example after renaming or moving a list without naming a unit), or if a declared
+`dataType` is not defined in the target schema or does not fit every member
+(such as `[1, 1.5]` declared as `'IFCINTEGER'`), the exporter falls back to
+strings with a warning instead of silently changing scale. In IFC4 and IFC4X3,
+`IfcLabel` is bounded to 255 characters, so an explicit `IFCLABEL` with a
+longer member falls back to `IfcText` for the whole list; in IFC2X3 `IfcLabel`
+is unbounded `STRING`, so an explicit `IFCLABEL` over 255 characters stays
+`IFCLABEL`, and valid unbounded declarations stay intact. String fallbacks use
+`IfcText` for the whole list whenever any member exceeds 255 characters.
+
+In a single direct `StepExporter` pass, repeated fallback warnings are grouped
+by set name and property name together (`SetName.PropertyName`) in
+`stats.warnings`, and `stats.recordWarnings` links the message to each
+generated property record. Downstream section-cut warning filtering and merged
+exports do not guarantee per-record associations for grouped list warnings.
+
+In the plain case (a property keeping its name in the only set with that name on
+the element, or a wholly new property), unsupported list edits are left out with
+a warning (naming object, set, property, and reason) while all other edits in
+the file still save: empty lists `[]` when the target schema is `IFC2X3` (`IFC4`
+and `IFC4X3` allow an absent `ListValues` aggregate), `null` or `undefined`
+members, missing members (sparse array gaps), nested lists, non-scalar objects,
+and non-null non-array values such as `'a, b'` with `PropertyValueType.List`
+(`null` still clears). An existing property keeps its exact old value, a new bad
+property is omitted without creating an empty set, and the edit stays pending on
+the view so you can correct it. If the property or set was renamed or moved, or
+the element has multiple sets with the same name, the exporter writes the
+existing fallback output with a warning that says so. The same applies when the
+target is `IFC2X3` and the list in the file has no members, because `IFC2X3`
+does not allow such a list.
+
+When you read an existing `IfcPropertyListValue` back with
+`extractPropertiesOnDemand`, `prop.values` holds strings (`string[]`), even for
+numeric or length lists (for example `['10', '20']` with
+`dataType: 'IFCLENGTHMEASURE'`). Passing those strings back to `setProperty`
+treats the list as strings, which drops the source measure and unit (even if
+you pass `'IFCLENGTHMEASURE'`, because numeric measures require finite numbers).
+Verify the measure and length, and convert the extracted texts back to finite
+numbers before saving again so the measure and unit stay intact:
+
+```typescript
+import { PropertyValueType } from '@ifc-lite/data';
+import { extractPropertiesOnDemand } from '@ifc-lite/parser';
+
+const prop = extractPropertiesOnDemand(store, wallId)
+  .find((set) => set.name === 'Custom_B')
+  ?.properties.find((item) => item.name === 'Layers');
+
+if (prop?.dataType === 'IFCLENGTHMEASURE' && prop.values && prop.values.length >= 2) {
+  const lengths = prop.values.map((text) => (text.trim() === '' ? Number.NaN : Number(text)));
+  if (lengths.every(Number.isFinite)) {
+    lengths[1] = 25;
+    view.setProperty(wallId, 'Custom_B', 'Layers', lengths, PropertyValueType.List, undefined, false, prop.dataType);
+  }
+}
+```
+
 ### Mutation History
 
 ```typescript
@@ -196,6 +303,10 @@ The adapter's own `undo()` and `redo()` still return `false`.
 
 Single-property edits also record `oldFromFile: true` for the first edit or deletion of the file's own property, otherwise `oldValueType`, `oldDataType` and `oldUnit` of the edit before. Hosts replay these records with `replayPropertyMutation(view, mutation, 'undo' | 'redo', skipHistory)`. It undoes a first edit with `view.removePropertyMutation(…)`, so that the file's own property shows and is saved again. Older entries without these fields come back with the type of the edit.
 
+When an edit of a renamed property inherits its unit from the file, the journal records `unitFromFile: true`. This also covers properties whose unit comes from the project. For example, if you rename a gap measured in millimetres, set it to 5 and later undo a change to 8 centimetres, replay restores 5 millimetres. For an explicitly named unit, `unitSiScale` and `unitSiOffset` carry the known conversion. A record marked `unitUnscaled: true` keeps the unit label without borrowing a conversion from another edit.
+
+When an edit changes a renamed property to another kind of measure, or to text or a boolean, the file's unit no longer applies and the journal records `unitDropped: true`. Keep this field when you copy or store records, so that replay does not bring the old unit back.
+
 Single-quantity edits record `oldQuantityType` and `oldUnit` alongside the old value, so Undo restores the previous quantity class and unit and Redo uses the recorded new metadata. `oldUnit: null` records a previously absent unit. Passing `null` as the unit to `setQuantity` explicitly clears a source unit; omitting it retains the existing source inheritance behavior. Quantity overlays and history use `unitRemoved: true` to distinguish an explicitly removed unit from an older overlay that inherits its source unit. Hosts can replay single-quantity edits through `replayQuantityMutation(view, mutation, 'undo' | 'redo', skipHistory)`; undoing a `CREATE_QUANTITY` removes the quantity, and a quantity of the file that was deleted before is deleted again; forward `view.applyMutations` uses the same metadata rules. Older history entries did not capture prior metadata: Undo restores their old value while retaining the currently effective class and unit, because a historical type change cannot be reconstructed. Write-only replay targets can omit the optional quantity reader; legacy forward records without a recorded type keep the existing Count fallback. Generated quantity export resolves supported unit names through the same existing unit resolver as properties; unresolved units remain `$`.
 
 For a quantity with its own unit in the file, `oldUnitFromFile` and `unitFromFile` say that no edit had named or removed a unit before or after the edit, with the symbol of the file's unit in `oldUnit` and `unit`, and its SI size in `oldUnitSiScale` and `unitSiScale`; Undo gives the quantity that unit again. `setQuantityInFileUnit` writes a value in the file's unit. On a file without that unit, a replay writes the symbol as a named unit, or throws if it would mean another size. When a journal is loaded (or `setQuantityInFileUnit` runs) before `setQuantityExtractor` connects a file, the overlay row records the deferred check on `QuantityMutation.pendingUnit` (`symbol`, optional `siScale`, optional `named`). Calling `setQuantityExtractor` validates all pending rows atomically before attaching the extractor, leaving the view disconnected on refusal; calling `getQuantitiesForEntity(id, baseProvider)` validates pending rows against that provider (including an explicit empty `() => []`), while truly disconnected reads without a provider stay usable. If a pending or early file-unit edit settles onto a file that lacks that unit, `QuantityMutation.unitSiScale` retains its recorded SI scale when the current file cannot supply one, so subsequent `exportMutations()` re-imports still reject a differently sized target unit. Overwriting a pending or settled row carries `pendingUnit` or `unitSiScale` into the recorded history's `oldUnitFromFile` / `oldUnit` / `oldUnitSiScale` / `oldUnitRemoved` fields, so undoing through `replayQuantityMutation` restores the deferred check or recorded SI scale rather than dropping it. `snapshotOverlay` and `restoreOverlay` preserve and validate both optional fields.
@@ -207,6 +318,8 @@ A generated property or quantity keeps the unit of the member it replaces. A uni
 Whole-set edits (`createPropertySet`, `deletePropertySet`, `createQuantitySet`, `deleteQuantitySet`, `deleteQuantity`) record the set's overlay rows before and after the edit on the returned mutation's `setOverlay`. A host with its own undo history reverts or re-applies one of them with `view.restoreSetOverlay(mutation.setOverlay.before)` / `(...after)`, which is what the viewer does. A set creation or property set deletion that `applyMutations` or `importMutations` replayed onto a set with another state also carries `setOverlay.recorded`, the state its first session recorded; quantity deletions do not. Keep it when you store or pass on the journal; undo and redo do not use it. A set `Q` with the member `X:A` and a set `Q:X` with `A` are edited, undone and saved separately. The row keys in `setOverlay` are the same text for both, so `ownRows: true` says that all rows belong to the set the record names; keep that field too. Records of versions before it can also hold rows of the other set. Opening a session decides from its journal, edit by edit, which set last wrote such a row; where the journal does not say, the row stays with the named set. Earlier versions can show, change or lose values of two such sets in a session or journal that this version saved, sometimes without a message. Open such work with this version or a later one.
 
 `view.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`, `unitSiScale`, and `pendingUnit`, without relying on the append-only journal. It also reflects edits made with `skipHistory` and current Undo/Redo state. A reader preserving a source quantity’s explicit unit must withhold that unit once this override explicitly removes it.
+
+Attach the file's readers (`setOnDemandExtractor`, `setQuantityExtractor`) before you load edits with `applyMutations` or `importMutations`. Only a reader tells whether the file has a set that the edits create again. If it has, earlier edits of that set stay; if not, the new set replaces them. Edits loaded first are not replayed when a reader is attached later, so an edit that was replaced shows again once a reader finds the set in the file. A view that never gets a reader cannot tell either: after `createPropertySet` or `createQuantitySet` over a set added in the session, it lists only the new members, and `getPropertyValue` and `getQuantityMutation` find only those. The replaced edits are kept, not deleted. Code that reads the sets of the file itself passes `{ includeReplaced: true }` to `getQuantityMutation` to find them. `getPropertyMutation` returns them also without that option while the view has no property reader, and `changeSetToOps` publishes them.
 
 ### Enumerating the live entity set
 
@@ -300,6 +413,59 @@ stop(); // later writes no longer call the listener
 - **Repeats.** One write calls the listener once. Restoring an earlier state
   (undo, redo) can call it several times, once per changed entity, so compare
   `getMutationRevision()` with the value you last handled before doing work.
+
+### Changing an IFC class and its PredefinedType
+
+`view.setEntityType(42, 'IfcSlab', 'BASESLAB')` replaces an earlier named
+`PredefinedType` edit (and any bound positional edit at that class's
+`PredefinedType` slot). A later `view.setAttribute(42, 'PredefinedType', 'ROOF')`
+or bound positional edit at that slot wins in the session, the saved file, and
+the published layer. Omitting the third argument or passing `null` or `''` keeps
+the last choice. A whitespace-only string clears it, including a bound positional
+edit. STEP, IFCX, IFC5, and layer publishing validate the choice against
+the target class's schema domain: an unknown class choice maps to `USERDEFINED`
+with `ObjectType`/`ElementType`, while a carried or named choice the target
+class cannot represent is dropped and reported. Undo restores the earlier edit,
+or the source value when no edit preceded it. Unbound raw positional overrides
+(without `setAttributeSource`) still apply last. After a class change, STEP
+checks a positional value in the target class's `PredefinedType` slot too.
+
+A bound positional edit follows the attribute when the next class has
+`PredefinedType` in another slot, or lacks it. Slot 8 of a wall set to
+`.SKYLIGHT.` becomes the `PredefinedType` of the `IfcWindow` it turns into (slot
+10), as a named edit. A later edit of slot 8 is then the window's
+`OverallHeight`. Undoing the class change puts the edit back in its slot. A
+refused value leaves the choice to the source: a value of the file that the
+target class can hold stays, only an explicit clear removes it.
+
+Only the last choice counts, and it is checked against the class the element has
+at the end. A layer does not refuse `ROOF` on a wall that a later edit makes a
+slab. Free text replaces the source label (`ObjectType` on an occurrence,
+`ElementType` on an element type). Editing that label directly wins in any
+order. When a later choice supersedes the free text, publishing the same
+session again restores the source label or removes the previous layer's label
+if the source had none. A layer publisher can supply this correction through
+`EntityIdentityResolver.classLabelFallbackOf`.
+
+For earlier session layers outside the base stack, return the last published
+value from `EntityIdentityResolver.publishedPredefinedTypeOf`. Return `null`
+for an explicit clear and `undefined` if no layer touched the attribute.
+If the next edit is rejected, publishing restores a valid source value over
+the earlier clear without overriding another user's value on an untouched
+attribute.
+
+`view.getAttributeMutationsForEntity(id)` lists only edits by attribute name. The
+choice of a class change is `view.getEntityTypeMutation(id)?.predefinedType`, and
+it can be free text. To lay named edits over source attributes, pass both to
+`namedEditsAfterClassChange(edits, typeMutation, schema)`: it gives
+`USERDEFINED` with its label for free text, and leaves out a value the new class
+cannot hold.
+
+Version 1 snapshots also save the class choice as a named attribute so older
+viewers can display it. Restoring the snapshot keeps a single edit in history.
+If you edit the attribute in an older viewer and save again, that later edit wins.
+The optional `Mutation.predefinedBefore` field records the prior class,
+attribute, and displaced positional values for Undo.
 
 ### Change Sets
 
@@ -421,7 +587,17 @@ In the IFClite viewer:
 4. **Review changes** — Open **Changes** in the sidebar to see edits by model and entity; Bulk and CSV batches appear as one operation
 5. **Jump or revert** — Jump selects and frames an edited entity. Revert uses Undo for the newest operation; an older independent edit is reversed as a new undo step. If newer edits depend on it, the drawer refuses the reversal. Leave a shared room before reverting; room sync cannot publish these local history reversals yet.
 6. **Undo/Redo** — Ctrl+Z / Ctrl+Shift+Z to undo/redo edits
-7. **Export** — Use **Export modified IFC…** or **Changes only (JSON delta)** from Changes. Both open the viewer's existing export flow.
+7. **Export** — Use **Export modified IFC…** or **Changes only (JSON delta)** from Changes. Both open the viewer's existing export flow. If sizes, positions or values in the IFC file are or may be wrong, for example after a project in another length unit was deleted, the viewer asks before it exports.
+
+The viewer saves the **Update quantities of edited elements** setting with the
+edits for each asynchronous STEP export. Switching it during a save affects
+the panel and future saves. The file being written keeps the original choice.
+
+Hosts with readers that depend on external settings can use
+`MutablePropertyView.onExportSnapshot`. The asynchronous STEP writer calls
+this hook once with its detached view, before reading the edits. Bind settings
+to that view only. Ordinary inspection copies and atomic drafts do not invoke
+the hook.
 
 ### Reviewed table, bulk and IDS corrections
 
@@ -547,17 +723,31 @@ editor.setPositionalAttribute(profile.expressId, 3, 0.7);  // XDim → 0.7
 editor.removeEntity(unwantedExpressId);
 ```
 
-Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. They land in the exported file the next time you call `exportToStep(store, { applyMutations: true })` from `@ifc-lite/export`.
+Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. They land in the exported file when you export with `new StepExporter(store, view).export({ schema: store.schemaVersion })` from `@ifc-lite/export`. Pass the same `view` that holds the edits: `exportToStep(store)` doesn't take one and writes the file without the edits.
 
 ### Reading and writing STEP edit values
 
 `@ifc-lite/parser` provides two decoders for pending edits. Use `namedMetadataValue(value, type, name, schema)` for a named string edit. It uses the declared attribute type to decode enums and numeric values. Use `positionalMetadataValue(value)` for a positional edit or a created attribute. It reads `$` as an omission, converts reference tokens to IDs and keeps explicit literal markers until the effective record unwraps them.
+
+Use `setPositionalAttribute` with an array for a LIST, SET or ARRAY. For a one-dimensional list of references, a named edit also accepts `#18` or `(#14,#18)`. This works for mixed SELECTs that admit references, including `IfcPresentationStyleAssignment.Styles`. Use the positional API for `IfcOffsetCurveByDistances.OffsetValues`, numeric or text lists, typed values and nested lists. To clear an optional list by name, pass `$` or an empty string. The writer refuses a clear on a required list and refuses `()` when the declared minimum is positive.
+
+A refused named edit produces a warning. STEP export keeps the last list it can write, including an earlier named reference or an explicit clear. For example, after a positional `['C', 'D']` and two refused text edits, `MiddleNames` still saves as `('C','D')`. Undo restores the edit order that existed before the reversed change. With no earlier edit, the file or creation payload supplies the value.
+
+In a shared room, someone who receives each edit can keep the previous list. Someone who joins later or receives several edits together may see only the refused input. In that case the export keeps the list in the source file and warns that an earlier value may be missing.
+
+`view.getAttributeMutationsForEntity(id)` returns the current named edits for display. Writers can pass `true` as the second argument to also read `earlierLists` in newest-first order. These candidates still need the file's schema to decide which are valid.
 
 Decoding a pending edit does not tell you whether export will accept it. For example, a nonnumeric edit to a REAL attribute leaves the previous value in the file. For the actual STEP record and any rejected edits, use `effectiveSourceRecord` or `effectiveCreatedRecord` from `@ifc-lite/export` and check `notWritten` (plus `unreadable` on `effectiveSourceRecord`, which is `true` when pending edits were dropped because the source argument list does not scan).
 
 To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers` and `serializeStepValue` without loading geometry or WASM, import them from `@ifc-lite/export/step-records`.
 
 With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `const referencing = sourceReferencers(store)` once, then `referencing(id)` for each entity. Each call returns a fresh array of IDs that reference the entity in the original STEP file. Use `effectiveReferencers(store, view)` to include pending edits, creations and deletions.
+
+If you know which class can hold the reference, pass its exact name, for example `sourceReferencers(store, 'IfcRelFillsElement')` or `effectiveReferencers(store, view, 'IfcRelFillsElement')`. The class comparison ignores case and excludes subclasses. It restricts the source scan to IDs with a record of that class. For duplicate IDs all records of the ID still contribute in scan order. The effective reader also checks created and overridden candidates, so check the live class of each result. Omit the class when another class could also hold the reference, and when a retype could bring a source record into the class.
+
+To search several classes in one scan, pass a function that receives the uppercase class name and answers whether to read its records. The function must always give the same answer for a class, because the scan is cached under the function itself. Keep one function and pass it again: a new function, such as one written inline, scans again. The cached scan is released with the function.
+
+On block-compressed sources built with `compressSource` (which attach a per-block reference filter queried via `sourceCandidateRefBlocks` from `@ifc-lite/parser`) and on large resident sources, `sourceReferencers` and `effectiveReferencers` resolve the first targets on demand without scanning unrelated records. Once those reads have cost about as much as one full scan, that scan is made and answers all further targets. When a writer only needs to know whether any other source entity references a target (for example before copy-on-write cloning a shared point or direction), `hasOtherSourceReferencer(store, targetId, knownHolderId, sourceClass?)` stops at the first matching holder; `prefetchSourceReferencers(store, targets)` reads several targets, a map from ID to `{ sourceClass?, knownHolderId? }`, in a single pass over a large resident buffer.
 
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
@@ -595,7 +785,22 @@ view.configureExpressIdAllocator(() => 1, undefined, {
 
 Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities together. The callback receives a detached editor; a thrown error leaves the live overlay, mutation history and express-ID allocator unchanged. `MutablePropertyView.runAtomic` provides the same operation with a draft view for property and quantity edits.
 
-A view created without a property table or on-demand extractor reports `hasPropertyBase() === false`. Readers with a parsed store can supply its properties to `view.getForEntity(id, baseId => store.getProperties(baseId))` so the view applies edits and deletions to the source values.
+A view created without an on-demand extractor, and without a property table that has rows, reports `hasPropertyBase() === false`. The table of a store from `IfcParser` has no rows, because its properties are read on demand. Readers with a parsed store can supply its properties to `view.getForEntity(id, baseId => store.getProperties(baseId))` so the view applies edits and deletions to the source values.
+
+Set the reader before the first edit. Without one the view sees only its own edits:
+
+```typescript
+import { extractPropertiesOnDemand } from '@ifc-lite/parser';
+
+view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
+```
+
+The STEP, IFCX and Parquet exporters read the other properties of the model from their own store when the view has no reader, so none is lost, and leave the view as it is. Some edits still need the reader:
+
+- `deleteProperty` returns `null` and records nothing for a property the view cannot see. A property edited before in the same session, and a whole set, can be deleted. A deletion in an imported journal is always kept.
+- An export refuses the rename of a set or property that is in the file, and a rename to a name that the file already has. It also refuses the edit of a predefined set, which a view with a reader and `setPredefinedSetNames` refuses at once. An exporter of your own gets the same checks from `view.refuseBlindEdits(id, setsOfTheFile, predefinedNames)`, where `predefinedNames` comes from `extractPredefinedPropertySetNames`. Without `predefinedNames`, an empty predefined set such as `Lining` is not refused.
+- An export can refuse even a safe edit if you replaced an ordinary set twice beside a predefined set of the same name, or mixed edits with detaches and renames. Undo the affected edits and repeat them with the reader connected.
+- Undo and redo with `replayRecord` (or `replayPropertyMutation`), so that the view knows which edit is meant. Without a record, `deleteProperty(…, true)` can be the undo of a creation or the redo of a deletion. Where both fit, the view takes it as the undo, and an export keeps the property of the file.
 
 To look for a few sets on many elements, pass a name test: `view.getForEntity(id, undefined, { asked: name => name === 'Pset_WallCommon' })` returns the same sets as a filter of the full answer, and a parsed STEP model does not decode the others. An extractor of your own is called as before and returns all sets, and the view leaves out the others. To save reading them, register it with `view.setOnDemandExtractor(extractor, { readsByName: true })`: it then receives `{ asked }` as its fourth argument in such a read, and may leave out the sets whose name `asked` refuses. A later `setOnDemandExtractor(other)` ends this. The test must give the same answer each time for the same name. Sets that the element inherits from its type are not part of this answer; a filter still decodes those in full.
 
@@ -754,7 +959,7 @@ const result = addColumnToStore(editor, anchor, {
 // → { columnId, placementId, profileId, solidId, shapeRepId, productShapeId, relContainedId }
 ```
 
-The column lands in the existing spatial hierarchy, references the model's own owner history and 'Body' subcontext, and exports as a set of new STEP entities the next time you call `exportToStep(store, { applyMutations: true })` from `@ifc-lite/export`. No script + re-parse round-trip needed.
+The column lands in the existing spatial hierarchy, references the model's own owner history and 'Body' subcontext, and exports as a set of new STEP entities when you export with `new StepExporter(store, view).export({ schema: store.schemaVersion })` from `@ifc-lite/export`. Pass the same `view` that holds the edits: `exportToStep(store)` doesn't take one and writes the file without the edits. No script + re-parse round-trip needed.
 
 #### IFC4 vs IFC2X3
 
@@ -822,7 +1027,7 @@ const hole = addHostedElementInStore(dataStore, editor, wallExpressId, {
 });
 ```
 
-The opening is placed relative to the host's own `IfcLocalPlacement` and is not contained in the storey (IFC reaches it through the element it voids). By default the cut runs through the host's body thickness plus 50 mm per face; pass `CutDepth` to override it, but never with a value thinner than the host. The door or window is placed relative to the opening, centred in the wall, and contained in the host's storey. For a slab host, pass `Position: [x, y]`, `Width` and `Depth` in the slab's local frame. Through the SDK these are `bim.store.addOpening`, `bim.store.addHostedDoor` and `bim.store.addHostedWindow` (`modelId, hostExpressId, params`). In the viewer they go through the same store action as the Model workspace's Opening, Door and Window tools: the whole graph is one undo step, and the host is re-meshed with its void. `readHostedFill(dataStore, id, mutationView)` reads an opening's (or its door's or window's) host, `Offset` along the wall and `Sill`, and `hostPlanFrame(dataStore, hostId, storeyId, mutationView)` the host wall's placement frame on its storey, both through the overlay. In the viewer, resizing a host through the Model workspace's Push / Pull handles or the inspector's Dimensions rows keeps its openings valid in the same undo step: a thicker wall (or slab) lengthens the cuts that no longer span it, and a wall height that would leave an opening above the wall is refused.
+The opening is placed relative to the host's own `IfcLocalPlacement` and is not contained in the storey (IFC reaches it through the element it voids). By default the cut runs through the host's body thickness plus 50 mm per face; pass `CutDepth` to override it, but never with a value thinner than the host. In a wall, the thickness and the middle are those at the opening, so a door in an L-shaped, T-shaped, stepped or curved wall stands in the wall and not in the middle of the box around it. An opening entirely in a gap between wall solids or on a corner, leg or step of the wall is refused, and so is one with another part of the same wall in line with it. This needs the wall's outline in plan (`hostOutlines` of the host anchor), which is read from bodies extruded vertically, without holes in the profile, and from the faces of closed meshes (`IfcTriangulatedFaceSet`, `IfcPolygonalFaceSet`) whose faces are all level or upright; for other walls, such as open meshes, ones with a sloped top or ones whose parts overlap or share an edge, the box around the wall is used. Moving an opening keeps its depth: `editHostedElementInStore` refuses to move or widen it to a place where it would no longer cut through, such as a thicker part or further along a curved wall. A slide also keeps the lateral position of the door or window. If its centre would fall outside the new wall section, the preview and the edit refuse the slide even when the cut would reach both faces. Place a new door or window there instead. The door or window is placed relative to the opening, centred in the wall, and contained in the host's storey. For a slab host, pass `Position: [x, y]`, `Width` and `Depth` in the slab's local frame. Through the SDK these are `bim.store.addOpening`, `bim.store.addHostedDoor` and `bim.store.addHostedWindow` (`modelId, hostExpressId, params`). In the viewer they go through the same store action as the Model workspace's Opening, Door and Window tools: the whole graph is one undo step, and the host is re-meshed with its void. `readHostedFill(dataStore, id, mutationView)` reads an opening's (or its door's or window's) host, `Offset` along the wall and `Sill`, and `hostPlanFrame(dataStore, hostId, storeyId, mutationView)` the host wall's placement frame on its storey, both through the overlay. In the viewer, resizing a host through the Model workspace's Push / Pull handles or the inspector's Dimensions rows keeps its openings valid in the same undo step: a thicker wall (or slab) lengthens the cuts that no longer span it, and a wall height that would leave an opening above the wall is refused.
 
 `readHostedElementSize(dataStore, expressId, view)` reads a door or window's `OverallWidth` and `OverallHeight` in metres. When its optional IFC attributes are omitted, the physical Model Body supplies the dimensions. `editHostedElementInStore` changes those dimensions or the hosted `Offset` / `Sill` atomically, using the same fit and overlap validation as placement. It accepts openings for position edits and doors/windows for position or size edits, with a wall host in IFC2X3, IFC4 or IFC4X3.
 
@@ -1233,6 +1438,26 @@ conversion and placement composition also refuse nonfinite output atomically. Th
 its compound Undo
 batch and re-meshes returned products after success.
 
+When copying records rebuilt from a shared room, `copyProductInStore` and
+`copyBatchInStore` carry property and quantity sets stored on the source
+elements. Each call can process up to 50,000 entries across all copies.
+Each non-predefined property set, each quantity set and each member counts
+once per copy, even when a relationship already supplies the set. Ordinary
+file records and elements created locally that are still in the editor’s
+overlay do not count toward this limit.
+
+`copyToStoreysInStore` uses one batch across all target storeys.
+`mirrorElementsInStore` also uses a batch when `copy` is enabled.
+Exceeding the limit throws and rolls back the entire call. Split a large
+batch by transform or target storey. If a single transform still exceeds
+the limit, split independent source elements across calls. For example,
+two unrelated walls that each need 30,000 entries fit in separate calls.
+
+Keep elements together when their copies must stay attached. A wall whose
+top is attached to a slab can bind to the copied slab only when both are
+copied in the same call and transform. Each call gets a fresh limit on the
+same editor. If a later call fails, earlier successful copies remain.
+
 ### Physical command edits on loaded models
 
 The SDK's `bim.store` methods use the same atomic geometry edit cores as the
@@ -1374,6 +1599,7 @@ Select 1–200 distinct roots; the complete dependency closure is bounded to 5,0
 `@ifc-lite/create` adds, renames, re-levels and deletes `IfcBuildingStorey` in a parsed model (#9013). `bim.store` runs the same functions. Lengths are metres, in the frame the parsed spatial hierarchy reports storey elevations in, and are written in the file's own length unit. Storeys form one sequence per spatial parent (their building, or the site or project when the file aggregates them there): neighbours, floor-to-floor shifts, elevation clashes and suggested names are taken within it. A storey nothing aggregates has no neighbours; its elevation can be edited, but a floor-to-floor edit is refused. An element another storey contains but this storey's elements host (a window filling an opening in a wall here) belongs to its own storey: an edit that would separate it from its host is refused.
 
 - `addStoreyInStore(dataStore, editor, { Name, Elevation })` copies the nearest storey's conventions. It joins the spatial element that aggregates `referenceStoreyId` (usually the building; a file that aggregates its storeys under the site or the project keeps that). Without a reference, it joins the one spatial element the storeys share, or `buildingId`, which a model with several buildings requires. The new storey is aggregated under the same spatial parent, which extends that parent's existing `IfcRelAggregates` instead of adding a second decomposition. Its `IfcLocalPlacement` hangs from the same `PlacementRelTo` with the same axes, lifted by the elevation difference. Any offset the file keeps between `Elevation` and placement Z is kept. It is refused when the name is empty, the elevation is already taken, the `GlobalId` is already carried by a live entity, or `buildingId` disagrees with `referenceStoreyId`'s building. `suggestStorey(inventory, storeyId, 'above' | 'below', fallbackName)` proposes a name, elevation and height from the neighbouring storeys.
+- When storeys share a placeholder origin, the writer uses the original labels to establish their spacing and counts a subsequent level edit once. For a reference without a placement, a host can supply `{ unplacedStoreyHeight }` as the third argument to `planStoreyAdd` and the fourth to `addStoreyInStore`. Use the same resolver for both. It receives the draft inventory and reference storey and returns the reference floor's world Z in metres, or `undefined` to use the parent placement and elevation. The viewer supplies this from the source model, including its own RTC offset when no placement anchors the building.
 - `planStoreyLevelEdit(inventory, edit)` is a dry run, and `applyStoreyLevelEdit(dataStore, editor, edit, expected?)` writes it atomically. With `expected`, the reviewed plan, it refuses (code `stale`) a model that changed since: a point moved, an axis turned, a product attached or a storey re-levelled. The plan's `fingerprint` hashes the moved storeys and every written placement chain. Edits:
   - `{ kind: 'elevation', storeyId, Elevation }` moves one storey.
   - `{ kind: 'floorHeight', storeyId, Height }` shifts every storey above by the same delta.
@@ -1541,6 +1767,15 @@ allocator and the mutation journal. It includes edits made with `skipHistory`.
 Source tables, extractors, derived indices, GPU meshes and Revert registries are
 not persisted. Restore rebuilds class and reference indices.
 
+New V1 snapshots mark `state.propertyRows` as `aligned`. When opening an older
+snapshot, restore can recover a missing member row from the matching set rename
+and missing SI scale and offset from a copied property's recorded origin. This
+preserves the values visible when the session was saved. Conflicting units still
+fail validation. Editing a sibling leaves recovery of a matching member intact.
+Resetting an override reveals the original file property if its set is unmasked.
+For a member supplied only by a set creation or rename, removal records a
+deletion so journal replay also leaves it out.
+
 ```ts
 import { MutablePropertyView, snapshotOverlay, restoreOverlay } from '@ifc-lite/mutations';
 
@@ -1560,8 +1795,10 @@ compares hashes; it cannot check which bytes the caller hashed. A mismatch
 throws `OverlaySourceMismatchError` before changing the view. Schema and
 creation time are informational. A newer snapshot version is refused.
 
-Prepare the destination against the same parsed source, attaching its normal
-base table/extractors before restore. Restore refuses an occupied view unless `{ replace: true }` is supplied.
+Prepare the destination against the same parsed source and attach its normal
+base table and extractors. Call `destination.setAttributeSource(store)` before
+`restoreOverlay` so saved Undo and Redo can be validated against the IFC
+attribute layout. Restore refuses an occupied view unless `{ replace: true }` is supplied.
 Successful replacement advances the live mutation revision, invalidating old
 prepared edits; it never lowers the allocator below the target's watermark.
 Malformed rows and input over the default 64 MiB UTF-8 limit are refused before
@@ -1670,7 +1907,9 @@ associations retain their `relId`-only input form.
 
 `StoreEditor.getSourceEntityData(id)` exposes one source record's bytes and its
 rebased entity index span for builders that need to verify source-backed relationships;
-it returns `null` when that entity has no source span.
+it returns `null` when that entity has no source span. `StoreEditor.getSharedEntityRecord(id)`
+exposes one rebuilt room record from the bound store's `sharedFile.records` for the same
+read-only relationship integrity checks when no source span exists, returning `null` otherwise.
 
 Attachment notices identify the element kind so a column, beam, member or
 curtain wall is described in its own terms. Raw authored doors or windows with

@@ -84,9 +84,9 @@ struct Computed<T> {
     frame: Frame,
 }
 
-/// The router settings a cut's output depends on that the key does not hold.
-/// Every per-job router of a pass shares them; a router whose settings differ
-/// from the computing one's takes the uncached path instead of reusing it.
+/// Settings that affect the cut but are absent from the grouping key.
+/// Projects can use different units within a pass. Reuse requires a match
+/// with the frame captured before the representative's cut.
 #[derive(Clone, Copy, PartialEq)]
 struct Frame {
     rtc: (f64, f64, f64),
@@ -94,6 +94,7 @@ struct Frame {
     local_frame: bool,
     skip_small_cuts: bool,
     unit_scale: f64,
+    plane_angle_to_radians: f64,
 }
 
 enum State<T> {
@@ -244,13 +245,14 @@ impl GeometryRouter {
         self.cut_cache = Some(RouterCutCache { shared: cache, observation: std::cell::Cell::new(None) });
     }
 
-    fn cut_frame(&self) -> Frame {
+    fn cut_frame(&self, plane_angle_to_radians: f64) -> Frame {
         Frame {
             rtc: self.rtc_offset(),
             quality: self.tessellation_quality(),
             local_frame: self.local_frame_enabled(),
             skip_small_cuts: self.skip_small_cuts(),
             unit_scale: self.unit_scale(),
+            plane_angle_to_radians,
         }
     }
 
@@ -266,13 +268,14 @@ impl GeometryRouter {
         if self.preserve_triangle_order.get() || self.in_cut_frame() || crate::resource::is_active() {
             return None;
         }
+        let cut_frame = self.cut_frame(decoder.plane_angle_to_radians());
         let is_rep = slot.rep == element.id;
         match T::cell(slot).acquire(is_rep) {
             Acquire::Failed => {
                 count(&COUNTERS.failed);
                 None
             }
-            Acquire::Ready(computed) if computed.frame != self.cut_frame() => {
+            Acquire::Ready(computed) if computed.frame != cut_frame => {
                 if !is_rep {
                     count(&COUNTERS.declined);
                 }
@@ -291,7 +294,7 @@ impl GeometryRouter {
                 let (result, admitted) = self.observe_cut(&cache.observation, element.id, openings, || {
                     T::compute(self, element, decoder, void_index)
                 });
-                let computed = admitted.then(|| self.capture(&result, element, decoder)).flatten();
+                let computed = admitted.then(|| self.capture(&result, element, decoder, cut_frame)).flatten();
                 claim.publish(computed);
                 count(&COUNTERS.computed);
                 Some(result)
@@ -302,8 +305,13 @@ impl GeometryRouter {
 
     /// What a copy needs of the representative `rep`'s finished cut; `None`
     /// for an error result, an unexplained empty result or an unplaced representative.
-    fn capture<T: CutOutput>(&self, result: &Result<T>, rep: &DecodedEntity, decoder: &mut EntityDecoder)
-        -> Option<Arc<Computed<T>>> {
+    fn capture<T: CutOutput>(
+        &self,
+        result: &Result<T>,
+        rep: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        frame: Frame,
+    ) -> Option<Arc<Computed<T>>> {
         let output = result.as_ref().ok()?;
         let consumed = self.host_consumed_by_void(rep.id);
         if !consumed && !output.meshes().any(|mesh| !mesh.is_empty()) {
@@ -318,7 +326,7 @@ impl GeometryRouter {
             shape: crate::representation::structural::product_shape_id(rep),
             consumed,
             far,
-            frame: self.cut_frame(),
+            frame,
         }))
     }
 

@@ -72,6 +72,8 @@ describe('#5188: backslash-separated .bcfzip entries', () => {
     // NOT normalise on load (unlike a leading "./").
     zip.file(`${guid}\\markup.bcf`, markupFile(guid, 'Topic behind a backslash path', 'viewpoint.bcfv'));
     zip.file(`${guid}\\viewpoint.bcfv`, viewpointFile());
+    // The markup declares this snapshot, so a complete archive carries it.
+    zip.file(`${guid}\\snapshot.png`, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
     const buf = await zip.generateAsync({ type: 'nodebuffer' });
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -90,6 +92,7 @@ describe('#5188: backslash-separated .bcfzip entries', () => {
     // as the topic-folder match).
     expect(topic?.viewpoints).toHaveLength(1);
     expect(topic?.viewpoints[0]?.guid).toBe('vp-1111-2222-3333-444444444444');
+    expect(topic?.viewpoints[0]?.snapshotData).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
 
     // A correctly read topic is not itself a signal of a problem.
     expect(warn).not.toHaveBeenCalled();

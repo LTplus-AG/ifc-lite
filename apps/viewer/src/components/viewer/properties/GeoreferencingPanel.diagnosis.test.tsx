@@ -13,12 +13,14 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, Profiler, useState } from 'react';
-import { registerLocale, setLocale } from '@/i18n/registry';
+import { registerLocale, resolve, setLocale } from '@/i18n/registry';
 import { georeferencingDe } from '@/i18n/locales/de/georeferencing';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { LazyByTypeMap, extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { markGeoreferenceUnstated } from '@/lib/geo/georef-edit-refusal';
 import { registerFinalizePending } from '@/lib/scene-settled';
-import { advance, cleanup, click, render, settle, type } from '@/test/render.js';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { advance, cleanup, click, press, render, settle, type, waitFor } from '@/test/render.js';
 import { georefCheckFixture as fixture, parseIfcBytes as parse, seedGeorefModel as seed } from '@/test/georef-check-fixture.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
@@ -26,13 +28,16 @@ import { exportModelStep } from '@/lib/export/model-step-export';
 import { GeoreferencingPanel } from './GeoreferencingPanel';
 import { EpsgLookupDialog } from './EpsgLookupDialog';
 import GeorefDiagnosisSection from './georef-diagnosis-section';
+import GeorefSiteSection from './georef-site-section';
 
 const initialState = useViewerStore.getState();
 const AREA_OF_USE_2056 = /Area of use: longitude 5\.\d+° to 10\.\d+°, latitude 45\.\d+° to 47\.\d+°\./;
 
 afterEach(() => {
   cleanup();
+  for (const { id } of getToasts()) dismiss(id);
   setLocale('en');
+  initialState.storeEditors.clear(); // cached in place, so a plain reset keeps the last test's editor
   useViewerStore.setState(initialState, true);
 });
 
@@ -154,6 +159,136 @@ it('says a finding the panel already explains is explained there, and keeps no f
   assert.ok(row);
   assert.match(row.textContent ?? '', /Explained in this panel's double-georeferencing note/);
   assert.equal(button(host, 'Apply fix'), undefined);
+});
+
+/** The panel offers its edits outside Edit mode; the first write enters it. */
+const OUTSIDE_EDIT_MODE = { editEnabled: false, workspaceMode: 'view' } as const;
+const messages = () => getToasts().map(({ message }) => message);
+const siteEdits = (store: IfcDataStore) => {
+  const [siteId] = store.entityIndex.byType.get('IFCSITE') ?? [];
+  return new Map(useViewerStore.getState().mutationViews.get('m')?.getPositionalMutationsForEntity(siteId) ?? []);
+};
+
+async function offeredFix(name: string) {
+  const store = await fixture(name);
+  seed(store);
+  useViewerStore.setState(OUTSIDE_EDIT_MODE);
+  const host = panel(store);
+  await settled(host);
+  openList(host);
+  const apply = button(host, 'Apply fix');
+  assert.ok(apply, 'the fix is offered outside Edit mode');
+  return { store, apply };
+}
+
+it('Apply fix outside Edit mode enters it and writes the fix as one undo step (#15363)', async () => {
+  const { apply } = await offeredFix('height-in-millimetres');
+  click(apply);
+  const height = () => useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight;
+  assert.equal(height(), 540);
+  assert.equal(useViewerStore.getState().workspaceMode, 'model');
+  assert.deepEqual(messages(), [resolve('properties.georef.check.applied')]);
+  act(() => useViewerStore.getState().undo('m'));
+  assert.equal(height(), 540000);
+});
+
+it('an unreadable map position blocks the fix before entering Edit mode (#15363)', async () => {
+  const { store, apply } = await offeredFix('height-in-millimetres');
+  markGeoreferenceUnstated(store);
+  click(apply);
+  assert.equal(useViewerStore.getState().workspaceMode, 'view');
+  assert.equal(useViewerStore.getState().georefMutations.size, 0);
+  assert.deepEqual(messages(), [resolve('properties.georef.unknownInRoom')]);
+});
+
+it('reports a refusal returned by the write after Edit mode opens (#15363)', async () => {
+  const { store, apply } = await offeredFix('height-in-millimetres');
+  // The initial permission check succeeds. Only the mutation sees the changed room state.
+  const unsubscribe = useViewerStore.subscribe((state) => {
+    if (state.editEnabled) markGeoreferenceUnstated(store);
+  });
+  try {
+    click(apply);
+  } finally {
+    unsubscribe();
+  }
+  assert.equal(useViewerStore.getState().workspaceMode, 'model');
+  assert.equal(useViewerStore.getState().georefMutations.size, 0);
+  assert.deepEqual(messages(), [resolve('properties.georef.unknownInRoom')]);
+});
+
+it('Apply fix for the site location outside Edit mode enters it and writes the location (#15363)', async () => {
+  const { store, apply } = await offeredFix('site-latlong-swapped');
+  markGeoreferenceUnstated(store);
+  click(apply);
+  const written = siteEdits(store);
+  const degrees = (index: number) => { const value = written.get(index); return Array.isArray(value) ? value[0] : undefined; };
+  assert.deepEqual([degrees(9), degrees(10)], [46, 7], 'latitude 7 and longitude 46 are swapped back');
+  assert.deepEqual(messages(), [resolve('properties.georef.check.applied')]);
+  act(() => useViewerStore.getState().undo('m'));
+  assert.equal(siteEdits(store).size, 0, 'one undo step');
+});
+
+for (const name of ['height-in-millimetres', 'site-latlong-swapped']) {
+  it(`Apply fix says why the model cannot be edited, writes nothing and claims no success: ${name} (#15363)`, async () => {
+    const { store, apply } = await offeredFix(name);
+    useViewerStore.setState({ canCollabEdit: () => false });
+    click(apply);
+    assert.deepEqual(messages(), [resolve('mutationPermission.roleRequired')]);
+    assert.equal(useViewerStore.getState().georefMutations.size, 0);
+    assert.equal(siteEdits(store).size, 0);
+    assert.equal(useViewerStore.getState().workspaceMode, 'view');
+  });
+}
+
+/** The IfcSite rows of a model that is not in Edit mode. */
+async function siteRows(name: string) {
+  const store = await fixture(name);
+  seed(store);
+  useViewerStore.setState(OUTSIDE_EDIT_MODE);
+  const host = render(<GeorefSiteSection modelId="m" editable />);
+  click(host.querySelector('button')!);
+  const enter = (label: string, value: string) => {
+    const row = [...host.querySelectorAll('span')].find((s) => s.textContent === label)?.parentElement;
+    assert.ok(row, label);
+    click(row.querySelector('button')!);
+    const input = row.querySelector('input');
+    assert.ok(input, label);
+    type(input, value);
+    press(input, 'Enter');
+  };
+  return { store, enter };
+}
+
+it('a site coordinate can be written even when the map position is unreadable (#15363)', async () => {
+  const { store, enter } = await siteRows('height-in-millimetres');
+  markGeoreferenceUnstated(store);
+  enter('RefLatitude', '47.5');
+  await waitFor(() => siteEdits(store).size > 0, 'the location is written');
+  assert.deepEqual(siteEdits(store).get(9), [47, 30, 0, 0]);
+  assert.equal(useViewerStore.getState().workspaceMode, 'model');
+  assert.deepEqual(messages(), []);
+});
+
+it('a site coordinate held for the other one does not enter Edit mode; the pair does (#15363)', async () => {
+  const { store, enter } = await siteRows('no-georef');
+  enter('RefLatitude', '47.5');
+  await waitFor(() => messages().length > 0, 'the other coordinate is asked for');
+  assert.deepEqual(messages(), [resolve('properties.georef.site.needsBoth')]);
+  assert.equal(useViewerStore.getState().workspaceMode, 'view');
+  enter('RefLongitude', '8.25');
+  await waitFor(() => siteEdits(store).size > 0, 'both are written');
+  assert.deepEqual(siteEdits(store), new Map([[9, [47, 30, 0, 0]], [10, [8, 15, 0, 0]]]));
+  assert.equal(useViewerStore.getState().workspaceMode, 'model');
+});
+
+it('a site coordinate for a model that cannot be edited is refused with the reason (#15363)', async () => {
+  const { store, enter } = await siteRows('height-in-millimetres');
+  useViewerStore.setState({ canCollabEdit: () => false });
+  enter('RefLatitude', '47.5');
+  await waitFor(() => messages().length > 0, 'the refusal is shown');
+  assert.deepEqual(messages(), [resolve('mutationPermission.roleRequired')]);
+  assert.equal(siteEdits(store).size, 0);
 });
 
 it('offers no fix in a read-only panel (#10608)', async () => {

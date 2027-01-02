@@ -1,0 +1,240 @@
+{
+  "format": "ifcx-param-etim-profile/0",
+  "status": "draft",
+  "note": "Belongs to the importer, not to the standard. Not tested on real manufacturer data.",
+  "definition": "example.org/ventilation/duct-valve@1.0.0",
+  "dictionary": {
+    "source": "bSDD API, read by the URI of each class and property",
+    "checked": "2026-12-22"
+  },
+  "classes": {
+    "product": {
+      "code": "EC011281",
+      "version": "4",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/class/EC011281"
+    },
+    "modelling": {
+      "code": "MC000092",
+      "version": "3",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000092"
+    }
+  },
+  "axes": {
+    "x": {
+      "from": "x",
+      "sign": 1,
+      "confirmed": true,
+      "source": "The drawing of MC000092, revision of 2024-01-09: x runs along the duct, with port 1 on its negative side.",
+      "note": "Port 1 is on negative x."
+    },
+    "y": {
+      "from": "y",
+      "sign": 1,
+      "confirmed": false,
+      "note": "The class has no coordinate and the body is round, so neither sign changes the result."
+    },
+    "z": {
+      "from": "z",
+      "sign": 1,
+      "confirmed": false,
+      "note": "As y."
+    }
+  },
+  "origin": {
+    "at": "on the axis of the duct, where working lengths 1 and 2 meet",
+    "confirmed": true,
+    "source": "The drawing of MC000092, revision of 2024-01-09: the point labelled Origin."
+  },
+  "readings": [
+    {
+      "id": "inlet",
+      "reading": "Port 1 is the inlet and port 2 the outlet.",
+      "confirmed": false,
+      "refuseUnlessAccepted": true,
+      "note": "No feature and no arrow in the drawing says which way the valve opens, and no check finds a wrong answer. A maker who numbers the ports the other way swaps the flow of p1 and p2 in their copy of the definition. Without such a copy the importer refuses their rows."
+    },
+    {
+      "id": "rim",
+      "reading": "The rim lies inside the working length, so the end of the duct is at the working length.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "The drawing puts the port between the insert end and the rim. If the rim came on top, the checks end1 and end2 would refuse each row whose rim is wider than their tolerance."
+    },
+    {
+      "id": "casing",
+      "reading": "The outer diameter is that of the casing, which keeps it from port to port.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "The drawing shows it so. The text of the dictionary can also be read as the greatest diameter of the valve, which may be that of a rim. The casing is then drawn too wide, never too narrow."
+    },
+    {
+      "id": "insertEnd",
+      "reading": "The ends that go into the duct have the size of the duct.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "The class has no diameter of the ends themselves. Real ones are often a little smaller, so that they fit."
+    }
+  ],
+  "features": [
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF000015",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000015",
+      "type": "number",
+      "unit": "mm",
+      "to": "diameter",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF006112",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF006112",
+      "type": "number",
+      "unit": "mm",
+      "to": "plate",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF000443",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000443",
+      "type": "value",
+      "accept": [
+        "EV020338"
+      ],
+      "required": false,
+      "note": "The insert end, the one value of the class. It fills no input."
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF020311",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020311",
+      "type": "number",
+      "unit": "mm",
+      "to": "dn1",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF020279",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020279",
+      "type": "number",
+      "unit": "mm",
+      "to": "insert1",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF010038",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010038",
+      "type": "number",
+      "unit": "mm",
+      "to": "rim1",
+      "required": false,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF020151",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020151",
+      "type": "number",
+      "unit": "mm",
+      "to": "length1",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF020153",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020153",
+      "type": "number",
+      "unit": "mm",
+      "to": "working1",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "2",
+      "feature": "EF000443",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000443",
+      "type": "value",
+      "accept": [
+        "EV020338"
+      ],
+      "required": false,
+      "note": "The insert end, the one value of the class. It fills no input."
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "2",
+      "feature": "EF020311",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020311",
+      "type": "number",
+      "unit": "mm",
+      "to": "dn2",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "2",
+      "feature": "EF020279",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020279",
+      "type": "number",
+      "unit": "mm",
+      "to": "insert2",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "2",
+      "feature": "EF010038",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010038",
+      "type": "number",
+      "unit": "mm",
+      "to": "rim2",
+      "required": false,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "2",
+      "feature": "EF020152",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020152",
+      "type": "number",
+      "unit": "mm",
+      "to": "length2",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "2",
+      "feature": "EF020154",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020154",
+      "type": "number",
+      "unit": "mm",
+      "to": "working2",
+      "required": true,
+      "zeroIsUndefined": true
+    }
+  ],
+  "otherFeatures": {
+    "product": "report",
+    "modelling": "refuse"
+  }
+}

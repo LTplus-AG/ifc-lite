@@ -25,7 +25,7 @@ import { renderPassTimestampWrites } from './renderer-frame-timing.js';
 import type { Mat4 } from './types.js';
 import { shadowShaderSource } from './shaders/shadow.wgsl.js';
 import { packRteOrigin } from './relative-to-eye.js';
-import { drawInstanceRuns, uploadInstancedRteDeltas, type InstanceRun } from './instanced-rte.js';
+import { drawInstanceRuns, uploadInstancedRteDeltas, type InstanceRun, type InstancedRteTemplate } from './instanced-rte.js';
 import { INSTANCED_RTE_DELTA_SLOT } from './instanced-vertex-layout.js';
 import {
   SHADOW_CLIP_BYTES,
@@ -179,14 +179,23 @@ export class ShadowPass {
     // pass in this submission (see `instanced-rte.ts`).
     const drawable = new Array<boolean>(draws.length).fill(true);
     const instanceRuns = new Array<readonly InstanceRun[]>(draws.length);
+    const instancedIndices: number[] = [];
+    const instancedTemplates: InstancedRteTemplate[] = [];
     for (let i = 0; i < draws.length; i++) {
       const draw = draws[i];
       if (draw.kind !== 'instanced' || !draw.instanceBuffer || !draw.instanceCount || !draw.canonicalAnchors || !draw.rteDeltas) continue;
-      instanceRuns[i] = uploadInstancedRteDeltas(this.device, [{
+      instancedIndices.push(i);
+      instancedTemplates.push({
         instanceCount: draw.instanceCount,
         canonicalAnchors: draw.canonicalAnchors,
         rteDeltas: draw.rteDeltas,
-      }], rte?.cameraWorld ?? [0, 0, 0])[0]!;
+      });
+    }
+    if (instancedTemplates.length > 0) {
+      const batchedRuns = uploadInstancedRteDeltas(this.device, instancedTemplates, rte?.cameraWorld ?? [0, 0, 0]);
+      for (let k = 0; k < instancedIndices.length; k++) {
+        instanceRuns[instancedIndices[k]!] = batchedRuns[k]!;
+      }
     }
 
     // One extra slot (identity model, no origin) for the pool's instanced draws.
@@ -231,20 +240,26 @@ export class ShadowPass {
       },
     });
 
+    // All shadow pipelines share `this.pipelineLayout`, so groups 1..3 stay valid across pipeline switches.
+    if (draws.length > 0 || pool) bindSectionExclusions(pass, this.device, 1);
+    let boundPipeline: GPURenderPipeline | null = null;
     for (let i = 0; i < draws.length; i++) {
       const d = draws[i];
       if (!drawable[i]) continue;
-      pass.setPipeline((clipping || d.visibilityFiltered ? this.clipPipelines! : this.pipelines)[d.kind]);
-      bindSectionExclusions(pass, this.device, 1);
+      const runs = d.kind === 'instanced' ? instanceRuns[i] : undefined;
+      if (d.kind === 'instanced' && (!runs || runs.length === 0 || !d.instanceBuffer || !d.rteDeltas)) continue;
+      const nextPipeline = (clipping || d.visibilityFiltered ? this.clipPipelines! : this.pipelines)[d.kind];
+      if (nextPipeline !== boundPipeline) {
+        pass.setPipeline(nextPipeline);
+        boundPipeline = nextPipeline;
+      }
       pass.setBindGroup(0, this.drawBindGroup, [i * this.drawStride]);
       pass.setVertexBuffer(0, d.vertexBuffer);
       pass.setIndexBuffer(d.indexBuffer, d.indexFormat ?? 'uint32');
       if (d.kind === 'instanced') {
-        const runs = instanceRuns[i];
-        if (!runs || !d.instanceBuffer || !d.rteDeltas) continue;
-        pass.setVertexBuffer(1, d.instanceBuffer);
-        pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, d.rteDeltas.buffer);
-        drawInstanceRuns(pass, d.indexCount, runs);
+        pass.setVertexBuffer(1, d.instanceBuffer!);
+        pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, d.rteDeltas!.buffer);
+        drawInstanceRuns(pass, d.indexCount, runs!);
       } else {
         pass.drawIndexed(d.indexCount);
       }
@@ -252,8 +267,8 @@ export class ShadowPass {
 
     if (pool) {
       // Hidden, isolated-out and tombstoned occurrences are already compacted out of these streams.
-      pass.setPipeline((clipping ? this.clipPipelines! : this.pipelines).instanced);
-      bindSectionExclusions(pass, this.device, 1);
+      const nextPipeline = (clipping ? this.clipPipelines! : this.pipelines).instanced;
+      if (nextPipeline !== boundPipeline) pass.setPipeline(nextPipeline);
       pass.setBindGroup(0, this.drawBindGroup, [draws.length * this.drawStride]);
       pool.draw(pass);
     }

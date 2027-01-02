@@ -676,7 +676,12 @@ biquadratic-parabola transition approximations. Horizontal distance is measured
 in the alignment-local XY plane even if placement tilts it in world space.
 Existing renderer alignment lines are unchanged.
 
-Sampling includes both endpoints. Per-axis and total bounds may coarsen spacing
+Sampling includes both endpoints. For a supported curved base, the final
+station uses the authored horizontal length even when the tessellated chords
+are slightly shorter. The final XY position stays at the last chord endpoint.
+On a gradient curve, elevation follows the grade at the authored station.
+
+Per-axis and total bounds may coarsen spacing
 and report that action; later axes are omitted with diagnostics when fewer than
 two samples remain. Bounds must be between 2 and 1,000,000 and spacing must be
 finite and positive. Failed axes also spend the total frame-evaluation budget, so a late invalid

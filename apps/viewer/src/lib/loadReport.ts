@@ -170,9 +170,8 @@ function buildActions(model: FederatedModel, d: GeometryDiagnostics | null): str
     const refusals = d.totalBudgetRefusals ?? d.budgetRefusals?.length ?? 0;
     if (refusals > 0) {
       actions.push(
-        `${refusals} work budget refusal(s) stopped representation expansion — ` +
-          'these elements are missing or incomplete in the 3D view; inspect the affected ' +
-          'entities and simplify their mapped representations in the source model.',
+        `${refusals} work budget refusal(s) — elements may be missing or incomplete in the 3D view. ` +
+          'Check the affected entities and simplify their mapped representations or openings in the source model.',
       );
     }
     if ((d.oversizedRefDrops ?? 0) > 0) {

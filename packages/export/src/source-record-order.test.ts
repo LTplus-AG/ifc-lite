@@ -149,16 +149,19 @@ describe('#14624 StepExporter', () => {
     const lines = (text: string) => text.match(/^#\d+=.*$/gm)?.filter(line => line !== project);
     const dropped = (warnings: string[]) => warnings.filter(w => w.includes('appears more than once')).map(w => /#(\d+)/.exec(w)![1]);
 
-    it.each([
+    it.each<[string, string[], string[], string[]]>([
       ['the value last', [wall(10), wall(11), value(10)], [wall(11), value(10)], ['10']],
       ['the wall last', [value(10), wall(10), wall(11)], [wall(10), wall(11)], ['10']],
       ['other values before and after it', [value(12), wall(10), wall(11), value(10), value(13)], [value(12), wall(11), value(10), value(13)], ['10']],
       ['three records of the number', [value(10, 'a'), wall(10), wall(11), value(10, 'b')], [wall(11), value(10, 'b')], ['10', '10']],
       ['a wall between two values', [value(10, 'a'), wall(11), value(10, 'b'), wall(10)], [wall(11), wall(10)], ['10', '10']],
     ])('is written once, %s', async (_case, records, expected, warned) => {
+      const valueWins = expected.some(line => line.startsWith('#10=IFCPROPERTYSINGLEVALUE('));
       for (const deferred of [true, false]) {
         const opened = await open(file([project, ...records]), deferred);
-        expect(opened.store.deferredEntityIndex?.has(10) ?? false).toBe(deferred);
+        const inDeferred = deferred && valueWins;
+        expect(opened.store.entityIndex.byId.has(10)).toBe(!inDeferred);
+        expect(opened.store.deferredEntityIndex?.has(10) ?? false).toBe(inDeferred);
         const { text, warnings } = run(opened);
         expect(lines(text)).toEqual(expected);
         expect(dropped(warnings)).toEqual(warned);

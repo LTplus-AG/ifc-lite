@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { Scene } from './scene.js';
+import type { InstancedTemplateCpu } from './scene-instance-types.js';
 import { INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { createInstancedRteDeltaStream, uploadInstancedRteDeltas } from './instanced-rte.js';
 
@@ -111,11 +112,7 @@ const INSTANCE_STRIDE = INSTANCE_STRIDE_BYTES;
 
 interface InstancedTestState {
   instancedEntityMap: Map<number, { templateIndex: number; byteOffset: number; originalColor: number[] }[]>;
-  instancedTemplateCpu: {
-    positions: Float32Array; normals: Float32Array; indices: Uint32Array;
-    instanceData: ArrayBuffer; localMin: number[]; localMax: number[];
-    canonicalAnchors: Float64Array; canonicalMatrixTranslations?: Float32Array;
-  }[];
+  instancedTemplateCpu: InstancedTemplateCpu[];
   instancedTemplates: unknown[];
   boundingBoxes: Map<number, { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }>;
 }
@@ -132,11 +129,13 @@ function injectInstanced(scene: Scene, expressId: number, t: [number, number, nu
 
   const s = scene as unknown as InstancedTestState;
   s.instancedTemplateCpu = [{
+    modelIndex: 0,
     positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
     indices: new Uint32Array([0, 1, 2]),
     instanceData,
     canonicalAnchors: new Float64Array(t),
+    canonicalMatrixTranslations: new Float32Array(t),
     localMin: [0, 0, 0], localMax: [1, 1, 0],
   }];
   s.instancedTemplates = []; // no GPU buffer => writeBuffer path skipped
@@ -158,6 +157,8 @@ describe('Scene.translateInstancedEntity', () => {
     assert.strictEqual(dv.getFloat32(48, true), 0, 'x translation unchanged');
     assert.strictEqual(dv.getFloat32(52, true), 5, 'y translation += 5');
     assert.strictEqual(dv.getFloat32(56, true), 0, 'z translation unchanged');
+    assert.deepStrictEqual([...scene.instancedTemplateCpu[0]!.canonicalMatrixTranslations], [0, 5, 0],
+      'the translation baseline stays paired with the edited matrix (#14787)');
 
     // Cached world AABB shifted by the same delta (no recompute).
     const bbox = (scene as unknown as InstancedTestState).boundingBoxes.get(42)!;
@@ -182,14 +183,9 @@ describe('Scene.translateInstancedEntity', () => {
 
   it('issue #5049 materializes a 5,000-km centimetre-residual occurrence without narrowing its anchor', () => {
     const scene = new Scene();
-    const dv = injectInstanced(scene, 77, [5_000_000, 0, 0]);
+    injectInstanced(scene, 77, [5_000_000, 0, 0]);
     const state = scene as unknown as InstancedTestState;
     state.instancedTemplateCpu[0].canonicalAnchors = new Float64Array([5_000_000.025, 0, 0]);
-    // The V1 matrix remains the editable f32 compatibility record. Its paired
-    // baseline tells materialization to recover the canonical V2 anchor.
-    state.instancedTemplateCpu[0].canonicalMatrixTranslations = new Float32Array([
-      dv.getFloat32(48, true), dv.getFloat32(52, true), dv.getFloat32(56, true),
-    ]);
 
     const piece = scene.getInstancedMeshDataPieces(77)![0];
     assert.strictEqual(piece.origin?.[0], 5_000_000.025, 'f64 anchor retains centimetre residual');

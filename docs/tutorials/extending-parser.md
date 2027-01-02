@@ -28,57 +28,58 @@ flowchart TB
 
 ### Creating a Decoder
 
+`EntityRef` carries `expressId`, `type`, `byteOffset`, `byteLength` and
+`lineNumber`. Read `GlobalId` and `Name` from the entity table (`store.entities`)
+in loops. Reserve `extractEntityAttributesOnDemand` for single-entity detail
+views, because it re-parses the STEP source buffer on every call.
+
 ```typescript
 import {
-  IfcDataStore,
-  EntityRef,
-  extractEntityAttributesOnDemand,
+  type IfcDataStore,
+  type EntityRef,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
 } from '@ifc-lite/parser';
+import { findPropertyInSets } from '@ifc-lite/query';
 
 // Define custom entity interface
 interface CustomDoorData {
   expressId: number;
   globalId: string;
   name: string;
-  width: number;
-  height: number;
-  isExternal: boolean;
+  width: number | null;
+  height: number | null;
+  isExternal: boolean | null;
   fireRating: string; // IfcLabel, e.g. 'EI30' or 'REI 60'
 }
 
 // Create custom decoder
 class DoorDecoder {
-  constructor(
-    private store: IfcDataStore,
-    private buffer: Uint8Array
-  ) {}
+  constructor(private store: IfcDataStore) {}
 
   decode(entity: EntityRef): CustomDoorData {
-    // Use on-demand extraction for properties
+    // Use cached EntityTable getters for core attributes (never extractEntityAttributesOnDemand in loops).
+    const globalId = this.store.entities.getGlobalId(entity.expressId);
+    const name = this.store.entities.getName(entity.expressId);
+
+    // Use on-demand extraction for property/quantity sets on the matched subset.
     const psets = extractPropertiesOnDemand(this.store, entity.expressId);
     const qsets = extractQuantitiesOnDemand(this.store, entity.expressId);
 
-    // EntityRef only carries { expressId, type, byteOffset, byteLength, lineNumber },
-    // so globalId/name must be resolved from the source buffer on demand.
-    const attrs = extractEntityAttributesOnDemand(this.store, entity.expressId);
-
-    // Both extractors return arrays of sets: find the set by name,
-    // then the entry inside it by name.
+    // Sets can share a name. Take the first matching property in set order.
     const findProp = (psetName: string, propName: string) =>
-      psets.find(p => p.name === psetName)
-        ?.properties.find(prop => prop.name === propName)?.value;
+      findPropertyInSets(psets, psetName, propName)?.value;
     const findQuantity = (qtyName: string) =>
       qsets.flatMap(q => q.quantities).find(qty => qty.name === qtyName)?.value;
+    const external = findProp('Pset_DoorCommon', 'IsExternal');
 
     return {
       expressId: entity.expressId,
-      globalId: attrs.globalId,
-      name: attrs.name || 'Unknown Door',
-      width: Number(findQuantity('Width')) || 0,
-      height: Number(findQuantity('Height')) || 0,
-      isExternal: Boolean(findProp('Pset_DoorCommon', 'IsExternal')),
+      globalId,
+      name: name || 'Unknown Door',
+      width: findQuantity('Width') ?? null,
+      height: findQuantity('Height') ?? null,
+      isExternal: typeof external === 'boolean' ? external : null,
       fireRating: String(findProp('Pset_DoorCommon', 'FireRating') ?? '')
     };
   }
@@ -93,10 +94,13 @@ class DoorDecoder {
 }
 
 // Usage
-const buffer = new Uint8Array(arrayBuffer);
-const doorDecoder = new DoorDecoder(store, buffer);
+const doorDecoder = new DoorDecoder(store);
 const doors = doorDecoder.decodeAll();
 ```
+
+`Width` and `Height` are the numbers as recorded. Each uses its own unit if the
+file gives one, otherwise the project unit. Either can be absent even when the
+door has `OverallWidth` and `OverallHeight`. Missing `IsExternal` means unknown.
 
 ### Streaming Decoder
 
@@ -104,7 +108,8 @@ Stream and decode entities as geometry is processed:
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
-import { IfcParser, type IfcDataStore, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { type IfcDataStore, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { findPropertyInSets } from '@ifc-lite/query';
 
 class StreamingDecoder<T> {
   private handlers = new Map<string, (expressId: number, store: IfcDataStore, buffer: Uint8Array) => T>();
@@ -118,9 +123,13 @@ class StreamingDecoder<T> {
     buffer: Uint8Array,
     geometry: GeometryProcessor
   ): AsyncGenerator<T> {
-    for await (const event of geometry.processStreaming(buffer)) {
+    // One entity can emit several meshes (one per material or part)
+    const seen = new Set<number>();
+    for await (const event of geometry.processAdaptive(buffer)) {
       if (event.type === 'batch') {
         for (const mesh of event.meshes) {
+          if (seen.has(mesh.expressId)) continue;
+          seen.add(mesh.expressId);
           const entityRef = store.entityIndex.byId.get(mesh.expressId);
           if (entityRef) {
             const handler = this.handlers.get(entityRef.type);
@@ -135,22 +144,25 @@ class StreamingDecoder<T> {
 }
 
 // Usage
-const decoder = new StreamingDecoder<CustomDoorData>();
+const decoder = new StreamingDecoder<{ expressId: number; fireRating: string }>();
 decoder.register('IFCDOOR', (expressId, store) => {
-  const psets = extractPropertiesOnDemand(store, expressId);
-  const fireRating = psets.find(p => p.name === 'Pset_DoorCommon')
-    ?.properties.find(prop => prop.name === 'FireRating')?.value;
-  return {
-    expressId,
-    fireRating: String(fireRating ?? ''),
-    // ... decode door
-  };
+  const sets = extractPropertiesOnDemand(store, expressId);
+  const rating = findPropertyInSets(sets, 'Pset_DoorCommon', 'FireRating');
+  return { expressId, fireRating: String(rating?.value ?? '') };
 });
 
-for await (const door of decoder.decode(store, new Uint8Array(buffer), geometry)) {
-  console.log(door);
+const geometry = new GeometryProcessor({ enableInstancing: false });
+try {
+  for await (const door of decoder.decode(store, new Uint8Array(buffer), geometry)) {
+    console.log(door);
+  }
+} finally {
+  geometry.dispose();
 }
 ```
+
+Use the same STEP bytes for `buffer` and for the completeness-checked `store`.
+This emits once per meshed door ID. A door without a mesh produces no output.
 
 ## Custom Geometry Processors
 
@@ -182,13 +194,16 @@ and transform the `MeshData[]` yourself:
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
 const gp = new GeometryProcessor();
 await gp.init();
 const result = await gp.process(new Uint8Array(buffer));
 
-// Post-process the produced meshes (custom simplification, tagging, etc.)
-const processed = result.meshes.map((mesh) => transformMesh(mesh));
+// Post-process the produced meshes (custom simplification, tagging, etc.),
+// without type geometry: shapes of IFC type objects that have no place in the building.
+// Positions are relative to `mesh.origin`: render position = origin + position.
+const processed = selectModelMeshes(result.meshes).map((mesh) => transformMesh(mesh));
 ```
 
 ## Schema Extensions
@@ -229,12 +244,12 @@ There is no `PropertyExtractor` base class to subclass. Compose the standalone
 
 ```typescript
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { findPropertyInSets } from '@ifc-lite/query';
 
 function extractCustom(store: IfcDataStore, expressId: number): Record<string, unknown> {
   const psets = extractPropertiesOnDemand(store, expressId);
   const findProp = (psetName: string, propName: string) =>
-    psets.find((p) => p.name === psetName)
-      ?.properties.find((prop) => prop.name === propName)?.value;
+    findPropertyInSets(psets, psetName, propName)?.value;
 
   return {
     isExternal: Boolean(findProp('Pset_WallCommon', 'IsExternal')),
@@ -336,6 +351,11 @@ class HighlightManager {
     [Extensions](../guide/extensions.md) and
     [Authoring Extensions](../guide/extension-authoring.md).
 
+Use both blocks together with the same model buffer. Import `IfcParser` and
+`IfcDataStore` types from `@ifc-lite/parser`, `MeshData` from
+`@ifc-lite/geometry`, `Renderer` from `@ifc-lite/renderer` and `IfcQuery` from
+`@ifc-lite/query`.
+
 ### Creating a Plugin
 
 ```typescript
@@ -373,6 +393,8 @@ class AnalyticsPlugin implements IfcLitePlugin {
 ### Plugin Manager
 
 ```typescript
+import { parseModel } from '@ifc-lite/parser';
+
 class PluginManager {
   private plugins: IfcLitePlugin[] = [];
 
@@ -400,7 +422,10 @@ class PluginManager {
 const plugins = new PluginManager();
 plugins.register(new AnalyticsPlugin());
 
-const store = await parser.parseColumnar(buffer);
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan: ${report.completeness}`);
+}
 plugins.onParse(store);
 ```
 

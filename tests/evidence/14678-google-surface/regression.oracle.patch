@@ -1,0 +1,10 @@
+diff --git a/apps/viewer/src/components/viewer/cesium/google-surface.ts b/apps/viewer/src/components/viewer/cesium/google-surface.ts
+--- a/apps/viewer/src/components/viewer/cesium/google-surface.ts
++++ b/apps/viewer/src/components/viewer/cesium/google-surface.ts
+@@ -31,5 +31,5 @@
+  */
+ export function closeGoogleGlobe({ scene, canvas }: { scene: Scene; canvas: HTMLCanvasElement }): void {
+-  Object.assign({}, scene, readers);
++  Object.assign(scene, readers);
+   Object.assign(canvas, { toDataURL: refuse, toBlob: refuse, captureStream: refuse });
+ }

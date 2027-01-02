@@ -29,29 +29,34 @@ changes.
 ## Setup
 
 ```bash
-corepack enable      # pnpm pinned by packageManager
+corepack enable  # if available, otherwise install the pinned pnpm version
 pnpm install
-pnpm fixtures        # fetch test models (tests skip cleanly when absent)
-pnpm dev             # build the packages, then run the viewer
+pnpm typecheck
 ```
 
-Prerequisites (Node.js, pnpm, Rust, `wasm-pack`) and troubleshooting are in
-[docs/contributing/setup.md](./docs/contributing/setup.md).
+Run these commands at the repository root. Check `node --version` against
+the [supported Node.js versions](./docs/contributing/setup.md#required-tools)
+and `pnpm --version` against `packageManager` in `package.json`. Typechecking
+can use the committed WASM declarations without a Rust installation.
 
-Rust lives under `rust/` and `apps/server`; the TS packages under `packages/`
-and `apps/`. The WASM bundle is rebuilt with `pnpm build:wasm` (wraps
-`scripts/build-wasm.sh`; needs the nightly pinned in `rust-toolchain.toml` plus
-`wasm-pack`), or fetched prebuilt from npm with `pnpm build:wasm:fetch`; the
-committed `pkg/ifc-lite.d.ts` type surface is what lets `pnpm typecheck` run
-without the Rust toolchain.
+To run the viewer, use `pnpm dev` and open the URL that Vite prints. It builds
+the workspace first. Without Rust and `wasm-pack`, run `pnpm build:wasm:fetch`
+**before** `pnpm dev` to install the runtime. If the published runtime is behind
+the checkout, see [WASM troubleshooting](./docs/contributing/setup.md#wasm-build-fails).
 
 ## Test
 
+For a first check, fetch one IFC file and run the parser tests that read it:
+
 ```bash
-pnpm test                  # TS (turbo)
-cargo test --workspace     # Rust (use test, not check: check skips #[cfg(test)])
-pnpm test:wasm-contract    # the real wasm boundary (pnpm build:wasm first, or it skips)
+pnpm fixtures ara3d/AC20-FZK-Haus.ifc
+pnpm test --filter=@ifc-lite/parser -- src/parse-model.test.ts
 ```
+
+For broader coverage, prepare the viewer runtime as above. Run `pnpm fixtures` for the full model set, `pnpm test`
+for package suites and `cargo test --workspace` for Rust. For changes to the
+WASM boundary, follow the [real WASM checks](./docs/contributing/testing.md#real-wasm-checks).
+A missing runtime can produce a successful exit with no contracts executed.
 
 A change ships with a test that asserts real behavior through a fixture or a
 stated invariant. Regression tests cite the issue or PR number.

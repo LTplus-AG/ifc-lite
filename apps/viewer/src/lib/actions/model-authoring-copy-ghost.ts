@@ -20,7 +20,13 @@ export function authoringCopyGhosts(state: ViewerState, batch: ModelAuthoringBat
   // Earlier draft creations have no published meshes; their review explicitly says so.
   if (!target || !('id' in target) || !reader) return [];
   const ctx = createCopyContext(reader.dataStore, reader.editor);
-  const source = productStoreyOrigin(ctx, target.id);
+  let source: ReturnType<typeof productStoreyOrigin>;
+  try {
+    source = productStoreyOrigin(ctx, target.id);
+  } catch (error) {
+    console.warn(`[authoring] copy ghost skipped for #${target.id}:`, error);
+    return [];
+  }
   if (!source || source.storeyId === null) return [];
   const from = buildStoreyWorkplane(state, reader.modelId, source.storeyId, 0);
   const to = buildStoreyWorkplane(state, reader.modelId, row.resolved.storey ?? source.storeyId, 0);

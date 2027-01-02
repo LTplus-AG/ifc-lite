@@ -56,15 +56,22 @@ interface MeshData {
 }
 ```
 
-Two contracts to respect when consuming `MeshData`:
+Four contracts to respect when consuming `MeshData`:
 
-- **`origin`**: when present, `positions` are relative to a per-element local
-  frame and the world position of vertex `i` is `origin + positions[3i..3i+3]`
-  (this preserves f32 precision on building-scale coordinates). Fold it in by
-  translating the mesh (`mesh.position.set(...)`), or by adding it to the
-  vertices when you merge geometry. Absent means positions are already absolute.
+- **Not every mesh is part of the building**: rooms, zones, openings and virtual
+  elements also arrive as meshes, and so do the shapes of IFC types, which have no
+  place in the building. Leave them out before you draw: `builtMeshes()` below
+  does it.
+- **`origin`**: render position (Y-up, metres) = origin + position. This keeps
+  f32 precision on building-scale coordinates. Fold it in by translating the
+  mesh (`mesh.position.set(...)`), or by adding it to the vertices when you
+  merge geometry. Absent means zero. Real IFC coordinates also need the model's
+  shift: see [Coordinate Handling](../guide/geometry.md#coordinate-handling).
 - **Winding order is unreliable**: IFC triangle winding is not consistently
-  outward. If faces appear missing, set `material.backFaceCulling = false`.
+  outward, so set `material.backFaceCulling = false` even for opaque materials.
+- **Handedness**: the positions are right-handed (Y-up) and Babylon.js is
+  left-handed by default, which renders the model mirrored. Set
+  `scene.useRightHandedSystem = true` when you create the scene.
 
 You only need `@ifc-lite/geometry` (and its dependency `@ifc-lite/wasm`) — skip `@ifc-lite/renderer` entirely.
 
@@ -85,16 +92,29 @@ npm run dev
 npm install @ifc-lite/geometry @babylonjs/core
 ```
 
+The blocks below build one small program. The first line of each block names its file.
+`continued` means: put the block at the end of that file.
+
 ### Convert MeshData to Babylon.js
 
 ```typescript
+// src/ifc-to-babylon.ts
 import {
   Mesh, VertexData, StandardMaterial, Color3,
 } from '@babylonjs/core';
 import type { Scene } from '@babylonjs/core';
 import type { MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
-function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+export const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
+// Draw only these. Leaves out what is not built, and type geometry: shapes of IFC type objects that have no place in the building.
+export function builtMeshes(meshes: MeshData[]): MeshData[] {
+  return selectModelMeshes(meshes).filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+}
+
+export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   const mesh = new Mesh('entity-' + meshData.expressId, scene);
 
   const vertexData = new VertexData();
@@ -103,7 +123,7 @@ function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   vertexData.indices = meshData.indices;
   vertexData.applyToMesh(mesh);
 
-  // Fold the per-element local-frame origin (world = origin + positions).
+  // Fold the per-element local-frame origin (render position = origin + position).
   if (meshData.origin) {
     mesh.position.set(meshData.origin[0], meshData.origin[1], meshData.origin[2]);
   }
@@ -112,10 +132,9 @@ function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   const material = new StandardMaterial('mat-' + meshData.expressId, scene);
   material.diffuseColor = new Color3(r, g, b);
   material.specularColor = new Color3(0.15, 0.15, 0.15);
-  if (a < 1) {
-    material.alpha = a;
-    material.backFaceCulling = false;
-  }
+  // Double-sided even when opaque: IFC triangle winding is not reliably outward.
+  material.backFaceCulling = false;
+  if (a < 1) material.alpha = a;
 
   mesh.material = material;
   mesh.metadata = { expressId: meshData.expressId };
@@ -123,136 +142,23 @@ function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
 }
 ```
 
-### Load and Display
+### Scene Setup
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
-
-const processor = new GeometryProcessor();
-await processor.init();
-
-const buffer = new Uint8Array(await file.arrayBuffer());
-const result = await processor.process(buffer);
-
-for (const mesh of result.meshes) {
-  meshDataToBabylon(mesh, scene);
-}
-```
-
-## Streaming (Progressive Display)
-
-For large files, use streaming to show geometry as it loads:
-
-```typescript
-for await (const event of processor.processStreaming(new Uint8Array(buffer))) {
-  switch (event.type) {
-    case 'batch':
-      for (const mesh of event.meshes) {
-        meshDataToBabylon(mesh, scene);
-      }
-      break;
-
-    case 'complete':
-      console.log(`Loaded ${event.totalMeshes} meshes`);
-      break;
-  }
-}
-```
-
-`processAdaptive(buffer)` yields the same events and picks the strategy for
-you: small files (under 2 MB by default) arrive as a single `batch` event,
-large files go through the streaming or parallel worker path. On the parallel
-path, heavily repeated opaque elements are packed into `instancedShards`
-buffers instead of `event.meshes`; if you consume only `event.meshes`,
-construct the processor with `new GeometryProcessor({ enableInstancing: false })`
-so every element stays on the flat path.
-
-## Batching for Performance
-
-Individual meshes per entity give you picking granularity but many draw calls. For large models, merge geometry with vertex colors:
-
-```typescript
-function batchWithVertexColors(
-  meshes: MeshData[],
-  scene: Scene,
-): Mesh {
-  // Calculate totals
-  let totalVertices = 0, totalIndices = 0;
-  for (const m of meshes) {
-    totalVertices += m.positions.length / 3;
-    totalIndices += m.indices.length;
-  }
-
-  const positions = new Float32Array(totalVertices * 3);
-  const normals = new Float32Array(totalVertices * 3);
-  const colors = new Float32Array(totalVertices * 4); // RGBA per vertex
-  const indices = new Uint32Array(totalIndices);
-
-  let vOffset = 0, iOffset = 0;
-  for (const m of meshes) {
-    const vertCount = m.positions.length / 3;
-    // Merging bakes vertices into one buffer, so fold each mesh's
-    // local-frame origin into the copied positions.
-    const [ox, oy, oz] = m.origin ?? [0, 0, 0];
-    for (let i = 0; i < m.positions.length; i += 3) {
-      positions[vOffset * 3 + i] = m.positions[i] + ox;
-      positions[vOffset * 3 + i + 1] = m.positions[i + 1] + oy;
-      positions[vOffset * 3 + i + 2] = m.positions[i + 2] + oz;
-    }
-    normals.set(m.normals, vOffset * 3);
-
-    // Write vertex colors
-    const [r, g, b] = m.color;
-    for (let v = 0; v < vertCount; v++) {
-      const base = (vOffset + v) * 4;
-      colors[base] = r;
-      colors[base + 1] = g;
-      colors[base + 2] = b;
-      colors[base + 3] = 1;
-    }
-
-    // Offset indices
-    for (let i = 0; i < m.indices.length; i++) {
-      indices[iOffset + i] = m.indices[i] + vOffset;
-    }
-
-    vOffset += vertCount;
-    iOffset += m.indices.length;
-  }
-
-  const mesh = new Mesh('batched', scene);
-  const vertexData = new VertexData();
-  vertexData.positions = positions;
-  vertexData.normals = normals;
-  vertexData.colors = colors;
-  vertexData.indices = indices;
-  vertexData.applyToMesh(mesh);
-
-  // White diffuse so vertex colors show through
-  const material = new StandardMaterial('batched-mat', scene);
-  material.diffuseColor = new Color3(1, 1, 1);
-  material.specularColor = new Color3(0.15, 0.15, 0.15);
-  mesh.material = material;
-
-  return mesh;
-}
-```
-
-## Scene Setup
-
-### Engine and Scene
-
-```typescript
+// src/main.ts
 import {
   Engine, Scene, ArcRotateCamera,
   HemisphericLight, DirectionalLight,
   Vector3, Color4,
 } from '@babylonjs/core';
 
-const canvas = document.getElementById('viewer') as HTMLCanvasElement;
+const fileInput = document.getElementById('file-input') as HTMLInputElement; // <input type="file" id="file-input" accept=".ifc">
+const canvas = document.getElementById('viewer') as HTMLCanvasElement; // <canvas id="viewer"></canvas>
 
 const engine = new Engine(canvas, true);
 const scene = new Scene(engine);
+// IFC-Lite meshes are right-handed; without this the model is mirrored
+scene.useRightHandedSystem = true;
 scene.clearColor = new Color4(0.1, 0.1, 0.18, 1);
 
 // ArcRotateCamera handles orbit/pan/zoom with no extra library
@@ -288,7 +194,9 @@ engine.runRenderLoop(() => scene.render());
 ### Fit Camera to Model
 
 ```typescript
-function fitCameraToScene(camera: ArcRotateCamera, scene: Scene) {
+// src/main.ts, continued
+function fitCameraToScene(): void {
+  if (scene.meshes.length === 0) return;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
 
@@ -317,6 +225,164 @@ function fitCameraToScene(camera: ArcRotateCamera, scene: Scene) {
 }
 ```
 
+### Load and Display
+
+```typescript
+// src/main.ts, continued
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { builtMeshes, meshDataToBabylon } from './ifc-to-babylon.js';
+
+const processor = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
+
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+  fileInput.disabled = true; // one model at a time, or the parts of two files end up in one scene
+  try {
+    for (const old of scene.meshes.slice()) old.dispose(false, true); // with its material
+    await showModel(new Uint8Array(await file.arrayBuffer()));
+    fitCameraToScene();
+  } finally {
+    fileInput.disabled = false;
+  }
+});
+
+async function showModel(buffer: Uint8Array): Promise<void> {
+  await processor.init();
+  const meshes: MeshData[] = [];
+  for await (const event of processor.processAdaptive(buffer)) {
+    if (event.type === 'batch') meshes.push(...event.meshes);
+  }
+
+  for (const mesh of builtMeshes(meshes)) meshDataToBabylon(mesh, scene);
+}
+```
+
+Five details decide what you see:
+
+- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `builtMeshes()` leaves these shapes out with `selectModelMeshes()`. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so `builtMeshes()` leaves them out by `ifcType`.
+- **Origin:** `meshDataToBabylon()` moves every mesh by its `origin`. Without it, every element ends up around the zero point.
+- **Handedness:** the scene needs `useRightHandedSystem = true` (see [Scene Setup](#scene-setup)). Without it, the building is mirrored.
+
+## Streaming (Progressive Display)
+
+To show geometry while it loads, draw each batch as it arrives. This `showModel()`
+**replaces** the one above, and the import of `builtMeshes` is no longer needed:
+
+```typescript
+// src/main.ts, instead of showModel() above
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+import { notBuilt } from './ifc-to-babylon.js';
+
+// Leaves out what is not built, and type geometry.
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
+
+async function showModel(buffer: Uint8Array): Promise<void> {
+  await processor.init();
+  for await (const event of processor.processAdaptive(buffer)) {
+    switch (event.type) {
+      case 'batch':
+        for (const mesh of event.meshes) {
+          if (isBuilt(mesh)) meshDataToBabylon(mesh, scene);
+        }
+        break;
+
+      case 'complete':
+        console.log('Geometry complete');
+        break;
+    }
+  }
+}
+```
+
+`processAdaptive()` picks the way to load for you. Files under 2 MB arrive as a
+single `batch` event from the main thread. Larger files go through a worker
+pool, so that the page stays responsive. `processStreaming()` yields the same
+events, but always works on the main thread.
+
+## Batching for Performance
+
+Individual meshes per entity give you picking granularity but many draw calls. For large models, merge geometry with vertex colors. `showModel()` can then call this once for the whole model instead of `meshDataToBabylon()` for each part:
+
+```typescript
+// src/ifc-to-babylon.ts, continued
+// Glass gets a mesh of its own: Babylon.js draws a whole mesh either opaque or see-through.
+export function batchWithVertexColors(meshes: MeshData[], scene: Scene): Mesh[] {
+  const opaque = meshes.filter((m) => m.color[3] >= 1);
+  const seeThrough = meshes.filter((m) => m.color[3] < 1);
+  return [opaque, seeThrough]
+    .filter((group) => group.length > 0)
+    .map((group) => mergeMeshes(group, scene));
+}
+
+function mergeMeshes(meshes: MeshData[], scene: Scene): Mesh {
+  // Calculate totals
+  let totalVertices = 0, totalIndices = 0;
+  for (const m of meshes) {
+    totalVertices += m.positions.length / 3;
+    totalIndices += m.indices.length;
+  }
+
+  const positions = new Float32Array(totalVertices * 3);
+  const normals = new Float32Array(totalVertices * 3);
+  const colors = new Float32Array(totalVertices * 4); // RGBA per vertex
+  const indices = new Uint32Array(totalIndices);
+
+  let vOffset = 0, iOffset = 0;
+  for (const m of meshes) {
+    const vertCount = m.positions.length / 3;
+    // Merging bakes vertices into one buffer, so fold each mesh's
+    // local-frame origin into the copied positions.
+    const [ox, oy, oz] = m.origin ?? [0, 0, 0];
+    for (let i = 0; i < m.positions.length; i += 3) {
+      positions[vOffset * 3 + i] = m.positions[i] + ox;
+      positions[vOffset * 3 + i + 1] = m.positions[i + 1] + oy;
+      positions[vOffset * 3 + i + 2] = m.positions[i + 2] + oz;
+    }
+    normals.set(m.normals, vOffset * 3);
+
+    // Write vertex colors
+    const [r, g, b, a] = m.color;
+    for (let v = 0; v < vertCount; v++) {
+      const base = (vOffset + v) * 4;
+      colors[base] = r;
+      colors[base + 1] = g;
+      colors[base + 2] = b;
+      colors[base + 3] = a;
+    }
+
+    // Offset indices
+    for (let i = 0; i < m.indices.length; i++) {
+      indices[iOffset + i] = m.indices[i] + vOffset;
+    }
+
+    vOffset += vertCount;
+    iOffset += m.indices.length;
+  }
+
+  const mesh = new Mesh('batched', scene);
+  const vertexData = new VertexData();
+  vertexData.positions = positions;
+  vertexData.normals = normals;
+  vertexData.colors = colors;
+  vertexData.indices = indices;
+  vertexData.applyToMesh(mesh);
+  mesh.hasVertexAlpha = meshes.some((m) => m.color[3] < 1);
+
+  // White diffuse so vertex colors show through
+  const material = new StandardMaterial('batched-mat', scene);
+  material.diffuseColor = new Color3(1, 1, 1);
+  material.specularColor = new Color3(0.15, 0.15, 0.15);
+  material.backFaceCulling = false;
+  mesh.material = material;
+
+  return mesh;
+}
+```
+
 ## Entity Picking
 
 ### Click to Select
@@ -324,6 +390,7 @@ function fitCameraToScene(camera: ArcRotateCamera, scene: Scene) {
 Babylon.js provides built-in `scene.pick()` — no separate raycaster needed:
 
 ```typescript
+// src/main.ts, continued
 canvas.addEventListener('click', (event) => {
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
@@ -341,6 +408,9 @@ canvas.addEventListener('click', (event) => {
 ### Highlight on Hover
 
 ```typescript
+// src/main.ts, continued
+import { Color3, type Mesh, type StandardMaterial } from '@babylonjs/core';
+
 let hoveredMesh: Mesh | null = null;
 const highlightColor = new Color3(0.31, 0.27, 0.90); // #4f46e5
 
@@ -372,9 +442,10 @@ canvas.addEventListener('pointermove', (event) => {
 When geometry is merged into a single mesh, use `faceId` and a triangle range map to identify the original entity:
 
 ```typescript
-type TriangleRange = { expressId: number; start: number; count: number };
+// src/ifc-to-babylon.ts, continued
+export type TriangleRange = { expressId: number; start: number; count: number };
 
-function findEntityByFace(
+export function findEntityByFace(
   ranges: TriangleRange[],
   faceId: number,
 ): number | null {
@@ -389,8 +460,13 @@ function findEntityByFace(
   }
   return null;
 }
+```
 
-// Usage with scene.pick()
+Then use it in the click handler. This is a sketch: `triangleMaps` is a
+`Map<Mesh, TriangleRange[]>` that you fill in `mergeMeshes()`, with
+`{ expressId, start: iOffset / 3, count: m.indices.length / 3 }` for each part.
+
+```typescript
 const pickResult = scene.pick(x, y);
 if (pickResult.hit && pickResult.faceId >= 0) {
   const ranges = triangleMaps.get(pickResult.pickedMesh as Mesh);
@@ -406,24 +482,26 @@ if (pickResult.hit && pickResult.faceId >= 0) {
 IFC files may use large georeferenced coordinates. The geometry processor handles this automatically:
 
 ```typescript
+// src/world-coordinates.ts
+import type { Vector3 } from '@babylonjs/core';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { renderFrameWorldOffset, viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
 
-const result = await processor.process(new Uint8Array(buffer));
+/** IFC world coordinates (Z-up, metres) of a point read off a mesh. `event.coordinateInfo` comes with `complete`. */
+export function toWorldCoords(renderFramePoint: Vector3, coordinateInfo: CoordinateInfo) {
+  // Render-frame -> IFC world translation, in IFC Z-up metres. `world-frame` is
+  // the one place that folds in BOTH offsets: `wasmRtcOffset` (Z-up, what the
+  // WASM mesh pass removes for a georeferenced model) and `originShift` (Y-up,
+  // a further shift by JavaScript), and performs the axis swap.
+  //
+  // Do NOT gate this on `hasLargeCoordinates` and add back `originShift` alone:
+  // that flag tracks only the JS path and is `false` whenever WASM already
+  // re-based the model, which is the usual case. See
+  // [Geometry -> Auto Origin Shift](../guide/geometry.md#auto-origin-shift).
+  const offset = renderFrameWorldOffset(coordinateInfo);
 
-// Render-frame -> IFC world translation, in IFC Z-up metres. `world-frame` is
-// the one place that folds in BOTH offsets: `wasmRtcOffset` (Z-up, what the
-// WASM mesh pass removes for a georeferenced model) and `originShift` (Y-up,
-// the JS-side fallback), and performs the axis swap.
-//
-// Do NOT gate this on `hasLargeCoordinates` and add back `originShift` alone:
-// that flag tracks only the JS path and is `false` whenever WASM already
-// re-based the model, which is the usual case. See
-// [Geometry -> Auto Origin Shift](../guide/geometry.md#auto-origin-shift).
-const offset = renderFrameWorldOffset(result.coordinateInfo);
-
-// A point read off a mesh is in the Y-up render frame: convert to IFC Z-up,
-// then add the offset, to get IFC world coordinates.
-function toWorldCoords(renderFramePoint: Vector3) {
+  // A point read off a mesh is in the Y-up render frame: convert to IFC Z-up,
+  // then add the offset.
   const zUp = viewerToIfcAxes({
     x: renderFramePoint.x,
     y: renderFramePoint.y,
@@ -446,19 +524,30 @@ function toWorldCoords(renderFramePoint: Vector3) {
 
 ### Babylon.js-specific optimisations
 
+Call this once a model is complete, for example after `fitCameraToScene()`:
+
 ```typescript
-// After loading is complete, freeze everything that won't move
-for (const mesh of scene.meshes) {
-  mesh.freezeWorldMatrix();
-}
-for (const mat of scene.materials) {
-  mat.freeze();
-}
+// src/main.ts, continued
+function freezeModel(): void {
+  // After loading is complete, freeze everything that won't move
+  for (const mesh of scene.meshes) {
+    mesh.freezeWorldMatrix();
+  }
+  // A frozen material ignores later changes such as the hover highlight's
+  // `emissiveColor`, so skip this loop for materials you still restyle
+  for (const mat of scene.materials) {
+    mat.freeze();
+  }
 
-// Disable Babylon's per-frame pointer-move picking when you handle hover yourself
-scene.skipPointerMovePicking = true;
+  // Disable Babylon's per-frame pointer-move picking when you handle hover yourself
+  scene.skipPointerMovePicking = true;
+}
+```
 
-// Use preserveDrawingBuffer: false to avoid GPU→CPU readback each frame
+Scene Setup creates the engine. With these options there, the GPU does not have
+to copy every frame back:
+
+```typescript
 const engine = new Engine(canvas, true, {
   preserveDrawingBuffer: false,
   stencil: false,
@@ -480,7 +569,8 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    exclude: ['@ifc-lite/wasm'],
+    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
   },
   server: {
     headers: {
@@ -495,10 +585,11 @@ export default defineConfig({
     The `server.headers` block above only applies to Vite's dev server. In
     production or preview builds these responses come from your hosting layer or
     CDN, so serve the same `Cross-Origin-Opener-Policy: same-origin` and
-    `Cross-Origin-Embedder-Policy: require-corp` headers there too — otherwise
-    `SharedArrayBuffer` is unavailable, the geometry worker pool does not
-    run, and `processAdaptive` falls back to single-threaded streaming. (Vite's `preview` server also honours a matching
-    `preview.headers` block.)
+    `Cross-Origin-Embedder-Policy: require-corp` headers there too. Without them
+    `SharedArrayBuffer` is unavailable. The geometry worker pool still runs, but
+    every worker needs its own copy of the file. For large files it then starts
+    fewer workers, or loads on the main thread. (Vite's `preview` server also
+    honours a matching `preview.headers` block.)
 
 ## Full Example
 
@@ -512,7 +603,8 @@ Both engines receive the same `MeshData` typed arrays. Here's how the bridge cod
 |---------|----------|------------|
 | Geometry container | `BufferGeometry` + `BufferAttribute` | `VertexData` + `applyToMesh()` |
 | Material | `MeshStandardMaterial` | `StandardMaterial` |
-| Vertex colors | `setAttribute('color', ...)` + `vertexColors: true` | `vertexData.colors` (used automatically) |
+| Colors (IFC colors are sRGB) | Convert: `new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace)` | `StandardMaterial` takes them as they are |
+| Vertex colors | `setAttribute('color', ...)` with linear values + `vertexColors: true` | `vertexData.colors` (used automatically) |
 | Grouping | `THREE.Group` | `TransformNode` |
 | Camera + orbit | `PerspectiveCamera` + `OrbitControls` addon | `ArcRotateCamera` (built-in) |
 | Picking | `Raycaster` + `intersectObjects()` | `scene.pick(x, y)` |

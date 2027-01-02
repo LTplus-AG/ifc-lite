@@ -35,13 +35,7 @@ fn parse_mesh(json: &str) -> Mesh {
         positions,
         normals: Vec::new(),
         indices,
-        rtc_applied: false,
-        origin: [0.0; 3],
-        instance_meta: None,
-        local_bounds: None,
-        local_to_world: None,
-        welded_in_object_frame: false,
-        plane_tags: None,
+        ..Default::default()
     }
 }
 

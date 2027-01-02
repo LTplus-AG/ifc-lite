@@ -209,12 +209,17 @@ reviews:
             - `apps/*` workspace members. `@ifc-lite/viewer` and
               `@ifc-lite/viewer-embed` are private but VERSIONED
               (`privatePackages.version: true`, `ignore: []`), and neither is in the
-              snapshot. A removed export there declared `patch` is checked by no
-              deterministic gate at all.
+              snapshot. Nobody can import from them, so a removed or renamed export
+              inside the app is never a break. Judge only what is visible from
+              outside: embed messages, URL parameters, the script console, and data
+              the app has stored for a user. Removing or changing one of those so
+              that existing use stops working is a break, and no deterministic gate
+              checks it.
             - The Rust side of `@ifc-lite/wasm`. Its snapshot is the committed
               `pkg/ifc-lite.d.ts`, so a signature change behind a `pub use` does not
               move it.
-          For those, judge removals and renames as well as behaviour changes.
+          For those, within these limits, judge removals and renames as well as
+          behaviour changes.
 
           What the snapshot CANNOT see, and what you are here for: an exported
           function that starts throwing where it returned a value; a return type

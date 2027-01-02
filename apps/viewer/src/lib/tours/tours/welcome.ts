@@ -9,9 +9,12 @@
  */
 
 import { resolve } from '@/i18n/registry';
+import { opfsFlatEntityIds } from '@/services/opfs-cache/opfs-analysis-backing';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import { TOUR_ANCHORS } from '../anchors';
 import { ensureTourModel, loadDemoProject } from '../demo-kit';
 import { EVENT_CAMERA_INTERACTED } from '../events';
+import { WELCOME_TOUR_VERSION } from '../tour-meta';
 import type { TourDefinition, ViewerStoreApi } from '../types';
 
 /**
@@ -23,10 +26,18 @@ import type { TourDefinition, ViewerStoreApi } from '../types';
  */
 export function representativeElementId(store: ViewerStoreApi): number | null {
   let fallback: number | null = null;
-  for (const model of store.getState().models.values()) {
+  const { models } = store.getState();
+  for (const model of models.values()) {
     for (const mesh of model.geometryResult?.meshes ?? []) {
       if (mesh.ifcType?.startsWith('IfcWall')) return mesh.expressId;
       fallback ??= mesh.expressId;
+    }
+    if (!model.ifcDataStore) continue;
+    // A model reopened from its stored copy has its flat shapes there.
+    for (const expressId of opfsFlatEntityIds(model.ifcDataStore)) {
+      const id = toGlobalIdFromModels(models, model.id, expressId);
+      if (model.ifcDataStore.entities.getTypeName(expressId).startsWith('IfcWall')) return id;
+      fallback ??= id;
     }
   }
   return fallback;
@@ -60,7 +71,7 @@ export const WELCOME_TOUR: TourDefinition = {
   description: 'Load a model, look around, and read BIM data. The core loop in about two minutes.',
   minutes: 2,
   // 2: right-drag became fly navigation (#4864); completed users see the new orbit step.
-  version: 2,
+  version: WELCOME_TOUR_VERSION,
   // The element the user selects in "Select an element" (and any storey they
   // focus) is their outcome: a normal finish keeps it instead of restoring
   // the pre-tour selection. The tour's OWN auto-selection is still dropped

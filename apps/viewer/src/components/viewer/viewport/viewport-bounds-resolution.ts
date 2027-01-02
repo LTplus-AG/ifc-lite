@@ -10,6 +10,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
 import { useViewerStore, resolveEntityRef } from '@/store';
 import { isGeometryLoadStreaming } from '@/lib/pick-gating';
 import { combineEntityBounds, fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
+import { opfsFlatEntityIds } from '@/services/opfs-cache/opfs-analysis-backing';
 import { gaussianFitBox } from '@/hooks/ingest/gaussianAssets';
 import { typeNameOfGlobalId, toGlobalIdFromModels } from '@/store/globalId';
 import { expandToGeometryBearingIds } from '../../../utils/aggregation.js';
@@ -108,6 +109,16 @@ export function resolveRenderableIds(
   return resolved;
 }
 
+/** Elements with a flat shape: those in memory and, of a reopened model, those in its stored copy. `boundsOf` knows both. */
+function* flatCandidates(ctx: Pick<ViewportBoundsContext, 'geometryRef'>): IterableIterator<{ expressId: number; ifcType?: string }> {
+  yield* ctx.geometryRef.current ?? [];
+  const { models } = useViewerStore.getState();
+  for (const { id: modelId, ifcDataStore: store } of models.values()) {
+    if (!store) continue;
+    for (const id of opfsFlatEntityIds(store)) yield { expressId: toGlobalIdFromModels(models, modelId, id), ifcType: store.entities.getTypeName(id) };
+  }
+}
+
 /**
  * Fit All: visible elements of shown models.
  * Home (`elementVisibility` false): every element of shown models, untrimmed;
@@ -121,7 +132,8 @@ export function computeSceneFitBounds(
   const directFit = visibleDirectSnapshotFit(renderer.getScene());
   return fitAllBounds({
     directSnapshotBounds: elementVisibility ? directFit?.fitBounds : directFit?.sceneBounds,
-    meshes: ctx.geometryRef.current ?? [],
+    // Without an isolation the snapshot's own box covers the stored shapes.
+    meshes: elementVisibility && ctx.isolatedEntitiesRef.current ? flatCandidates(ctx) : ctx.geometryRef.current ?? [],
     wholeScene: wholeModelBounds(ctx),
     typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ctx.ifcDataStoreRef.current),
     instancedIds: ctx.rendererRef.current?.getScene().getInstancedEntityIds() ?? [],

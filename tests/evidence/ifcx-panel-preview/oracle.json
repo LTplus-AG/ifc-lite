@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Allow a superseded parameter edit to draw after async placement, replacing the last valid preview.",
+  "key": "apps/viewer/src/lib/param-panel/occurrence-preview.ts",
+  "mutation": "tests/evidence/ifcx-panel-preview/regression.oracle.patch",
+  "test": "apps/viewer/src/lib/param-panel/occurrence-preview.test.ts"
+}

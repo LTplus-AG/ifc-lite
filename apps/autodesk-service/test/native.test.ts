@@ -1,15 +1,16 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseIfcx } from '@ifc-lite/ifcx';
 import { existsSync } from 'node:fs';
-import { writeFile, readdir } from 'node:fs/promises';
+import { writeFile, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { formaAdapter } from '../src/forma-adapter.js';
-import { readArtifact, runNative, scratch } from '../src/native-process.js';
+import * as nativeProcess from '../src/native-process.js';
 import { triangle } from './forma-fixture.js';
 
+const { readArtifact, runNative, scratch } = nativeProcess;
 const command = process.env.TEST_FORMA_CONVERTER ?? resolve('../../target/debug/ifc-lite-cloud-import');
 const encode = (value: object) => `adsk1:${encodeURIComponent(JSON.stringify(value))}`;
 const root = 'urn:adsk-forma-elements:proposal:project:proposal:revision';
@@ -68,6 +69,59 @@ describe('native Autodesk import boundaries', () => {
     const fetcher: typeof fetch = async () => { throw new Error('Network must not run'); };
     await expect(formaAdapter(command, fetcher).convert({ ...input,
       ref: { ...input.ref, revisionId: root.replace(':project:', ':other:') } })).rejects.toThrow('do not match');
+  });
+  it('numbers unique Forma blobs in download order without enumerating prior entries (#15259)', async () => {
+    const sameBlob = 'urn:adsk-forma-elements:parametric:hub:reused:revision';
+    const differentBlob = 'urn:adsk-forma-elements:parametric:hub:other:revision';
+    const differentContext = 'urn:adsk-forma-elements:parametric:another-hub:part:revision';
+    const children = [sameBlob, child, differentBlob, differentContext, child].map((urn, index) => ({
+      key: `occurrence-${index}`, urn,
+    }));
+    const downloads: string[] = [];
+    const fetcher: typeof fetch = async (raw) => {
+      const url = new URL(String(raw));
+      if (url.pathname.includes('/sites/')) return Response.json({ id: 'site', projectId: 'project' });
+      const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+      if (url.pathname.includes('/blobs/')) {
+        const key = `${url.searchParams.get('authcontext')}:${id}`;
+        downloads.push(key);
+        return new Response(key);
+      }
+      if (id === root) return Response.json({ element: { [id]: { urn: id, children } } });
+      return Response.json({ element: { urn: id, representations: {
+        volumeMesh: { type: 'linked', blobId: id === differentBlob ? 'other' : 'shared' },
+      } } });
+    };
+
+    const entries = [['another-hub:shared', 'blob-0.glb'], ['hub:other', 'blob-1.glb'], ['hub:shared', 'blob-2.glb']];
+    let staged!: { blobs: Record<string, string>; elements: Record<string, { children?: typeof children }> };
+    let stagedBodies!: string[];
+    const receiver = vi.spyOn(nativeProcess, 'runNative').mockImplementation(async (_command, [manifest, artifact], directory) => {
+      staged = JSON.parse(await readFile(manifest, 'utf8')) as typeof staged;
+      stagedBodies = await Promise.all(Object.values(staged.blobs).map((name) => readFile(join(directory, name), 'utf8')));
+      await writeFile(artifact, 'fixture output');
+      return '';
+    });
+    const keys = Object.keys;
+    let priorBlobKeys = 0;
+    const enumeration = vi.spyOn(Object, 'keys').mockImplementation((value) => {
+      const result = keys(value);
+      if (Object.getPrototypeOf(value) === null && result.includes('another-hub:shared')) {
+        priorBlobKeys += result.length;
+      }
+      return result;
+    });
+    try {
+      await formaAdapter(command, fetcher).convert(input);
+    } finally {
+      enumeration.mockRestore();
+      receiver.mockRestore();
+    }
+    expect(downloads).toEqual(entries.map(([key]) => key));
+    expect(Object.entries(staged.blobs)).toEqual(entries);
+    expect(stagedBodies).toEqual(downloads);
+    expect(staged.elements[root].children).toEqual(children);
+    expect(priorBlobKeys).toBe(0);
   });
   it.skipIf(!existsSync(command))('converts signed GLB blobs through Rust into selectable IFCX geometry and georeference', async () => {
     const requests: { url: URL; headers: Headers }[] = [];

@@ -104,7 +104,8 @@ pub struct StepOptions {
     pub application: Option<String>,
     /// `FILE_NAME` name. `None` ⇒ `export.ifc`.
     pub filename: Option<String>,
-    /// `FILE_NAME` time_stamp. `None` ⇒ the source file's stamp. There is no
+    /// `FILE_NAME` time_stamp. `None` ⇒ the source file's stamp, or
+    /// `1970-01-01T00:00:00` when it has none. There is no
     /// clock fallback: `SystemTime::now` is unavailable on the
     /// `wasm32-unknown-unknown` target this exporter ships to, so a caller that
     /// wants "now" states it.

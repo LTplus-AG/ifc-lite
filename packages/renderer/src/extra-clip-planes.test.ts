@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 import {
   EXTRA_CLIP_FLOATS,
@@ -24,15 +25,21 @@ import { shadowShaderSource } from './shaders/shadow.wgsl.js';
 import { pointShaderSource } from './pointcloud/point-shader.wgsl.js';
 import type { ExtraClipPlane, PickClipState } from './types.js';
 
-/** The WGSL `extraClipClipped` loop, ported statement for statement over a packed block. */
-function shaderClipped(block: Float32Array, offset: number, p: readonly [number, number, number]): boolean {
-  const meta = new Uint32Array(block.buffer, block.byteOffset + offset * 4, 2);
-  for (let i = 0; i < meta[0]!; i++) {
-    const base = offset + 4 + i * 4;
-    const side = ((meta[1]! >> i) & 1) === 1 ? -1 : 1;
-    if ((p[0] * block[base]! + p[1] * block[base + 1]! + p[2] * block[base + 2]! - block[base + 3]!) * side > 0) return true;
-  }
-  return false;
+const { WgslExec, WgslParser } = createRequire(import.meta.url)('wgsl_reflect') as typeof import('wgsl_reflect');
+
+/** Runs the shipped `extraClipClipped` for each point, over a packed block of `capacity` planes. */
+function shaderClipped(block: Float32Array, capacity: number, points: readonly (readonly [number, number, number])[]): boolean[] {
+  const code = `${extraClipWgslFor(capacity)}
+    @group(0) @binding(0) var<uniform> clip: ExtraClip;
+    @group(0) @binding(1) var<storage, read> points: array<vec4<f32>, ${points.length}>;
+    @group(0) @binding(2) var<storage, read_write> result: array<f32, ${points.length}>;
+    @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+      result[id.x] = select(0.0, 1.0, extraClipClipped(clip, points[id.x].xyz));
+    }`;
+  const result = new Float32Array(points.length).fill(-1);
+  new WgslExec(new WgslParser().parse(code)).dispatchWorkgroups('main', points.length,
+    { 0: { 0: block, 1: new Float32Array(points.flatMap(p => [...p, 0])), 2: result } });
+  return Array.from(result, value => { assert.ok(value >= 0, 'the shader ran for the point'); return value === 1; });
 }
 
 /** Deterministic xorshift so a failing case replays. */
@@ -100,19 +107,41 @@ describe('extra clip block layout (#7545)', () => {
 });
 
 describe('shader, CPU and ray tests agree on the same planes (#7545)', () => {
-  it('packed-block loop == extraPlanesClip == pointClipped, over seeded planes and points, flipped or not', () => {
+  it('shipped WGSL == extraPlanesClip == pointClipped, over seeded planes and points, flipped or not', () => {
     const r = rng(0xc0ffee);
     for (let trial = 0; trial < 60; trial++) {
       const planes = randomPlanes(r, 1 + Math.floor(r() * 7));
       const block = new Float32Array(EXTRA_CLIP_FLOATS);
       packExtraClip(planes, null, block, 0);
       const clip: PickClipState = { extraPlanes: planes };
-      for (let i = 0; i < 200; i++) {
-        const p: [number, number, number] = [(r() - 0.5) * 30, (r() - 0.5) * 30, (r() - 0.5) * 30];
+      const points = Array.from({ length: 200 }, () => [(r() - 0.5) * 30, (r() - 0.5) * 30, (r() - 0.5) * 30] as [number, number, number]);
+      const shader = shaderClipped(block, MAX_EXTRA_CLIP_PLANES, points.slice(0, 20));
+      for (const [i, p] of points.entries()) {
         const cpu = extraPlanesClip(planes, p[0], p[1], p[2]);
-        assert.equal(shaderClipped(block, 0, p), cpu, 'shader loop vs CPU mirror');
+        if (i < shader.length) assert.equal(shader[i], cpu, 'shader vs CPU mirror');
         assert.equal(pointClipped(clip, p[0], p[1], p[2]), cpu, 'raycaster point test');
       }
+    }
+  });
+
+  it('an overlay block clips by each of its 14 planes, and by none past the count', () => {
+    for (let last = 0; last < MAX_CAP_CLIP_PLANES; last++) for (const flipped of [false, true]) {
+      const keepsAll: ExtraClipPlane = { normal: [0, 0, 1], distance: 1000, flipped: false };
+      const planes = Array.from({ length: last + 1 }, (_, i): ExtraClipPlane => i === last ? { normal: [1, 0, 0], distance: 2, flipped } : keepsAll);
+      const block = new Float32Array(CAP_CLIP_FLOATS);
+      packExtraClip(planes, null, block, 0, MAX_CAP_CLIP_PLANES);
+      const points: [number, number, number][] = [[1, 0, 0], [3, 0, 0]];
+      assert.deepEqual(shaderClipped(block, MAX_CAP_CLIP_PLANES, points), [flipped, !flipped], `plane ${last}, flipped ${flipped}`);
+      new Uint32Array(block.buffer)[0] = last;
+      assert.deepEqual(shaderClipped(block, MAX_CAP_CLIP_PLANES, points), [false, false], `plane ${last} is past the count`);
+    }
+  });
+
+  it('reads every plane by a constant index: Apple GPUs miscompile a loop index once the block has more than 8', () => {
+    // The behaviour itself needs a real GPU: tests/e2e/overlay-section-clip.gpu.ts.
+    for (const capacity of [MAX_EXTRA_CLIP_PLANES, MAX_CAP_CLIP_PLANES]) {
+      const read = [...extraClipWgslFor(capacity).matchAll(/\.planes\[([^\]]*)\]/g)].map(match => match[1]);
+      assert.deepEqual(read, Array.from({ length: capacity }, (_, i) => String(i)));
     }
   });
 
@@ -184,9 +213,8 @@ describe('extra planes ride the same f64 RTE frame as the primary plane (#5049, 
     assert.equal(out[base + 4 + 3], 0.25);
     assert.equal(out[base + 8 + 3], -0.5);
     // A point 1 cm either side of the first plane lands on the right sides.
-    const near = new Float32Array(out.buffer, 0, MESH_UNIFORM_FLOATS);
-    assert.equal(shaderClipped(near, base, [0.26, 0, 0]), true);
-    assert.equal(shaderClipped(near, base, [0.24, 0, 0]), false);
+    const block = out.slice(base, base + EXTRA_CLIP_FLOATS);
+    assert.deepEqual(shaderClipped(block, MAX_EXTRA_CLIP_PLANES, [[0.26, 0, 0], [0.24, 0, 0]]), [true, false]);
   });
 
   it('packRteFragmentSpace without extras leaves a zero count, so one plane costs nothing extra', () => {

@@ -90,6 +90,15 @@ describe('a project unit that cannot be read is not SI (#14926)', () => {
 });
 
 describe('comparing values in a unit that cannot be read (#14926)', () => {
+  it('prefers a resolved property unit and keeps an unresolved one distinct from project metres', async () => {
+    const metre = await unitsOf('#3'), stick = await unitsOf('#5');
+    expect(scaledPropertyValue(2, 'IFCLENGTHMEASURE', metre, { unit: '#88' })).toBe('2 ?');
+    expect(scaledPropertyValue(2000, 'IFCLENGTHMEASURE', stick, { unit: 'mm', unitSiScale: 0.001 })).toEqual({ UnitType: 'LENGTHUNIT', value: 2 });
+    expect(scaledPropertyValue(68, 'IFCTHERMODYNAMICTEMPERATUREMEASURE', metre, {
+      unit: '°F', unitSiScale: 5 / 9, unitSiOffset: 273.15 - 32 * 5 / 9,
+    })).toEqual({ UnitType: 'THERMODYNAMICTEMPERATUREUNIT', value: 293.15 });
+  });
+
   it('does not equal the same number in metres, or in another unknown unit', async () => {
     const metre = await unitsOf('#3'), stick = await unitsOf('#5');
     const rope = await model('#30', "#30=IFCCONTEXTDEPENDENTUNIT(#20,.LENGTHUNIT.,'rope');");

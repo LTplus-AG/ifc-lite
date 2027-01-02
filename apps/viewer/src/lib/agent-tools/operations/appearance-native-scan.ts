@@ -187,11 +187,11 @@ export const appearanceScanOperations = [
       const rect = renderer.getCanvas().getBoundingClientRect();
       if (i.viewport_x > rect.width || i.viewport_y > rect.height)
         throw invalidInput('invalid-value', 'Choose a point inside the current viewport.');
-      const target = targetLandmark(state.session, renderer, i.viewport_x, i.viewport_y);
+      const target = await targetLandmark(state.session, renderer, i.viewport_x, i.viewport_y);
       if (!target) throw unavailable('Native target picking is currently unavailable.');
       return c.commit(() => {
-        const pairs = appendNativeScanPair(state.pairs, pending, target);
-        releaseNativeScanTransfer(state);
+        nativeScanState(c, i.token, i.version);
+        const pairs = appendNativeScanPair(state.pairs, pending, target, () => releaseNativeScanTransfer(state));
         state.pairs = pairs;
         state.pending = undefined;
         state.result = undefined;

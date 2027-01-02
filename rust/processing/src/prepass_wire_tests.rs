@@ -156,3 +156,115 @@ fn an_empty_style_wire_decodes_to_an_empty_map() {
         "ids with no colour bytes at all yield nothing, not black"
     );
 }
+
+#[test]
+fn wire_flatten_orders_u32_boundary_ids_and_round_trips() {
+    let mut voids: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    voids.insert(u32::MAX, vec![900]);
+    voids.insert(0, vec![10, 20]);
+    voids.insert(7, vec![70]);
+    voids.insert(1, vec![]);
+    let (keys, counts, values) = flat_voids(&voids);
+    assert_eq!(keys, [0, 1, 7, u32::MAX]);
+    assert_eq!(counts, [2, 0, 1, 1]);
+    assert_eq!(values, [10, 20, 70, 900]);
+    let decoded = voids_from_flat(&keys, &counts, &values);
+    assert_eq!(decoded[&0], vec![10, 20]);
+    assert_eq!(decoded[&7], vec![70]);
+    assert_eq!(decoded[&u32::MAX], vec![900]);
+
+    let mut mats: FxHashMap<u32, Vec<[f32; 4]>> = FxHashMap::default();
+    mats.insert(u32::MAX, vec![[1.0, 0.0, 0.0, 1.0]]);
+    mats.insert(0, vec![[0.0, 1.0, 0.0, 1.0]]);
+    mats.insert(5, vec![]);
+    mats.insert(2, vec![[0.0, 0.0, 1.0, 0.5]]);
+    let (m_ids, m_counts, m_rgba) = flat_material_colors(&mats);
+    assert_eq!(m_ids, [0, 2, u32::MAX]);
+    assert_eq!(m_counts, [1, 1, 1]);
+    let m_back = material_colors_from_flat(&m_ids, &m_counts, &m_rgba);
+    assert_eq!(m_back.len(), 3);
+    assert_eq!(m_back[&0], vec![[0.0, 1.0, 0.0, 1.0]]);
+    assert_eq!(m_back[&u32::MAX], vec![[1.0, 0.0, 0.0, 1.0]]);
+}
+
+#[test]
+fn style_finalization_geometry_overlay_mixed_and_serial_match_precisely() {
+    use crate::flat_styles_rgba8_from_geometry_columns;
+    use crate::prepass::flat_styles_with_finishes;
+    use crate::style::SpecularMaterial;
+
+    let mut decoder = EntityDecoder::new(b"");
+
+    // 1. Geometry-only
+    let geom_ids = [u32::MAX, 3, 0, 12];
+    let geom_colors = [
+        1.0, 0.0, 0.0, 1.0, // u32::MAX
+        0.0, 1.0, 0.0, 1.0, // 3
+        0.0, 0.0, 1.0, 1.0, // 0
+        0.5, 0.5, 0.5, 0.5, // 12
+    ];
+    let empty = ResolvedPrepass::default();
+    let (g_ids, g_rgba) =
+        flat_styles_rgba8_from_geometry_columns(&geom_ids, &geom_colors, &empty, &mut decoder);
+    let mut serial_geom = ResolvedPrepass::default();
+    for (&id, rgba) in geom_ids.iter().zip(geom_colors.chunks_exact(4)) {
+        serial_geom
+            .geometry_style_index
+            .insert(id, GeometryStyleInfo::from_color([rgba[0], rgba[1], rgba[2], rgba[3]]));
+    }
+    let (sg_ids, sg_rgba) = flat_styles_rgba8(&serial_geom, &mut decoder);
+    assert_eq!((&g_ids, &g_rgba), (&sg_ids, &sg_rgba));
+    assert_eq!(g_ids, [0, 3, 12, u32::MAX]);
+    assert_eq!(style_colors_from_flat(&g_ids, &g_rgba).len(), 4);
+
+    // 2. Overlay-only (indexed colour beats element material fallback on ties)
+    let mut overlay_only = ResolvedPrepass::default();
+    overlay_only.indexed_colour_index.insert(10, [1.0, 0.0, 0.0, 1.0]);
+    overlay_only.indexed_colour_index.insert(u32::MAX, [0.0, 1.0, 0.0, 1.0]);
+    overlay_only.element_material_colors.insert(10, vec![[0.0, 0.0, 1.0, 1.0]]);
+    overlay_only.element_material_colors.insert(2, vec![[0.2, 0.4, 0.6, 1.0]]);
+    let (o_ids, o_rgba) =
+        flat_styles_rgba8_from_geometry_columns(&[], &[], &overlay_only, &mut decoder);
+    let (so_ids, so_rgba) = flat_styles_rgba8(&overlay_only, &mut decoder);
+    assert_eq!((&o_ids, &o_rgba), (&so_ids, &so_rgba));
+    assert_eq!(o_ids, [2, 10, u32::MAX]);
+    assert_eq!(
+        &o_rgba[4..8],
+        &[255, 0, 0, 255],
+        "indexed colour wins over material fallback"
+    );
+
+    // 3. Mixed with ties (geometry wins over overlay) + serial finishes alignment
+    let mixed_geom_ids = [10, 5];
+    let mixed_geom_colors = [
+        0.0, 1.0, 1.0, 1.0, // 10 (ties overlay_only)
+        1.0, 1.0, 0.0, 1.0, // 5 (geometry-only)
+    ];
+    let (m_ids, m_rgba) = flat_styles_rgba8_from_geometry_columns(
+        &mixed_geom_ids,
+        &mixed_geom_colors,
+        &overlay_only,
+        &mut decoder,
+    );
+    let mut serial_mixed = ResolvedPrepass {
+        indexed_colour_index: overlay_only.indexed_colour_index.clone(),
+        element_material_colors: overlay_only.element_material_colors.clone(),
+        ..Default::default()
+    };
+    for (&id, rgba) in mixed_geom_ids.iter().zip(mixed_geom_colors.chunks_exact(4)) {
+        serial_mixed
+            .geometry_style_index
+            .insert(id, GeometryStyleInfo::from_color([rgba[0], rgba[1], rgba[2], rgba[3]]));
+    }
+    let mut finishes: FxHashMap<u32, SpecularMaterial> = FxHashMap::default();
+    finishes.insert(
+        10,
+        SpecularMaterial { metallic: Some(1.0), roughness: Some(0.25) },
+    );
+    let (s_ids, s_rgba, s_fin) = flat_styles_with_finishes(&serial_mixed, &finishes, &mut decoder);
+    assert_eq!((&m_ids, &m_rgba), (&s_ids, &s_rgba));
+    assert_eq!(s_ids, [2, 5, 10, u32::MAX]);
+    assert_eq!(&s_rgba[8..12], &[0, 255, 255, 255], "geometry wins tie at id 10");
+    assert_eq!(&s_fin[4..6], &[1.0, 0.25], "finish aligns with id 10 at slot 2");
+    assert!(s_fin[0..4].iter().all(|v| v.is_nan()) && s_fin[6..8].iter().all(|v| v.is_nan()));
+}

@@ -13,7 +13,7 @@
  * file") because that was the HEAD of the run that happened to reach the
  * tagging step, fourteen minutes after the version commit `989da893`.
  *
- * The workflow-seam cases below LIFT the tagging lines out of `release.yml`
+ * The workflow-seam cases below RUN the two releasing steps of `release.yml`
  * rather than restating them, so editing the workflow back to the objectless
  * spelling reddens this file.
  */
@@ -23,8 +23,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { delimiter, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 
 import { resolveVersionCommit, tagTarget } from './release-tag-commit.mjs';
 
@@ -186,70 +187,81 @@ test('an existing tag ALREADY on the right commit is idempotent, not an error', 
 /**
  * The YAML seam.
  *
- * These lift the resolve-then-tag pair out of `release.yml` and run it
- * verbatim under the Actions default shell (`bash --noprofile --norc -eo
- * pipefail`) against a throwaway repository whose HEAD is deliberately NOT the
- * version commit — the production shape of #3209.
+ * These take the two releasing steps out of `release.yml` and run them whole
+ * against a throwaway repository whose HEAD is deliberately NOT the version
+ * commit — the production shape of #3209. `git` is real, down to the push;
+ * only `gh` is a double, since it would create a GitHub release.
  */
-function taggingFragment(varName) {
-  const lines = readFileSync(releaseWorkflow, 'utf8').split('\n');
-  const start = lines.findIndex((l) =>
-    new RegExp(`^\\s*${varName}=\\$\\(node scripts/release-tag-commit\\.mjs`).test(l),
-  );
-  assert.notEqual(start, -1, `release.yml must resolve ${varName} from scripts/release-tag-commit.mjs`);
-  const end = lines.findIndex((l, i) => i >= start && /^\s*git tag\s/.test(l));
-  assert.notEqual(end, -1, `release.yml must tag right after resolving ${varName}`);
-  const indent = lines[start].match(/^\s*/)[0];
-  return lines
-    .slice(start, end + 1)
-    .map((l) => (l.startsWith(indent) ? l.slice(indent.length) : l))
-    .join('\n');
+function releaseStep(name) {
+  const { jobs } = parse(readFileSync(releaseWorkflow, 'utf8'));
+  const step = Object.values(jobs).flatMap((job) => job.steps ?? []).find((s) => s.name === name);
+  assert.ok(step, `release.yml must have a step named "${name}"`);
+  return step.run;
 }
 
-for (const [label, varName, manifest, versionVar] of [
-  ['root', 'VERSION_COMMIT', 'package.json', 'VERSION'],
-  ['server-bin', 'SB_COMMIT', 'packages/server-bin/package.json', 'SB_VERSION'],
-]) {
-  /** A repo carrying the script, a 6.0.1 bump, and a LATER unrelated HEAD. */
-  const seamRepo = (t) => {
-    const repo = newRepo(t);
-    mkdirSync(join(repo, 'scripts'), { recursive: true });
-    copyFileSync(scriptPath, join(repo, 'scripts', 'release-tag-commit.mjs'));
-    git(repo, ['add', '-A']);
-    git(repo, ['commit', '-qm', 'scripts']);
-    const bump = commitVersion(repo, manifest, '6.0.1', 'chore: version packages');
-    const head = commitUnrelated(repo, 'test(mcp): a 627-line tool surface with no test file');
-    assert.notEqual(bump, head, 'precondition: HEAD is a later, unrelated commit');
-    writeFileSync(join(repo, 'step.sh'), `${taggingFragment(varName)}\n`);
-    return { repo, bump, head };
-  };
+// Logs every call. `release view` fails, i.e. the release does not exist yet.
+const FAKE_GH = `#!/bin/sh
+echo "$1 $2 $3 $4" >> "$GH_LOG"
+[ "$2" != view ]
+`;
 
-  const runStep = (repo) =>
-    execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', join(repo, 'step.sh')], {
+/** A repo carrying the script, a 6.0.1 bump, a LATER unrelated HEAD, and an origin. */
+function seamRepo(t, { stepName, manifest, versionVar }) {
+  const repo = newRepo(t);
+  mkdirSync(join(repo, 'scripts'), { recursive: true });
+  copyFileSync(scriptPath, join(repo, 'scripts', 'release-tag-commit.mjs'));
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'scripts']);
+  const bump = commitVersion(repo, manifest, '6.0.1', 'chore: version packages');
+  const head = commitUnrelated(repo, 'test(mcp): a 627-line tool surface with no test file');
+  assert.notEqual(bump, head, 'precondition: HEAD is a later, unrelated commit');
+  // Untracked, so the step never sees it, and removed with the repo.
+  const seam = join(repo, 'seam');
+  mkdirSync(seam);
+  const origin = join(seam, 'origin.git');
+  git(repo, ['init', '-q', '--bare', origin]);
+  git(repo, ['remote', 'add', 'origin', origin]);
+  writeFileSync(join(seam, 'gh'), FAKE_GH, { mode: 0o755 });
+  writeFileSync(join(seam, 'step.sh'), releaseStep(stepName));
+  const ghLog = join(seam, 'gh.log');
+  const runStep = () =>
+    execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', join(seam, 'step.sh')], {
       cwd: repo,
-      env: { ...process.env, [versionVar]: '6.0.1', TAG: 'v6.0.1' },
+      env: { ...process.env, PATH: `${seam}${delimiter}${process.env.PATH}`, GH_LOG: ghLog, [versionVar]: '6.0.1' },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+  /** `[tag, commit]` for every tag in `where`. */
+  const tags = (where) =>
+    git(where, ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/tags'])
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.split(' '));
+  return { repo, origin, bump, head, runStep, tags, ghLog };
+}
 
-  test(`release.yml's ${label} tag lands on the version commit, not on the checkout HEAD`, (t) => {
-    const { repo, bump } = seamRepo(t);
-    runStep(repo);
-    assert.equal(
-      git(repo, ['rev-list', '-n', '1', 'v6.0.1']),
-      bump,
-      `the ${label} tag must name the commit the version was published from`,
-    );
+for (const [label, stepName, manifest, versionVar, tag] of [
+  ['root', 'Create GitHub Release', 'package.json', 'VERSION', 'v6.0.1'],
+  ['server-bin', 'Create server-bin binary release', 'packages/server-bin/package.json', 'SB_VERSION', 'server-v6.0.1'],
+]) {
+  test(`release.yml's ${label} step tags and pushes the version commit, not the checkout HEAD`, (t) => {
+    const { repo, origin, bump, runStep, tags, ghLog } = seamRepo(t, { stepName, manifest, versionVar });
+    runStep();
+    // Every tag the step made, so a second, objectless one cannot ride along.
+    assert.deepEqual(tags(repo), [[tag, bump]], `the ${label} tag must name the commit the version was published from`);
+    assert.deepEqual(tags(origin), [[tag, bump]], 'the pushed tag must be the same one');
+    assert.equal(readFileSync(ghLog, 'utf8'), `release view ${tag} \nrelease create ${tag} --verify-tag\n`);
   });
 
   test(`release.yml's ${label} step fails loudly when the tag already names a different commit`, (t) => {
-    const { repo, head } = seamRepo(t);
-    git(repo, ['tag', 'v6.0.1', head]);
+    const { repo, origin, head, runStep, tags } = seamRepo(t, { stepName, manifest, versionVar });
+    git(repo, ['tag', tag, head]);
     // `-e` must kill the STEP here: the `$( )` substitution's non-zero status
     // is the step's status, and `|| true` on the `git tag` line must not
     // rescue it. A wrong tag surviving into `git push` is the defect itself.
-    assert.throws(() => runStep(repo));
-    assert.equal(git(repo, ['rev-list', '-n', '1', 'v6.0.1']), head, 'the wrong tag is left alone, not rewritten');
+    assert.throws(runStep);
+    assert.deepEqual(tags(repo), [[tag, head]], 'the wrong tag is left alone, not rewritten');
+    assert.deepEqual(tags(origin), [], 'and it is never pushed');
   });
 }
 
@@ -260,6 +272,7 @@ test('neither `git tag` in release.yml is objectless', () => {
   const lines = readFileSync(releaseWorkflow, 'utf8').split('\n');
   const objectless = lines
     .map((l, i) => [i + 1, l.trim()])
+    // @source-text-assertion-ok lints `git tag` lines nobody has written yet; the two that exist are run above
     .filter(([, l]) => /^git tag\s/.test(l))
     .filter(([, l]) => {
       // `git tag <name> <commit-ish>` — two operands after the subcommand,

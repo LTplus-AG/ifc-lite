@@ -139,32 +139,78 @@ fn multiply(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
         a[1] * b[4] + a[3] * b[5] + a[5],
     ]
 }
-fn validate_path(commands: &[f64]) -> Result<(), String> {
-    let mut cursor = 0;
+type DrawOp<'a> = (u8, &'a [[f64; 2]]);
+
+/// Decode DrawOPS once per walk, borrowing complete coordinate pairs. Taking
+/// the remaining input first makes an error terminal even for iterator users.
+fn draw_ops(mut commands: &[f64]) -> impl Iterator<Item = Result<DrawOp<'_>, &'static str>> {
     let mut has_current = false;
-    while cursor < commands.len() {
-        let command = commands[cursor];
-        let arity = match command {
+    std::iter::from_fn(move || {
+        let (&op, rest) = std::mem::take(&mut commands).split_first()?;
+        let arity = match op {
             0. | 1. => 2,
             2. => 6,
             3. => 4,
             4. => 0,
-            _ => return Err("Unknown PDF DrawOPS command".into()),
+            _ => return Some(Err("Unknown PDF DrawOPS command")),
         };
-        if command != 0. && !has_current {
-            return Err("PDF path command has no current point".into());
+        if op != 0. && !has_current {
+            return Some(Err("PDF path command has no current point"));
         }
-        if command == 0. {
-            has_current = true;
+        let Some((values, tail)) = rest.split_at_checked(arity) else {
+            return Some(Err("Truncated PDF path command"));
+        };
+        commands = tail;
+        has_current = true;
+        Some(Ok((op as u8, values.as_chunks::<2>().0)))
+    })
+}
+
+fn validate_path(commands: &[f64]) -> Result<(), String> {
+    for command in draw_ops(commands) {
+        let (_, points) = command?;
+        for &x in points.iter().flatten() {
+            scalar(x, -limits::PAGE_COORD_LIMIT, limits::PAGE_COORD_LIMIT)?;
         }
-        cursor += 1;
-        let values = commands
-            .get(cursor..cursor + arity)
-            .ok_or("Truncated PDF path command")?;
-        for x in values {
-            scalar(*x, -limits::PAGE_COORD_LIMIT, limits::PAGE_COORD_LIMIT)?;
+    }
+    Ok(())
+}
+
+/// After close, the initial point starts another subpath only if a line
+/// follows. Solid outlines and both dash passes must agree on these breaks.
+fn walk_straight(
+    commands: &[f64],
+    close_last: bool,
+    mut visit: impl FnMut(&[[f64; 2]], bool) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut points = Vec::new();
+    let mut just_closed = false;
+    for command in draw_ops(commands) {
+        match command? {
+            (0, [p]) => {
+                if !points.is_empty() && !just_closed {
+                    visit(&points, false)?;
+                }
+                points.clear();
+                points.push(*p);
+                just_closed = false;
+            }
+            (1, [p]) => {
+                points.push(*p);
+                just_closed = false;
+            }
+            (4, []) => {
+                if !just_closed {
+                    visit(&points, true)?;
+                }
+                points.truncate(1);
+                just_closed = true;
+            }
+            _ => return Err("Planner invariant: the interpreter must omit curved strokes".into()),
         }
-        cursor += arity;
+    }
+    if !points.is_empty() && !just_closed {
+        visit(&points, close_last)?;
     }
     Ok(())
 }

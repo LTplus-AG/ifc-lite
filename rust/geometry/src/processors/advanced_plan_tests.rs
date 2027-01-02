@@ -390,7 +390,11 @@ fn flat_bspline_face_refuses_what_the_spline_path_and_plane_faces_refuse() {
     let valid = trimmed_flat_bspline_face();
     let surface = "IFCRATIONALBSPLINESURFACEWITHKNOTS(1,1,";
     let knots = "(2,2),(2,2),(0.,1.),(0.,1.)";
+    let net = "((#11,#12),(#13,#14))";
     let cases = [
+        ("empty control net", trimmed_flat_bspline_face_weighted("()").replace(net, "()")),
+        ("empty control rows", trimmed_flat_bspline_face_weighted("((),())").replace(net, "((),())")),
+        ("one empty control row", trimmed_flat_bspline_face_weighted("((1.,1.),())").replace(net, "((#11,#12),())")),
         ("zero weight", trimmed_flat_bspline_face_weighted("((1.,1.),(1.,0.))")),
         ("negative weight", trimmed_flat_bspline_face_weighted("((1.,1.),(1.,-1.))")),
         ("missing weight", trimmed_flat_bspline_face_weighted("((1.,$),(1.,1.))")),

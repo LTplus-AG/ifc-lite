@@ -16,6 +16,18 @@ pub use super::diagnostics_recording::{
 };
 
 impl GeometryRouter {
+    /// Drain the number of accepted opening cuts whose volume could not be
+    /// checked. Counts cut parts, including open surfaces, independently of
+    /// failures and of the per-host diagnostic drain.
+    pub fn take_unchecked_opening_volumes(&self) -> u64 {
+        self.unchecked_opening_volumes.take()
+    }
+
+    pub(crate) fn record_unchecked_opening_volume(&self) {
+        let count = &self.unchecked_opening_volumes;
+        count.set(count.get().saturating_add(1));
+    }
+
     /// Internal: tag the per-host diagnostic with the failure summary for
     /// this host. Drained from `ClippingProcessor::take_failures` after
     /// `apply_void_context` finishes.
@@ -25,6 +37,7 @@ impl GeometryRouter {
     /// the part of this file most likely to need a new arm alongside a new
     /// failure reason — keeping it next to `HostOpeningDiagnostic` above
     /// avoids that touching two files.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn record_host_failure_summary(&self, host_id: u32, failures: &[BoolFailure]) {
         if failures.is_empty() {
             return;

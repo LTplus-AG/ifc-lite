@@ -16,6 +16,7 @@ import { loadIfcModelFromBytes } from '../loader.js';
 import { EDIT_WARNINGS, writeTransformOutput } from './transform-schema.js';
 import { cityAndEnergyExportTools } from './export-city-energy.js';
 import { exportUsdzTool } from './export-usdz.js';
+import { exportRadianceTool } from './export-radiance.js';
 import { export3dmTool } from './export-3dm.js';
 import { checkStoreyBeforeBaking, hasExportFilter, selectExportEntities, exportIsolation, exportFilterProperties } from './export-selection.js';
 import { basename } from 'node:path';
@@ -331,4 +332,4 @@ const exportUsd: Tool = {
   },
 };
 
-export const exportTools: Tool[] = [exportIfc, exportCsv, exportJson, exportGlb, exportGltf, exportObj, exportJsonld, exportIfcx, exportUsd, exportUsdzTool, export3dmTool, ...cityAndEnergyExportTools];
+export const exportTools: Tool[] = [exportIfc, exportCsv, exportJson, exportGlb, exportGltf, exportObj, exportJsonld, exportIfcx, exportUsd, exportUsdzTool, export3dmTool, ...cityAndEnergyExportTools, exportRadianceTool];

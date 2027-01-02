@@ -301,11 +301,13 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
       </div>
 
       {zoneAssignmentTiming && (
-        <div className="border-t p-2 text-2xs text-muted-foreground">
-          {t('zonesPanel.assignmentTimingLine', {
-            elementCount: zoneAssignmentTiming.elementCount.toLocaleString(),
-            zoneSetCount: zoneAssignmentTiming.zoneSetCount, elapsedMs: zoneAssignmentTiming.elapsedMs.toFixed(1),
-          })}
+        <div className="border-t p-2 text-2xs text-muted-foreground space-y-1">
+          <div>
+            {t('zonesPanel.assignmentTimingLine', {
+              elementCount: zoneAssignmentTiming.elementCount.toLocaleString(),
+              zoneSetCount: zoneAssignmentTiming.zoneSetCount, elapsedMs: zoneAssignmentTiming.elapsedMs.toFixed(1),
+            })}
+          </div>
         </div>
       )}
     </div>

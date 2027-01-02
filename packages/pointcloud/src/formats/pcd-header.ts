@@ -29,22 +29,40 @@ export function parseHeader(buffer: Uint8Array): PcdHeader {
   // the worst-case scan; larger headers are unrealistic in practice and
   // rejecting them is preferable to scanning a multi-GB body.
   const probeLen = Math.min(65536, buffer.length);
-  const probe = TEXT_DECODER.decode(buffer.subarray(0, probeLen));
+  let lineStart = 0;
+  let dataLineStart = -1;
+  let dataKind: string | null = null;
+  let bodyOffset = -1;
 
-  const dataIdx = probe.search(/^DATA\s+(\S+)/m);
-  if (dataIdx < 0) {
+  while (lineStart < probeLen) {
+    const lf = buffer.indexOf(0x0a, lineStart);
+    const hasLf = lf >= 0 && lf < probeLen;
+    const lineEnd = hasLf ? lf : probeLen;
+    const line = TEXT_DECODER.decode(buffer.subarray(lineStart, lineEnd));
+    if (/^DATA(?:\s|$)/.test(line)) {
+      dataLineStart = lineStart;
+      if (!hasLf) {
+        throw new Error('PCD: malformed DATA line');
+      }
+      const match = line.match(/^DATA[ \t]+(\S+)[ \t\r]*$/);
+      if (!match) {
+        throw new Error('PCD: malformed DATA line');
+      }
+      dataKind = match[1].toLowerCase();
+      bodyOffset = lf + 1;
+      break;
+    }
+    if (!hasLf) break;
+    lineStart = lf + 1;
+  }
+
+  if (dataLineStart < 0 || dataKind === null || bodyOffset < 0) {
     throw new Error('PCD: missing DATA line in header (scanned first ' + probeLen + ' bytes)');
   }
-  const headerText = probe.slice(0, dataIdx);
-  const dataLineMatch = probe.slice(dataIdx).match(/^DATA[ \t]+(\S+)[ \t\r]*\n/);
-  if (!dataLineMatch) {
-    throw new Error('PCD: malformed DATA line');
-  }
-  const dataKind = dataLineMatch[1].toLowerCase();
   if (dataKind !== 'ascii' && dataKind !== 'binary' && dataKind !== 'binary_compressed') {
     throw new Error(`PCD: unsupported DATA kind "${dataKind}"`);
   }
-  const bodyOffset = dataIdx + dataLineMatch[0].length;
+  const headerText = TEXT_DECODER.decode(buffer.subarray(0, dataLineStart));
 
   // Parse named tokens out of the header.
   const tokens = new Map<string, string[]>();

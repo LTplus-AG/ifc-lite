@@ -10,6 +10,11 @@ import { act } from 'react';
 import { federationRegistry } from '@ifc-lite/renderer';
 import { parseLocaleNumber } from '@/i18n/intlFormat';
 import { render, cleanup, click, waitFor } from '@/test/render.js';
+import { registerLocale, setLocale } from '@/i18n';
+import { resolve } from '@/i18n/registry';
+import { lcaPanelDe } from '@/i18n/locales/de/lca-panel';
+import { lcaPanelIt } from '@/i18n/locales/it/lca-panel';
+import { lcaPanelFr } from '@/i18n/locales/fr/lca-panel';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
@@ -53,6 +58,40 @@ describe('LcaPanel with volumes (#13356)', () => {
     cleanup();
     federationRegistry.clear();
     useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
+  });
+
+  it('names one or several assumed shares in the selected language (#16154)', () => {
+    try {
+      for (const [lang, catalogue, one, two] of [
+        ['de', lcaPanelDe, '1 berechneter Anteil', '2 berechnete Anteile'],
+        ['fr', lcaPanelFr, '1 part calculée', '2 parts calculées'],
+        ['it', lcaPanelIt, '1 quota calcolata', '2 quote calcolate'],
+      ] as const) {
+        registerLocale(lang, catalogue);
+        setLocale(lang);
+        assert.ok(resolve('lcaPanel.assumedEqualShares', { count: 1 }).includes(one), lang);
+        assert.ok(resolve('lcaPanel.assumedEqualShares', { count: 2 }).includes(two), lang);
+      }
+    } finally {
+      setLocale('en');
+    }
+  });
+
+  it('explains an assumed split beside the complete total (#16154)', async () => {
+    const entities = [{ expressId: 10, type: 'IfcWall' }];
+    useViewerStore.setState({ ...fixtureModels(fixtureModel('a', { entities })), mutationViews: new Map() });
+    const readList: ReadElementVolumes = (_store, entityId) => ({
+      entityId, complete: true, elementVolume: 1,
+      associations: [{ unresolved: false, shares: [
+        { materialName: 'Beton', volume: 0.5, fractionSource: 'equal' },
+        { materialName: 'Brettschichtholz', volume: 0.5, fractionSource: 'equal' },
+      ] }],
+    });
+    const c = render(<LcaPanel readVolumes={readList} />);
+    await waitFor(() => !!total(c), 'calculated total');
+    assert.match(c.textContent ?? '', /assumed equal shares \(2 calculated\)/);
+    assert.equal(c.querySelector('[data-testid="lca-gaps"]'), null);
+    assert.doesNotMatch(c.textContent ?? '', /total is partial/);
   });
 
   it('prices calculated rows, sorts by impact and marks the partly calculated material', async () => {

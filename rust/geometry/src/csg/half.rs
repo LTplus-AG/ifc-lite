@@ -206,7 +206,7 @@ fn neighbours(edge: &[Key; 2], uses: &[Use]) -> Vec<[usize; 2]> {
         Sign::Zero => 2,
         Sign::Negative => 3,
     };
-    around.sort_by(|a, b| {
+    crate::math::stable_sort_by(&mut around, |a, b| {
         part(a).cmp(&part(b)).then_with(|| match side(&a.0, point(b.0.apex)) {
             Sign::Positive => Ordering::Less,
             Sign::Negative => Ordering::Greater,

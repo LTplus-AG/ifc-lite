@@ -34,12 +34,22 @@ export function deletedPropertyBefore(prior: PropertyMutation | undefined, autho
   return prior.operation === 'SET' && !prior.renamedFrom && prior.unit === undefined ? { oldUnit: null } : {};
 }
 
+/** The file's own source member for a renamed property. `fileSets`: the attached sets, then all sets of the file,
+ * since the source's own may have been detached. A predefined set is never a source. */
+export function fileMemberOf(origin: Origin, fileSets: readonly PropertySet[]): Property | undefined {
+  return fileSets.filter(set => set.name === origin.psetName && !set.predefined).flatMap(set => set.properties)
+    .find(p => origin.sourceId === undefined ? p.name === origin.property.name : memberId(p) === origin.sourceId);
+}
+
 /** The source of a renamed property as the file has it again, without a unit set in this session. `fileSets`: the
  * attached sets, then all sets of the file, since the source's own may have been detached. A predefined set is never a source. */
 export function withFileUnit(origin: Origin, fileSets: readonly PropertySet[]): Origin {
-  const file = fileSets.filter(set => set.name === origin.psetName && !set.predefined).flatMap(set => set.properties)
-    .find(p => origin.sourceId === undefined ? p.name === origin.property.name : memberId(p) === origin.sourceId);
-  if (!file) return origin;
+  const file = fileMemberOf(origin, fileSets);
+  if (!file) {
+    if (!origin.unitChanged) return origin;
+    const { unit: _u, unitSiScale: _s, unitSiOffset: _o, ...rest } = origin.property;
+    return { ...origin, unitChanged: false, property: rest };
+  }
   const { unit, unitSiScale, unitSiOffset } = file;
   return { ...origin, unitChanged: false, property: { ...origin.property, unit, unitSiScale, unitSiOffset } };
 }

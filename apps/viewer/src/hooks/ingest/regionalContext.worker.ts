@@ -39,7 +39,7 @@ scope.onmessage = async ({ data }): Promise<void> => {
       return;
     }
     if (data.provider === '3dbag-area') {
-      const snapshot = await decodeThreeDBagArea(data.bounds);
+      const snapshot = await decodeThreeDBagArea(data.bounds, data.requireAll ? { requireAll: true } : undefined);
       const buffer = (await encodeContextSnapshotGlb(snapshot)).slice().buffer;
       scope.postMessage({ ok: true, name: '3dbag-area.context.glb', bytes: buffer }, [buffer]);
       return;

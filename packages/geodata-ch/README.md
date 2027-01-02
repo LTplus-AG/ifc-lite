@@ -206,7 +206,7 @@ charge under fair use, and access can be restricted on excessive use.
 Automated high-intensity parsing should be avoided. Whole datasets for
 offline systems should come from the download service. The page refers to
 a requests-per-time-unit table, but no table appears on the page, so the
-5 requests/s default is ifc-site's working figure, not a published limit.
+5 requests/s default is ifc-lite's working figure, not a published limit.
 swissBUILDINGS3D 3.0 is labelled "Beta" in the STAC catalogue. ÖREB
 extracts are issued by each canton; this package only builds their URLs.
 

@@ -46,7 +46,7 @@ pub(super) fn build_spatial_hierarchy(
     entities: &[EntityMetadata],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
-    length_unit_scale: f64,
+    units: &super::material_units::MaterialUnitContext,
     refused: &RefusedRecords,
 ) -> SpatialHierarchyData {
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
@@ -87,7 +87,7 @@ pub(super) fn build_spatial_hierarchy(
             &mut decoder,
             &mut nodes_map,
             &mut visited,
-            length_unit_scale,
+            units.scale_for(project_id),
         );
     }
 
@@ -102,7 +102,7 @@ pub(super) fn build_spatial_hierarchy(
         &visited,
         &mut decoder,
         &mut nodes_map,
-        length_unit_scale,
+        units,
     );
     refused.collect(&decoder);
     // Check recursive links and rescued roots together. Skip the full tree scan in release.
@@ -336,7 +336,7 @@ impl SpatialMaps {
         visited: &FxHashSet<u32>,
         decoder: &mut EntityDecoder,
         nodes_map: &mut FxHashMap<u32, SpatialNode>,
-        length_unit_scale: f64,
+        units: &super::material_units::MaterialUnitContext,
     ) {
         let (canonical_parent, element_containment_map) = (
             &self.canonical_parent,
@@ -367,12 +367,9 @@ impl SpatialMaps {
                         path: name.clone(),
                         type_name: entity.type_name.clone(),
                         name: entity.name.clone(),
-                        elevation: extract_elevation_if_storey(
-                            &entity.type_name,
-                            entity_id,
-                            decoder,
-                            length_unit_scale,
-                        ),
+                        elevation: units.scale_for(entity_id).and_then(|scale| {
+                            extract_elevation_if_storey(&entity.type_name, entity_id, decoder, scale)
+                        }),
                         // Rescue adds roots only. No child was reached through this node.
                         children_ids: Vec::new(),
                         element_ids: element_containment_map

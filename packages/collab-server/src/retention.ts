@@ -100,13 +100,14 @@ export function planRetention(
 
   if (cfg.maxBytesPerRoom != null) {
     // Trim from oldest until under cap.
+    const expired = new Set(drop);
     const remaining = facts
-      .filter((f) => !drop.includes(f.filePath))
+      .filter((f) => !expired.has(f.filePath))
       .sort((a, b) => b.ageMs - a.ageMs);
     const total = remaining.reduce((s, f) => s + f.bytes, 0);
     let over = total - cfg.maxBytesPerRoom;
-    while (over > 0 && remaining.length > 0) {
-      const oldest = remaining.shift()!;
+    for (let i = 0; over > 0 && i < remaining.length; i++) {
+      const oldest = remaining[i];
       const kind = classify(path.basename(oldest.filePath));
       if (kind === 'active') continue;
       drop.push(oldest.filePath);

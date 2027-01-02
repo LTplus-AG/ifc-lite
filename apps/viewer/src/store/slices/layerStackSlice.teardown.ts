@@ -15,8 +15,9 @@
  * `layerStackPathToId` is the panel's own doc comment's "3D selection
  * bridge": a `path -> expressId` map into that composition. None of it had a
  * teardown entry before this file. `loadFile`'s composed-IFCX branch is the
- * only production caller of `setLayerStack` (a primary load: it resets and
- * clears all models first), so a *fresh* federated load always lands correct
+ * only production caller of `setLayerStack` (a primary load, which resets and
+ * clears all models first, or a stack loaded again in its place beside other
+ * models, `ifcxStackSwap.ts`), so a *fresh* federated load always lands correct
  * — the gap is everything else that can leave a *populated* stack behind:
  *
  *   - `modelSlice.removeModel`, called directly from `LayersPanel.tsx` /

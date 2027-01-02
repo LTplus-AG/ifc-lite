@@ -26,6 +26,14 @@ test('from the start through two levels and all modes nothing is drawn before it
   await pass(frame, 4000);
   engine.setMode('drawing');
   await pass(frame, 4000);
+  assert.equal(engine.state.shown, 'drawing');
+  let frames = 0;
+  await pass(() => { if (frame()) frames += 1; }, 1000);
+  assert.equal(frames, 0, 'the hidden life of the photograph must not keep a settled drawing awake');
+  card.drawn.clear();
+  engine.setMode('render');
+  await pass(frame, 2000);
+  assert.ok(card.drawn.has('life of city'), 'the animation returns with the photograph');
   assert.deepEqual(card.early, []);
   engine.dispose();
 });

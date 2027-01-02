@@ -26,7 +26,8 @@ metadata all have explicit caller-configurable limits. Budget overflow rejects
 admission. Malformed input rejects admission; individual untessellatable surfaces
 emit `surface_refused` and set `complete = false`. Unsupported geometry types,
 GeometryInstance/templates, extensions, and appearance have explicit diagnostics.
-Nonplanar surfaces outside a relative tolerance of 1e-6 are refused.
+Nonplanar surfaces outside a relative tolerance of 1e-6 are refused, unless the
+rounding of the source explains the bend (see 3DBAG and CityGML below).
 
 Output vertices are f32 relative to the feature origin, and the emitted geometry
 is checked against the source. Each surface is judged in its own plane, so a gap
@@ -98,8 +99,8 @@ This bound applies even to long faces. It uses the existing area check and, for
 faces outside the strict tolerance, requires preserved ring edges and valid
 triangle winding after f32 conversion. Vertices stay at their source positions.
 The grid bound is a conservative test with a fixed normal and cannot determine
-whether an individual deviation came from rounding. CityJSON and CityGML
-entry points keep the strict relative tolerance.
+whether an individual deviation came from rounding. The CityJSON
+entry point keeps the strict relative tolerance.
 
 - `surface_quantization_accepted` identifies each face admitted outside the strict
   tolerance and records its measured band and limit in metres.
@@ -151,6 +152,15 @@ Coordinates remain in declared order and units; mixed CRS/axis/unit declarations
 reject admission. Missing declarations are never filled with an inferred CRS or
 vertical datum. XML 1.0 and quick-xml's supported input encodings are accepted;
 DTDs, custom entities, remote XLink fetching and duplicate gml:id are refused.
+
+A surface outside the strict tolerance is kept if the rounding of its coordinates
+explains the bend. The most decimals written in the polygon give the step: with
+three decimals a vertex moved by up to 0.0005 along each axis. The surface is kept
+if some plane has all its vertices within that distance, measured per axis, and
+is then noted as `surface_quantization_accepted`. Its vertices stay where the
+source has them. Fewer than three decimals or an exponent are no evidence, and only
+the strict tolerance applies. A sliver along a straight edge of such a surface may
+face away from it or be left out; it is at most a few steps wide.
 
 This is a building-focused subset, not general CityGML conformance. Non-building
 city objects (including relief TINs), ADE, appearance, OrientableSurface, implicit

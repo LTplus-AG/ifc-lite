@@ -113,6 +113,7 @@ pub(crate) const EMPTY_AABB: Aabb = ([f64::MAX; 3], [f64::MIN; 3]);
 
 /// Per-axis AABB over a triangle slice, or [`EMPTY_AABB`] when there are none.
 /// The slice case of [`tri_aabb`]; the union-of-boxes case is `bounds`.
+#[inline(never)]
 pub(crate) fn tris_aabb(tris: &[Tri]) -> Aabb {
     let (mut lo, mut hi) = EMPTY_AABB;
     for t in tris {
@@ -131,13 +132,13 @@ impl Bvh {
         Self::from_boxes(tris.iter().map(tri_aabb))
     }
 
-    /// [`Self::build`] with the conservative pad raised to at least `min_pad`.
-    /// A larger pad only admits more candidates, never fewer, so every query
-    /// stays a superset of the brute-force scan; callers use it when their
+    /// A tree over boxes that hold the triangles, with the conservative pad
+    /// raised to at least `min_pad`. A larger box or pad only admits more
+    /// candidates, never fewer, so every query stays a superset of the brute-force scan; callers use it when their
     /// query segments reach coordinates larger than this tree's own diagonal
     /// covers (see `BComponents::inside`).
-    pub(crate) fn build_with_min_pad(tris: &[Tri], min_pad: f64) -> Bvh {
-        let mut bvh = Self::build(tris);
+    pub(crate) fn from_boxes_with_min_pad(boxes: impl Iterator<Item = Aabb>, min_pad: f64) -> Bvh {
+        let mut bvh = Self::from_boxes(boxes);
         bvh.pad = bvh.pad.max(min_pad);
         bvh
     }

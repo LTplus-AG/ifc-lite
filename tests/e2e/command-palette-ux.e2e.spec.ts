@@ -29,7 +29,7 @@ function controls(page: Page) {
 
 async function openPalette(page: Page) {
   // Wait for a real entry control so the shortcut cannot race React hydration.
-  await expect(page.getByRole('button', { name: /Commands…|More actions/ }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Settings|More actions/ }).first()).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
   const ui = controls(page);
   await expect(ui.dialog).toBeVisible();
@@ -141,7 +141,7 @@ test.describe('#8946 unloaded palette UX', () => {
         await expectWithinViewport(dialog);
         await expectSearchTop(search, initial!.y);
 
-        await search.fill('zzzz-no-palette-command-8946');
+        await search.fill('zzzz-8946-qqqq');
         await expect(options).toHaveCount(0);
         await expect(dialog.getByRole('status')).toHaveText('No results');
         await expect(dialog.getByText('navigate', { exact: false })).toHaveCount(0);
@@ -177,7 +177,7 @@ test.describe('#8946 unloaded palette UX', () => {
       await expect(search).toBeFocused();
     }
 
-    await search.fill('zzzz-no-palette-command-8946');
+    await search.fill('zzzz-8946-qqqq');
     const clear = dialog.getByRole('button', { name: 'Clear search', exact: true });
     await expect(clear).toBeVisible();
     await page.keyboard.press('Tab');
@@ -242,6 +242,15 @@ test('#8946 loaded bundled IFC: keyboard command reaches real Settings UI', asyn
   await page.addInitScript(() => {
     localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
   });
+  // The renderer compiles its quantized pipelines only after the first loaded
+  // frame. On CI's SwiftShader the page stalls for seconds meanwhile, and a
+  // palette opened then stays on "Loading..." past the focus check. Listen
+  // before startup, as command-palette-access does, and let it finish first.
+  const quantized = page.waitForEvent('console', {
+    predicate: message => message.text().startsWith('[Viewport] quantized vertices'), timeout: 180_000,
+  });
+  // Handled here so a failed load reports its own error, not a stray rejection.
+  quantized.catch(() => {});
   // Do not disable WebGPU here: this must traverse the actual sample loader.
   await page.goto('/?model=/samples/building-architecture.ifc');
   await expect.poll(() => page.evaluate(() => {
@@ -257,6 +266,7 @@ test('#8946 loaded bundled IFC: keyboard command reaches real Settings UI', asyn
       && ([...state.models.values()][0].ifcDataStore?.entities.count ?? 0) > 0;
   }), { timeout: 180_000, message: 'bundled IFC finishes loading and geometry streaming' }).toBe(true);
   await expect(page.locator('canvas').first()).toBeVisible();
+  await quantized;
   await openPalette(page);
   await expectWithinViewport(controls(page).dialog);
   await testInfo.attach('loaded-palette.png', { body: await page.screenshot(), contentType: 'image/png' });
@@ -284,7 +294,7 @@ test('#8946 short viewport: privacy notice stays below palette and survives clos
   await expect.poll(readAcknowledgement, { message: 'the notice hook records that the notice was shown' }).not.toBeNull();
   const acknowledgement = await readAcknowledgement();
   const { dialog, search, options } = await openPalette(page);
-  for (const query of ['', 'annot', 'zzzz-no-palette-command-8946']) {
+  for (const query of ['', 'annot', 'zzzz-8946-qqqq']) {
     await search.fill(query);
     if (query.startsWith('zzzz')) await expect(options).toHaveCount(0);
     else await expect(options.first()).toBeVisible();

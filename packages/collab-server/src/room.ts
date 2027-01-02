@@ -319,9 +319,10 @@ export class Room {
   /** Forward Y updates to every other connected peer and persist. */
   private onDocUpdate = (update: Uint8Array, origin: unknown) => {
     if (origin === 'load-from-disk') return;
-    const message = encodeSyncUpdateMessage(update);
+    let message: Uint8Array | undefined;
     for (const conn of this.conns) {
       if (conn === origin) continue;
+      message ??= encodeSyncUpdateMessage(update);
       safeSend(conn.ws, message);
     }
     this.writer.enqueue(update);
@@ -335,12 +336,16 @@ export class Room {
     changes: { added: number[]; updated: number[]; removed: number[] },
     origin: unknown,
   ) => {
-    const all = [...changes.added, ...changes.updated, ...changes.removed];
+    const { added, updated, removed } = changes;
     if (origin && (origin as PeerConnection).ws) {
       const conn = origin as PeerConnection;
-      for (const client of changes.added) conn.awarenessClients.add(client);
-      for (const client of changes.removed) conn.awarenessClients.delete(client);
+      for (const client of added) conn.awarenessClients.add(client);
+      for (const client of removed) conn.awarenessClients.delete(client);
     }
+    // Cursor traffic usually changes only the updated list.
+    const first = added.length ? added : updated.length ? updated : removed;
+    const all = first.length === added.length + updated.length + removed.length
+      ? first : added.concat(updated, removed);
     if (all.length === 0) return;
     const message = encodeAwarenessMessage(this.awareness, all);
     for (const conn of this.conns) {

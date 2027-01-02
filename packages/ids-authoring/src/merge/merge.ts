@@ -87,7 +87,18 @@ class Groups {
   private parent = new Map<string, string>();
   find(k: string): string {
     let r = k;
-    while (this.parent.has(r) && this.parent.get(r) !== r) r = this.parent.get(r) as string;
+    let p = this.parent.get(r);
+    while (p !== undefined && p !== r) {
+      r = p;
+      p = this.parent.get(r);
+    }
+    let cur = k;
+    while (cur !== r) {
+      const next = this.parent.get(cur);
+      if (next === undefined) break;
+      this.parent.set(cur, r);
+      cur = next;
+    }
     return r;
   }
   union(a: string, b: string): void {
@@ -102,6 +113,39 @@ class Groups {
   }
 }
 
+interface SideIndex {
+  byNode: Map<string, Set<string>>;
+  byContentKey: Map<string, Set<string>>;
+}
+
+function indexSide(side: Grouped): SideIndex {
+  const byNode = new Map<string, Set<string>>();
+  const byContentKey = new Map<string, Set<string>>();
+  for (const [key, list] of side) {
+    if (isOrderKey(key)) continue;
+    const cKey = contentKeyOf(key);
+    if (cKey) {
+      let bucket = byContentKey.get(cKey);
+      if (!bucket) {
+        bucket = new Set();
+        byContentKey.set(cKey, bucket);
+      }
+      bucket.add(key);
+    }
+    for (const e of list) {
+      for (const n of scopeOf(e).nodes) {
+        let bucket = byNode.get(n);
+        if (!bucket) {
+          bucket = new Set();
+          byNode.set(n, bucket);
+        }
+        bucket.add(key);
+      }
+    }
+  }
+  return { byNode, byContentKey };
+}
+
 function conflicting(ours: Grouped, theirs: Grouped): Groups {
   const groups = new Groups();
   for (const [key, list] of ours) {
@@ -110,16 +154,28 @@ function conflicting(ours: Grouped, theirs: Grouped): Groups {
   }
   // Node-wide changes (removal, facet replacement) against any other change of that node.
   const nodeWide = (side: Grouped, other: Grouped) => {
+    let otherIndex: SideIndex | undefined;
     for (const [key, list] of side) {
       for (const e of list) {
         const scope = scopeOf(e);
         const node = scope.deletes ?? (e.kind === 'facet.replaced' ? e.facetId : undefined);
         if (!node) continue;
-        for (const [otherKey, otherList] of other) {
-          if (isOrderKey(otherKey) || (otherKey === key && sameChange(list, otherList))) continue;
-          const touches = otherList.some((x) => scopeOf(x).nodes.includes(node));
-          const sameFacet = e.kind === 'facet.replaced' && contentKeyOf(otherKey) === key;
-          if (touches || sameFacet) groups.union(key, otherKey);
+        otherIndex ??= indexSide(other);
+        const byNode = otherIndex.byNode.get(node);
+        if (byNode) {
+          for (const otherKey of byNode) {
+            if (otherKey === key && sameChange(list, other.get(otherKey))) continue;
+            groups.union(key, otherKey);
+          }
+        }
+        if (e.kind === 'facet.replaced') {
+          const byContent = otherIndex.byContentKey.get(key);
+          if (byContent) {
+            for (const otherKey of byContent) {
+              if (otherKey === key && sameChange(list, other.get(otherKey))) continue;
+              groups.union(key, otherKey);
+            }
+          }
         }
       }
     }
@@ -154,11 +210,17 @@ export function mergeDocuments(base: StudioDocument, ours: StudioDocument, their
   const gOurs = group(dOurs.entries);
   const gTheirs = group(dTheirs.entries);
   const groups = conflicting(gOurs, gTheirs);
+  const allKeys = new Set([...gOurs.keys(), ...gTheirs.keys()]);
   const members = new Map<string, string[]>();
-  for (const key of new Set([...gOurs.keys(), ...gTheirs.keys()])) {
+  for (const key of allKeys) {
     if (!groups.has(key)) continue;
     const root = groups.find(key);
-    members.set(root, [...(members.get(root) ?? []), key]);
+    let list = members.get(root);
+    if (!list) {
+      list = [];
+      members.set(root, list);
+    }
+    list.push(key);
   }
   const conflicts: MergeConflict[] = [];
   const decided = new Map<string, MergeSide | undefined>();
@@ -170,7 +232,7 @@ export function mergeDocuments(base: StudioDocument, ours: StudioDocument, their
     for (const k of keys) decided.set(k, resolution);
   }
   const chosen: DiffEntry[] = [];
-  for (const key of new Set([...gOurs.keys(), ...gTheirs.keys()])) {
+  for (const key of allKeys) {
     if (decided.has(key)) {
       const side = decided.get(key);
       if (side) chosen.push(...((side === 'ours' ? gOurs : gTheirs).get(key) ?? []));

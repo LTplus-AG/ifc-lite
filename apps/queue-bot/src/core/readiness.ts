@@ -29,6 +29,7 @@ export type ReadinessRule =
   | 'fork-workflows'
   | 'workflow-change'
   | 'hold'
+  | 'github-stack'
   | 'label-provenance'
   | 'read-incomplete'
   | 'changes-requested'
@@ -67,6 +68,9 @@ export function readiness(pr: PrState, policy: QueuePolicy, baseSha?: string): R
 
 function knownBlock(pr: PrState, policy: QueuePolicy): Readiness | null {
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
+  if (pr.inGitHubStack) {
+    return blocked('github-stack', 'PR belongs to a GitHub stack; REST squash merge is rejected (403) — unstack or open a standalone PR');
+  }
   if (pr.changesRequested) return blocked('changes-requested', 'changes requested by a reviewer with write access');
   return null;
 }

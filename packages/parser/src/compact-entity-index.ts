@@ -8,7 +8,7 @@
 import { checkByteSpan } from './checked-byte-span.js';
 import { checkedExpressId } from './express-id.js';
 import type { EntityRef } from './types.js';
-import { internType, lastEqualIndex, type CompactEntityIndexColumns } from './compact-entity-index-columns.js';
+import { internType, lastEqualIndex, widenTypeIndices, type CompactEntityIndexColumns, type TypeIndexArray } from './compact-entity-index-columns.js';
 import { LazyMembership } from './compact-entity-index-membership.js';
 import {
   growBuilderColumns,
@@ -28,7 +28,7 @@ export class CompactEntityIndex {
   private readonly byteOffsets: Uint32Array;
   private readonly byteLengths: Uint32Array;
   /** Parallel array: index into typeStrings for the entity type */
-  private readonly typeIndices: Uint16Array;
+  private readonly typeIndices: TypeIndexArray;
   private readonly typeStrings: string[];
   private readonly typeStringMap: Map<string, number>;
   readonly size: number;
@@ -43,7 +43,7 @@ export class CompactEntityIndex {
     expressIds: Uint32Array,
     byteOffsets: Uint32Array,
     byteLengths: Uint32Array,
-    typeIndices: Uint16Array,
+    typeIndices: TypeIndexArray,
     typeStrings: string[],
     lruMaxSize: number = 1024
   ) {
@@ -266,7 +266,7 @@ export class CompactEntityIndexBuilder {
   private expressIds: Uint32Array;
   private byteOffsets: Uint32Array;
   private byteLengths: Uint32Array;
-  private typeIndices: Uint16Array;
+  private typeIndices: TypeIndexArray;
   private typeStringMap: Map<string, number> = new Map();
   private typeStrings: string[] = [];
   private count = 0;
@@ -294,7 +294,9 @@ export class CompactEntityIndexBuilder {
     this.byteOffsets[i] = byteOffset;
     this.byteLengths[i] = byteLength;
 
-    this.typeIndices[i] = internType(this.typeStrings, this.typeStringMap, type);
+    const typeIdx = internType(this.typeStrings, this.typeStringMap, type);
+    this.typeIndices = widenTypeIndices(this.typeIndices, i, typeIdx);
+    this.typeIndices[i] = typeIdx;
   }
 
   private grow(): void {

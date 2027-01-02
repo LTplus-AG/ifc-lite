@@ -5,8 +5,11 @@
 import { contextSnapshotFromCityModel, fetchThreeDBagArea, type CityModelData, type ThreeDBagAreaOptions } from '@ifc-lite/site-context';
 import { parseCityModelSource } from './cityModelDecode';
 
-export async function decodeThreeDBagArea(bounds: ThreeDBagAreaOptions['bounds']) {
-  const result = await fetchThreeDBagArea({ bounds });
+export async function decodeThreeDBagArea(
+  bounds: ThreeDBagAreaOptions['bounds'],
+  options?: Pick<ThreeDBagAreaOptions, 'requireAll'>,
+) {
+  const result = await fetchThreeDBagArea({ bounds, requireAll: options?.requireAll });
   if (!result.pages.length) {
     throw new Error(result.coverage.reasons.join(' ') || '3DBAG returned no buildings for the requested area.');
   }

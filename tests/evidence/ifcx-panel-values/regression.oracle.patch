@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/lib/param-panel/values-check.ts b/apps/viewer/src/lib/param-panel/values-check.ts
+--- a/apps/viewer/src/lib/param-panel/values-check.ts
++++ b/apps/viewer/src/lib/param-panel/values-check.ts
+@@ -84,3 +84,3 @@
+         .filter(([name, output]) => output.member === member && shown[name] === false).map(([, { input }]) => input);
+-      const stopped = pending?.[0];
++      const stopped = pending?.[0] ?? expressions?.pending?.[0];
+       return {

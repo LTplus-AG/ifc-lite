@@ -804,6 +804,22 @@ it('captures a vacated destination before masking it for set replacement (#13362
   expect(view.getPropertyValue(2, 'Other', 'Width')).toBe(0);
 });
 
+it.each(['move', 'delete'])('clears the renamed set destination once after a %s (#14735)', action => {
+  const view = fixture('Old');
+  if (action === 'move') view.renameProperty([2], member('Other', 'Old'), member('Moved', 'Old'));
+  else view.deletePropertySet(2, 'Other');
+  view.renameProperty([2], set('Common'), set('Other'));
+  const { ops } = mutationsApi.changeSetToOps(
+    { id: 'c', name: 'rename', createdAt: 0, applied: true, mutations: view.getMutations() },
+    { globalIdOf: id => `wall-${id}` },
+  );
+  const target = { entity: 'wall-2', componentKey: 'pset:Other' };
+  expect(ops.filter(op => 'componentKey' in op && op.componentKey === target.componentKey)).toEqual([
+    { op: 'tombstone-component', ...target },
+    { op: 'set-component', ...target, values: { Width: 35, Unset: null } },
+  ]);
+});
+
 function singleMember() {
   const view = new MutablePropertyView(null, 'model');
   view.setOnDemandExtractor(() => [{ name: 'A', properties: [{ name: 'X', value: 'original', type: PropertyValueType.String }] }]);

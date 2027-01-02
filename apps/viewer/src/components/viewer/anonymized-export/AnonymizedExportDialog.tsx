@@ -148,6 +148,8 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
         return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       }
       if (!dataStore) throw new Error(t('anonymizedExport.dialog.modelDataUnavailableError'));
+      // Loaded with the export, as its texts are not part of the startup code.
+      const { exportWarnings } = await import('@/lib/export/export-warnings');
       const result = await runAnonymizedExport({
         store: dataStore,
         fileStem,
@@ -185,7 +187,7 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
         anonymize_georeferencing: toggles.georeferencing,
         anonymize_currency: toggles.currency,
       });
-      return { success: true, message: msg, warnings: result.stats.warnings };
+      return { success: true, message: msg, warnings: exportWarnings(result.stats) };
     } catch (error) {
       const msg = t('anonymizedExport.dialog.exportFailedMessage', {
         message: error instanceof Error ? error.message : t('anonymizedExport.dialog.unknownError'),

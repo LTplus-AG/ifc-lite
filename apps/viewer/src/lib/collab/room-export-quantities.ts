@@ -19,12 +19,24 @@ import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './roo
 const UNKNOWN = 'type or unit not known', SAME_NAME = 'the set or one of its names is there more than once',
   NOT_IN_ROOM = 'not in the room, kept as in the file';
 
+type OmissionReason = typeof UNKNOWN | typeof SAME_NAME | typeof NOT_IN_ROOM;
+const reasons = {
+  [UNKNOWN]: 'exportWarning.roomUnknown',
+  [SAME_NAME]: 'exportWarning.roomAmbiguous',
+  [NOT_IN_ROOM]: 'exportWarning.roomMissing',
+} as const;
+
+export interface RoomQuantityGroup {
+  labelKey: typeof reasons[OmissionReason];
+  names: string[];
+}
+
 /** One quantity this person edited: as it is now, null when its type or unit is not known, undefined when it is gone. */
 interface Edited { sourceId: number; set: string; name: string; quantity: Quantity | null | undefined }
 
 export class RoomExportQuantities {
   /** Why a quantity is not in the file as it is in the room, by element, set and name. */
-  private readonly omissions = new Map<string, { sourceId: number; set: string; name: string; reason: string }>();
+  private readonly omissions = new Map<string, { sourceId: number; set: string; name: string; reason: OmissionReason }>();
   private readonly edited = new Map<string, Edited>();
   private readonly units: SlotUnits;
   private readonly namedUnits: readonly FileUnit[];
@@ -90,6 +102,17 @@ export class RoomExportQuantities {
     });
   }
 
+  /** At most three groups, independent of the number of room edits. Call after settle(). */
+  groups(): RoomQuantityGroup[] {
+    const groups = new Map<OmissionReason, string[]>();
+    for (const { sourceId, set, name, reason } of this.omissions.values()) {
+      const names = groups.get(reason) ?? [];
+      names.push(`#${sourceId} ${set}.${name}`);
+      groups.set(reason, names);
+    }
+    return [...groups].map(([reason, names]) => ({ labelKey: reasons[reason], names }));
+  }
+
   /** Write the edits noted, once all others are applied. Returns every change that is not in the file. */
   settle(): string[] {
     for (const { sourceId, set, name, quantity } of this.edited.values()) {
@@ -142,7 +165,7 @@ export class RoomExportQuantities {
     return kind !== undefined && (this.units[kind] === null || !Object.values(this.units).some(Boolean));
   }
 
-  private omit(sourceId: number, set: string, name: string, reason: string): void {
+  private omit(sourceId: number, set: string, name: string, reason: OmissionReason): void {
     this.omissions.set(keyOf(sourceId, set, name), { sourceId, set, name, reason });
   }
 }

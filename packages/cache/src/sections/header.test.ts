@@ -84,7 +84,8 @@ describe('writeHeader', () => {
     // v26 invalidates graphs that may hold misread relationship edges (#9192).
     // v28 retains worker relationship coverage in the entity-index trailer (#9947).
     // v30 stores the mesh's winning appearance style id.
-    expect(view.getUint16(4, true)).toBe(30);
+    // v31 invalidates v30 caches written before EntityTable populated description for ordinary elements (#14993).
+    expect(view.getUint16(4, true)).toBe(31);
   });
 
   it('writes each section-table entry field at its documented byte offset within the 16-byte entry', () => {

@@ -111,6 +111,8 @@ describe('value forms a target slot rejects (#10847)', () => {
   it('writes a one-member IfcPropertySetDefinitionSet as its member in IFC2X3', () => {
     expect(convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET((#9)));", 'IFC4', 'IFC2X3'))
       .toEqual({ out: "#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),#9);", warnings: [] });
+    // The line converter alone cannot give each set a relation of its own, so it drops them. The merged
+    // exporter cuts the list to its first set before it converts (`merged-relation-splits.ts`, #14665).
     const two = convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET((#9,#10)));", 'IFC4X3', 'IFC2X3');
     expect(two.out).toBe("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),$);");
     // An empty set (already invalid: SET [1:?]) still names the slot it empties.

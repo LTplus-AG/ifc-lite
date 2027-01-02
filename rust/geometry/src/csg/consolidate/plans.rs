@@ -5,13 +5,12 @@
 //! Build ordered plane plans and retain certified cells as seam sources.
 use super::{
     buckets::{BucketKey, Buckets},
-    conform::PlanBucket,
+    conform::{Needle, PlanBucket},
     supported_cells,
 };
 use crate::mesh::Mesh;
 use nalgebra::Vector3;
 use rustc_hash::FxHashSet;
-use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConsolidationUse {
@@ -33,6 +32,10 @@ pub(super) struct Planned {
     pub plans: Vec<PlanBucket>,
     pub supported_bids: FxHashSet<u32>,
     pub retained_cells: Mesh,
+    /// The needles a torn, unconformed emission left out.
+    pub dropped: Vec<Needle>,
+    /// The emitted mesh comes from the #14833 retry.
+    pub retried: bool,
 }
 
 // Step 2 — three phases over the SAME bucket map.
@@ -55,7 +58,7 @@ pub(super) struct Planned {
 // every bucket, is kept nowhere, and is never re-inserted.
 pub(super) fn build(
     buckets: &Buckets,
-    merged_bucket_keys: &HashSet<BucketKey>,
+    merged_bucket_keys: &FxHashSet<BucketKey>,
     supported: &supported_cells::Supported,
     length_unit_scale: f64,
     usage: ConsolidationUse,
@@ -66,7 +69,7 @@ pub(super) fn build(
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn build_with_cache(
     buckets: &Buckets,
-    merged_bucket_keys: &HashSet<BucketKey>,
+    merged_bucket_keys: &FxHashSet<BucketKey>,
     supported: &supported_cells::Supported,
     length_unit_scale: f64,
     usage: ConsolidationUse,
@@ -145,7 +148,7 @@ pub(super) fn build_with_cache(
         }
         plans.push(plan);
     }
-    Planned { plans, supported_bids, retained_cells }
+    Planned { plans, supported_bids, retained_cells, dropped: Vec::new(), retried: false }
 }
 
 #[cfg(test)]

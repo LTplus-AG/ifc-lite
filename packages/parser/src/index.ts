@@ -37,6 +37,7 @@ export {
   sourceBytesFromTransferable,
   compressSourceInPlace,
   sourceBlockStats,
+  sourceCandidateRefBlocks,
   EMPTY_SOURCE_BYTES,
 } from './source-bytes.js';
 export {
@@ -58,6 +59,7 @@ export { forEachTypeId, sampleTypeIds } from './lazy-by-type-scan.js';
 export { scanIfcEntities } from './entity-scanner.js';
 export type { EntityScanPath, EntityScanResult, PreScannedEntityIndex, WasmScanApi } from './entity-scanner.js';
 export { REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP, isIfcTypeLikeEntity } from './columnar-parser-indexes.js';
+export { SKIP_DISPLAY_ATTRS } from './attribute-helpers.js';
 export { IFC_SUBTYPES, expandTypes, QUERY_REL_TYPE_MAP } from './query-backend-maps.js';
 export { PropertyExtractor } from './property-extractor.js';
 export { QuantityExtractor } from './quantity-extractor.js';
@@ -72,10 +74,12 @@ export {
   resolveLengthUnit,
   resolveOwningIfcProjectId,
   type LengthUnitSource,
+  type RelatedLookup,
   type ResolvedLengthUnit,
 } from './unit-extractor.js';
+export { extractRelFast } from './columnar-parser-relationships.js';
 export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
-export { measureUnitTypes } from './project-units-symbols.js';
+export { measureUnitTypes, unitSiOffset } from './project-units-symbols.js';
 export { declaredPlaneAngleToRadians } from './plane-angle-unit.js';
 export {
   extractProjectUnits,
@@ -86,7 +90,7 @@ export {
 } from './project-units.js';
 export { fileUnitByName } from './unit-by-name.js';
 export { projectUnitSiScale, quantitySiScale } from './quantity-scale.js';
-export { scaleMeasureValue, scaledPropertyValue, scaledQuantityValue, roundToScale } from './measure-unit-scale.js';
+export { propertyDimension, scaleMeasureValue, scaledPropertyValue, scaledQuantityValue, roundToScale } from './measure-unit-scale.js';
 export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropertiesOnDemand, extractPredefinedPropertySetNames, extractPredefinedPropertySetRefs, type PredefinedPropertySetRef, extractQuantitiesOnDemand, extractEntityAttributesOnDemand, extractAllEntityAttributes, getRawNamedAttributes, extractRootAttributesFromEntity, extractClassificationsOnDemand, extractClassificationSystemsOnDemand, extractMaterialsOnDemand, extractAllMaterialsOnDemand, extractMaterialPropertiesOnDemand, extractMaterialPropertiesForMaterialId, resolveMaterialDefId, resolveAllMaterialDefIds, collectMaterialLeaves, buildMaterialUsageIndex, getMaterialDisplay, extractTypePropertiesOnDemand, extractTypeEntityOwnProperties, extractTypeQuantitiesOnDemand, extractTypeEntityOwnQuantities, extractPsetMemberRows, mergeInheritedPropertySets, mergeInheritedQuantitySets, extractDocumentsOnDemand, extractRelationshipsOnDemand, extractExactRelatedIds, extractGroupMembersOnDemand, extractGroupAssignmentFactorOnDemand, extractGeoreferencingOnDemand, type ClassificationInfo, type ClassificationSystemNames, type MaterialInfo, type MaterialLayerInfo, type MaterialProfileInfo, type MaterialConstituentInfo, type MaterialPsetGroup, type MaterialLeaf, type MaterialUsage, type TypePropertyInfo, type TypeQuantityInfo, type DocumentInfo, type EntityRelationships, type GroupMember } from './columnar-parser.js';
 export { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 export { extractMaterialVolumes, type MaterialVolumeShare, type MaterialVolumeAssociation, type ElementMaterialVolumes } from './material-volumes.js';
@@ -137,8 +141,9 @@ export { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './ge
 export { isUnrepresentableNumericValue } from './attribute-helpers.js';
 export { relatingValue } from './relation-members.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
-export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
-export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
+export { inferMapUnitScaleFromLabel, normalizeMapUnitName } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
+export { extractGeoreferenceCandidatesOnDemand, laterGeoreferenceProject } from './on-demand-georeferencing.js';
+export { contextOwnerProject, georeferenceLengthUnitScale, hasFileLengthUnit, hasUnreadableLengthUnit, projectLengthUnitScale, propertySetOwnerProject } from './georef-owner.js';
 export { extractGeoreferencing, mapAxisPair, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
 export { buildClassificationUsageTree, type ClassificationEdition, type ClassificationUsageNode } from './classification-usage-tree.js';
@@ -245,9 +250,8 @@ export { getAttributeNames, getAttributeNamesAcrossSchemas, getAttributeNamesFor
 export * from './native-metadata-public.js';
 export { readPredefinedPropertySet, type PredefinedPropertyValue } from './predefined-property-set.js';
 export { IfcParser, type ParseOptions } from './ifc-parser.js';
-import { IfcParser, type ParseOptions } from './ifc-parser.js';
+import { parseColumnarSource, type ParseOptions } from './ifc-parser.js';
 import type { IfcDataStore } from './columnar-parser.js';
-import { assertParsedEntities } from './parse-model.js';
 
 // Import for auto-parser
 import { parseIfcx, detectFormat, type IfcxParseResult, type MeshData as IfcxMeshData } from '@ifc-lite/ifcx';
@@ -289,9 +293,7 @@ export async function parseAuto(
   }
 
   if (format === 'ifc') {
-    const parser = new IfcParser();
-    const data = await parser.parseColumnar(buffer, options);
-    assertParsedEntities(data, new Uint8Array(buffer)); // a DATA section of only unreadable records is not a model
+    const data = await parseColumnarSource(buffer, options, 'input');
     return {
       format: 'ifc',
       data,
@@ -301,7 +303,7 @@ export async function parseAuto(
   throw new Error('Unknown file format. Expected IFC (STEP) or IFCX (JSON).');
 }
 
-export { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+export { findSourceProjectLengthUnit } from './source-project-length-unit.js';
 export { findFileUnit, readFileUnits, standardUnit, unitNameStatesScale, type FileUnit, type StandardUnit, type UnitRequest } from './named-units.js';
 export { editedQuantityUnit, quantityUnitNeed, unitChoices, type UnitChoice, type UnitChoices, type UnitNeed, type UnitScope } from './unit-choice.js';
 export { editsInSets, quantitySetsUnchanged, type QuantityUnitEdit } from './quantity-journal-match.js';

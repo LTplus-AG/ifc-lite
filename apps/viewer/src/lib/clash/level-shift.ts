@@ -45,8 +45,8 @@ export function levelShiftSince(result: object | null, state: ShiftState): (ref:
 
 /**
  * An element whose mesh is gone has no applied lift of its own any more: it belongs where its storey is.
- * A model reopened from the browser cache has no flat meshes in memory either, but Exploded never lifts
- * those elements, so they stay at 0. That holds for a deleted one too: it was not lifted before.
+ * A model reopened from the browser cache has no flat meshes in memory either, but Exploded lifts it only once
+ * they are read (#14770), so until then they stay at 0. That holds for a deleted one too: it was not lifted before.
  */
 function storeyLift(ref: ClashElementRef, state: ShiftState): number {
   if (state.appliedEntityLevelOffsets.get(ref.model)?.geometryRefs.has(ref.ref)) return 0;

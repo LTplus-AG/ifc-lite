@@ -30,12 +30,7 @@ export function turnedWithModel(modelId: string, [x, y, z]: Readonly<Vec3>): Vec
   return [heading.px + dx * cos + dz * sin, y, heading.pz - dx * sin + dz * cos];
 }
 
-/**
- * Reads where the placements of a model's elements stand in the scene, in
- * metres and Y-up, with all edits. Null where the file gives no simple one: on
- * a grid, along an alignment, unreadable, or no IFC file at all.
- */
-export function placementPoints(state: Pick<ViewerState, 'models' | 'mutationViews'>, modelId: string): (expressId: number) => Vec3 | null {
+function placementWorldMetres(state: Pick<ViewerState, 'models' | 'mutationViews'>, modelId: string): (expressId: number) => Vec3 | null {
   const model = state.models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return () => null;
   const view = state.mutationViews.get(modelId), extractor = new EntityExtractor(store.source);
@@ -53,14 +48,38 @@ export function placementPoints(state: Pick<ViewerState, 'models' | 'mutationVie
     if (frame === undefined) parents.set(id, frame = placementInAncestor(reader, id, null));
     return frame;
   };
-  const info = sourceCoordinateInfo(model), align = model.instanceAlignment?.frame.map;
   return (expressId) => {
     const own = refId(reader.entity(expressId)?.attributes[5]), placement = own === null ? null : reader.entity(own);
     if (placement?.type.toUpperCase() !== 'IFCLOCALPLACEMENT' || refId(placement.attributes[1]) === null) return null;
     const parent = parentFrame(placement.attributes[0]), axes = parent && axis3d(reader, placement.attributes[1]);
     if (!parent || !axes) return null;
     const [x, y, z] = pointToMetres(store, applyFrame(parent, axes.o));
-    const at = placementWorldToViewerPoint(ifcToViewerAxes({ x, y, z }), info);
+    const yup = ifcToViewerAxes({ x, y, z });
+    return [yup.x, yup.y, yup.z];
+  };
+}
+
+/** Native IFC placement origin in unshifted, unaligned, unrotated model metres (Y-up). */
+export function nativePlacementPoint(
+  state: Pick<ViewerState, 'models' | 'mutationViews'>, modelId: string, expressId: number,
+): Vec3 | null {
+  return placementWorldMetres(state, modelId)(expressId);
+}
+
+/**
+ * Reads where the placements of a model's elements stand in the scene, in
+ * metres and Y-up, with all edits. Null where the file gives no simple one: on
+ * a grid, along an alignment, unreadable, or no IFC file at all.
+ */
+export function placementPoints(state: Pick<ViewerState, 'models' | 'mutationViews'>, modelId: string): (expressId: number) => Vec3 | null {
+  const model = state.models.get(modelId);
+  if (!model) return () => null;
+  const worldOf = placementWorldMetres(state, modelId);
+  const info = sourceCoordinateInfo(model), align = model.instanceAlignment?.frame.map;
+  return (expressId) => {
+    const raw = worldOf(expressId);
+    if (!raw) return null;
+    const at = placementWorldToViewerPoint({ x: raw[0], y: raw[1], z: raw[2] }, info);
     const aligned = align ? align(at.x, at.y, at.z) : [at.x, at.y, at.z] as const;
     return aligned && aligned.every(Number.isFinite) ? turnedWithModel(modelId, [aligned[0], aligned[1], aligned[2]]) : null;
   };

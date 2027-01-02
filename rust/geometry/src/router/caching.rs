@@ -16,7 +16,8 @@ impl GeometryRouter {
     /// For meshes with >MAX_HASH_ELEMENTS values, samples positions evenly
     /// instead of hashing all data. Combined with vertex/index count matching,
     /// this gives excellent collision resistance at O(1) cost per mesh.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn compute_mesh_hash(mesh: &Mesh) -> u64 {
         use rustc_hash::FxHasher;
         let mut hasher = FxHasher::default();
@@ -103,7 +104,8 @@ impl GeometryRouter {
     /// mesh, so they are verified behind the key instead: `group` reconstructs
     /// each occurrence from (template, `rel`) and checks it against its own baked
     /// vertices (#3666).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn compute_mesh_hash_full(mesh: &Mesh) -> u128 {
         let Mesh {
             positions,
@@ -119,6 +121,7 @@ impl GeometryRouter {
             // Per-TRIANGLE f64 planes, never shipped in a shard; they steer
             // `consolidate_coplanar` upstream of this key, not the buffers it guards.
             plane_tags: _,
+            restored_needles: _,
         } = mesh;
         use rustc_hash::FxHasher;
         let mut a = FxHasher::default();
@@ -246,6 +249,7 @@ fn meshes_equal(a: &Mesh, b: &Mesh) -> bool {
         local_to_world,
         welded_in_object_frame,
         plane_tags,
+        restored_needles,
     } = a;
     *rtc_applied == b.rtc_applied
         && *welded_in_object_frame == b.welded_in_object_frame
@@ -259,6 +263,7 @@ fn meshes_equal(a: &Mesh, b: &Mesh) -> bool {
         && f32_bits_eq(normals, &b.normals)
         && *indices == b.indices
         && *plane_tags == b.plane_tags
+        && *restored_needles == b.restored_needles
 }
 
 /// Bitwise equality of two f32 buffers. See [`meshes_equal`] for why the
@@ -279,7 +284,7 @@ fn fold_item_signatures(mut signatures: Vec<u128>) -> Option<u128> {
     if signatures.is_empty() {
         return None;
     }
-    signatures.sort_unstable();
+    crate::shared_sort::sort_u128s(&mut signatures);
     let mix = super::content_hash::fold;
     Some(signatures.into_iter().fold(mix(0, 0x17E3_C0DE), |h, s| mix(mix(h, s as u64), (s >> 64) as u64)))
 }

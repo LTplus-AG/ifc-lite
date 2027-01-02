@@ -32,7 +32,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -627,5 +627,81 @@ test('a package with no test files fails instead of passing having checked nothi
     assert.equal(existsSync(path.join(pkg, 'tsconfig.tests.json')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('audit(): runs --showConfig with bounded concurrency and preserves deterministic output order', async () => {
+  const root = synthTree({
+    ...appWithOneTest('alpha'),
+    ...appWithOneTest('beta'),
+    ...appWithOneTest('gamma'),
+    ...appWithOneTest('delta'),
+  });
+  // Reverse completion delays so faster later packages finish before earlier ones.
+  const delays = { alpha: 90, beta: 60, gamma: 20, delta: 5 };
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const runTsc = async (args) => {
+    const project = args[args.indexOf('-p') + 1];
+    const name = path.basename(path.dirname(project));
+    inFlight += 1;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    await new Promise((r) => setTimeout(r, delays[name] ?? 10));
+    inFlight -= 1;
+    // Omit beta and delta's test file to verify problem ordering is also deterministic.
+    const files = name === 'beta' || name === 'delta' ? [] : ['./src/a.test.ts'];
+    return { ok: true, output: JSON.stringify({ files }) };
+  };
+
+  const stdout = [];
+  const stderr = [];
+  const realLog = console.log;
+  const realError = console.error;
+  console.log = (...args) => stdout.push(args.join(' '));
+  console.error = (...args) => stderr.push(args.join(' '));
+  try {
+    const code = await audit({
+      scanRoot: root,
+      packagesFloor: 1,
+      testFilesFloor: 1,
+      concurrency: 2,
+      runTsc,
+    });
+    assert.equal(code, 1);
+    assert.equal(maxInFlight, 2, 'audit() must bound concurrent --showConfig calls to concurrency=2');
+    const out = stdout.join('\n');
+    assert.ok(out.indexOf('apps/alpha') < out.indexOf('apps/beta'), out);
+    assert.ok(out.indexOf('apps/beta') < out.indexOf('apps/delta'), out);
+    assert.ok(out.indexOf('apps/delta') < out.indexOf('apps/gamma'), out);
+    const err = stderr.join('\n');
+    assert.ok(err.indexOf('apps/beta/src/a.test.ts') < err.indexOf('apps/delta/src/a.test.ts'), err);
+  } finally {
+    console.log = realLog;
+    console.error = realError;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('apps/viewer check:templates passes on the real templates and TS7 fails on a broken template', () => {
+  const pass = spawnSync(
+    process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+    ['--filter=@ifc-lite/viewer', '--fail-if-no-match', 'check:templates'],
+    { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 },
+  );
+  assert.equal(pass.status, 0, `${pass.stdout}${pass.stderr}`);
+
+  const tmp = mkdtempSync(path.join(tmpdir(), 'templates-ts7-'));
+  try {
+    cpSync(path.join(REPO_ROOT, 'apps/viewer/src/lib/scripts/templates'), tmp, { recursive: true });
+    appendFileSync(path.join(tmp, 'broken-probe.ts'), "const bad: number = 'not-a-number';\n");
+    const fail = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts', 'tsc7.mjs'), '-p', path.join(tmp, 'tsconfig.json'), '--noEmit'],
+      { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 },
+    );
+    assert.notEqual(fail.status, 0, 'TS7 must reject a broken template');
+    assert.match(`${fail.stdout}${fail.stderr}`, /error TS2322/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

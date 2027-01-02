@@ -22,11 +22,15 @@
  * assembly loop some 330 lines later is where those lines become bytes.
  */
 
-import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
-import type { EffectiveEntityIndex } from './effective-index.js';
+import { laterGeoreferenceProject, type IfcDataStore, type EntityExtractor } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { linkConversionToCrs, refuseUnreachableCrsEdit, targetCrsOf } from './step-georef-target.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
+import { hasGeorefEdits } from './step-coordinate-options.js';
 import { resolveMapUnitReference } from './step-map-unit.js';
+import { contextProject, hasFileUnit, isUnitProjectDeleted, refuseUnreadableUnit, repairedSetProject } from './step-georef-set-units.js';
+import type { PropertySetContext } from './step-property-set-readers.js';
 import { georefRefusal, reportWarning, type WarningDetailSink } from './export-warning-details.js';
 
 /**
@@ -55,12 +59,15 @@ export interface GeorefLookupContext {
 }
 
 export interface GeorefContext extends GeorefLookupContext {
+  readonly mutationView: MutablePropertyView | null;
   /** `() => this.nextExpressId++` on the exporter. */
   readonly allocateExpressId: () => number;
   /** `options.deltaOnly === true`: the only option this phase reads beyond
    *  `georefMutations` itself, and the one that decides whether an edit the
    *  delta cannot carry is nominated to the ledger. */
   readonly deltaOnly: boolean;
+  /** To read a project's units as they are written (#14634). */
+  readonly propertySets: PropertySetContext;
 }
 
 /**
@@ -98,9 +105,15 @@ export function applyGeoreferencingMutations(
     (typeName) => pass.effective.byType.get(typeName) ?? [],
   );
 
+  if (hasGeorefEdits(gm)) refuseUnreadableUnit(pass, ctx.propertySets, existingMcIds[0], Boolean(gm.sourceCrs?.length));
+  // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
+  const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
+  const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
+  if (gm.projectedCRS) refuseUnreachableCrsEdit(pass, ctx, existingMcIds[0], targetCrsId, existingCrsIds);
+
   // Modify existing IfcProjectedCRS
-  if (gm.projectedCRS && existingCrsIds?.length) {
-    const entityId = existingCrsIds[0];
+  if (gm.projectedCRS && editedCrsId !== undefined) {
+    const entityId = editedCrsId;
     if (!pass.modifiedAttributes.has(entityId)) {
       pass.modifiedAttributes.set(entityId, new Map());
     }
@@ -128,6 +141,7 @@ export function applyGeoreferencingMutations(
       changed = true;
     }
     if (changed) {
+      if (existingMcIds.length && targetCrsId !== entityId) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], entityId);
       pass.modifiedEntities.add(entityId);
       // Queued as attribute edits, which only the source-iteration pass
       // writes — so under `deltaOnly` this nominates and settle decides.
@@ -166,17 +180,16 @@ export function applyGeoreferencingMutations(
     // FactorX/Y/Z exist only on IFC4X3's IfcMapConversionScaled. Editing them
     // on a plain IfcMapConversion would need a class change this branch does
     // not make, so it is refused rather than silently dropped.
-    const factors = requestedFactors(mc, pass);
-    if (factors) {
-      if (pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId)) {
-        // Raw values, like the six attributes above (and the Rust twin).
-        attrMap.set('FactorX', String(mc.factorX));
-        attrMap.set('FactorY', String(mc.factorY));
-        attrMap.set('FactorZ', String(mc.factorZ));
-        changed = true;
-      } else {
-        reportWarning(pass, 'georefFactorsOnUnscaled');
-      }
+    // Only an existing scaled conversion supplies omitted factors (#14852).
+    const scaled = pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId) === true;
+    const factors = requestedFactors(mc, pass, scaled);
+    if (factors && !scaled) reportWarning(pass, 'georefFactorsOnUnscaled');
+    else if (factors) {
+      const raw = [mc.factorX, mc.factorY, mc.factorZ];
+      (['FactorX', 'FactorY', 'FactorZ'] as const).forEach((name, i) => {
+        if (factors[i] !== null) attrMap.set(name, String(raw[i]));
+      });
+      changed = true;
     }
     if (changed) {
       pass.modifiedEntities.add(entityId);
@@ -209,8 +222,9 @@ export function applyGeoreferencingMutations(
     pass.newGeorefLines.push(`#${crsId}=IFCPROJECTEDCRS(${name},${desc},${datum},${vDatum},${proj},${zone},${mapUnitRef});`);
     pass.newEntityCount++;
 
-    if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
-    else if (!existingMcIds?.length && !gm.sourceCrs?.length) throw georefRefusal('georefNoPosition');
+    if (existingMcIds.length) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], crsId);
+    else if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
+    else if (!gm.sourceCrs?.length) throw georefRefusal('georefNoPosition');
   } else if (gm.mapConversion && !existingMcIds?.length && existingCrsIds?.length) {
     // CRS exists but no MapConversion — create just the conversion
     createMapConversion(pass, ctx, existingCrsIds[0], gm.mapConversion, gm.sourceCrs);
@@ -254,28 +268,38 @@ function createMapConversion(pass: ExportPass, ctx: GeorefContext, crsId: number
     return;
   }
   // The planner names the SourceCRS; a host that does not plan (the viewer) leaves it to the file's own contexts.
-  const contextId = sourceCrs === undefined || sourceCrs.length === 0 ? findPreferredGeometricRepresentationContextId(pass.effective, ctx)
+  const contextId = sourceCrs === undefined || sourceCrs.length === 0 ? findPreferredGeometricRepresentationContextId(pass, ctx)
     : sourceCrs.find((id) => pass.effective.typeOf(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT') ?? null;
   // Emitting it anyway would leave `SourceCRS` pointing at nothing. The file cannot say it was left out, so the caller is told (#2067).
-  if (!contextId) return reportWarning(pass, 'georefNoContext');
+  if (!contextId) {
+    // With several projects the file may have contexts, none of which takes the values (#14634).
+    const others = !sourceCrs?.length && !!pass.effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT')?.length;
+    if (others && isUnitProjectDeleted(pass, ctx.propertySets)) return reportWarning(pass, 'georefDeletedProject');
+    return reportWarning(pass, others && (pass.effective.byType.get('IFCPROJECT')?.length ?? 0) > 1 ? 'georefOtherUnitContext' : 'georefNoContext');
+  }
   pass.newGeorefLines.push(mapConversionLine(ctx.allocateExpressId(), contextId, crsId, mc, pass, pass.schemaToken));
   pass.newEntityCount++;
 }
 
 /**
- * The requested FactorX/Y/Z, or `null` when none was asked for. A partial
- * triple is reported and treated as none: IfcMapConversionScaled has no
- * optional factor, and filling the gap with 1.0 would be a guessed scale.
+ * The requested FactorX/Y/Z, or `null` when none was asked for. A record that
+ * is `scaled` already states all three, so an edit may give some of them (the
+ * others come back as null and stay as they are). Otherwise a partial triple
+ * is reported and treated as none: IfcMapConversionScaled has no optional
+ * factor, and filling the gap with 1.0 would be a guessed scale. A factor that
+ * is not a finite number refuses all of them, in both cases.
  */
-function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink): [number, number, number] | null {
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink, scaled: boolean): (number | null)[] | null;
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink): number[] | null;
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink, scaled = false): (number | null)[] | null {
   const given = [mc.factorX, mc.factorY, mc.factorZ];
   // A null is a factor nobody gave (`Number(null)` is 0, a mandatory FactorX of 0).
   if (given.every((f) => f == null)) return null;
-  if (given.some((f) => f == null || !Number.isFinite(Number(f)))) {
+  if (given.some((f) => (f == null ? !scaled : !Number.isFinite(Number(f))))) {
     reportWarning(sink, 'georefPartialFactors');
     return null;
   }
-  return given.map(Number) as [number, number, number];
+  return given.map((f) => (f == null ? null : Number(f)));
 }
 
 /**
@@ -306,13 +330,25 @@ function mapConversionLine(id: number, contextId: number, crsId: number, mc: Map
  * `effective` again: the id returned here becomes the new IfcMapConversion's
  * SourceCRS, so a tombstoned context would leave the created line pointing at
  * a record the export skips — a dangling reference and an invalid file.
+ *
+ * In a file with several projects the edited georeference may belong to a later
+ * one in another length unit: its values are in that project's unit, so only a
+ * context of that project can take them (#14634).
  */
-function findPreferredGeometricRepresentationContextId(effective: EffectiveEntityIndex, ctx: GeorefLookupContext): number | null {
+function findPreferredGeometricRepresentationContextId(pass: ExportPass, ctx: GeorefContext): number | null {
   if (!ctx.entityExtractor) return null;
 
+  // The edit is in the unit of the project the opened file names, wherever this session moved its objects since.
+  const owner = laterGeoreferenceProject(ctx.dataStore) ?? repairedSetProject(pass, ctx.propertySets);
   // @raw-entity-enumeration-ok effective.byType chooses live contexts; source byId only restricts to records this source-byte reader can decode
-  const contextIds = (effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [])
-    .filter((id) => ctx.dataStore.entityIndex.byId.has(id));
+  const contextIds = (pass.effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [])
+    .filter((id) => {
+      // @raw-entity-enumeration-ok the same restriction to source records
+      if (!ctx.dataStore.entityIndex.byId.has(id)) return false;
+      // As written: this session may have given the context to another project.
+      const project = contextProject(pass, ctx.propertySets, id);
+      return owner === undefined ? hasFileUnit(pass, ctx.propertySets, project) : project === owner;
+    });
   let first3dContext: number | null = null;
 
   for (const contextId of contextIds) {

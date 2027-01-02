@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ import {
   shardFilters,
   workspacePackageNames,
 } from './ci-node-test-shards.mjs';
+import recordedDurations from './node-test-durations.json' with { type: 'json' };
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(ROOT, 'scripts/ci-node-test-shards.mjs');
@@ -81,7 +82,8 @@ test('the CLI prints one filter per line and exits non-zero on a bad shard', () 
  * against the base parent contains exactly `prFiles`, then run
  * `ci-node-test-shards.mjs` against it.
  */
-function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], baseFiles = {}, dependencies = [] } = {}) {
+// `dependencies`: a list every other package depends on, or `{ package: [its dependencies] }`.
+function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], baseFiles = {}, dependencies = [], turboConfig = { globalDependencies: ['rust/**', 'scripts/build-wasm.sh', 'pnpm-lock.yaml'] } } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ci-node-shadow-'));
   try {
     const git = (args) => execFileSync('git', args, {
@@ -102,10 +104,14 @@ function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], ba
       mkdirSync(dir, { recursive: true });
       writeFileSync(
         join(dir, 'package.json'),
-        JSON.stringify({ name: `@ifc-lite/${pkg}`, version: '0.0.0', scripts: { test: 'echo ok' }, dependencies: Object.fromEntries(dependencies.filter((d) => d !== pkg).map((d) => [`@ifc-lite/${d}`, '0.0.0'])) }, null, 2) + '\n',
+        JSON.stringify({ name: `@ifc-lite/${pkg}`, version: '0.0.0', scripts: { test: 'echo ok' }, dependencies: Object.fromEntries((Array.isArray(dependencies) ? dependencies : dependencies[pkg] ?? []).filter((d) => d !== pkg).map((d) => [`@ifc-lite/${d}`, '0.0.0'])) }, null, 2) + '\n',
       );
     }
-    writeFileSync(join(root, 'turbo.json'), JSON.stringify({ globalDependencies: ['rust/**', 'scripts/build-wasm.sh', 'pnpm-lock.yaml'] }));
+    if (turboConfig === 'real') {
+      copyFileSync(join(ROOT, 'turbo.json'), join(root, 'turbo.json'));
+    } else {
+      writeFileSync(join(root, 'turbo.json'), JSON.stringify(turboConfig));
+    }
     for (const [relPath, content] of Object.entries(baseFiles)) {
       mkdirSync(dirname(join(root, relPath)), { recursive: true });
       writeFileSync(join(root, relPath), content);
@@ -166,7 +172,15 @@ function runPreflight(prFiles, expectedEligible, opts) {
   }, opts);
 }
 
-function runShadowWithStubPnpm(prFiles, { allPackages, affectedPackages }, opts) {
+/** What the latest `--shadow-run` wrote to its step summary; the temp repo that held the file is gone by then. */
+let lastStepSummary;
+
+// Kept apart from the run's result, so check-source-text-assertions.mjs does not take stdout for file text.
+function keepStepSummary(env) {
+  lastStepSummary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+}
+
+function runShadowWithStubPnpm(prFiles, { allPackages, affectedPackages, testExit = 0 }, opts) {
   return withShadowRepo(prFiles, ({ root, env }) => {
     const binDir = join(root, '.stub-bin');
     mkdirSync(binDir, { recursive: true });
@@ -197,6 +211,7 @@ if (args.includes('--dry=json')) {
 } else if (args.includes('--summarize')) {
   process.stdout.write('__STUB_EXEC__=' + JSON.stringify(args) + '\\n');
   process.stderr.write('__STUB_RECORD__=' + JSON.stringify(require(process.cwd() + '/.turbo/runs/node-selection.json')) + '\\n');
+  process.exitCode = ${testExit};
 }
 `,
     );
@@ -213,6 +228,7 @@ if (args.includes('--dry=json')) {
     const planFilters = planLine ? JSON.parse(planLine.slice('__STUB_PLAN__='.length)) : null;
     const recordLine = res.stderr.split('\n').find((line) => line.startsWith('__STUB_RECORD__='));
     const record = recordLine ? JSON.parse(recordLine.slice('__STUB_RECORD__='.length)) : null;
+    keepStepSummary(env);
     return { status: res.status, stdout: res.stdout, stderr: res.stderr, execArgs, planFilters, record };
   }, opts);
 }
@@ -356,15 +372,85 @@ test('shadow run: docs, viewer source, scripts and Rust do not stop the selectio
   assert.match(run.stdout, /`rust\/export\/src\/test_support\.rs`: packages\/wasm$/m, 'apps/server is a Rust crate, not a package to test');
 });
 
-test('shadow run: a dependent that does not fit the budget is left out and named (#14587)', () => {
-  const affected = ['export', 'cli', 'mcp', 'create', 'lists'].map((name) => `@ifc-lite/${name}`);
-  const run = runShadowWithStubPnpm({ 'packages/create/src/foo.ts': 'export const foo = 2;\n' }, { allPackages: affected, affectedPackages: affected }, { packages: ['create', 'cli', 'export', 'lists', 'mcp'], dependencies: ['create'] });
-  assert.equal(run.status, 0, run.stderr);
+/** `lists` changed, and every other package with a recorded time depends on it: far past the direct cap. */
+function runDirectOverflow(testExit) {
+  const affected = Object.keys(recordedDurations).filter((name) => name.startsWith('@ifc-lite/'));
+  const run = runShadowWithStubPnpm({ 'packages/lists/src/foo.ts': 'export const foo = 2;\n' }, { allPackages: affected, affectedPackages: affected, testExit }, {
+    packages: affected.map((name) => name.slice('@ifc-lite/'.length)), dependencies: ['lists'],
+  });
+  return { ...run, affected };
+}
+
+test('shadow run: direct dependents past 1,050 s fail the check, by name, though every selected test passes', () => {
+  const { affected, ...run } = runDirectOverflow(0);
+  assert.equal(run.status, 1, run.stderr);
   const [ran, leftOut] = [true, false].map((ok) => affected.filter((name) => run.execArgs.includes('--filter=' + name) === ok));
-  // The changed package always runs; together the five exceed the budget.
-  assert.ok(leftOut.length > 0 && ran.includes('@ifc-lite/create'), `ran ${ran}`);
+  assert.ok(leftOut.length > 0 && ran.includes('@ifc-lite/lists'), `ran ${ran}`);
+  assert.deepEqual([run.record.budgetSeconds, run.record.directBudgetSeconds], [600, 1050]);
+  assert.ok(run.record.estimatedSeconds > 600 && run.record.estimatedSeconds <= 1050, `about ${run.record.estimatedSeconds} s`);
   assert.ok(run.stdout.includes('left out by the budget: ' + run.record.leftOut.join(', ')), run.stdout);
   assert.deepEqual([...run.record.leftOut].sort(), leftOut.sort(), 'the uploaded record names them');
+  assert.deepEqual(run.record.directLeftOut, run.record.leftOut);
+  const names = run.record.leftOut.join(', ');
+  assert.match(run.stdout, /^Turbo test wall time: .*\(exit 0\)$/m, 'the packages that fit still ran, and passed');
+  assert.ok(run.stdout.split('\n').some((line) => line.startsWith('::error title=') && line.includes(names)), run.stdout);
+  // @source-text-assertion-ok step summary the script under test wrote, not source text
+  assert.ok(lastStepSummary.includes('**Direct dependents of a changed package were NOT tested (1050 s budget): ' + names + '**'), lastStepSummary);
+  // @source-text-assertion-ok step summary the script under test wrote, not source text
+  assert.ok(lastStepSummary.indexOf('NOT TESTED') < lastStepSummary.indexOf('Selected: '), 'above the selection details');
+});
+
+test('shadow run: a failing test keeps its own exit code when direct dependents are left out too', () => {
+  const run = runDirectOverflow(7);
+  assert.equal(run.status, 7, run.stderr);
+  assert.ok(run.record.directLeftOut.length > 0);
+});
+
+test('shadow run: a transitive dependent that does not fit is a warning on the check, not a failure (#14587)', () => {
+  const affected = ['lists', 'create', 'cli', 'mcp', 'export'].map((name) => `@ifc-lite/${name}`);
+  const run = runShadowWithStubPnpm({ 'packages/lists/src/foo.ts': 'export const foo = 2;\n' }, { allPackages: affected, affectedPackages: affected }, {
+    packages: ['lists', 'create', 'cli', 'mcp', 'export'],
+    dependencies: { create: ['lists'], cli: ['create'], mcp: ['create'], export: ['create'] },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.record.leftOut.length > 0, 'the five together exceed 600 s');
+  assert.deepEqual(run.record.directLeftOut, []);
+  assert.ok(run.record.estimatedSeconds <= 600, 'transitive dependents do not get the direct cap');
+  const names = run.record.leftOut.join(', ');
+  assert.ok(run.stdout.split('\n').some((line) => line.startsWith('::warning title=') && line.includes(names)), run.stdout);
+  assert.doesNotMatch(run.stdout, /^::error/m);
+  // @source-text-assertion-ok step summary the script under test wrote, not source text
+  assert.ok(lastStepSummary.includes('Other affected packages not tested (600 s budget): ' + names), lastStepSummary);
+});
+
+test('shadow run: nothing left out prints no annotation', () => {
+  const affected = ['@ifc-lite/lists'];
+  const run = runShadowWithStubPnpm({ 'packages/lists/src/foo.ts': 'export const foo = 2;\n' }, { allPackages: affected, affectedPackages: affected }, { packages: ['lists'] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /^::(?:error|warning)|NOT TESTED/m);
+});
+
+test('shadow run: #15995, packages/ifcx plus rust/imported-geometry tests all 12 direct dependents and passes; what only Rust reaches stays under 600 s', () => {
+  const direct = ['autodesk-service', 'viewer-embed', 'clash', 'cli', 'collab', 'collab-server', 'create', 'export', 'mcp', 'merge', 'param-runtime', 'parser'];
+  const wasmOnly = ['diff', 'geometry', 'sdk', 'semantic', 'rhino3dm', 'viewer-core'];
+  const packages = ['ifcx', 'wasm', ...direct, ...wasmOnly];
+  const affected = packages.map((name) => `@ifc-lite/${name}`);
+  const run = runShadowWithStubPnpm({
+    'packages/ifcx/src/imported-graph.ts': 'export const a = 2;\n',
+    'rust/imported-geometry/src/math.rs': '// changed\n',
+  }, { allPackages: affected, affectedPackages: affected }, {
+    packages,
+    dependencies: Object.fromEntries([...direct.map((name) => [name, ['ifcx', 'wasm']]), ...wasmOnly.map((name) => [name, ['wasm']])]),
+  });
+  assert.deepEqual(run.planFilters, ['--filter=...@ifc-lite/ifcx', '--filter=...@ifc-lite/wasm']);
+  assert.equal(direct.length, 12);
+  for (const name of direct) assert.ok(run.execArgs.includes('--filter=@ifc-lite/' + name), `${name} must run; ran ${run.execArgs}`);
+  assert.deepEqual(run.record.directLeftOut, []);
+  assert.ok(run.record.estimatedSeconds <= 1050, `about ${run.record.estimatedSeconds} s`);
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /^::error/m);
+  // The direct dependents alone pass 600 s, so nothing else is added.
+  assert.ok(run.stdout.split('\n').some((line) => line.startsWith('::warning title=') && line.includes('@ifc-lite/sdk')), run.stdout);
 });
 
 test('shadow preflight declines a PR without package code, even when a package reads the file', () => {
@@ -397,4 +483,37 @@ test('only the advisory job may skip tests for a missing context WASM; the merge
   const { jobs } = parse(readFileSync(join(dir, 'test.yml'), 'utf8'));
   assert.equal(jobs.test.needs.filter((needed) => needed === 'node-tests').length, 1);
   assert.equal(assignment(['@ifc-lite/cli']).get('@ifc-lite/cli').length, 1);
+});
+
+test('shadow preflight declines repo-root build scripts declared in package-scoped $TURBO_ROOT$/ task inputs', () => {
+  const scopedTurbo = {
+    globalDependencies: ['pnpm-lock.yaml'],
+    tasks: {
+      '@ifc-lite/wasm#build': {
+        inputs: ['$TURBO_DEFAULT$', '$TURBO_ROOT$/rust/**', '$TURBO_ROOT$/scripts/build-wasm.sh'],
+      },
+    },
+  };
+  const scopedPre = runPreflight({
+    'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+    'scripts/build-wasm.sh': 'changed\n',
+  }, false, { turboConfig: scopedTurbo });
+  assert.match(scopedPre.stdout, /unmapped paths:/);
+  assert.ok(scopedPre.stdout.includes('scripts/build-wasm.sh'));
+
+  for (const relPath of ['scripts/build-wasm.sh', 'scripts/build-imported-geometry.mjs', 'scripts/lib/wasm-build-inputs.mjs']) {
+    const pre = runPreflight({
+      'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+      [relPath]: 'changed\n',
+    }, false, { turboConfig: 'real' });
+    assert.match(pre.stdout, /unmapped paths:/, `${relPath} must still decline as unmapped`);
+    assert.ok(pre.stdout.includes(relPath), `${relPath} must be named in decline output`);
+  }
+
+  // Rust source changes remain eligible when paired with package code, mapping to packages/wasm.
+  const rustPre = runPreflight({
+    'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+    'rust/core/src/lib.rs': '// changed\n',
+  }, true, { turboConfig: 'real' });
+  assert.equal(rustPre.stdout.trim(), '');
 });

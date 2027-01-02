@@ -18,6 +18,7 @@ import type { extractPropertiesOnDemand, IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { numericOpMatches, valueOpMatches } from './filter-ops.js';
+import { offsetToSi } from './offset-unit.js';
 import { readSubject, type SubjectValue } from './read-subject.js';
 import { NEGATED_VALUE_OP } from './filter-match.js';
 
@@ -37,7 +38,8 @@ export function toSiValues(subject: SubjectValue, rule: PropertyRule | QuantityR
   if (!scales) return subject;
   let converted = false;
   const values = subject.values.map((value, i) => {
-    const scale = scales[i];
+    const offsetUnit = subject.valueOffsetUnits?.[i];
+    const scale = offsetUnit?.scale ?? scales[i];
     if (scale === undefined) return value;
     const n = typeof value === 'number' ? value : Number(value);
     if (typeof value === 'string' && value.trim() === '') return value;
@@ -48,7 +50,7 @@ export function toSiValues(subject: SubjectValue, rule: PropertyRule | QuantityR
       throw new Error(`${rule.setName}.${name} cannot be compared: its unit in the model cannot be read.`);
     }
     converted = true;
-    const si = n * scale;
+    const si = offsetUnit ? offsetToSi(n, offsetUnit) : n * scale;
     return typeof value === 'number' ? si : String(si);
   });
   // The stored unit label no longer describes the values; say they are SI.

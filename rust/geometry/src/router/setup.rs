@@ -47,6 +47,7 @@ impl GeometryRouter {
             classification_stats: RefCell::new(ClassificationStats::default()),
             host_opening_diagnostics: RefCell::new(FxHashMap::default()),
             unchanged_rectangular_cuts: RefCell::new(FxHashMap::default()),
+            unchecked_opening_volumes: std::cell::Cell::new(0),
             rect_fast_stats: RefCell::new(crate::rect_fast::RectFastStats::default()),
             layer_slice_diag: RefCell::new(Vec::new()),
             voids_consumed_hosts: RefCell::new(FxHashSet::default()),

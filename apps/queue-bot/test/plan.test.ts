@@ -970,6 +970,175 @@ describe('transient mergeable unknown', () => {
     expect(retried.memory.entries['2'].ejectedHead).toBeNull();
     expect(retried.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2] }));
   });
+
+  it('immediately ejects and holds a GitHub stacked PR on its first 403 merge refusal instead of deadlocking the queue', () => {
+    const p1 = pr(1);
+    const p2 = pr(2);
+    const p3 = pr(3);
+    const sizeThree = policy((p) => {
+      p.batching.maxSize = 3;
+      p.batching.adaptiveBelowFailureRate = 0.3;
+    });
+    const res = step(
+      world({
+        prs: [p2, p3],
+        policy: sizeThree,
+        runs: [greenRun(sha('tip1'))],
+        base: { ref: 'main', sha: sha('m1'), tree: 't1' },
+        memory: memory((m) => {
+          m.baseSha = sha('m1');
+          m.recentOutcomes = outcomes(20);
+          admitted(m, p2, T0 - 200_000);
+          admitted(m, p3, T0 - 100_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [
+                { pr: 1, headSha: p1.headSha, tree: 't1', merged: true, mergeSha: sha('m1') },
+                {
+                  pr: 2,
+                  headSha: p2.headSha,
+                  tree: 't12',
+                  merged: false,
+                  mergeRefused: {
+                    count: 1,
+                    at: T0 - 1_000,
+                    detail: 'GitHub refused to merge #2 (403): Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint instead.',
+                  },
+                },
+                { pr: 3, headSha: p3.headSha, tree: 't123', merged: false },
+              ],
+              refSha: sha('tip1'),
+              tipTree: 't123',
+              createdAt: T0 - 300_000,
+              testingSince: T0 - 250_000,
+              lastMergedAt: T0 - 2_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(res.actions).toContainEqual(
+      expect.objectContaining({
+        kind: 'eject',
+        pr: 2,
+        reason: 'not-ready',
+        evidence: expect.stringContaining('Merging stacked PRs via this endpoint is not supported'),
+      }),
+    );
+    expect(res.actions).toContainEqual({ kind: 'label', pr: 2, add: ['queue:hold'], remove: [] });
+    expect(res.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'held', title: expect.stringContaining('on hold (queue:hold)') }),
+    );
+    expect(res.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(res.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [3] }));
+    expect(ofKind(res.actions, 'mergeEntry')).toEqual([]);
+    expect(res.memory.entries['2'].ejectedHead).toBe(p2.headSha);
+    expect(res.memory.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[3]]);
+
+    // Unrelated 403 errors (e.g. transient permission/integration issue) keep normal retry backoff instead of ejecting.
+    const other403 = step(
+      world({
+        prs: [p2, p3],
+        policy: sizeThree,
+        runs: [greenRun(sha('tip1'))],
+        base: { ref: 'main', sha: sha('m1'), tree: 't1' },
+        memory: memory((m) => {
+          m.baseSha = sha('m1');
+          m.recentOutcomes = outcomes(20);
+          admitted(m, p2, T0 - 200_000);
+          admitted(m, p3, T0 - 100_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [
+                { pr: 1, headSha: p1.headSha, tree: 't1', merged: true, mergeSha: sha('m1') },
+                {
+                  pr: 2,
+                  headSha: p2.headSha,
+                  tree: 't12',
+                  merged: false,
+                  mergeRefused: { count: 1, at: T0 - 1_000, detail: 'GitHub refused to merge #2 (403): Resource not accessible by integration' },
+                },
+                { pr: 3, headSha: p3.headSha, tree: 't123', merged: false },
+              ],
+              refSha: sha('tip1'),
+              tipTree: 't123',
+              createdAt: T0 - 300_000,
+              testingSince: T0 - 250_000,
+              lastMergedAt: T0 - 2_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(ofKind(other403.actions, 'eject')).toEqual([]);
+    expect(ofKind(other403.actions, 'label')).toEqual([]);
+    expect(other403.memory.batches).toHaveLength(1);
+  });
+
+  it('refuses to admit a GitHub stacked PR and ejects one if it becomes stacked mid-batch', () => {
+    const stacked = pr(1, { inGitHubStack: true });
+    const standalone = pr(2);
+    const admittedRes = step(world({ prs: [stacked, standalone], switches: { queueEnabled: true, grokKill: 'on' } }));
+    expect(admittedRes.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2] }));
+    expect(admittedRes.actions).toContainEqual(
+      expect.objectContaining({
+        kind: 'queueCheck',
+        pr: 1,
+        status: 'waiting',
+        title: expect.stringContaining('PR belongs to a GitHub stack'),
+      }),
+    );
+
+    const midBatch = step(
+      world({
+        prs: [stacked, standalone],
+        memory: memory((m) => {
+          admitted(m, stacked, T0 - 200_000);
+          admitted(m, standalone, T0 - 100_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [
+                { pr: 1, headSha: stacked.headSha, tree: 't1', merged: false },
+                { pr: 2, headSha: standalone.headSha, tree: 't12', merged: false },
+              ],
+              refSha: sha('tip1'),
+              tipTree: 't12',
+              createdAt: T0 - 300_000,
+              testingSince: T0 - 250_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(midBatch.actions).toContainEqual(
+      expect.objectContaining({
+        kind: 'eject',
+        pr: 1,
+        reason: 'not-ready',
+        evidence: expect.stringContaining('PR belongs to a GitHub stack'),
+      }),
+    );
+    expect(midBatch.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(midBatch.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2] }));
+  });
 });
 
 describe('a PR node read as null (#13700)', () => {

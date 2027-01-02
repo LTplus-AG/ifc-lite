@@ -4,7 +4,6 @@
 
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
-import { egm96Undulation } from '@ifc-lite/geo';
 
 import { findClampAnchorY } from './clamp-anchor';
 import { computeModelCenterInIfcMeters } from './reproject';
@@ -169,7 +168,7 @@ export function computeOrthogonalHeightForBaseAltitude({
   // back out or the snap lands the model that far above the target.
   const mapScale = getMapUnitScale(projectedCRS, lengthUnitScale);
   const heightShift = mapConversion
-    ? (effectiveMapConversionForGeometry(mapConversion, mapScale, coordinateInfo).orthogonalHeight
+    ? (effectiveMapConversionForGeometry(mapConversion, mapScale, coordinateInfo, lengthUnitScale).orthogonalHeight
       - mapConversion.orthogonalHeight) * mapScale
     : 0;
   const orthogonalHeightMeters = targetBaseAltitude - scaleZ * (rtcYupY + anchorY) - heightShift;
@@ -177,22 +176,6 @@ export function computeOrthogonalHeightForBaseAltitude({
   return Math.round(
     metersToMapUnits(orthogonalHeightMeters, projectedCRS, lengthUnitScale) * 100,
   ) / 100;
-}
-
-/**
- * A ground height in the frame the model's OrthogonalHeight is written in, to
- * pass as `targetBaseAltitude` to {@link computeOrthogonalHeightForBaseAltitude}.
- *
- * The ground height is orthometric, as OrthogonalHeight is by default, so it is
- * used as it is. Only a file whose heights are ellipsoidal gets the geoid
- * undulation N added: the read path then adds none (#1355, #1456).
- */
-export function groundInModelFrame(
-  groundHeight: number,
-  { lat, lon }: { lat: number; lon: number },
-  heightsAreEllipsoidal: boolean | undefined,
-): number {
-  return shouldApplyGeoidUndulation(heightsAreEllipsoidal) ? groundHeight : groundHeight + egm96Undulation(lat, lon);
 }
 
 export function computeIfcOriginHeight(
@@ -338,6 +321,7 @@ export function viewerDeltaToProjectedDeltaForGeometry(
     mapConversion,
     getMapUnitScale(projectedCRS, lengthUnitScale),
     coordinateInfo,
+    lengthUnitScale,
   );
   return viewerDeltaToProjectedDelta(deltaX, deltaZ, conversion, projectedCRS, lengthUnitScale);
 }
@@ -361,6 +345,7 @@ export function projectedDeltaToViewerDeltaForGeometry(
     mapConversion,
     getMapUnitScale(projectedCRS, lengthUnitScale),
     coordinateInfo,
+    lengthUnitScale,
   );
   return projectedDeltaToViewerDelta(
     eastingsDelta,

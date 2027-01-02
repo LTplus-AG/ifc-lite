@@ -19,6 +19,7 @@ const WELL_KNOWN_CRS: Record<string, string> = {
   'belge 1972 / belgian lambert 72': '31370', 'belgian lambert 72': '31370',
   'etrs89 / belgian lambert 2008': '3812',
   'rgf93 / lambert-93': '2154', 'rgf93 v1 / lambert-93': '2154', 'lambert-93': '2154', 'lambert 93': '2154',
+  'nad83(csrs) / mtm zone 8': '2950', 'nad83(csrs) / scopq zone 8': '2950',
 };
 
 export function wellKnownCrsCode(name: string): string | undefined {

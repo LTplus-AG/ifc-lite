@@ -4,9 +4,7 @@
 
 /**
  * Row-matching strategies for `CsvConnector` (#5167 task 3.1), split into a
- * sibling module so `csv-connector.ts` stays within its module-size budget
- * (see AGENTS.md's ~400-line rule; `csv-connector.ts` is already allowlisted
- * at its current size and must not grow past it).
+ * sibling module so `csv-connector.ts` stays within its module-size budget.
  *
  * The index built here replaces a full linear scan of every entity FOR EVERY
  * CSV ROW (`O(rows × entities)`, ~2.5 billion comparisons for a 5k-row CSV
@@ -26,6 +24,7 @@ import {
 } from './created-entity-attributes.js';
 import type { ModelSchema } from './schema-attribute-names.js';
 import type { PropertyValue } from './types.js';
+import { cellNumberKey, isNumberType, storedNumberKeys, unclaimed, type PrintedNumber } from './csv-number-key.js';
 import { PARSE_INVALID, parseValue } from './csv-parse-value.js';
 
 /** A parsed CSV row. */
@@ -92,22 +91,28 @@ function addToIndex(index: Map<string, number[]>, key: string, expressId: number
  * `property` index (from the model's own stored values) and to key a
  * CSV cell parsed via {@link parseValue} against it, so e.g. a Boolean
  * property compares `"yes"` against `true` semantically instead of by raw
- * string identity, and a Real property compares `"60.0"` against `60`
- * numerically instead of failing a naive string `===`.
+ * string identity. Numbers have their own keys, see csv-number-key.ts.
  */
 function canonicalPropertyKey(value: PropertyValue, type: PropertyValueType): string {
   switch (type) {
     case PropertyValueType.Boolean:
     case PropertyValueType.Logical:
       return value ? 'true' : 'false';
-    case PropertyValueType.Real:
-    case PropertyValueType.Integer:
-      return String(Number(value));
     case PropertyValueType.List:
-      return Array.isArray(value) ? value.map((v) => String(v)).join(';') : String(value);
+      // Preserve member boundaries (including literal semicolons) while comparing
+      // scalar members as text across JSON arrays and semicolon-delimited cells.
+      return JSON.stringify(Array.isArray(value) ? value : [value], (_, member: unknown) =>
+        Array.isArray(member) ? member : String(member));
     default:
       return String(value);
   }
+}
+
+/** The key a CSV cell looks up as `type`; null for a value of that type that no stored one can equal. */
+function cellKey(cell: string, type: PropertyValueType): string | null | typeof PARSE_INVALID {
+  if (isNumberType(type)) return cellNumberKey(cell, type);
+  const parsed = parseValue(cell, type);
+  return parsed === PARSE_INVALID ? PARSE_INVALID : canonicalPropertyKey(parsed, type);
 }
 
 /**
@@ -180,7 +185,9 @@ function buildSimpleIndex(
     const row = rowOf(expressId);
     // No table row means overlay-created: its keys come from its authored
     // attributes, with queued attribute edits applied.
-    const created = row === undefined ? mutationView.getNewEntity(expressId) : null;
+    const created = row === undefined
+      ? (typeof mutationView.readNewEntity === 'function' ? mutationView.readNewEntity(expressId) : mutationView.getNewEntity(expressId))
+      : null;
     let key: string;
     switch (strategy.type) {
       case 'globalId':
@@ -222,12 +229,8 @@ function buildSimpleIndex(
  * rule) — so this is that contract's from-scratch equivalent, kept in sync
  * by intent rather than import. See `scripts/check-pset-name-find*.mjs`.
  *
- * The type used to compare a CSV cell against a stored value is read off
- * the FIRST matching property instance found (`valueType`, returned
- * alongside the index): the match strategy names a (psetName, propName)
- * pair, not a type, and a model where that pair legitimately carries
- * different declared types across entities isn't something a single CSV
- * match column can support.
+ * The strategy names a (psetName, propName) pair, not a type, so every declared
+ * type found is returned as `valueTypes`, and a CSV cell is tried as each.
  */
 function buildPropertyIndex(
   entities: EntityTable,
@@ -236,18 +239,16 @@ function buildPropertyIndex(
 ): { index: Map<string, number[]>; valueTypes: PropertyValueType[] } {
   const index = new Map<string, number[]>();
   const valueTypes = new Set<PropertyValueType>();
+  const printedNumbers: PrintedNumber[] = [];
 
-  // See `effectiveCandidates` (#5198). `getForEntity` answers an
-  // overlay-created entity's psets as well as a source entity's.
+  // Request only the target pset when the view supports named on-demand reads.
+  const readOptions = { asked: (name: string) => name === strategy.psetName };
   for (const expressId of effectiveCandidates(entities, mutationView).ids) {
-    const psets = mutationView.getForEntity(expressId);
-    // An entity may carry several same-named sets (a type pset and an
-    // occurrence pset), which is exactly why every one of them is scanned.
-    // When two of them hold the SAME value the entity would otherwise be
-    // indexed twice under that key, and a single-entity match would report
-    // itself as ambiguous with confidence 0.5. Duplicates ACROSS entities
-    // stay — that is real ambiguity — so the guard is per entity, per key.
-    const keyed = new Set<string>();
+    const psets = mutationView.getForEntity(expressId, undefined, readOptions);
+    // Scan every same-named set (type + occurrence), deduplicating identical
+    // keys per entity without allocating a Set for 0- or 1-hit entities.
+    let firstKey: string | undefined;
+    let keyed: Set<string> | undefined;
     for (const pset of psets) {
       if (pset.name !== strategy.psetName) continue;
       for (const prop of pset.properties) {
@@ -255,12 +256,21 @@ function buildPropertyIndex(
         if (prop.value === null || prop.value === undefined) continue;
         valueTypes.add(prop.type);
         // Keyed by the property's OWN declared type, never the first one seen.
-        const key = typedKey(prop.type, canonicalPropertyKey(prop.value, prop.type));
-        if (keyed.has(key)) continue;
-        keyed.add(key);
+        const { exact, printed } = isNumberType(prop.type) ? storedNumberKeys(prop.value)
+          : { exact: canonicalPropertyKey(prop.value, prop.type), printed: null };
+        if (printed !== null) printedNumbers.push({ type: prop.type, printed, expressId });
+        const key = typedKey(prop.type, exact);
+        if (firstKey === undefined) firstKey = key;
+        else if (key === firstKey) continue;
+        else if (keyed?.has(key)) continue;
+        else (keyed ??= new Set([firstKey])).add(key);
         addToIndex(index, key, expressId);
       }
     }
+  }
+  for (const { type, printed, expressId } of unclaimed(printedNumbers, (kind, key) => index.has(typedKey(kind, key)))) {
+    const key = typedKey(type, printed);
+    if (index.get(key)?.at(-1) !== expressId) addToIndex(index, key, expressId);
   }
 
   return {
@@ -360,10 +370,10 @@ export function matchRowAgainstContext(
       const seen = new Set<number>();
       let parsedAny = false;
       for (const type of context.valueTypes) {
-        const parsed = parseValue(matchValue, type);
-        if (parsed === PARSE_INVALID) continue;
+        const key = cellKey(matchValue, type);
+        if (key === PARSE_INVALID) continue;
         parsedAny = true;
-        for (const id of context.index.get(typedKey(type, canonicalPropertyKey(parsed, type))) ?? []) {
+        for (const id of (key !== null && context.index.get(typedKey(type, key))) || []) {
           if (seen.has(id)) continue;
           seen.add(id);
           matchedEntityIds.push(id);

@@ -15,6 +15,7 @@ import { fatal, routeConsoleDiagnosticsToStderr, splitInlineOut } from './output
 import {
   COMMANDS_CHECKING_OUT_THEMSELVES, SUBCOMMANDS_WITH_OUT, checkOutFlag, describeOutCommands, takesOut,
 } from './out-flag-commands.js';
+import { normalizeWhereCommandArgs, validateWhereBeforeDispatch } from './commands/where-parse.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildHelp, buildCommandHelp } from './help.js';
@@ -31,7 +32,7 @@ async function readVersion(): Promise<string> {
  * `Commands:` block carries. Their handlers already tested for it; before
  * #5527 that branch was simply unreachable.
  */
-const HELP_DELEGATING_COMMANDS = new Set(['layer', 'ref', 'ext', 'oci', 'georef', 'site-context', 'mcp']);
+const HELP_DELEGATING_COMMANDS = new Set(['layer', 'ref', 'ext', 'oci', 'georef', 'site-context', 'mcp', 'param']);
 
 let activeCommand = '';
 /** True when --debug was passed (stack traces on error). */
@@ -39,6 +40,23 @@ let debugFlag = false;
 
 const GIT_HEX_OR_DOT_RE = /^(?:\.|[0-9a-fA-F]{7,64})$/;
 const GIT_MODE_OR_DOT_RE = /^(?:\.|[0-7]{6})$/;
+
+function validateOutput(command: string, commandArgs: string[], wantsHelp: boolean): void {
+  // A help request is answered, not refused (the --out check below does the same).
+  if (commandArgs.includes('--out') && !wantsHelp && !takesOut(command, commandArgs)) {
+    const named = SUBCOMMANDS_WITH_OUT.has(command) && commandArgs[0] && !commandArgs[0].startsWith('-') ? `${command} ${commandArgs[0]}` : command;
+    fatal(
+      `\`${named}\` does not write to a file: it has no --out. ` +
+        `Redirect its output instead, e.g. \`ifc-lite ${command} ... > out.json\`. ` +
+        `Commands that do take --out: ${describeOutCommands()}.`,
+    );
+  }
+
+  // A help request is answered, not refused: commands that write their own help
+  // (`georef`, `site-context`) reach this point with `--help` still in argv.
+  const outProblem = wantsHelp || COMMANDS_CHECKING_OUT_THEMSELVES.has(command) ? null : checkOutFlag(commandArgs);
+  if (outProblem) fatal(`\`${command}\`: ${outProblem}`);
+}
 
 async function main(): Promise<void> {
   // Recognize Git's fixed-arity external diff invocation on the raw argv BEFORE
@@ -125,22 +143,10 @@ async function main(): Promise<void> {
 
   const command = args[0];
   activeCommand = command;
-  const commandArgs = splitInlineOut(args.slice(1));
+  const commandArgs = normalizeWhereCommandArgs(command, splitInlineOut(args.slice(1)));
 
-  // A help request is answered, not refused (the --out check below does the same).
-  if (commandArgs.includes('--out') && !wantsHelp && !takesOut(command, commandArgs)) {
-    const named = SUBCOMMANDS_WITH_OUT.has(command) && commandArgs[0] && !commandArgs[0].startsWith('-') ? `${command} ${commandArgs[0]}` : command;
-    fatal(
-      `\`${named}\` does not write to a file: it has no --out. ` +
-        `Redirect its output instead, e.g. \`ifc-lite ${command} ... > out.json\`. ` +
-        `Commands that do take --out: ${describeOutCommands()}.`,
-    );
-  }
-
-  // A help request is answered, not refused: commands that write their own help
-  // (`georef`, `site-context`) reach this point with `--help` still in argv.
-  const outProblem = wantsHelp || COMMANDS_CHECKING_OUT_THEMSELVES.has(command) ? null : checkOutFlag(commandArgs);
-  if (outProblem) fatal(`\`${command}\`: ${outProblem}`);
+  validateOutput(command, commandArgs, wantsHelp);
+  validateWhereBeforeDispatch(command, commandArgs, wantsHelp);
 
   // Keep diagnostics available when IFC command dependencies are broken.
   switch (command) {
@@ -220,6 +226,9 @@ async function main(): Promise<void> {
     case 'validate':
       await (await import('./commands/validate.js')).validateCommand(commandArgs);
       break;
+    case 'verify-receipt':
+      await (await import('./commands/verify-receipt.js')).verifyReceiptCommand(commandArgs);
+      break;
     case 'bsdd':
       await (await import('./commands/bsdd.js')).bsddCommand(commandArgs);
       break;
@@ -276,6 +285,9 @@ async function main(): Promise<void> {
       break;
     case 'ref':
       await (await import('./commands/ref.js')).refCommand(commandArgs);
+      break;
+    case 'param':
+      await (await import('./commands/param.js')).paramCommand(commandArgs);
       break;
     case 'gym':
       await (await import('./commands/gym.js')).gymCommand(commandArgs);

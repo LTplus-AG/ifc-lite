@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseFederatedIfcx, type IfcxFile } from '@ifc-lite/ifcx';
+import { parseFederatedIfcx, parseV5aKey, type IfcxFile } from '@ifc-lite/ifcx';
 import type { CallToolResult } from '../protocol/index.js';
 import type { SessionIdentity, ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
@@ -143,10 +143,10 @@ describe('a changed parametric input (ifcx-param#34)', () => {
 });
 
 describe('create_draft_layer', () => {
-  it('rejects invalid scope claims with a structured error', () => {
-    expect(() =>
+  it('rejects invalid scope claims with a structured error', async () => {
+    await expect(
       tool('create_draft_layer').handler({ intent: 'x', scope: ['definitely not a capability'] }, makeCtx()),
-    ).toThrowError(ToolExecutionError);
+    ).rejects.toThrowError(ToolExecutionError);
   });
 
   it('resolves a ref base to its stack identity', async () => {
@@ -196,6 +196,26 @@ describe('write-time scope enforcement', () => {
 });
 
 describe('publish_layer', () => {
+  it('keeps two properties apart that differ in where a single colon stands (#15608)', async () => {
+    const { draft_id } = await call('create_draft_layer', { intent: 'cost' });
+    await call('draft_apply_ops', { draft_id, ops: [
+      { op: 'create_entity', path: WALL, ifc_type: 'IfcWall' },
+      { op: 'set_property', path: WALL, pset: 'Cost:', prop: 'Rate', value: 1 },
+      { op: 'set_property', path: WALL, pset: 'Cost', prop: ':Rate', value: 2 },
+    ] });
+    const { layer_id } = await call('publish_layer', { draft_id });
+    const attributes = getLayerWorkspace().layers.get(layer_id as string)?.data.find((node) => node.path === WALL)?.attributes ?? {};
+    const written = Object.entries(attributes).flatMap(([key, value]) => {
+      const names = parseV5aKey(key);
+      return names ? [{ ...names, value: (value as { value: unknown }).value }] : [];
+    });
+    expect(written).toHaveLength(2);
+    expect(written).toEqual(expect.arrayContaining([
+      { setName: 'Cost:', name: 'Rate', value: 1 },
+      { setName: 'Cost', name: ':Rate', value: 2 },
+    ]));
+  });
+
   it('publishes a scoped draft with a blake3 id and scope_verified true', async () => {
     await seedMain();
     const { draft_id } = await call('create_draft_layer', {

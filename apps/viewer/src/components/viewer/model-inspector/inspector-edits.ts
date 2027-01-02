@@ -18,7 +18,7 @@
 
 import { modelUnavailable } from '@/store/mutation-permission';
 import { editRefusalError } from '@/lib/edit-refusals';
-import { quotedRefusalError, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
+import { quotedRefusalError, refusal, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
 import { runTransaction } from '@/lib/commands/modeling/transaction';
@@ -67,6 +67,10 @@ export function runInspectorEdit(modelId: string, edit: (tx: AuthoringTransactio
 /** IfcRoot.Name. */
 export function renameElement(modelId: string, expressId: number, name: string, previous: string): boolean {
   return runInspectorEdit(modelId, (tx) => {
+    if (name.trim() === '$') {
+      if (name.trim() === previous.trim()) return [];
+      throw new RefusalError(refusal('properties.panel.attributeEditor.reservedDollar'));
+    }
     if (!tx.store.setAttribute(tx.modelId, expressId, 'Name', name, previous)) throw editRefusalError('editRefusal.rename', { id: String(expressId) });
     return [];
   });
@@ -102,6 +106,7 @@ export function setElementType(modelId: string, elementId: number, typeId: numbe
 export function createElementType(modelId: string, kind: AuthoredElementKind, name: string, elementId?: number): number | null {
   let typeId: number | null = null;
   const ok = runInspectorEdit(modelId, (tx) => {
+    if (name.trim() === '$') throw new RefusalError(refusal('properties.panel.attributeEditor.reservedDollar'));
     const dataStore = tx.store.models.get(tx.modelId)?.ifcDataStore;
     if (!dataStore) throw new RefusalError(modelUnavailable(tx.modelId));
     return recordModellingEdit(useViewerStore, tx.modelId, (methods, draft) => {
@@ -218,6 +223,9 @@ export function applyMaterialLayers(modelId: string, spec: ApplyLayersSpec, onFo
   let layerSetId: number | null = null;
   let follow: LayerFollow | null = null;
   const ok = runInspectorEdit(modelId, tx => {
+    if (spec.layers.some(layer => layer.material !== null && 'name' in layer.material && layer.material.name.trim() === '$')) {
+      throw new RefusalError(refusal('properties.panel.attributeEditor.reservedDollar'));
+    }
     const dataStore = tx.store.models.get(tx.modelId)?.ifcDataStore;
     if (!dataStore) throw new RefusalError(modelUnavailable(tx.modelId));
     return recordModellingEdit(useViewerStore, tx.modelId, (methods, draft) => {
@@ -234,6 +242,9 @@ export function applyMaterialLayers(modelId: string, spec: ApplyLayersSpec, onFo
 /** Replace an occurrence's material using the shared create association path. */
 export function setElementMaterial(modelId: string, elementId: number, material: number | { Name: string; Color?: string; Category?: string; Description?: string }): boolean {
   return runInspectorEdit(modelId, tx => {
+    if (typeof material !== 'number' && material.Name.trim() === '$') {
+      throw new RefusalError(refusal('properties.panel.attributeEditor.reservedDollar'));
+    }
     recordModellingEdit(useViewerStore, tx.modelId, methods => {
       const id = typeof material === 'number' ? material : methods.addMaterial(tx.modelId, material).expressId;
       methods.assignMaterial(tx.modelId, id, [elementId]);

@@ -20,7 +20,7 @@ import {
 } from './schema-converter-attr-remap.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, stepRecordFrame } from './step-record-frame.js';
-import { skipStepTrivia } from './step-slot-grammar.js';
+import { isStepValue, skipStepTrivia } from './step-slot-grammar.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
 import { referencesAnyExpressId } from './step-ref-scan.js';
 import { productProxy } from './schema-converter-product-proxy.js';
@@ -58,6 +58,41 @@ function requireTopLevelAttributes(attrsRaw: string, maxReferenceId?: number): s
   return attrs;
 }
 
+// These non-rooted records have the same slots in IFC4, IFC4X3 and IFC2X3.
+// No enum, value-form or label conversion applies. Only skip required-slot
+// reconciliation when the mandatory values are present (#15259).
+const LIST_GEOMETRY = new Set([
+  'IFCCARTESIANPOINT', 'IFCDIRECTION', 'IFCPOLYLINE', 'IFCPOLYLOOP', 'IFCFACE',
+  'IFCCLOSEDSHELL', 'IFCOPENSHELL', 'IFCCONNECTEDFACESET', 'IFCSHELLBASEDSURFACEMODEL',
+]);
+
+/** A single aggregate needs no top-level split. Use the same STEP grammar
+ * and reference bound as the splitter. Leave unusual tokens to that reader. */
+function plainGeometryList(type: string, raw: string, maxReferenceId?: number): boolean {
+  return LIST_GEOMETRY.has(type) && raw.startsWith('(') && !/[^#0-9eE+.,() \t\r\n-]/.test(raw)
+    && isStepValue(raw, maxReferenceId);
+}
+
+const ref = (token: string): boolean => /^#\d+$/.test(token);
+const optionalRef = (token: string): boolean => token === '$' || ref(token);
+
+/** Already split and validated. A missing required reference or orientation
+ * must still reach Ifc2x3SlotFill for its warning or default. */
+function plainGeometrySlots(type: string, args: readonly string[]): boolean {
+  switch (type) {
+    case 'IFCFACEBOUND':
+    case 'IFCFACEOUTERBOUND':
+      return args.length === 2 && ref(args[0]) && (args[1] === '.T.' || args[1] === '.F.');
+    case 'IFCLOCALPLACEMENT':
+      return args.length === 2 && optionalRef(args[0]) && ref(args[1]);
+    case 'IFCAXIS2PLACEMENT2D':
+    case 'IFCAXIS2PLACEMENT3D':
+      return args.length === (type === 'IFCAXIS2PLACEMENT2D' ? 2 : 3) && ref(args[0]) && args.every(optionalRef);
+    default:
+      return false;
+  }
+}
+
 /** Convert a single STEP entity record line before applying required-slot fills. */
 export function convertRecord(
   line: string,
@@ -69,7 +104,7 @@ export function convertRecord(
   structuralAxis?: string,
   diagnostics?: EnumReconciliation,
   maxReferenceId?: number,
-): string | null {
+): string | null | { readonly geometry: string } {
   const frame = stepRecordFrame(line, { allowMissingSemicolon: true });
   if (frame === null) return line;
 
@@ -81,7 +116,9 @@ export function convertRecord(
   // Validate before choosing any conversion branch. A malformed slot list
   // must not still receive a type rename, proxy replacement, trim, or padding:
   // that would partially convert a record whose positions are untrustworthy.
-  const args = requireTopLevelAttributes(attrsRaw, maxReferenceId);
+  const downgrade = toSchema === 'IFC2X3' && (fromSchema === 'IFC4' || fromSchema === 'IFC4X3');
+  const singleList = downgrade && plainGeometryList(entityType, attrsRaw, maxReferenceId);
+  const args = singleList ? [attrsRaw] : requireTopLevelAttributes(attrsRaw, maxReferenceId);
   if (fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3')) diagnostics?.countLegacyLoss(entityType, args);
 
   const newType = convertType(entityType, fromSchema, toSchema);
@@ -98,6 +135,13 @@ export function convertRecord(
   // below so it wins over both.
   if (withheldRefIds && withheldRefIds.size > 0 && referencesAnyExpressId(attrsRaw, withheldRefIds)) {
     return resolveUnrepresentedEntity(prefix, entityType, attrsRaw, args, toSchema, expressId, true);
+  }
+  // Keep the existing record only after id-based rewrites and omission checks.
+  // Even an unchanged layout must canonicalize the header and terminator.
+  if (downgrade && newType === entityType && (singleList || plainGeometrySlots(entityType, args))) {
+    const start = `${prefix}${entityType}(`;
+    const canonical = line.startsWith(start) && frame.close === line.length - 2 && line.endsWith(';');
+    return { geometry: canonical ? line : `${start}${attrsRaw});` };
   }
   diagnostics?.structural.inspect(expressId, line, fromSchema, toSchema);
   if (structuralAxis) return `${prefix}${newType}(${args.join(',')},${structuralAxis});`;

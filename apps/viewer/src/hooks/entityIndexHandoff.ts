@@ -62,12 +62,21 @@ export interface RetainedEntityIndex {
   typeStrings?: string[];
 }
 
+/** Give a sink an index that is already complete. */
+export function handOverEntityIndex(sink: EntityIndexSink, index: RetainedEntityIndex): void {
+  sink.setEntityIndex(
+    index.ids, index.starts, index.lengths, index.oversizedIdCount, index.malformedRecordCount, index.typeIndices, index.typeStrings,
+  );
+}
+
 export function forwardEntityIndexTo(
   resolveSink: () => EntityIndexSink | null | undefined,
   deferUntilWorkerFinishes = false,
   maximumWaitMs: number | null = 10_000,
+  onMissing?: () => void,
 ) {
   let ready = !deferUntilWorkerFinishes;
+  let finished = false;
   let pending: Parameters<EntityIndexSink['setEntityIndex']> | undefined;
   let latest: RetainedEntityIndex | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -87,21 +96,33 @@ export function forwardEntityIndexTo(
     if (!ready) { pending = args; return; }
     resolveSink()?.setEntityIndex(...args);
   };
-  const release = (): void => {
+  const release = (endOfStream = false): void => {
     if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
     ready = true;
     const args = pending;
     pending = undefined;
     if (args) forward(...args);
+    // A worker finishing or the memory timer expiring can precede the
+    // index. Only stream shutdown guarantees that no more columns can arrive.
+    if (endOfStream && !finished) {
+      finished = true;
+      if (!latest) onMissing?.();
+    }
+  };
+  // The pre-pass can win the race with the task that starts the parser.
+  const connect = () => {
+    const sink = resolveSink();
+    if (ready && latest && sink) handOverEntityIndex(sink, latest);
   };
   const getLatest = (): RetainedEntityIndex | undefined => latest;
   const clear = (): void => {
     if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
     pending = undefined;
     latest = undefined;
+    finished = true;
   };
   if (deferUntilWorkerFinishes && maximumWaitMs !== null) timer = setTimeout(release, maximumWaitMs);
-  return Object.assign(forward, { release, getLatest, clear });
+  return Object.assign(forward, { release, getLatest, clear, connect });
 }
 
 /** One immutable-source fingerprint slot per load; never cache or reuse it. */

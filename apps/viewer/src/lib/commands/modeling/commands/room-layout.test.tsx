@@ -328,7 +328,8 @@ describe('room.place in a millimetre model (#6232 A4b, footprint helper scale)',
     move(5, 0);
     click(5, 0);
     const [left] = byLeft();
-    assert.equal(r3(spaceQuantity(left.id, 'GrossFloorArea')!), 22.5);
+    // Millimetre-only project (omitted AREAUNIT) stores GrossFloorArea in mm² (#14995).
+    assert.equal(r3(spaceQuantity(left.id, 'GrossFloorArea')!), 22_500_000);
   });
 });
 

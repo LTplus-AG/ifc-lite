@@ -19,6 +19,10 @@
  * A `leading` control (a run slot's Re-run or Cancel) always stays visible
  * and takes one of the two inline places.
  *
+ * A docked side panel has a single title row, which its frame owns
+ * (`panel-frame.ts`): there the header also carries the panel's shared symbol
+ * and, at the end of its menu, the window commands.
+ *
  * During a guided tour, the action carrying the current step's anchor moves
  * to the front and keeps an inline place even in the narrowest dock. A closed
  * menu has no live anchor, so a tour pointing into it would skip its step.
@@ -28,14 +32,15 @@
  */
 
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { Check, MoreHorizontal, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { IconButton } from './icon-button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu';
-import { useTourStore } from '@/lib/tours/tour-store';
-import { getTour } from '@/lib/tours/registry';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './dropdown-menu';
+import { resolveTourAnchor, useTourStore } from '@/lib/tours/tour-store';
 import { useHostShowsPanelTitle } from './panel-host-header';
+import { usePanelFrame, type PanelFrame } from './panel-frame';
 
 export interface PanelHeaderAction {
   /** Stable key; also `data-panel-action` on the rendered control. */
@@ -73,6 +78,8 @@ export interface PanelHeaderProps {
   /** Keep a view-specific title when the host only names the panel. */
   showHostedTitle?: boolean;
   className?: string;
+  /** Only for the frame's own header, when the panel brings none (`panel-frame.ts`). */
+  frame?: PanelFrame;
 }
 
 /** Inline places in the header, a `leading` control included. */
@@ -87,38 +94,47 @@ const ICON_PX = 24;
 const TITLE_MIN_PX = 88;
 
 export function PanelHeader({
-  icon, title, meta, actions = [], leading, onClose, closeLabel, untitled = false, showHostedTitle = false, className,
+  icon, title, meta, actions = [], leading, onClose, closeLabel, untitled = false, showHostedTitle = false, className, frame: ownFrame,
 }: PanelHeaderProps) {
   const { t } = useTranslation();
   // The dock and phone sheet own the panel title and Close. A view can
   // keep its own heading when it conveys state beyond the panel name.
   const hosted = useHostShowsPanelTitle();
   const titled = !untitled && (!hosted || showHostedTitle);
-  const closable = Boolean(onClose) && !hosted;
+  // A docked side panel has one title row, in its frame: this header draws itself there.
+  const claimed = usePanelFrame(!hosted && !untitled && !ownFrame);
+  const frame = ownFrame ?? claimed;
+  const close = onClose ?? frame?.onClose;
+  const closable = Boolean(close) && !hosted;
+  const symbol = frame ? frame.icon : icon;
   const tourAnchor = useTourStore((s) => (
-    !s.tourId || s.status === 'idle' ? null : getTour(s.tourId)?.steps[s.stepIndex]?.anchor ?? null
+    !s.tourId || s.status === 'idle' ? null : s.activeAnchor ?? resolveTourAnchor(s.tourId, s.stepIndex)
   ));
   const listed = actions.filter((action): action is PanelHeaderAction => Boolean(action));
   const toured = tourAnchor ? listed.find((action) => action.data?.['data-tour'] === tourAnchor) : undefined;
   const present = toured ? [toured, ...listed.filter((action) => action !== toured)] : listed;
   const budget = Math.max(0, MAX_INLINE - (leading ? 1 : 0));
-  const inlineCount = useInlineCount(budget, present.length, closable, title, titled && Boolean(icon));
+  const inlineCount = useInlineCount(budget, present.length, {
+    close: closable || Boolean(frame?.corner), menu: Boolean(frame?.menu), title, icon: titled && Boolean(symbol), host: claimed?.slot,
+  });
   const inlineShown = toured ? Math.max(inlineCount.count, Math.min(1, budget)) : inlineCount.count;
   const inline = present.slice(0, inlineShown);
   const overflow = present.slice(inlineShown);
 
   if (hosted && !titled && !leading && !meta && present.length === 0) return null;
 
-  return (
+  const row = (
     <div
       ref={inlineCount.rootRef}
+      onPointerDown={frame?.onPointerDown}
       data-panel-header=""
-      className={cn('flex shrink-0 items-center gap-2 border-b border-border px-3', inlineCount.stacked ? 'flex-wrap gap-y-1 py-1.5' : 'h-10', className)}
+      className={cn('flex shrink-0 items-center gap-2 border-b border-border px-3', inlineCount.stacked ? 'flex-wrap gap-y-1 py-1.5' : 'h-9',
+        frame?.onPointerDown && 'cursor-grab touch-none select-none active:cursor-grabbing', className)}
     >
       {titled && (
         <div ref={inlineCount.titleGroupRef} className={cn('flex min-w-0 items-center gap-2', inlineCount.stacked ? 'basis-full' : 'flex-1')}>
-          {icon && !inlineCount.stacked && <span aria-hidden="true" data-panel-icon="" className="flex shrink-0 text-muted-foreground [&>svg]:h-4 [&>svg]:w-4">{icon}</span>}
-          <h2 className="min-w-0 truncate font-mono text-xs" title={title}>{title}</h2>
+          {symbol && !inlineCount.stacked && <span aria-hidden="true" data-panel-icon="" className="flex shrink-0 text-muted-foreground [&>svg]:h-4 [&>svg]:w-4">{symbol}</span>}
+          <h2 className="min-w-0 truncate text-sm font-medium" title={title}>{title}</h2>
           {meta && <span className="flex shrink-0 items-center">{meta}</span>}
         </div>
       )}
@@ -141,18 +157,20 @@ export function PanelHeader({
             {action.icon}
           </IconButton>
         ))}
-        {overflow.length > 0 && <PanelHeaderOverflow actions={overflow} label={t('panelHeader.moreActions')} />}
+        {(overflow.length > 0 || frame?.menu) && <PanelHeaderOverflow actions={overflow} menu={frame?.menu} label={t(frame?.menu ? 'panelHeader.options' : 'panelHeader.moreActions')} />}
         {closable && (
-          <IconButton label={closeLabel ?? t('common.close')} size="icon-xs" onClick={onClose} data-panel-close="">
+          <IconButton label={closeLabel ?? t('common.close')} size="icon-xs" onClick={close} data-panel-close="">
             <X />
           </IconButton>
         )}
+        {!closable && frame?.corner}
       </div>
     </div>
   );
+  return claimed?.slot ? createPortal(row, claimed.slot) : row;
 }
 
-function PanelHeaderOverflow({ actions, label }: { actions: readonly PanelHeaderAction[]; label: string }) {
+function PanelHeaderOverflow({ actions, menu, label }: { actions: readonly PanelHeaderAction[]; menu?: React.ReactNode; label: string }) {
   const attention = actions.some((action) => action.attention);
   return (
     <DropdownMenu>
@@ -179,6 +197,8 @@ function PanelHeaderOverflow({ actions, label }: { actions: readonly PanelHeader
             {action.pressed && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
           </DropdownMenuItem>
         ))}
+        {actions.length > 0 && menu && <DropdownMenuSeparator />}
+        {menu}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -192,7 +212,11 @@ function PanelHeaderOverflow({ actions, label }: { actions: readonly PanelHeader
  * on its own line and the actions have the next one to themselves.
  * Without layout (a unit test, a hidden dock) the full budget applies.
  */
-function useInlineCount(budget: number, actionCount: number, hasClose: boolean, title: string, hasIcon: boolean) {
+function useInlineCount(budget: number, actionCount: number, { close: hasClose, menu: hasMenu, title, icon: hasIcon, host }: {
+  close: boolean; menu: boolean; title: string; icon: boolean;
+  /** Where the row is drawn. Another place is another element, to be observed anew. */
+  host: HTMLElement | null | undefined;
+}) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const titleGroupRef = React.useRef<HTMLDivElement>(null);
   const actionsRef = React.useRef<HTMLDivElement>(null);
@@ -220,7 +244,7 @@ function useInlineCount(budget: number, actionCount: number, hasClose: boolean, 
       if (leadingEl && !leadingEl.matches('[data-panel-action],[data-panel-overflow],[data-panel-close]')) {
         fixed += leadingEl.offsetWidth + 4;
       }
-      const controls = (k: number) => CHROME_PX + fixed + k * SLOT_PX + (actionCount - k > 0 ? SLOT_PX : 0);
+      const controls = (k: number) => CHROME_PX + fixed + k * SLOT_PX + (actionCount - k > 0 || hasMenu ? SLOT_PX : 0);
       const stack = controls(0) + Math.min(titleWidth, TITLE_MIN_PX) > width;
       const beside = stack ? 0 : titleWidth;
       let fit = 0;
@@ -242,7 +266,7 @@ function useInlineCount(budget: number, actionCount: number, hasClose: boolean, 
       content?.disconnect();
       resize?.disconnect();
     };
-  }, [wanted, actionCount, hasClose, title, hasIcon]);
+  }, [wanted, actionCount, hasClose, hasMenu, title, hasIcon, host]);
 
   return { count: Math.min(count, wanted), stacked, rootRef, titleGroupRef, actionsRef };
 }

@@ -4,14 +4,15 @@
 
 import { initDiff } from '@ifc-lite/diff';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IFCLITE_ATTR, blake3Digest, computeStackHash, getProvenance, type IfcxFile } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
-import { getRef, loadLayer, loadRefLayers, type LayerStore } from './layer-store.js';
+import { getRef, loadLayer, loadRefLayers, readDraft, readIfcxFile, writeDraft, type LayerStore } from './layer-store.js';
 import {
   ScopeViolationError,
   deriveScopeOps,
+  layerPublishCommand,
   parseCheckEvidence,
   publishLayer,
   verifyScopeClaims,
@@ -299,6 +300,85 @@ describe('store integrity', () => {
     writeFileSync(path, JSON.stringify(file), 'utf-8');
 
     expect(() => loadLayer(store, baseId)).toThrow(/integrity/);
+  });
+});
+
+describe('the limits of ifcx-param', () => {
+  const DEEP = { path: 'deep', attributes: { 'acme::deep': JSON.parse('['.repeat(65) + ']'.repeat(65)) as unknown } };
+  const PARAM = { path: 'valve', attributes: { 'ifcxparam::row': 'A' } };
+  const twice = (file: IfcxFile) => JSON.stringify(file).replace('"path":"wall-1"', '"path":"x","path":"wall-1"');
+
+  it('checks the serialized layer before writing it or clearing the draft (ifcx-param#34)', async () => {
+    const store = tmpStore();
+    const path = join(store.dir, 'delta.ifcx');
+    writeFileSync(path, JSON.stringify(makeDelta([DEEP])));
+    const draft = { base: '-', baseStackHash: computeStackHash([]), intent: 'Check ifcxparam::row', scope: [], created: new Date().toISOString() };
+    writeDraft(store, draft);
+    await expect(layerPublishCommand([path, '--store', store.dir, '--base', '-', '--intent', draft.intent]))
+      .rejects.toThrow(/\(limitStructure\)/);
+    expect(readDraft(store)).toEqual(draft);
+    expect(existsSync(join(store.dir, 'layers'))).toBe(false);
+
+    const plain = publishLayer(store, { delta: readIfcxFile(store, path), baseRef: null, intent: 'Check row' });
+    expect(loadLayer(store, plain.layerId).data).toEqual([DEEP]);
+  });
+
+  it('checks the original base bytes when provenance or a merge candidate activates limits (ifcx-param#34)', () => {
+    const store = tmpStore();
+    const id = setupMain(store);
+    const candidate = publishLayer(store, { delta: makeDelta([PARAM]), baseRef: 'main', intent: 'Add a valve' });
+    const preview = () => mergeIntoRef(store, { candidateId: candidate.layerId, into: 'main', preview: true });
+    expect(preview().status).toBe('preview');
+    writeFileSync(join(store.dir, 'layers', `${id.slice('blake3:'.length)}.ifcx`), twice(loadLayer(store, id)));
+    expect(() => publishLayer(store, { delta: makeDelta([{ path: 'test' }]), baseRef: 'main', intent: 'Check ifcxparam::row' }))
+      .toThrow(/\(duplicateMember\)/);
+    expect(preview).toThrow(/\(duplicateMember\)/);
+    expect(getRef(store, 'main')?.layers).toEqual([id]);
+    expect(readdirSync(join(store.dir, 'layers'))).toHaveLength(2);
+  });
+
+  it('apply to a document that holds its data, and to one that goes on top of it', () => {
+    const store = tmpStore();
+    const plainId = setupMain(store);
+    const path = join(store.dir, 'delta.ifcx');
+    writeFileSync(path, twice(makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'A' } }])));
+    expect(readIfcxFile(store, path).data[0].path).toBe('wall-1');
+    expect(readIfcxFile(store, path, 'main').data[0].path).toBe('wall-1');
+
+    const param = publishLayer(store, { delta: makeDelta([PARAM]), baseRef: 'main', intent: 'Add a valve' });
+    mergeIntoRef(store, { candidateId: param.layerId, into: 'main' });
+    expect(readIfcxFile(store, path).data[0].path).toBe('wall-1');
+    expect(() => readIfcxFile(store, path, 'main')).toThrow(/delta\.ifcx.*\(duplicateMember\)/);
+
+    // A stored layer whose text repeats a name still hashes to its id.
+    const stored = join(store.dir, 'layers', `${plainId.slice('blake3:'.length)}.ifcx`);
+    writeFileSync(stored, twice(loadLayer(store, plainId)));
+    expect(loadLayer(store, plainId).data).toHaveLength(2);
+    expect(() => loadRefLayers(store, 'main')).toThrow(/\(duplicateMember\)/);
+
+    // Policy-only changes remain possible. Reordering and preview both compose the invalid stack.
+    const before = protectRef(store, 'main', { requireHumanApproval: true });
+    const otherId = publishLayer(store, { delta: makeDelta([{ path: 'other' }]), baseRef: null, intent: 'Another' }).layerId;
+    expect(() => mergeIntoRef(store, { candidateId: otherId, into: 'main', preview: true })).toThrow(/\(duplicateMember\)/);
+    expect(() => moveRef(store, 'main', [...before.layers].reverse().join(','))).toThrow(/\(duplicateMember\)/);
+    expect(getRef(store, 'main')).toEqual(before);
+
+    // A ref is not moved to layers that only together break a limit, whichever of them holds the data.
+    for (const [first, second] of [[PARAM, DEEP], [DEEP, PARAM]]) {
+      const other = tmpStore();
+      const [base, candidate] = [first, second].map((node) =>
+        publishLayer(other, { delta: makeDelta([node]), baseRef: null, intent: 'One node' }).layerId);
+      createRef(other, 'main');
+      moveRef(other, 'main', base);
+      const merge = () => mergeIntoRef(other, { candidateId: candidate, into: 'main', allowUnrelated: true });
+      expect(merge).toThrow(/\(limitStructure\)/);
+      expect(() => moveRef(other, 'main', `${base},${candidate}`)).toThrow(/\(limitStructure\)/);
+      expect(getRef(other, 'main')?.layers).toEqual([base]);
+      expect(loadRefLayers(other, 'main')).toHaveLength(1);
+    }
+
+    writeFileSync(path, twice(makeDelta([PARAM, { path: 'wall-1' }])));
+    expect(() => readIfcxFile(store, path)).toThrow(/\(duplicateMember\)/);
   });
 });
 

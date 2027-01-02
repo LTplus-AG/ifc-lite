@@ -19,8 +19,15 @@
 
 import { type StateCreator } from 'zustand';
 import type { CollabBridgeView } from './crossSliceViews.js';
+import {
+  applyAnnotationStorageDelta,
+  loadInitialAnnotations,
+  mergeWithRemoteAnnotations,
+  readAnnotationsStorage,
+  reportAnnotationPersistenceFailure,
+  type PendingAnnotationOps,
+} from './annotationsSlice.persistence.js';
 
-const STORAGE_KEY = 'ifc-lite:annotations:v1';
 const MAX_NOTE_LEN = 2000;
 
 export interface AnnotationPosition {
@@ -84,6 +91,8 @@ export interface AnnotationsSlice {
   selectAnnotation: (id: string | null) => void;
   /** Wipe all annotations across all models. Used by tests / "reset". */
   clearAllAnnotations: () => void;
+  /** Re-read persisted local pins after a cross-tab storage event (#15622). */
+  syncAnnotationsFromStorage: () => void;
 
   // ── Collab sync (applied by the annotation-sync bridge; never re-mirrored) ──
   /** Upsert a peer's annotation into the local map (session-only, not persisted). */
@@ -102,217 +111,231 @@ function clampNote(note: string): string {
   return trimmed.length > MAX_NOTE_LEN ? trimmed.slice(0, MAX_NOTE_LEN) : trimmed;
 }
 
-// ── Persistence ──────────────────────────────────────────────────────
-
-function isFiniteNumber(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v);
-}
-
-function isValidPosition(v: unknown): v is AnnotationPosition {
-  if (!v || typeof v !== 'object') return false;
-  const p = v as Record<string, unknown>;
-  return isFiniteNumber(p.x) && isFiniteNumber(p.y) && isFiniteNumber(p.z);
-}
-
-function isValidAnnotation(v: unknown): v is Annotation {
-  if (!v || typeof v !== 'object') return false;
-  const a = v as Record<string, unknown>;
-  if (typeof a.id !== 'string' || a.id.length === 0) return false;
-  if (typeof a.note !== 'string') return false;
-  if (!isValidPosition(a.position)) return false;
-  if (a.entityExpressId !== null && !isFiniteNumber(a.entityExpressId)) return false;
-  if (a.modelId !== null && typeof a.modelId !== 'string') return false;
-  if (!isFiniteNumber(a.createdAt) || !isFiniteNumber(a.updatedAt)) return false;
-  return true;
-}
-
-function loadFromStorage(): Map<string, Annotation> {
-  try {
-    if (typeof localStorage === 'undefined') return new Map();
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return new Map();
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Map();
-    const map = new Map<string, Annotation>();
-    for (const item of parsed) {
-      if (!isValidAnnotation(item)) {
-        console.warn(`[annotations] skipping malformed entry from ${STORAGE_KEY}`, item);
-        continue;
-      }
-      map.set(item.id, item);
-    }
-    return map;
-  } catch (err) {
-    console.warn(`[annotations] failed to load from ${STORAGE_KEY}`, err);
-    return new Map();
-  }
-}
-
-function saveToStorage(annotations: Map<string, Annotation>): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    // Persist only locally-authored pins; peers' synced pins are session-only.
-    const arr = Array.from(annotations.values()).filter((a) => !a.remote);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
-  } catch (err) {
-    // Quota exceeded / private mode — annotations stay in memory but
-    // the warning makes the failure debuggable.
-    console.warn(`[annotations] failed to persist to ${STORAGE_KEY}`, err);
-  }
-}
-
 // ── Slice ────────────────────────────────────────────────────────────
 
 export const createAnnotationsSlice: StateCreator<AnnotationsSlice & CollabBridgeView, [], [], AnnotationsSlice> = (
   set,
   get,
-) => ({
-  annotations: loadFromStorage(),
-  draft: null,
-  selectedAnnotationId: null,
+) => {
+  const pendingUpserts = new Map<string, Annotation>();
+  const pendingDeletes = new Set<string>();
+  const pending: PendingAnnotationOps = { upserts: pendingUpserts, deletes: pendingDeletes };
+  const clearPending = (): void => {
+    pendingUpserts.clear();
+    pendingDeletes.clear();
+  };
 
-  beginDraft: (position, entityExpressId, modelId) => {
-    set({
-      draft: {
-        draftId: generateId('draft'),
-        position,
-        entityExpressId,
-        modelId,
-      },
-      // Drafting opens its own input — close any open popover first
-      // so the two pieces of UI don't fight for focus.
-      selectedAnnotationId: null,
-    });
-  },
+  return {
+    annotations: loadInitialAnnotations(),
+    draft: null,
+    selectedAnnotationId: null,
 
-  commitDraft: (note) => {
-    const draft = get().draft;
-    if (!draft) return null;
-    const clamped = clampNote(note);
-    if (clamped.length === 0) {
-      set({ draft: null });
-      return null;
-    }
-    const id = generateId('ann');
-    const now = Date.now();
-    // Stamp author from the (always-present) collab identity so the pin carries
-    // attribution whether or not we're currently in a room.
-    const identity = get().collabIdentity;
-    const annotation: Annotation = {
-      id,
-      position: draft.position,
-      note: clamped,
-      entityExpressId: draft.entityExpressId,
-      modelId: draft.modelId,
-      createdAt: now,
-      updatedAt: now,
-      authorId: identity?.id,
-      authorName: identity?.name,
-      authorColor: identity?.color,
-    };
-    set((state) => {
-      const next = new Map(state.annotations);
-      next.set(id, annotation);
-      saveToStorage(next);
-      return {
-        annotations: next,
-        draft: null,
+    beginDraft: (position, entityExpressId, modelId) => {
+      set({
+        draft: {
+          draftId: generateId('draft'),
+          position,
+          entityExpressId,
+          modelId,
+        },
+        // Drafting opens its own input — close any open popover first
+        // so the two pieces of UI don't fight for focus.
         selectedAnnotationId: null,
-      };
-    });
-    // Mirror into the shared room (no-op when not in a session / no permission).
-    get().mirrorAnnotationUpsert?.(annotation);
-    return id;
-  },
+      });
+    },
 
-  cancelDraft: () => {
-    set({ draft: null });
-  },
-
-  updateAnnotation: (id, note) => {
-    set((state) => {
-      const existing = state.annotations.get(id);
-      if (!existing) return {};
+    commitDraft: (note) => {
+      const draft = get().draft;
+      if (!draft) return null;
       const clamped = clampNote(note);
       if (clamped.length === 0) {
-        // Deleting via empty note feels surprising — keep the
-        // annotation but with an empty body so the user can choose
-        // to delete via the trash icon explicitly.
-        const next = new Map(state.annotations);
-        next.set(id, { ...existing, note: '', updatedAt: Date.now() });
-        saveToStorage(next);
-        return { annotations: next };
+        set({ draft: null });
+        return null;
       }
-      const next = new Map(state.annotations);
-      next.set(id, { ...existing, note: clamped, updatedAt: Date.now() });
-      saveToStorage(next);
-      return { annotations: next };
-    });
-    // Mirror the edited pin to the room (works for your own and, with permission,
-    // a peer's pin). No-op without a session.
-    const updated = get().annotations.get(id);
-    if (updated) get().mirrorAnnotationUpsert?.(updated);
-  },
-
-  removeAnnotation: (id) => {
-    const existed = get().annotations.has(id);
-    set((state) => {
-      if (!state.annotations.has(id)) return {};
-      const next = new Map(state.annotations);
-      next.delete(id);
-      saveToStorage(next);
-      return {
-        annotations: next,
-        selectedAnnotationId: state.selectedAnnotationId === id ? null : state.selectedAnnotationId,
+      const id = generateId('ann');
+      const now = Date.now();
+      // Stamp author from the (always-present) collab identity so the pin carries
+      // attribution whether or not we're currently in a room.
+      const identity = get().collabIdentity;
+      const annotation: Annotation = {
+        id,
+        position: draft.position,
+        note: clamped,
+        entityExpressId: draft.entityExpressId,
+        modelId: draft.modelId,
+        createdAt: now,
+        updatedAt: now,
+        authorId: identity?.id,
+        authorName: identity?.name,
+        authorColor: identity?.color,
       };
-    });
-    // Propagate the deletion to the room (gated by permission inside the mirror).
-    if (existed) get().mirrorAnnotationDelete?.(id);
-  },
+      set((state) => {
+        pendingDeletes.delete(id);
+        const res = applyAnnotationStorageDelta({ kind: 'upsert', annotation }, pending);
+        let next: Map<string, Annotation>;
+        if (res.ok && res.stored) {
+          clearPending();
+          next = mergeWithRemoteAnnotations(state.annotations, res.stored);
+        } else {
+          if (!res.ok) pendingUpserts.set(id, annotation);
+          next = new Map(state.annotations);
+          next.set(id, annotation);
+        }
+        return {
+          annotations: next,
+          draft: null,
+          selectedAnnotationId: null,
+        };
+      });
+      // Mirror into the shared room (no-op when not in a session / no permission).
+      get().mirrorAnnotationUpsert?.(annotation);
+      return id;
+    },
 
-  selectAnnotation: (id) => {
-    set({ selectedAnnotationId: id });
-  },
+    cancelDraft: () => {
+      set({ draft: null });
+    },
 
-  clearAllAnnotations: () => {
-    saveToStorage(new Map());
-    set({ annotations: new Map(), draft: null, selectedAnnotationId: null });
-  },
+    updateAnnotation: (id, note) => {
+      set((state) => {
+        const existing = state.annotations.get(id);
+        if (!existing) return {};
+        // Deleting via empty note feels surprising — keep the annotation with an
+        // empty body so the user deletes explicitly via the trash icon.
+        const clamped = clampNote(note);
+        const updated: Annotation = { ...existing, note: clamped.length === 0 ? '' : clamped, updatedAt: Date.now() };
+        const localNext = new Map(state.annotations);
+        localNext.set(id, updated);
+        if (updated.remote) {
+          pendingUpserts.delete(id);
+        } else {
+          pendingDeletes.delete(id);
+        }
+        const res = applyAnnotationStorageDelta({ kind: 'upsert', annotation: updated }, pending);
+        let next: Map<string, Annotation>;
+        if (res.ok && res.stored) {
+          clearPending();
+          next = mergeWithRemoteAnnotations(localNext, res.stored);
+        } else {
+          if (!res.ok && !updated.remote) pendingUpserts.set(id, updated);
+          next = localNext;
+        }
+        return {
+          annotations: next,
+          selectedAnnotationId: state.selectedAnnotationId && !next.has(state.selectedAnnotationId)
+            ? null
+            : state.selectedAnnotationId,
+        };
+      });
+      // Mirror the edited pin to the room (works for your own and, with permission,
+      // a peer's pin). No-op without a session.
+      const updated = get().annotations.get(id);
+      if (updated) get().mirrorAnnotationUpsert?.(updated);
+    },
 
-  upsertRemoteAnnotation: (annotation) => {
-    set((state) => {
-      const next = new Map(state.annotations);
-      next.set(annotation.id, annotation);
-      // Always persist: saveToStorage itself filters to non-remote entries, so
-      // this both (a) writes a non-remote upsert (a peer's edit to one of OUR
-      // pins arrives as non-remote) and (b) cleans up any stale storage entry
-      // left over from a previously-local pin whose id now flips to remote —
-      // skipping the write on `annotation.remote` would leave that old local
-      // version resurrecting on the next `loadFromStorage()`.
-      saveToStorage(next);
-      return { annotations: next };
-    });
-  },
+    removeAnnotation: (id) => {
+      const existed = get().annotations.has(id);
+      set((state) => {
+        const existing = state.annotations.get(id);
+        if (!existing) return {};
+        const localNext = new Map(state.annotations);
+        localNext.delete(id);
+        pendingUpserts.delete(id);
+        const res = applyAnnotationStorageDelta({ kind: 'delete', id }, pending);
+        let next: Map<string, Annotation>;
+        if (res.ok && res.stored) {
+          clearPending();
+          next = mergeWithRemoteAnnotations(localNext, res.stored);
+        } else {
+          if (!res.ok && !existing.remote) pendingDeletes.add(id);
+          next = localNext;
+        }
+        return {
+          annotations: next,
+          selectedAnnotationId: state.selectedAnnotationId && !next.has(state.selectedAnnotationId)
+            ? null
+            : state.selectedAnnotationId,
+        };
+      });
+      // Propagate the deletion to the room (gated by permission inside the mirror).
+      if (existed) get().mirrorAnnotationDelete?.(id);
+    },
 
-  removeRemoteAnnotation: (id) => {
-    set((state) => {
-      const existing = state.annotations.get(id);
-      if (!existing) return {};
-      const next = new Map(state.annotations);
-      next.delete(id);
-      // Always persist: saveToStorage filters to non-remote entries itself, so
-      // this both (a) removes a non-remote pin's storage entry (a peer's
-      // edit/delete of one of OUR pins arrives as non-remote, and it was
-      // persisted, so the deletion must be too, or it resurrects on the next
-      // `loadFromStorage()`) and (b) cleans up any stale storage entry left
-      // over from before this id's `remote` flag flipped to true — a guard on
-      // `existing.remote` here would skip that cleanup. A pin that was never
-      // persisted (never non-remote) is simply a no-op write.
-      saveToStorage(next);
-      return {
-        annotations: next,
-        selectedAnnotationId: state.selectedAnnotationId === id ? null : state.selectedAnnotationId,
-      };
-    });
-  },
-});
+    selectAnnotation: (id) => {
+      set({ selectedAnnotationId: id });
+    },
+
+    clearAllAnnotations: () => {
+      clearPending();
+      applyAnnotationStorageDelta({ kind: 'clear' });
+      set({ annotations: new Map(), draft: null, selectedAnnotationId: null });
+    },
+
+    syncAnnotationsFromStorage: () => {
+      const read = readAnnotationsStorage();
+      if (!read.ok) {
+        reportAnnotationPersistenceFailure(read.failure);
+        return;
+      }
+      set((state) => {
+        const next = mergeWithRemoteAnnotations(state.annotations, read.annotations, pending);
+        return {
+          annotations: next,
+          selectedAnnotationId: state.selectedAnnotationId && !next.has(state.selectedAnnotationId)
+            ? null
+            : state.selectedAnnotationId,
+        };
+      });
+    },
+
+    upsertRemoteAnnotation: (annotation) => {
+      set((state) => {
+        const localNext = new Map(state.annotations);
+        localNext.set(annotation.id, annotation);
+        pendingDeletes.delete(annotation.id);
+        if (annotation.remote) {
+          pendingUpserts.delete(annotation.id);
+        }
+        // Apply as a per-pin delta: writes non-remote upserts (a peer's edit of
+        // our pin) and removes any stale local entry when a pin flips to remote.
+        const res = applyAnnotationStorageDelta({ kind: 'upsert', annotation }, pending);
+        let next: Map<string, Annotation>;
+        if (res.ok && res.stored) {
+          clearPending();
+          next = mergeWithRemoteAnnotations(localNext, res.stored);
+        } else {
+          if (!res.ok && !annotation.remote) pendingUpserts.set(annotation.id, annotation);
+          next = localNext;
+        }
+        return { annotations: next };
+      });
+    },
+
+    removeRemoteAnnotation: (id) => {
+      set((state) => {
+        const existing = state.annotations.get(id);
+        if (!existing) return {};
+        const localNext = new Map(state.annotations);
+        localNext.delete(id);
+        pendingUpserts.delete(id);
+        // Remove any persisted entry (including a stale entry from before the pin
+        // flipped remote); a purely-remote pin absent from storage is a no-op.
+        const res = applyAnnotationStorageDelta({ kind: 'delete', id }, pending);
+        let next: Map<string, Annotation>;
+        if (res.ok && res.stored) {
+          clearPending();
+          next = mergeWithRemoteAnnotations(localNext, res.stored);
+        } else {
+          if (!res.ok && !existing.remote) pendingDeletes.add(id);
+          next = localNext;
+        }
+        return {
+          annotations: next,
+          selectedAnnotationId: state.selectedAnnotationId && !next.has(state.selectedAnnotationId)
+            ? null
+            : state.selectedAnnotationId,
+        };
+      });
+    },
+  };
+};

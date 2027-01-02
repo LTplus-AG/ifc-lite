@@ -33,7 +33,11 @@ export function schemaAttributeNames(schema: ModelSchema, type: string): readonl
  * for an unknown class.
  */
 export function resolveAttributeNames(type: string, schema?: ModelSchema): readonly string[] | undefined {
-  return resolveSchemaEntityAttributeNames(type, schema);
+  // IFCX slots follow the parser's pinned IFC4 layout, then the cross-schema
+  // fallback. Public data lookups keep their documented IFC5 → IFC4X3 layout.
+  // These three IFC4.3 leaves share the bundled supertype's slots (#860).
+  const canonical = /^IFC(SOLID|VOID|WATER)STRATUM$/i.test(type) ? 'IfcGeotechnicalStratum' : type;
+  return resolveSchemaEntityAttributeNames(canonical, schema === 'IFC5' ? 'IFC4' : schema);
 }
 
 /** Every bundled schema's attribute names for `type`, newest schema first. */

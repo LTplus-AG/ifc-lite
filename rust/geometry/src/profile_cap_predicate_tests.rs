@@ -150,3 +150,52 @@ fn issue_7631_aligned_hole_deficit_preserves_representable_earcut_output() {
         "exact integer outer-minus-holes domain"
     );
 }
+
+/// #14671. The high point has a real ear in f64 but lands on its
+/// neighbours' line in the stored cap. Both clipping that ear and skipping
+/// the corner leave the two vertical wall strips without partners.
+#[test]
+fn a_flattened_ear_keeps_both_side_edges() {
+    let rim = [0., 0., 4., 0., 4., 1., 2., 1. + f64::EPSILON, 0., 1.];
+    let collapsed = [0, 1, 2, 0, 2, 4, 2, 3, 4];
+    for input in [&collapsed[..], &collapsed[..6]] {
+        let cap = super::recover_missing_boundaries(&rim, &[], input).unwrap();
+        assert_eq!(cap.len(), 9);
+        assert_eq!(unrepresentable_face(&rim, &cap), Some(false));
+        let mut boundary = Vec::new();
+        for t in cap.chunks_exact(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if let Some(i) = boundary.iter().position(|&edge| edge == (b, a)) {
+                    boundary.swap_remove(i);
+                } else {
+                    boundary.push((a, b));
+                }
+            }
+        }
+        boundary.sort_unstable();
+        assert_eq!(boundary, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0)]);
+    }
+    let good = [0, 1, 2, 0, 2, 3, 0, 3, 4];
+    assert!(super::recover_missing_boundaries(&rim, &[], &good).is_none());
+}
+
+/// On the 200 mm wall, joining the short subdivision to the far bottom
+/// corner gives an altitude below the cleanup grid even with nonzero area.
+#[test]
+fn a_short_straight_subdivision_survives_the_cap_cleanup_14671() {
+    let rim = [0., 0., 6.736, 0., 6.736, 0.2, 4.026958, 0.2, 4.026694, 0.2, 0., 0.2];
+    let shallow = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5];
+    let cap = super::recover_missing_boundaries(&rim, &[], &shallow).unwrap();
+    let survives = |indices: &[usize]| {
+        let mut mesh = crate::Mesh::new();
+        for p in rim.chunks_exact(2) {
+            mesh.positions.extend([p[0] as f32, p[1] as f32, 0.]);
+        }
+        mesh.indices.extend(indices.iter().map(|&i| i as u32));
+        mesh.clean_degenerate();
+        mesh.triangle_count() == 4
+    };
+    assert!(!survives(&shallow));
+    assert!(survives(&cap));
+    assert!(cap.chunks_exact(3).any(|t| t.contains(&3) && t.contains(&4)));
+}

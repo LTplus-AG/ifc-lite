@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { formatLocaleNumber, useTranslation } from '@/i18n';
 import type { LatLon } from '@/lib/geo/reproject';
-import { groundInModelFrame } from '@/lib/geo/cesium-placement';
+import { groundInModelFrame } from '@/lib/geo/ground-in-model-frame';
 import type { GroundHeight } from '@/lib/geo/ground-height';
 import { GroundHeightNote } from './ground-height-note';
 

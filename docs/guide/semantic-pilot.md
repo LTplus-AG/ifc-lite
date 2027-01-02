@@ -1,6 +1,6 @@
 # Linked records and semantic queries
 
-Open **Linked records** from the viewer's workspace panel browser. Choose
+Open **Linked records** from the viewer's workspace panel browser (see also [Semantic Headless Tools](semantic-headless.md), [Semantic Profiles](semantic-profiles.md), and [Viewer Assistant: Linked-records assistance](viewer-assistant.md#linked-records-assistance)). Choose
 **Load pilot models and records** to load two original IFC door models through
 the canonical viewer loader, and associate their revision identifiers. The
 models deliberately reuse GlobalIds; their positions differ by three metres.
@@ -209,7 +209,8 @@ targets. Neither representation proves issuer trust or regulatory compliance.
 ## Reproduce assets and endpoints
 
 From the repository root, after installing dependencies and building workspace
-packages:
+packages, including the WASM runtime (`pnpm build:wasm`, or
+`pnpm build:wasm:fetch` when a published runtime matches your checkout):
 
 ```bash
 pnpm exec tsx --tsconfig apps/viewer/tsconfig.json apps/viewer/scripts/semantic-pilot.ts /tmp/ifc-lite-semantic-pilot

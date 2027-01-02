@@ -30,7 +30,7 @@ import { centredRectOutline, prismGhostMesh, rectOutline, segmentOutline } from 
 import { buildStoreyWorkplane, elementStoreyId, isWorkplane } from '@/lib/commands/modeling/workplane';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import { transformedGhosts, type TransformSelection } from '@/lib/commands/modeling/commands/element-transform-shared';
-import { planElementTransform } from '@/lib/element-transform/plan';
+import { planElementTransform, planPlacementTransform } from '@/lib/element-transform/plan';
 import { readWallMetres } from '@/store/slices/mutation-wall-resize';
 import { authoringCopyGhosts } from './model-authoring-copy-ghost';
 import { authoredElementOf, type ElementId } from './model-authoring-native';
@@ -130,14 +130,16 @@ function transformGhosts(state: ViewerState, batch: ModelAuthoringBatch, row: Au
   const reader = authoringReader(state, row.modelId!);
   const target = row.resolved.target!;
   if (!reader) return [];
-  const plan = planElementTransform({ dataStore: reader.dataStore, view: reader.view, selected: [target], storeyOf: (e) => elementStoreyId(state, reader.modelId, e) });
+  const op = row.op;
+  const input = { dataStore: reader.dataStore, view: reader.view, selected: [target], storeyOf: (e: number) => elementStoreyId(state, reader.modelId, e) };
+  const plan = op.op === 'element.delete' ? planElementTransform(input)
+    : planPlacementTransform(input, () => op.op === 'element.rotate' ? 'rotate' : 'move');
   const root = plan.roots.find((r) => r.expressId === target);
   const wp = root ? plane(state, reader.modelId, root.storeyId) : null;
   if (!root || !wp) return [];
   const moved = [...plan.roots.map((r) => r.expressId), ...plan.carried];
   const selection: TransformSelection = { modelId: reader.modelId, ids: [target], refusal: null,
     movedGlobalIds: moved.map((e) => toGlobalIdFromModels(state.models, reader.modelId, e)) };
-  const op = row.op;
   const origin = wp.localToRender([0, 0, 0]);
   if (op.op === 'element.move') {
     return transformedGhosts(state, selection, { kind: 'move', from: origin, to: wp.localToRender([toMetres(batch, op.delta[0]), toMetres(batch, op.delta[1]), 0]) }, wp.plane.normal, id);
@@ -173,7 +175,7 @@ export function authoringGhosts(state: ViewerState, preview: ModelAuthoringPrevi
         const a = row.resolved.alignment;
         if (a?.geometry) {
           const target = authoringReader(state, row.modelId);
-          const plan = target ? planElementTransform({ ...target, selected: a.targets, storeyOf: () => a.storeyId }) : null;
+          const plan = target ? planPlacementTransform({ ...target, selected: a.targets, storeyOf: () => a.storeyId }, () => 'move') : null;
           meshes.push(...alignmentGhosts({ ...a, reference: a.reference, boxes: a.geometry.boxes, mode: row.op.mode, hover: null, carried: plan?.carried }, a.geometry.plane, id));
         }
         break;

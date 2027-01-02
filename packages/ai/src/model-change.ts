@@ -140,6 +140,6 @@ export const MODEL_DATA_CHANGE_OUTPUT_GUIDANCE =
   'When asked to prepare corrections, return only JSON {"version":1,"kind":"model.changes","title":"Short title",'
   + '"rationale":"Why","changes":[{"op":"property.set","target":{"globalId":"<22-char GlobalId>"},"pset":"Pset_WallCommon",'
   + '"name":"FireRating","expected":null,"value":"EI60"}]}. Ops: property.set, property.delete (expected = current value), '
-  + 'quantity.set (qset, name, numeric expected/value), attribute.set (Name, Description, ObjectType or Tag). '
+  + 'quantity.set (qset, name, numeric expected/value), attribute.set (Name, Description, ObjectType or Tag; pass "$" to clear an optional attribute). '
   + '"expected" must be the value shown in the evidence (null when absent). Use only GlobalIds from the evidence; '
   + 'never invent values the user did not ask for. The user reviews every change before anything is applied. ';

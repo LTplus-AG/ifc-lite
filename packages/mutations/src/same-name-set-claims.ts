@@ -25,6 +25,8 @@
  */
 
 import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
+import { ownPropertyRow } from './snapshot-attribute-value.js';
+import type { PropertyMutation } from './types.js';
 import {
   deleteSurvivesOnInstance, memberHiddenByRemoval, renameHiddenIds,
   type DeleteIdentity, type RenameHiddenIds,
@@ -89,6 +91,13 @@ export function setPropertyMutations<Mut>(
     if (mutation) rows.push([key.slice(prefix.length), mutation]);
   }
   return rows;
+}
+
+/** The same rows for a caller outside the overlay, which may change a list it reads (#15628). */
+export function ownedSetPropertyMutations(
+  ...read: Parameters<typeof setPropertyMutations<PropertyMutation>>
+): ReturnType<typeof setPropertyMutations<PropertyMutation>> {
+  return setPropertyMutations(...read).map(([name, row]) => [name, ownPropertyRow(row)] as const);
 }
 
 /** Native member ids removed or live-claimed by rename mutations targeting `setName` on `entityId`. */

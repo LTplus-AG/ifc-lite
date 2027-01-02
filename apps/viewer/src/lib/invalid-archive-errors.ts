@@ -2,6 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+const ARCHIVE_PREFIX = /^This (?:\.ifcZIP|\[model\]|\[file\]) archive/;
+
+/** The refusal of an entry whose bytes fail their checksum (#14998). The file
+ *  is a bad copy, so its guidance differs from the other refusals. */
+export function isDamagedArchiveError(message: string): boolean {
+  return ARCHIVE_PREFIX.test(message.trim()) &&
+    /^This archive's extracted entry "[\s\S]*" is damaged: its content does not match its checksum\. Copy or download the file again\.$/
+      .test(message.trim().replace(ARCHIVE_PREFIX, 'This archive'));
+}
+
 /**
  * Only the parser's archive-content refusals belong here. Both anchors
  * matter: analytics downgrades this family, so quoting a refusal inside an
@@ -10,9 +20,9 @@
  * analytics messages retain their classification after filename scrubbing.
  */
 export function isInvalidArchiveError(message: string): boolean {
-  const prefix = /^This (?:\.ifcZIP|\[model\]|\[file\]) archive/;
-  if (!prefix.test(message.trim())) return false;
-  const body = message.trim().replace(prefix, 'This archive');
+  if (isDamagedArchiveError(message)) return true;
+  if (!ARCHIVE_PREFIX.test(message.trim())) return false;
+  const body = message.trim().replace(ARCHIVE_PREFIX, 'This archive');
   return (
     /^This archive contains no \.ifc\/\.ifcxml entry — nothing to parse\.$/.test(body) ||
     /^This archive contains (?:[2-9]\d*|1\d+) model files \([\s\S]*\) — expected exactly one\.$/.test(body) ||

@@ -12,20 +12,18 @@
  * - Scale and paper size handling
  */
 
-import { escapeXml, entityIdAttr, svgNum } from './xml-escape.js';
-import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type Point2D, type Bounds2D } from './types.js';
+import { escapeXml } from './xml-escape.js';
+import type { Drawing2D, DrawingLine, DrawingPolygon, Bounds2D } from './types.js';
 import { createHatchPatternDefs } from './svg-hatch-patterns.js';
 import {
   getLineStyle,
-  getHatchPattern,
   PAPER_SIZES,
   COMMON_SCALES,
   type PaperSize,
   type DrawingScale,
-  type HatchPattern,
 } from './styles.js';
 import {
-  computeTransform, scaleLabel, sheetFlipsX, sheetFlipsY, transformPoint, type Transform2D,
+  computeTransform, scaleLabel, sheetFlipsX, sheetFlipsY, transformPoint,
 } from './svg-transform.js';
 import { createPlanSymbolLayer } from './svg-plan-symbols.js';
 import { createAnnotationTextLayer } from './svg-annotation-text.js';
@@ -35,6 +33,7 @@ import { gridSymbolLayerSvg } from './grid-symbols.js';
 import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
 import { createSvgUnderlayLayer, type SVGUnderlayOptions } from './svg-underlay-layer.js';
+import { renderSvgHatchingLayer, renderSvgLineLayer, type LineStyleCache } from './svg-geometry-layers.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -118,62 +117,76 @@ export class SVGExporter {
       showTitleBlock ? 65 : 0,
     );
 
-    // Build SVG
-    let svg = this.createHeader(paperSize, backgroundColor);
-    svg += this.createDefs();
+    const parts: string[] = [
+      this.createHeader(paperSize, backgroundColor),
+      this.createDefs(),
+    ];
 
     // Layer: DXF reference underlays (bottom-most, issue #1782)
-    for (const underlayOptions of underlays) {
-      svg += createSvgUnderlayLayer(underlayOptions, transform);
+    for (let i = 0; i < underlays.length; i++) {
+      parts.push(createSvgUnderlayLayer(underlays[i], transform));
     }
 
     // Layer: Hatching (bottom)
     if (showHatching && drawing.cutPolygons.length > 0) {
-      svg += this.createHatchingLayer(drawing.cutPolygons, transform);
+      parts.push(renderSvgHatchingLayer(drawing.cutPolygons, transform));
     }
-    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => transformPoint(p, transform), 0.18); // authored fills, under the linework
+    parts.push(createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => transformPoint(p, transform), 0.18)); // authored fills, under the linework
 
-    // Layer: Hidden lines
-    if (showHiddenLines) {
-      const hiddenLines = drawing.lines.filter((l) => l.visibility === 'hidden');
-      if (hiddenLines.length > 0) {
-        svg += this.createLineLayer('hidden-lines', hiddenLines, transform, 'Hidden Lines');
+    // Partition lines into SVG layers in a single pass.
+    const hiddenLines: DrawingLine[] = [];
+    const projectionLines: DrawingLine[] = [];
+    const featureLines: DrawingLine[] = [];
+    const cutLines: DrawingLine[] = [];
+    const lines = drawing.lines;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (l.visibility === 'hidden') {
+        if (showHiddenLines) hiddenLines.push(l);
+      } else {
+        const cat = l.category;
+        if (cat === 'projection') projectionLines.push(l);
+        else if (cat === 'silhouette' || cat === 'crease' || cat === 'boundary') featureLines.push(l);
+        else if (cat === 'cut') cutLines.push(l);
       }
     }
 
+    const lineStyleCache: LineStyleCache = new Map();
+
+    // Layer: Hidden lines
+    if (hiddenLines.length > 0) {
+      parts.push(renderSvgLineLayer('hidden-lines', hiddenLines, transform, 'Hidden Lines', lineStyleCache));
+    }
+
     // Layer: Projection lines
-    const projectionLines = drawing.lines.filter(
-      (l) => l.category === 'projection' && l.visibility !== 'hidden'
-    );
     if (projectionLines.length > 0) {
-      svg += this.createLineLayer('projection-lines', projectionLines, transform, 'Projection');
+      parts.push(renderSvgLineLayer('projection-lines', projectionLines, transform, 'Projection', lineStyleCache));
     }
 
     // Layer: Silhouettes and creases
-    const featureLines = drawing.lines.filter((l) =>
-      (l.category === 'silhouette' || l.category === 'crease' || l.category === 'boundary') && l.visibility !== 'hidden');
     if (featureLines.length > 0) {
-      svg += this.createLineLayer('feature-lines', featureLines, transform, 'Feature Edges');
+      parts.push(renderSvgLineLayer('feature-lines', featureLines, transform, 'Feature Edges', lineStyleCache));
     }
 
     // Layer: Cut lines (top)
-    const cutLines = drawing.lines.filter((l) => l.category === 'cut' && l.visibility !== 'hidden');
     if (cutLines.length > 0) {
-      svg += this.createLineLayer('cut-lines', cutLines, transform, 'Cut Lines');
+      parts.push(renderSvgLineLayer('cut-lines', cutLines, transform, 'Cut Lines', lineStyleCache));
     }
-    svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform);
-    svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => transformPoint(p, transform));
-    svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => transformPoint(p, transform), transform.scale, getLineStyle('projection').weight);
-    svg += createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
+    parts.push(
+      createPlanSymbolLayer(drawing.planSymbols ?? [], transform),
+      createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => transformPoint(p, transform)),
+      gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => transformPoint(p, transform), transform.scale, getLineStyle('projection').weight),
+      createLevelMarkerLayer(drawing.levelMarkers ?? [], transform),
+    );
 
     // Title block
     if (showTitleBlock) {
-      svg += this.createTitleBlock(paperSize, title, projectName, scaleLabel(scale, transform));
+      parts.push(this.createTitleBlock(paperSize, title, projectName, scaleLabel(scale, transform)));
     }
 
-    svg += '</svg>';
+    parts.push('</svg>');
 
-    return svg;
+    return parts.join('');
   }
 
   /**
@@ -189,12 +202,12 @@ export class SVGExporter {
 
     const transform = computeTransform(bounds, paperSize, scale, padding);
 
-    let svg = this.createHeader(paperSize, backgroundColor);
-    svg += this.createDefs();
-    svg += this.createHatchingLayer(polygons, transform);
-    svg += '</svg>';
-
-    return svg;
+    return [
+      this.createHeader(paperSize, backgroundColor),
+      this.createDefs(),
+      renderSvgHatchingLayer(polygons, transform),
+      '</svg>',
+    ].join('');
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -214,125 +227,6 @@ export class SVGExporter {
 
   private createDefs(): string {
     return `  <defs>\n${createHatchPatternDefs()}  </defs>\n`;
-  }
-
-  private createLineLayer(
-    id: string,
-    lines: DrawingLine[],
-    transform: Transform2D,
-    label: string
-  ): string {
-    let layer = `  <g id="${id}" inkscape:label="${label}" inkscape:groupmode="layer">\n`;
-
-    for (const line of lines) {
-      layer += this.renderLine(line, transform);
-    }
-
-    layer += '  </g>\n';
-    return layer;
-  }
-
-  private renderLine(line: DrawingLine, transform: Transform2D): string {
-    const style = getLineStyle(styleCategoryOf(line), line.ifcType);
-    const p0 = transformPoint(line.line.start, transform);
-    const p1 = transformPoint(line.line.end, transform);
-
-    const dashArray =
-      style.dashPattern.length > 0 ? ` stroke-dasharray="${style.dashPattern.join(' ')}"` : '';
-
-    return `    <line x1="${svgNum(p0.x)}" y1="${svgNum(p0.y)}" x2="${svgNum(p1.x)}" y2="${svgNum(p1.y)}"
-          stroke="${escapeXml(style.color)}" stroke-width="${style.weight}"
-          stroke-linecap="${style.lineCap}"${dashArray}
-          ${entityIdAttr(line.entityId)} data-ifc-type="${escapeXml(line.ifcType)}"/>\n`;
-  }
-
-  private createHatchingLayer(
-    polygons: DrawingPolygon[],
-    transform: Transform2D
-  ): string {
-    let layer = '  <g id="hatching" inkscape:label="Hatching" inkscape:groupmode="layer">\n';
-
-    const drawableRing = (ring: Point2D[]): boolean => ring.length > 0 && ring.every(point => {
-      const paper = transformPoint(point, transform);
-      return Number.isFinite(paper.x) && Number.isFinite(paper.y);
-    });
-
-    for (const polygon of polygons) {
-      const pattern = getHatchPattern(polygon.ifcType);
-      if (pattern.type === 'none' || !drawableRing(polygon.polygon.outer)) continue;
-
-      // Leave out a hole that does not map to finite paper points (#11467).
-      const holes = polygon.polygon.holes.filter(drawableRing);
-      const drawable = holes.length === polygon.polygon.holes.length
-        ? polygon
-        : { ...polygon, polygon: { outer: polygon.polygon.outer, holes } };
-      // The `<pattern>` fill is the whole hatch; adding HatchGenerator lines drew it twice (#12641).
-      layer += this.renderPolygon(drawable, transform, pattern);
-    }
-
-    layer += '  </g>\n';
-    return layer;
-  }
-
-  private renderPolygon(
-    polygon: DrawingPolygon,
-    transform: Transform2D,
-    pattern: HatchPattern
-  ): string {
-    const pathData = this.polygonToPath(polygon.polygon, transform);
-
-    let fill: string;
-    if (pattern.type === 'solid') {
-      fill = pattern.fillColor || '#CCCCCC';
-    } else if (pattern.type === 'glass') {
-      fill = pattern.fillColor || 'rgba(200, 230, 255, 0.3)';
-    } else if (pattern.type === 'none') {
-      fill = 'none';
-    } else {
-      // Use pattern fill
-      fill = `url(#hatch-${pattern.type})`;
-    }
-
-    const ids = `${entityIdAttr(polygon.entityId)} data-ifc-type="${escapeXml(polygon.ifcType)}"`.trimStart();
-    const stroke = `stroke="${escapeXml(pattern.strokeColor)}" stroke-width="${pattern.lineWeight}"`;
-    if (!polygon.outline) return `    <path d="${pathData}" fill="${fill}"\n          ${stroke}\n          ${ids}/>\n`;
-    // Joined with a like cut it touches: filled whole, stroked only where it is the joined region's outline.
-    const runs = polygon.outline.map(({ points, closed }) => points.map((point, i) => {
-      const p = transformPoint(point, transform);
-      return `${i === 0 ? 'M' : 'L'} ${svgNum(p.x)} ${svgNum(p.y)}`;
-    }).join(' ') + (closed ? ' Z' : '')).join(' ');
-    return `    <path d="${pathData}" fill="${fill}" stroke="none" ${ids}/>\n`
-      + (runs ? `    <path d="${runs}" fill="none" ${stroke} stroke-linecap="round" ${ids} data-ifc-outline="joined"/>\n` : '');
-  }
-
-  private polygonToPath(polygon: { outer: Point2D[]; holes: Point2D[][] }, transform: Transform2D): string {
-    let path = '';
-
-    // Outer boundary
-    if (polygon.outer.length > 0) {
-      const first = transformPoint(polygon.outer[0], transform);
-      path += `M ${svgNum(first.x)} ${svgNum(first.y)}`;
-      for (let i = 1; i < polygon.outer.length; i++) {
-        const p = transformPoint(polygon.outer[i], transform);
-        path += ` L ${svgNum(p.x)} ${svgNum(p.y)}`;
-      }
-      path += ' Z';
-    }
-
-    // Holes
-    for (const hole of polygon.holes) {
-      if (hole.length > 0) {
-        const first = transformPoint(hole[0], transform);
-        path += ` M ${svgNum(first.x)} ${svgNum(first.y)}`;
-        for (let i = 1; i < hole.length; i++) {
-          const p = transformPoint(hole[i], transform);
-          path += ` L ${svgNum(p.x)} ${svgNum(p.y)}`;
-        }
-        path += ' Z';
-      }
-    }
-
-    return path;
   }
 
   private createTitleBlock(

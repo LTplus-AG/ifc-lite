@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { StepExportResult } from '@ifc-lite/export';
+import type { StepExportResult, ExportWarningDetail } from '@ifc-lite/export';
 import { StepTokenizer } from '@ifc-lite/parser';
 
 /** Which of `ids` the STEP file has a record for. */
@@ -10,6 +10,10 @@ function recordsIn(content: Uint8Array, ids: ReadonlySet<number>): Set<number> {
   const found = new Set<number>();
   for (const { expressId } of new StepTokenizer(content).scanEntitiesFast()) if (ids.has(expressId)) found.add(expressId);
   return found;
+}
+
+export interface SectionWarningDetail extends ExportWarningDetail {
+  section?: { kept: number; total: number; ids: string };
 }
 
 /** Kept elements a line names before it only counts the rest. */
@@ -54,11 +58,17 @@ export function statsAfterSectionCut<S extends StepExportResult['stats']>(stats:
   const groupLines = new Set(stats.recordWarnings?.flatMap(({ message, elementGroup }) => elementGroup ? [message] : []));
   /** Each line about records → how it reads after the cut, or `null` when it no longer applies. */
   const lines = new Map<string, string | null>();
+  const sections = new Map<string, SectionWarningDetail['section']>();
   for (const [message, records] of recordsByLine) {
     const all = [...records].filter((id) => before.has(id));
     const kept = all.filter((id) => after.has(id));
     if (all.length > 0 && kept.length === 0) lines.set(message, null);
-    else if (groupLines.has(message) && kept.length < all.length) lines.set(message, `${message} ${keptElements(kept, all.length)}`);
+    else if (groupLines.has(message) && kept.length < all.length) {
+      const extended = `${message} ${keptElements(kept, all.length)}`;
+      lines.set(message, extended);
+      const ids = kept.slice(0, NAMED_ELEMENTS).map((id) => `#${id}`).join(', ');
+      sections.set(extended, { kept: kept.length, total: all.length, ids: ids + (kept.length > NAMED_ELEMENTS ? ', …' : '') });
+    }
   }
   const textsAfter = (messages: readonly string[]) => messages.flatMap((message) => {
     const line = lines.get(message);
@@ -71,6 +81,10 @@ export function statsAfterSectionCut<S extends StepExportResult['stats']>(stats:
   return {
     ...stats,
     warnings: textsAfter(stats.warnings),
+    warningDetails: stats.warningDetails && entriesAfter(stats.warningDetails).map((entry): SectionWarningDetail => {
+      const section = sections.get(entry.message);
+      return section ? { ...entry, section } : entry;
+    }),
     unitWarnings: stats.unitWarnings && textsAfter(stats.unitWarnings),
     recordWarnings: stats.recordWarnings && entriesAfter(stats.recordWarnings),
     changedValues: stats.changedValues && entriesAfter(stats.changedValues),

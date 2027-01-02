@@ -19,6 +19,8 @@
  * the enumeration has that value.
  */
 
+import { IFC_ENTITY_NAMES, type IfcAttributeValue } from '@ifc-lite/data';
+import { stepText } from './_emit-helpers.js';
 import { getSchemaRegistryForVersion, getCanonicalEntityName, type SchemaRegistry, type SchemaEntityNameSnapshot } from '@ifc-lite/parser';
 import type { SpatialAnchorSchema } from './anchor.js';
 
@@ -66,6 +68,26 @@ export function expressPrimitive(registry: SchemaRegistry, type: string): string
   return current.toUpperCase();
 }
 
+// A builder takes decoded text, including a literal '$'. Raw STEP edits use
+// a different convention, where a bare '$' deliberately clears the slot.
+function encodeText(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(item => typeof item === 'string' ? stepText(item) : item);
+  return typeof value === 'string' ? stepText(value) : value;
+}
+
+/** Protect text before walking or rewriting references in a decoded copy.
+ * The EXPRESS declaration decides the kind, including subtype-specific
+ * fields such as IfcDoor.UserDefinedOperationType (#14669). */
+export function copiedAttributes(type: string, values: readonly unknown[], schema?: string): IfcAttributeValue[] {
+  const registry = getSchemaRegistryForVersion(schema === 'IFC2X3' || schema === 'IFC4X3' ? schema : 'IFC4');
+  const canonical = IFC_ENTITY_NAMES[type.toUpperCase()] ?? canonicalEntity(registry, type);
+  const attrs = canonical ? registry.entities[canonical]?.allAttributes : undefined;
+  return values.map((value, index) => {
+    const attr = attrs?.[index];
+    return attr && /^STRING\b/.test(expressPrimitive(registry, attr.type)) ? encodeText(value) : value;
+  }) as IfcAttributeValue[];
+}
+
 export function schemaAttributes(
   registry: SchemaRegistry,
   type: string,
@@ -107,6 +129,6 @@ export function schemaAttributes(
       if (!Number.isFinite(value)) throw new Error(`${op}: ${type}.${attribute.name} must be finite`);
       return primitive === 'REAL' || primitive === 'NUMBER' ? { real: value } : value;
     }
-    return value;
+    return /^STRING\b/.test(primitive) ? encodeText(value) : value;
   });
 }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createSourceSetReader, type IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 
 type SourceSetReaders = {
   [Kind in 'propertySets' | 'quantitySets']?: ReturnType<typeof createSourceSetReader<Kind>>;
@@ -27,7 +28,7 @@ function memoizedRead<Sets>(
   return { readSet, clear: () => sets?.clear() };
 }
 
-function readSourceProperties(store: IfcDataStore): SourceSetReaders['propertySets'] {
+function readSourceProperties(store: IfcDataStore, view?: MutablePropertyView): SourceSetReaders['propertySets'] {
   // The first complex property read can report that the model-wide walk
   // truncated values. Skipping a set must not hide that diagnostic.
   // @raw-entity-enumeration-ok inspect the parsed type index for older source-only stores without a census
@@ -35,12 +36,31 @@ function readSourceProperties(store: IfcDataStore): SourceSetReaders['propertySe
     ? store.dropCensus.byClass.some(entry => entry.type === 'IFCCOMPLEXPROPERTY')
     // The primary type index does not include deferred property atoms.
     : Boolean(store.deferredEntityIndex || store.entityIndex?.byType?.has('IFCCOMPLEXPROPERTY'));
-  return hasComplexProperties ? undefined : createSourceSetReader(store, 'propertySets');
+  if (hasComplexProperties) return undefined;
+  if (view) return (id, name) => view.getForEntity(id, undefined, {
+    asked: typeof name === 'string' ? candidate => candidate === name : name,
+  });
+  return createSourceSetReader(store, 'propertySets');
 }
 
 /** Open each kind on first use. Decoded results are shared only for an active element. */
-export function createNamedSourceSetReader(store: IfcDataStore): (SourceSetReaders & { forElement(id?: number): void }) | undefined {
+export function createNamedSourceSetReader(
+  store: IfcDataStore,
+  view?: MutablePropertyView,
+): (SourceSetReaders & { forElement(id?: number): void }) | undefined {
   if (!store.source?.length) return undefined;
+  if (view) {
+    // The view can be rebound or inherit from an updated source map without
+    // an overlay edit. Let it resolve each live read using its current base.
+    let properties: SourceSetReaders['propertySets'] | null = null;
+    return {
+      forElement: () => undefined,
+      get propertySets() {
+        if (properties === null) properties = readSourceProperties(store, view);
+        return properties;
+      },
+    };
+  }
   let activeId: number | undefined;
   const activeElement = () => activeId;
   const propertyReader = () => {
@@ -53,6 +73,8 @@ export function createNamedSourceSetReader(store: IfcDataStore): (SourceSetReade
   };
   let properties: ReturnType<typeof propertyReader> | null = null;
   let quantities: ReturnType<typeof quantityReader> | null = null;
+  let propertyMap: IfcDataStore['onDemandPropertyMap'];
+  let quantityMap: IfcDataStore['onDemandQuantityMap'];
   const forElement = (id?: number) => {
     if (id === activeId) return;
     properties?.clear();
@@ -62,11 +84,19 @@ export function createNamedSourceSetReader(store: IfcDataStore): (SourceSetReade
   return {
     forElement,
     get propertySets() {
-      if (properties === null) properties = propertyReader();
+      const map = store.onDemandPropertyMap;
+      if (properties === null || map !== propertyMap) {
+        propertyMap = map;
+        properties = propertyReader();
+      }
       return properties?.readSet;
     },
     get quantitySets() {
-      if (quantities === null) quantities = quantityReader();
+      const map = store.onDemandQuantityMap;
+      if (quantities === null || map !== quantityMap) {
+        quantityMap = map;
+        quantities = quantityReader();
+      }
       return quantities?.readSet;
     },
   };

@@ -104,3 +104,34 @@ export function sectionMeasures(
       return null;
   }
 }
+
+/**
+ * Exact prismoidal/Simpson volume and (for solid rectangular and circular
+ * frusta) exact outer and gross surface areas of a linearly tapered linear
+ * element (#15604). Because every supported section area is quadratic in its
+ * linear dimensions, `(length / 6) * (A0 + 4 * Amid + A1)` is exact.
+ */
+export function taperedLinearMeasures(
+  start: ProfileSection,
+  end: ProfileSection,
+  mid: ProfileSection,
+  length: number,
+): { volume: number; outer: number | null; gross: number | null } | null {
+  if (!Number.isFinite(length) || length <= 0 || start.Type !== end.Type || start.Type !== mid.Type) return null;
+  const s0 = sectionMeasures(start, 0, 0);
+  const sm = sectionMeasures(mid, 0, 0);
+  const s1 = sectionMeasures(end, 0, 0);
+  if (!s0 || !sm || !s1) return null;
+  const volume = (length / 6) * (s0.area + 4 * sm.area + s1.area);
+  if (!Number.isFinite(volume) || volume <= 0) return null;
+  if (start.Type === 'Rectangle' && end.Type === 'Rectangle') {
+    const outer = (start.XDim + end.XDim) * Math.hypot(length, (end.YDim - start.YDim) / 2)
+      + (start.YDim + end.YDim) * Math.hypot(length, (end.XDim - start.XDim) / 2);
+    return { volume, outer, gross: outer + s0.area + s1.area };
+  }
+  if (start.Type === 'Circle' && end.Type === 'Circle') {
+    const outer = Math.PI * (start.Radius + end.Radius) * Math.hypot(length, end.Radius - start.Radius);
+    return { volume, outer, gross: outer + s0.area + s1.area };
+  }
+  return { volume, outer: null, gross: null };
+}

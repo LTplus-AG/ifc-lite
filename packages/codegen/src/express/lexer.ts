@@ -25,6 +25,22 @@ export class ExpressSyntaxError extends Error {
 const OPERATORS = [':=:', ':<>:', ':=', '<*', '<=', '>=', '<>', '||', '**',
   '+', '-', '*', '/', '=', '<', '>', '(', ')', '[', ']', '{', '}', ',', ';', ':', '.', '\\', '|', '?'];
 
+// Preserve longest match within each group (e.g. :=: before := before :).
+const operatorsByFirst = new Map<string, string[]>();
+for (const op of OPERATORS) {
+  const group = operatorsByFirst.get(op[0]);
+  if (group) group.push(op);
+  else operatorsByFirst.set(op[0], [op]);
+}
+
+function readOperator(src: string, i: number): string | undefined {
+  const candidates = operatorsByFirst.get(src[i]);
+  if (!candidates) return undefined;
+  for (const op of candidates) {
+    if (op.length === 1 || src.startsWith(op, i)) return op;
+  }
+}
+
 const isDigit = (c: number) => c >= 48 && c <= 57;
 const isIdStart = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const isIdPart = (c: number) => isIdStart(c) || isDigit(c) || c === 95;
@@ -81,9 +97,9 @@ export function tokenize(src: string): Token[] {
   while (i < src.length) {
     const c = src.charCodeAt(i);
     if (c <= 32) { i++; continue; }
-    if (src.startsWith('(*', i)) { i = skipRemark(src, i); continue; }
-    if (src.startsWith('--', i)) {
-      while (i < src.length && src[i] !== '\n') i++;
+    if (src[i] === '(' && src[i + 1] === '*') { i = skipRemark(src, i); continue; }
+    if (src[i] === '-' && src[i + 1] === '-') {
+      while (i < src.length && src[i] !== '\n' && src[i] !== '\r') i++;
       continue;
     }
     if (isIdStart(c)) {
@@ -105,7 +121,7 @@ export function tokenize(src: string): Token[] {
       i = end;
       continue;
     }
-    const op = OPERATORS.find((o) => src.startsWith(o, i));
+    const op = readOperator(src, i);
     if (!op) throw new ExpressSyntaxError(`unexpected character '${src[i]}'`, i);
     push('op', op, i, i + op.length);
     i += op.length;

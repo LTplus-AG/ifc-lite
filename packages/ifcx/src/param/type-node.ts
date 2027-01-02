@@ -26,7 +26,7 @@ function isTypeClass(code: string): boolean {
  * letter, append `Type` (`IfcSanitaryTerminal` gives `sanitaryTerminalType`). Another name that ends in `Type`, such
  * as `prototypeType`, says nothing about its target.
  */
-function typeEdgeOf(code: string | undefined): string | undefined {
+export function typeEdgeOf(code: string | undefined): string | undefined {
   return code && /^Ifc./.test(code) ? `${code[3].toLowerCase()}${code.slice(4)}Type` : undefined;
 }
 

@@ -12,15 +12,21 @@ import { compactEntityIndexFromColumns } from './compact-entity-index-transport.
 import { buildCompactEntityIndexAsync } from './compact-entity-index.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import { selectEntityColumns } from './select-entity-columns.js';
-import { getInheritanceChain, isKnownType } from './ifc-schema.js';
+import {
+  isElementEntityType,
+  isGroupEntityType,
+  isKnownEntityType,
+  isSpatialEntityType,
+} from './worker-schema-facts.js';
 import {
   GEOMETRY_TYPES, SPATIAL_TYPES, getHierarchyRelTypes, PROPERTY_REL_TYPES,
   PROPERTY_ENTITY_TYPES, PROPERTY_CONTAINER_TYPES, ASSOCIATION_REL_TYPES, isIfcTypeLikeEntity,
   REPORTED_HELPER_TYPES,
-  REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP,
+  REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP, isRootDescendantType,
 } from './columnar-parser-indexes.js';
 import { reportedRecords } from './record-width.js';
 import { buildDropCensus, type DropCensus, type DropCategory } from './drop-census.js';
+import { collectPrimaryRowIndices, createDeferredRowPredicate, findReplacedEntityRows } from './repeated-express-ids.js';
 
 export type ColumnarEntityInput = EntityRef[] | ScannedEntityColumns;
 
@@ -40,12 +46,11 @@ export type ColumnarEntityInput = EntityRef[] | ScannedEntityColumns;
 let rootDerivationVerified = false;
 export function assertRootDerivationIsLive(): void {
   if (rootDerivationVerified) return;
-  const chain = getInheritanceChain('IFCWALL').map(c => c.toUpperCase());
-  if (!chain.includes('IFCROOT')) {
+  if (!isRootDescendantType('IFCWALL')) {
     throw new Error(
       'IfcRoot-descendant retention (#4204) derives from the schema registry, and its ' +
-      "sanity check failed: getInheritanceChain('IFCWALL') did not reach IFCROOT " +
-      `(got: [${chain.join(', ')}]). This would silently CAT_SKIP every IfcRoot ` +
+      "sanity check failed: isRootDescendantType('IFCWALL') did not reach IFCROOT. " +
+      'This would silently CAT_SKIP every IfcRoot ' +
       'descendant instead of retaining it — refusing to parse rather than drop entities silently.'
     );
   }
@@ -126,64 +131,40 @@ export async function prepareColumnarEntities(
   // Keep both: the schema-derived check for its added coverage, the
   // `IFCREL` prefix as the safety net for names the registry can't
   // resolve.
-  const ROOT_TYPES = new Set(['IFCROOT']);
-
-  // IfcGroup family (IfcZone, IfcSystem, IfcDistributionSystem,
-  // IfcBuildingSystem, IfcDistributionCircuit, …). These are NOT
-  // IfcProduct subtypes, so without an explicit branch they fall through
-  // to CAT_SKIP and never enter the EntityTable — leaving their Name
-  // unresolvable (`getName` → '') and making them invisible to
-  // `getByType`. The Relationships card then shows "Group #<id>" and the
-  // lens/lists can't surface them. Route them into their own bucket so we
-  // can extract Name/LongName/ObjectType for the group label (#1075).
-  const GROUP_ROOTS = new Set(['IFCGROUP']);
-
   // Category constants for the lookup cache
   const CAT_SKIP = 0, CAT_SPATIAL = 1, CAT_GEOMETRY = 2, CAT_HIERARCHY_REL = 3,
         CAT_PROPERTY_REL = 4, CAT_PROPERTY_ENTITY = 5, CAT_ASSOCIATION_REL = 6,
         CAT_TYPE_OBJECT = 7, CAT_RELEVANT = 8, CAT_GROUP = 9;
 
-
-  /** Returns true if `upper` (already uppercased) is a subtype of any type in `set`. */
-  function isSubtypeOfAny(upper: string, set: Set<string>): boolean {
-      const chain = getInheritanceChain(upper);
-      return chain.some(ancestor => set.has(ancestor.toUpperCase()));
-  }
-
   const hierarchyRelTypes = getHierarchyRelTypes();
 
-  // Cache: type name → category (avoids 4.4M .toUpperCase() calls)
-  const typeCategoryCache = new Map<string, number>();
-  function getCategory(type: string): number {
-      let cat = typeCategoryCache.get(type);
-      if (cat !== undefined) return cat;
-      const upper = getTypeUpper(type);
-      if (SPATIAL_TYPES.has(upper) || isSubtypeOfAny(upper, SPATIAL_TYPES)) cat = CAT_SPATIAL;
-      else if (GEOMETRY_TYPES.has(upper) || isSubtypeOfAny(upper, GEOMETRY_TYPES)) cat = CAT_GEOMETRY;
-      else if (hierarchyRelTypes.has(upper)) cat = CAT_HIERARCHY_REL;
-      else if (PROPERTY_REL_TYPES.has(upper)) cat = CAT_PROPERTY_REL;
-      else if (PROPERTY_ENTITY_TYPES.has(upper)) cat = CAT_PROPERTY_ENTITY;
-      else if (ASSOCIATION_REL_TYPES.has(upper)) cat = CAT_ASSOCIATION_REL;
-      else if (isIfcTypeLikeEntity(upper)) cat = CAT_TYPE_OBJECT;
-      else if (isSubtypeOfAny(upper, GROUP_ROOTS)) cat = CAT_GROUP;
-      else if (
-          RELEVANT_NON_PRODUCT_HELPERS.has(upper)
-          || isSubtypeOfAny(upper, ROOT_TYPES)
-          || upper.startsWith('IFCREL')
-      ) cat = CAT_RELEVANT;
-      else cat = CAT_SKIP;
-      typeCategoryCache.set(type, cat);
-      return cat;
+  function getCategory(upper: string): number {
+    if (SPATIAL_TYPES.has(upper) || isSpatialEntityType(upper)) return CAT_SPATIAL;
+    if (GEOMETRY_TYPES.has(upper) || isElementEntityType(upper)) return CAT_GEOMETRY;
+    if (hierarchyRelTypes.has(upper)) return CAT_HIERARCHY_REL;
+    if (PROPERTY_REL_TYPES.has(upper)) return CAT_PROPERTY_REL;
+    if (PROPERTY_ENTITY_TYPES.has(upper)) return CAT_PROPERTY_ENTITY;
+    if (ASSOCIATION_REL_TYPES.has(upper)) return CAT_ASSOCIATION_REL;
+    if (isIfcTypeLikeEntity(upper)) return CAT_TYPE_OBJECT;
+    if (isGroupEntityType(upper)) return CAT_GROUP;
+    if (
+      RELEVANT_NON_PRODUCT_HELPERS.has(upper)
+      || isRootDescendantType(upper)
+      || upper.startsWith('IFCREL')
+    ) return CAT_RELEVANT;
+    return CAT_SKIP;
   }
 
-
+  const isPropertyAtom = (upper: string) => getCategory(upper) === CAT_PROPERTY_ENTITY && !PROPERTY_CONTAINER_TYPES.has(upper);
   const refs = Array.isArray(input) ? input : undefined;
   const columns = Array.isArray(input) ? undefined : input;
-  const useLazyByType = lazyIndexes && columns !== undefined
+  const repeatedExpressIds = findReplacedEntityRows(input);
+  const replacedRows = repeatedExpressIds?.replacedRows;
+  const isDeferredRow = repeatedExpressIds ? createDeferredRowPredicate(input, repeatedExpressIds.winnerRowById, (t) => isPropertyAtom(getTypeUpper(t))) : undefined;
+  const useLazyByType = lazyIndexes && replacedRows === undefined && columns !== undefined
     && columns.typeIndices instanceof Uint16Array
     && columns.typeStrings.length <= 0x10000;
   const primaryTypeOrder: string[] = [];
-  const primaryTypeSeen = new Set<string>();
   const count = refs ? refs.length : columns!.expressIds.length;
   const spatialRefs: EntityRef[] = [];
   const geometryRefs: EntityRef[] = [];
@@ -205,7 +186,6 @@ export async function prepareColumnarEntities(
     'skip', 'spatial', 'geometry', 'hierarchy-rel', 'property-rel',
     'property-entity', 'association-rel', 'type-object', 'relevant', 'group',
   ];
-  const censusScannedByType = new Map<string, number>();
   const censusCategoryByType = new Map<string, DropCategory>();
   const censusKnownByType = new Map<string, boolean>();
   const censusRootDescendantByType = new Map<string, boolean>();
@@ -223,73 +203,99 @@ export async function prepareColumnarEntities(
     byteOffset: columns!.byteOffsets[i], byteLength: columns!.byteLengths[i], lineNumber: 0,
   };
 
+  // Different pre-pass slots (or spellings in an object scan) can name one
+  // class. Bind slots on first use so unused names stay absent and key order
+  // follows the records, even when the type dictionary is in another order.
+  interface TypeBucket {
+    upper: string;
+    cat: number;
+    atom: boolean;
+    ids: number[] | undefined;
+    scanned: number;
+  }
+  const buckets = new Map<string, TypeBucket>();
+  const slots = new Array<TypeBucket | undefined>(columns?.typeStrings.length ?? 0);
+  function bucketFor(type: string): TypeBucket {
+    const upper = getTypeUpper(type);
+    const existing = buckets.get(upper);
+    if (existing) return existing;
+    const cat = getCategory(upper);
+    const atom = cat === CAT_PROPERTY_ENTITY && !PROPERTY_CONTAINER_TYPES.has(upper);
+    let ids: number[] | undefined;
+    if (!deferPropertyAtomIndex || !atom) {
+      if (useLazyByType) primaryTypeOrder.push(upper);
+      else {
+        ids = [];
+        byType.set(upper, ids);
+      }
+    }
+
+    censusCategoryByType.set(upper, CAT_LABELS[cat]);
+    censusKnownByType.set(upper, isKnownEntityType(upper));
+    // Same IfcRoot ancestry check `getCategory` uses above, reused here to
+    // tell "a resource record with no GlobalId" (never IfcRoot) apart
+    // from "an entity with its own identity that still got dropped" —
+    // see ClassCensusEntry.isRootDescendant in drop-census.ts.
+    censusRootDescendantByType.set(upper, isRootDescendantType(upper));
+    if (upper.startsWith('IFCREL')) {
+      censusRelSeenTypes.add(upper);
+      // Being admitted to `relationshipRefs` is not the same as being
+      // indexed: the schema-derived hierarchy gate intentionally includes
+      // a scoped remainder that has no RelationshipType yet, and the parser
+      // loop emits no edge for those names. Keep the census tied to actual
+      // downstream routing so that remainder stays visible (#4205/#4208).
+      const hasHierarchyEdge =
+        Object.prototype.hasOwnProperty.call(REL_TYPE_MAP, upper)
+        || Object.prototype.hasOwnProperty.call(SECONDARY_REL_TYPE_MAP, upper);
+      const isIndexed = cat === CAT_PROPERTY_REL
+        || cat === CAT_ASSOCIATION_REL
+        || (cat === CAT_HIERARCHY_REL && hasHierarchyEdge);
+      if (!isIndexed) {
+        censusRelUnindexedTypes.add(upper);
+      }
+    }
+
+    const bucket = { upper, cat, atom, ids, scanned: 0 };
+    buckets.set(upper, bucket);
+    return bucket;
+  }
+
   for (let i = 0; i < count; i++) {
     if ((i & 0x3FF) === 0) await yieldIfNeeded();
-    const type = refs ? refs[i].type : columns!.typeStrings[columns!.typeIndices[i]];
-    const id = refs ? refs[i].expressId : columns!.expressIds[i];
-    const cat = getCategory(type);
-
-    // Every scanned record is counted for the drop census regardless of
-    // deferral or CAT_SKIP — a census that only sees what survived
-    // categorisation couldn't tell "dropped" from "never scanned".
-    const censusTypeKey = getTypeUpper(type);
-    const prevScanned = censusScannedByType.get(censusTypeKey);
-    if (prevScanned === undefined) {
-      censusScannedByType.set(censusTypeKey, 1);
-      censusCategoryByType.set(censusTypeKey, CAT_LABELS[cat]);
-      censusKnownByType.set(censusTypeKey, isKnownType(censusTypeKey));
-      // Same inheritance walk `isSubtypeOfAny` uses above, reused here to
-      // tell "a resource record with no GlobalId" (never IfcRoot) apart
-      // from "an entity with its own identity that still got dropped" —
-      // see ClassCensusEntry.isRootDescendant in drop-census.ts.
-      censusRootDescendantByType.set(
-        censusTypeKey,
-        getInheritanceChain(censusTypeKey).some(ancestor => ancestor.toUpperCase() === 'IFCROOT'),
-      );
-      if (censusTypeKey.startsWith('IFCREL')) {
-        censusRelSeenTypes.add(censusTypeKey);
-        // Being admitted to `relationshipRefs` is not the same as being
-        // indexed: the schema-derived hierarchy gate intentionally includes
-        // a scoped remainder that has no RelationshipType yet, and the parser
-        // loop emits no edge for those names. Keep the census tied to actual
-        // downstream routing so that remainder stays visible (#4205/#4208).
-        const hasHierarchyEdge =
-          Object.prototype.hasOwnProperty.call(REL_TYPE_MAP, censusTypeKey)
-          || Object.prototype.hasOwnProperty.call(SECONDARY_REL_TYPE_MAP, censusTypeKey);
-        const isIndexed = cat === CAT_PROPERTY_REL
-          || cat === CAT_ASSOCIATION_REL
-          || (cat === CAT_HIERARCHY_REL && hasHierarchyEdge);
-        if (!isIndexed) {
-          censusRelUnindexedTypes.add(censusTypeKey);
-        }
+    if (replacedRows?.has(i)) {
+      if (deferPropertyAtomIndex && isDeferredRow!(i)) {
+        propertyAtomCount++;
+        if (refs) propertyAtomRefs.push(refs[i]); else deferredRows.push(i);
+      }
+      continue;
+    }
+    let bucket: TypeBucket | undefined;
+    if (columns) {
+      const slot = columns.typeIndices[i];
+      bucket = slots[slot];
+      if (!bucket) {
+        bucket = bucketFor(columns.typeStrings[slot]);
+        slots[slot] = bucket;
       }
     } else {
-      censusScannedByType.set(censusTypeKey, prevScanned + 1);
+      bucket = bucketFor(refs![i].type);
     }
+    const { upper, cat, atom } = bucket;
+    const id = refs ? refs[i].expressId : columns!.expressIds[i];
+    bucket.ids?.push(id);
 
-    // Only a record this long can hold too many attributes. Asked before anything
-    // else about it, as a file holds millions and nearly all are short.
+    // Count even deferred and skipped records.
+    bucket.scanned++;
+
+    // Short records in index-only categories need no EntityRef for a width check.
     const long = (refs ? refs[i].byteLength : columns!.byteLengths[i]) > MAX_SEPARATORS;
-    const atom = cat === CAT_PROPERTY_ENTITY && !PROPERTY_CONTAINER_TYPES.has(censusTypeKey);
-    if (!deferPropertyAtomIndex || !atom) {
-      if (useLazyByType) {
-        if (!primaryTypeSeen.has(censusTypeKey)) {
-          primaryTypeSeen.add(censusTypeKey);
-          primaryTypeOrder.push(censusTypeKey);
-        }
-      } else {
-        let list = byType.get(censusTypeKey);
-        if (!list) { list = []; byType.set(censusTypeKey, list); }
-        list.push(id);
-      }
-    }
     if (atom) {
       // Only reported: a property is no row, and it stays in the id index.
-      if (long && source !== undefined && refuseTooWideAtLoad(source, refAt(i), reported)) countRefused(censusTypeKey);
+      if (long && source !== undefined && refuseTooWideAtLoad(source, refAt(i), reported)) countRefused(upper);
       propertyAtomCount++;
       if (deferPropertyAtomIndex) {
-  if (refs) propertyAtomRefs.push(refs[i]);
-  else deferredRows.push(i);
+        if (refs) propertyAtomRefs.push(refs[i]);
+        else deferredRows.push(i);
       }
       continue;
     }
@@ -299,23 +305,24 @@ export async function prepareColumnarEntities(
     // long geometry list is normal here, and the geometry pass counts what it
     // refuses.
     if (cat === CAT_SKIP) {
-      if (long && source !== undefined && REPORTED_HELPER_TYPES.has(censusTypeKey)) refuseTooWideAtLoad(source, refAt(i), reported);
+      if (long && source !== undefined && REPORTED_HELPER_TYPES.has(upper)) refuseTooWideAtLoad(source, refAt(i), reported);
+      continue;
+    }
+    if (cat === CAT_PROPERTY_ENTITY) {
+      if (long && source !== undefined) refuseTooWideAtLoad(source, refAt(i), reported);
+      // Refused or not: a cache rebuilds these links from the relationship and
+      // the id index, and a fresh load must give the same ones.
+      if (upper === 'IFCPROPERTYSET') propertySetIds.add(id);
+      else if (upper === 'IFCELEMENTQUANTITY') quantitySetIds.add(id);
       continue;
     }
     const ref = refAt(i);
     const refused = source !== undefined && refuseTooWideAtLoad(source, ref, reported);
-    if (cat === CAT_PROPERTY_ENTITY) {
-      // Refused or not: a cache rebuilds these links from the relationship and
-      // the id index, and a fresh load must give the same ones.
-      if (censusTypeKey === 'IFCPROPERTYSET') propertySetIds.add(id);
-      else if (censusTypeKey === 'IFCELEMENTQUANTITY') quantitySetIds.add(id);
-      continue;
-    }
     // A refused container is reported and keeps its row: without one, the valid
     // records under it would drop out of the spatial hierarchy. The hierarchy
     // says what a container is; CAT_SPATIAL lacks IfcSpatialZone.
-    if (refused && !isSpatialStructureType(IfcTypeEnumFromString(type))) {
-      countRefused(censusTypeKey);
+    if (refused && !isSpatialStructureType(IfcTypeEnumFromString(ref.type))) {
+      countRefused(upper);
       continue;
     }
     if (cat === CAT_SPATIAL) spatialRefs.push(ref);
@@ -328,8 +335,9 @@ export async function prepareColumnarEntities(
     else if (cat === CAT_RELEVANT) otherRelevantRefs.push(ref);
   }
 
-  const isPrimary = (type: string) => !deferPropertyAtomIndex
-    || getCategory(type) !== CAT_PROPERTY_ENTITY || PROPERTY_CONTAINER_TYPES.has(getTypeUpper(type));
+  const isPrimary = (type: string) => { const u = getTypeUpper(type); const b = buckets.get(u); return b ? !b.atom : !isPropertyAtom(u); };
+  const censusScannedByType = new Map<string, number>();
+  for (const [upper, bucket] of buckets) censusScannedByType.set(upper, bucket.scanned);
   const indexedCount = count - (deferPropertyAtomIndex ? propertyAtomCount : 0);
   const dropCensus: DropCensus = buildDropCensus({
     scannedByType: censusScannedByType,
@@ -349,19 +357,16 @@ export async function prepareColumnarEntities(
       }
       return lazyByTypeCache;
     },
-    getTypeUpper, indexedCount, propertyAtomCount, dropCensus,
+    getTypeUpper, indexedCount, propertyAtomCount, dropCensus, repeatedExpressIds,
     spatialRefs, geometryRefs, relationshipRefs, propertyRelRefs,
     propertySetIds, quantitySetIds, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs,
     buildByType(primaryIndex: CompactEntityIndex): Map<string, number[]> {
       return useLazyByType ? new LazyByTypeMap(primaryIndex.getColumns(), primaryTypeOrder) : byType;
     },
     async buildPrimaryIndex() {
-      if (refs) return buildCompactEntityIndexAsync(deferPropertyAtomIndex ? refs.filter(ref => isPrimary(ref.type)) : refs);
-      if (!deferPropertyAtomIndex || propertyAtomCount === 0) return compactEntityIndexFromColumns({
-        ...columns!, typeIndices: columns!.typeIndices instanceof Uint16Array
-          ? columns!.typeIndices : Uint16Array.from(columns!.typeIndices),
-      });
-      return selectEntityColumns(columns!, indexedCount, isPrimary);
+      if (refs) return buildCompactEntityIndexAsync(deferPropertyAtomIndex ? refs.filter((ref, i) => isDeferredRow ? !isDeferredRow(i) : isPrimary(ref.type)) : refs);
+      if (!deferPropertyAtomIndex || propertyAtomCount === 0) return compactEntityIndexFromColumns(columns!);
+      return isDeferredRow ? selectEntityColumns(columns!, indexedCount, undefined, collectPrimaryRowIndices(count, isDeferredRow)) : selectEntityColumns(columns!, indexedCount, isPrimary);
     },
     async buildDeferredIndex() {
       if (!deferPropertyAtomIndex || propertyAtomCount === 0) return undefined;

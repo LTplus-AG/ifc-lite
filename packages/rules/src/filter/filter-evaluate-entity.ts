@@ -25,7 +25,8 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { combineRuleResults, type Combinator, type FilterRule } from './filter-rules.js';
 import { setOpMatches, globalIdOpMatches, stringOpMatches, matchStringAnyNone, numericOpMatches } from './filter-ops.js';
 import { orderRulesByCost } from './filter-iteration-source.js';
-import { effectiveFilterFields, type EffectiveFilterFields } from './effective-filter-fields.js';
+import type { EffectiveFilterFields } from './effective-filter-fields.js';
+import { liveFilterFields } from './filter-root-edits.js';
 import { modelScopedRuleMatches, isModelScopedRule, type ModelScope } from './filter-evaluate-model-tag.js';
 
 import {
@@ -43,7 +44,7 @@ import {
   type QtyRows,
 } from './filter-match.js';
 import { defaultStoreyName, storeyMatchesRefs } from './filter-storey.js';
-import { resolveEntityPredefinedType } from './entity-predefined-type.js';
+import { pickPredefinedType, resolveEntityPredefinedType } from './entity-predefined-type.js';
 import { matchGroupRule } from './filter-group-rule.js';
 import { matchModelFactRule } from './filter-model-fact.js';
 import { matchListConditionRule, type ListConditionMatcher } from './filter-list-condition.js';
@@ -144,7 +145,7 @@ export function evaluateOneEntity(
   combinator: Combinator,
 ): EffectiveFilterFields | null {
   if (ctx.mutationView?.isDeleted(expressId)) return null;
-  const fields = effectiveFilterFields(ctx.store, ctx.mutationView, expressId);
+  const fields = liveFilterFields(ctx.store, ctx.mutationView, expressId);
   // Lazy pset/qto reads — only invoked when an ordered rule for that
   // family actually needs the data. Cheap-first ordering means cheap
   // rules check first; AND short-circuit on a cheap miss skips the
@@ -296,6 +297,10 @@ function evaluateRule(
       return setOpMatches(rule.op, fields.ifcType, rule.values);
     case 'predefinedType': {
       // No columnar accessor - resolve from the source buffer, per-store (#1462). A live edit (#4946) wins.
+      if (ctx.mutationView?.getEntityTypeMutation?.(expressId)) {
+        const attrs = attrsFor?.() ?? attributesFor(ctx.store, expressId, ctx.mutationView);
+        return setOpMatches(rule.op, pickPredefinedType(attrs) ?? '', rule.values);
+      }
       const pt = mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType')
         ?? ctx.options.predefinedTypeOf?.(expressId)
         ?? resolveEntityPredefinedType(ctx.store, expressId)

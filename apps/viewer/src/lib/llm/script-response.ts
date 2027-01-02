@@ -8,6 +8,7 @@ import { useViewerStore } from '@/store';
 import { stripContinuationOverlap } from '@/components/viewer/chat/chatPanelHelpers';
 import { extractCodeBlocks } from './code-extractor';
 import { extractScriptEditOps, filterUnappliedScriptOps, type ScriptEditParseOptions } from './script-edit-ops';
+import { ensureScriptEditorOpsRegistered } from './script-edit-ops-runtime';
 import { createPatchDiagnostic } from './script-diagnostics';
 import { canUsePlainCodeBlockFallback, type ScriptMutationIntent } from './script-preservation';
 import type { ChatRepairRequest } from './types';
@@ -33,6 +34,7 @@ export function assembleScriptResponse(text: string, continuationBase?: string):
 }
 
 export function createScriptResponse(options: ScriptResponseOptions) {
+  ensureScriptEditorOpsRegistered();
   const { responseBaseRevision, responseBaseContent, editParseOptions, responseIntent,
     continuationBase, clearPendingAttachmentsOnce, onFirstChunk, execute, triggerAutoRepair,
     offerBundle, handleAuthoringResponse, ownsRequest, ownsTask } = options;

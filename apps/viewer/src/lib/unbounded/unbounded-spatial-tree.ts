@@ -14,6 +14,7 @@
 import {
   findStoreyByElevation,
   IfcTypeEnum,
+  IfcTypeEnumToString,
   spatialLookups,
   type SpatialHierarchy,
   type SpatialNode,
@@ -47,16 +48,22 @@ export interface UnboundedSpatialTreeData {
   truncated?: boolean;
 }
 
+export function spatialMetadata(project: SpatialNode | null | undefined): Map<number, { name: string; type: string }> {
+  const metadata = new Map<number, { name: string; type: string }>();
+  const stack = project ? [project] : [];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    metadata.set(node.expressId >>> 0, { name: node.name, type: IfcTypeEnumToString(node.type) });
+    for (const child of node.children) stack.push(child);
+  }
+  return metadata;
+}
+
 export interface UnboundedSpatialHierarchyFacade extends SpatialHierarchy {
   /** Per-storey (or spatial container) element counts without materializing element arrays. */
   containedCounts: Map<number, number>;
   /** True when the spatial tree hit a node/edge/storey cap during streaming scan. */
   truncated?: boolean;
-}
-
-/** Express ids of the file's projects, in the tree's order (by id, not by place in the file). */
-export function projectIdsOf({ nodes }: UnboundedSpatialTreeData): number[] {
-  return nodes.filter((node) => node.kind === SPATIAL_PROJECT).map((node) => node.expressId);
 }
 
 const KIND_TO_IFC_TYPE: Record<number, IfcTypeEnum> = {
@@ -231,11 +238,12 @@ export function deserializeSpatialTree(buf: ArrayBuffer): UnboundedSpatialTreeDa
 /**
  * Every hierarchy consumer reads storey elevations in metres. This is the only
  * place that applies `lengthScale` (metres per file unit): cold scans and saved
- * trees both arrive here with the file's own values.
+ * trees both arrive here with the file's own values, which are in the unit of the
+ * storey's own project (#14634).
  */
 export function buildSpatialHierarchyFacade(
   data: UnboundedSpatialTreeData,
-  lengthScale: number,
+  lengthScale: number | ((expressId: number) => number),
   fallbackProjectName = 'Model',
 ): UnboundedSpatialHierarchyFacade {
   const nodeMap = new Map<number, SpatialNode>();
@@ -251,7 +259,7 @@ export function buildSpatialHierarchyFacade(
   let project: SpatialNode | null = null;
   for (const rec of data.nodes) {
     const type = KIND_TO_IFC_TYPE[rec.kind] ?? IfcTypeEnum.IfcBuildingStorey;
-    const elevation = rec.elevation * lengthScale;
+    const elevation = rec.elevation * (typeof lengthScale === 'number' ? lengthScale : lengthScale(rec.expressId));
     const node: SpatialNode = {
       expressId: rec.expressId,
       type,

@@ -17,6 +17,7 @@
  * storey, so neither applies. The adapter mirrors its overlay delta separately.
  */
 
+import { stepString } from '@ifc-lite/data';
 import type { Mutation, NewEntity } from '@ifc-lite/mutations';
 import type { MeshData } from '@ifc-lite/geometry';
 import { normalizeIfcTypeName } from '@ifc-lite/parser';
@@ -98,7 +99,7 @@ export function mirrorSourceEntityRestore(
   entity.attributes.forEach((value, index) => {
     const name = names[index];
     if (!name || name === 'GlobalId' || references[index] || value === null || value === undefined) return;
-    state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`, value);
+    state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`, value === '$' ? stepString('$') : value);
   });
   for (const { name, value } of edits) state.mirrorAttributeEdit(modelId, entityId, name, value);
 }

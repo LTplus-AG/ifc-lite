@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import type { ColumnDefinition, ListRow } from '@ifc-lite/lists';
+import { summariseListRows, toScheduleRows, type ColumnDefinition, type ListRow } from '@ifc-lite/lists';
 import { buildExportModel } from './model';
 import { toCsv } from './csv';
 
@@ -46,6 +46,28 @@ describe('toCsv schedule (pivot) arrangement (#1790 round 2)', () => {
     columnWidths: [120, 120, 120, 120],
     generatedAt: 'now',
   };
+
+  it('counts a repeated sum column once in schedule CSV rows and totals', () => {
+    const grouping = {
+      view: 'schedule' as const, columnId: 'building', columnIds: ['building', 'storey'],
+      sumColumnIds: ['area', 'area'],
+    };
+    const { groups, summary } = summariseListRows({
+      id: 'areas', name: base.title, createdAt: 0, updatedAt: 0,
+      entityTypes: [], groups: [], columns: base.columns, grouping,
+    }, base.rows);
+    assert.deepStrictEqual(toScheduleRows(groups, 2).map(row => row.sums.area), [22, 4, 8]);
+    assert.strictEqual(summary?.sums.area, 34);
+
+    const model = buildExportModel({ ...base, grouping });
+    assert.deepStrictEqual(toCsv(model).split('\r\n'), [
+      'Building,Storey,Count,Area',
+      'P01,Level 0,2,22',
+      'P01,Level 1,1,4',
+      'P02,Level 0,1,8',
+      'TOTAL (4),,4,34',
+    ]);
+  });
 
   it('one row per group-value tuple: group columns, Count, then sums — full values, never blanked', () => {
     const model = buildExportModel({

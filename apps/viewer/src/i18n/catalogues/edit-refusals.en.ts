@@ -45,4 +45,5 @@ export const editRefusalsEn = {
   'editRefusal.element': '{id}: {reason}',
   'editRefusal.nothingWritten': 'Nothing was written',
   'editRefusal.noValuesChanged': 'No values changed',
+  'editRefusal.setRenameConflict': 'Another set named "{newName}" on #{entityId} already contains "{memberName}". To rename "{oldName}", choose a different set name or undo the edit to "{memberName}".',
 } as const;

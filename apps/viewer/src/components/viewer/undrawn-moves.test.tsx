@@ -11,6 +11,9 @@ import { afterEach, it } from 'node:test';
 import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { getToasts } from '@/components/ui/toast-store';
+import { resolve } from '@/i18n/registry';
+import { forgetNotices } from '@/lib/remesh/remesh-notices';
 import { failedFederatedProcessedModel } from '@/hooks/ingest/processedModel';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { FLAT, INSTANCED, at, cleanUp, load, move, triangle } from '@/test/moved-shapes-fixture';
@@ -55,6 +58,23 @@ for (const known of [false, true]) {
   });
 }
 
+it('warns about the merged part of an unowned element while moving its dedicated shape (#14992)', async (t) => {
+  const { model } = await load(t);
+  const dedicated = triangle(150);
+  const shared = { ...triangle(101), entityIds: Uint32Array.of(101, 150, 150) };
+  const hidden = { ...model, id: 'streaming', idOffset: 100, visible: false,
+    geometryResult: { ...model.geometryResult!, meshes: [dedicated, shared] } };
+  await addTo(model, [], [hidden]);
+  assert.equal(useViewerStore.getState().resolveGlobalIdFromModels(150), null, 'the new id is outside both model ranges');
+  forgetNotices(hidden.id);
+  t.after(() => forgetNotices(hidden.id));
+  const lastNotice = Math.max(-1, ...getToasts().map(({ seq }) => seq));
+  await move([[150, [0, 7, 0]]]);
+  assert.deepEqual(at(dedicated), [0, 7, 0]);
+  assert.deepEqual(at(shared), [0, 0, 0]);
+  assert.ok(getToasts().some(({ seq, message }) => seq > lastNotice && message === resolve('remesh.refused.colourMerged')));
+});
+
 it('after a release, the steps of a drag look for its shapes once, until the list or the ids change', async (t) => {
   const loaded = await load(t), { model } = loaded;
   await loaded.release();
@@ -69,7 +89,7 @@ it('after a release, the steps of a drag look for its shapes once, until the lis
   watch();
   const first = await drag(5, 1);
   assert.ok(first > 0, 'setup: the list is watched');
-  assert.equal(await drag(5, 5), 5 * (first - 1), 'only the first step looks for the shapes');
+  assert.equal(await drag(5, 5), 0, 'both the merged-id and shape indexes stay warm across the drag (#14992)');
   assert.deepEqual(at(part), [0, 6, 0]);
 
   const added = triangle(5);

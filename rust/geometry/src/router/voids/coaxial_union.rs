@@ -60,6 +60,7 @@ use super::geom::{mesh_is_closed_exact, mesh_signed_volume, opening_mesh_thinnes
 use super::sweep::mesh_to_keep;
 use super::{CutterKind, NORMALIZE_EPSILON};
 use crate::csg::ClippingProcessor;
+use crate::kernel::budget;
 use crate::mesh::Mesh;
 use crate::program::openings::execute::Execution;
 use crate::router::GeometryRouter;
@@ -106,6 +107,12 @@ struct UnionCand {
     hi: [f64; 3],
 }
 
+enum ClusterCut {
+    Applied,
+    Refused,
+    ExhaustedAtInteriorStep,
+}
+
 impl Execution {
     /// Cut every OVERLAPPING opening cluster in `all_openings` from `result` via
     /// the coaxial footprint-union (or the 3D `union_many` fallback), marking the
@@ -116,6 +123,9 @@ impl Execution {
     /// only touches genuinely OVERLAPPING clusters. Any cluster that fails a guard
     /// or self-check is left fully unconsumed for the sequential exact path, so
     /// the emitted mesh is never worse than exact.
+    ///
+    /// `unsplit_triangles` is the host's count before `refine_dense_host`, which
+    /// the first cut is judged by.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn coaxial_union_prepass(
         &self,
@@ -123,9 +133,10 @@ impl Execution {
         all_openings: &[&CutterKind],
         consumed: &mut [bool],
         host_mutated: &mut bool,
+        unsplit_triangles: usize,
         clipper: &ClippingProcessor,
     ) {
-        if !enabled() || all_openings.len() < 2 {
+        if !enabled() || all_openings.len() < 2 || budget::element_tripped() {
             return;
         }
         // 1 mm pad (BATCH_PAD) on both boxes: cutters up to 2 mm apart DO cluster,
@@ -200,12 +211,36 @@ impl Execution {
             }
         }
 
+        // Defer ordinary refunds to the end of the pass (#14136). A spent
+        // fusion with an interior step must stay spent: even an earlier
+        // cluster's refund could restart successive cuts on a torn host.
+        let mut refused = 0;
         for (_, members) in &components {
             if members.len() < 2 {
                 continue; // disjoint singleton → disjoint batching / sequential
             }
-            self.cut_overlapping_cluster(result, &cands, members, consumed, host_mutated, clipper);
+            // Out of element budget every later attempt is refused, so none
+            // starts. One boolean's own trip does not end the pass.
+            if budget::element_tripped() {
+                break;
+            }
+            let tri_before = if *host_mutated { result.triangle_count() } else { unsplit_triangles };
+            let before = budget::element_count();
+            match self.cut_overlapping_cluster(
+                result,
+                &cands,
+                members,
+                consumed,
+                host_mutated,
+                tri_before,
+                clipper,
+            ) {
+                ClusterCut::Applied => {}
+                ClusterCut::Refused => refused += budget::element_count() - before,
+                ClusterCut::ExhaustedAtInteriorStep => return,
+            }
         }
+        budget::refund_element(refused);
     }
 
     /// Cut one OVERLAPPING cluster (≥ 2 members). Tries the coaxial footprint
@@ -219,8 +254,9 @@ impl Execution {
         members: &[usize],
         consumed: &mut [bool],
         host_mutated: &mut bool,
+        tri_before: usize,
         clipper: &ClippingProcessor,
-    ) {
+    ) -> ClusterCut {
         // Coaxial? Every member's axis NEAR-EXACTLY parallel to the reference. The
         // footprint-union path reconstructs each cutter as a prism by projecting its
         // caps ONTO the plane ⟂ `ref_dir`; for a member whose own axis is tilted
@@ -242,7 +278,7 @@ impl Execution {
             if let Some((prisms, multi_slab, contributors, max_removed)) =
                 self.build_coaxial_prisms(result, cands, members, &ref_dir)
             {
-                if union3d::rolled_back(clipper, || self.subtract_prisms(result, &prisms, multi_slab, max_removed, clipper)) {
+                if union3d::rolled_back(clipper, || self.subtract_prisms(result, &prisms, multi_slab, tri_before, max_removed, clipper)) {
                     // Consume ONLY cutters that fed an emitted slab prism; one whose
                     // band below the geometry epsilon spans no slab (removed nothing) and
                     // stays for the exact path rather than being silently dropped.
@@ -250,7 +286,16 @@ impl Execution {
                         consumed[cands[members[i]].idx] = true;
                     }
                     *host_mutated = true;
-                    return;
+                    return ClusterCut::Applied;
+                }
+                if multi_slab
+                    && budget::element_tripped()
+                    && prisms::has_interior_cap(
+                        result,
+                        contributors.iter().map(|&i| &cands[members[i]]),
+                    )
+                {
+                    return ClusterCut::ExhaustedAtInteriorStep;
                 }
             }
         }
@@ -260,11 +305,19 @@ impl Execution {
         // cutter through the host, union them in ONE N-ary arrangement, then
         // subtract the single union mesh. On failure the cluster is left unconsumed
         // for the sequential exact path.
-        if union3d::subtract(result, cands, members, clipper) {
+        // No fuse starts out of element budget, or when aligning it costs too much.
+        let tris = members.iter().map(|&m| cands[m].mesh.triangle_count()).sum();
+        let cut = !budget::element_tripped()
+            && !union3d::too_large_to_fuse(members.len(), tris)
+            && union3d::subtract(result, cands, members, tri_before, clipper);
+        if cut {
             for &m in members {
                 consumed[cands[m].idx] = true;
             }
             *host_mutated = true;
+            ClusterCut::Applied
+        } else {
+            ClusterCut::Refused
         }
     }
 
@@ -282,6 +335,7 @@ impl Execution {
         result: &mut Mesh,
         prisms: &[Mesh],
         multi_slab: bool,
+        tri_before: usize,
         max_removed: f64,
         clipper: &ClippingProcessor,
     ) -> bool {
@@ -304,7 +358,7 @@ impl Execution {
         let Some(cut) = mesh_to_keep(outcome, result) else {
             return false;
         };
-        accept_cut(result, cut, max_removed)
+        accept_cut(result, cut, tri_before, max_removed)
     }
 }
 

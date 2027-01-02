@@ -1,11 +1,11 @@
-# ifc-lite CLI — full command reference
+# ifc-lite CLI — command overview and selected flags
 
 Headless BIM toolkit. Many commands offer machine-readable output through `--json`.
 For tabular JSON from `export` or `schedule`, use `--format json`. `gym` speaks a
 newline-delimited JSON protocol. **stdout = data, stderr = status.** Most commands
 exit 0 on success and 1 on failure; some (for example `flow`) have more codes.
-Read/report commands (`query`, `info`, `props`, `schedule`, `validate`, `eval`) write
-to stdout only and exit 1 if `--out` is passed. Run `ifc-lite <command> --help` for the live signature, and `ifc-lite schema` for
+`query`, `info`, `props`, `schedule`, `validate` and `eval` write results to stdout and
+reject `--out` with exit code 1. `schedule --save` writes a reusable spec. Run `ifc-lite <command> --help` for the live signature, and `ifc-lite schema` for
 the full SDK API used by `eval`/`run`.
 
 | Command | Purpose |
@@ -15,23 +15,24 @@ the full SDK API used by `eval`/`run`.
 | `query` | Query entities by type/property with optional full data |
 | `structural` | Read analysis models, members, connections, loads, reactions and physical links |
 | `props` | All data for a single entity by id |
-| `export` | Export data / geometry / energy / city model (CSV, JSON, IFC, OBJ, glTF/GLB, JSON-LD, STEP, IFCX, USD, 3DM, HBJSON, DFJSON, CityJSON, CityJSONSeq, GeoParquet) |
-| `schedule` | Tabular schedule of one class (csv/json/md/html), with presets, sorting, grouping and subtotals |
+| `export` | Export data / geometry / daylight / energy / city model (CSV, JSON, IFC, OBJ, glTF/GLB, JSON-LD, STEP, IFCX, USD, USDZ, Radiance, 3DM, HBJSON, DFJSON, CityJSON, CityJSONSeq, GeoParquet) |
+| `schedule` | Tabular schedule of one class (csv/json/md/html), or `schedule tasks` for IFC 4D work schedules |
 | `diagnose-geometry` | CSG / opening diagnostics |
 | `extract-entities` | Isolate entities into a small, viewable standalone IFC |
 | `anonymize` | Export selected objects + context as an anonymized IFC |
 | `ids` | Validate against IDS rules; `audit`, `lint`, `fmt`, `diff`, `explain` IDS files |
 | `bcf` | BCF collaboration (create / list / add-comment) |
 | `clash` | Clash detection between element sets |
-| `create` | Create IFC elements (29 types) |
+| `create` | Create IFC elements (29 accepted names, including two hosted forms that cannot run alone) |
 | `eval` | Evaluate a JS SDK expression |
 | `run` | Run a JS script with `bim` in scope |
 | `schema` | Dump the SDK API schema as JSON |
 | `merge` | Merge multiple IFC files into one federated model |
 | `convert` | Convert between IFC schema versions |
 | `diff` | Compare two IFC files (by GlobalId, by content, with geometry) |
+| `git-diff` / `git-merge` / `git-setup` | Git external diff/merge drivers and `.gitattributes` setup for `.ifc` files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
-| `validate` | Structural validation |
+| `validate` | Structural and EXPRESS validation (`--express`) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Auto-calculated model KPIs and health check |
 | `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |
@@ -49,6 +50,7 @@ the full SDK API used by `eval`/`run`.
 | `mcp` | Start an MCP server; `mcp install` adds it to a client config |
 | `ext` | Author / validate / pack / sign / test IFClite extensions |
 | `layer` / `ref` | Layered change tracking and named refs over a local store (`.ifc-lite/`) |
+| `param` | Batch parametric definitions (`ifcx-param`) or import ETIM xChange catalogues |
 | `oci` | Publish an IFC file to an OCI registry (`oci push`) |
 | `gym` | reset/step/reward environment loop (JSONL over stdin/stdout) |
 | `delivery` | Repeatable delivery check from a saved recipe |
@@ -81,29 +83,41 @@ ifc-lite props model.ifc --id 42
 
 Returns `attributes`, `properties`, `quantities`, `classifications`,
 `materials`, `typeProperties`, `relationships`. `--id` (and `mutate --id`) requires a
-numeric Express ID, not a GlobalId (resolve via `ifc-lite eval model.ifc "ref.expressId" --type IfcWall --json`, matching the row by `GlobalId` and using its `result`).
+numeric Express ID, not a GlobalId (resolve via `ifc-lite eval model.ifc "ref.expressId" --type IfcWall --json`; find the entry in `results[]` whose `GlobalId` matches and read `result`).
 
 ## export
+
+Use `schedule` for a readable list and `export --format csv` for raw rows.
 
 ```bash
 ifc-lite export model.ifc --format csv --type IfcWall \
   --columns Name,Type,Pset_WallCommon.IsExternal,Pset_WallCommon.FireRating --out walls.csv
-ifc-lite export model.ifc --format ifc --schema IFC4 --out filtered.ifc
+ifc-lite export model.ifc --format ifc --schema IFC4 --out model-v4.ifc
 ```
 
-Flags: `--format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet` ·
+Flags: `--format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|radiance|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet` ·
 `--type <T>` · `--where <Pset.Prop=Value>` · `--storey <S>` · `--columns <a,b,Pset.Prop>` ·
-`--separator <sep>` · `--schema IFC2X3|IFC4|IFC4X3` · `--limit <N>` · `--name <Model>` ·
-`--name-by-global-id` (glb/gltf) · `--out <file>`. 3DM adds `--units`, `--coordinates`,
+`--separator <sep>` · `--schema <VER>` · `--limit <N>` · `--name <Model>` ·
+`--name-by-global-id` (glb/gltf) · `--out <file>`.
+For `ifc` and `step`, `--schema` accepts `IFC2X3`, `IFC4`, `IFC4X1`, `IFC4X2`, `IFC4X3`, supported revision suffixes such as `IFC4X3_ADD2`, and `IFC5`. For IFCX use `convert --schema IFC5`.
+USDZ (`--out <file.usdz>`) adds `--units centimeters|meters`, `--up-axis Y|Z`,
+`--no-center`, `--no-textures`.
+Radiance (`--out <dir|file.zip>`) adds `--latitude`, `--longitude`, `--elevation`,
+`--date`, `--sky cie-clear|cie-overcast|uniform`, `--turbidity`,
+`--horizontal-illuminance`, `--workplane-height`, `--grid-spacing`, `--wall-offset`,
+`--north`, `--ground-reflectance`, `--glazing-transmittance`. For Radiance use a
+new or empty directory or a ZIP path. `--sky uniform` requires
+`--horizontal-illuminance` in lux.
+3DM adds `--units`, `--coordinates`,
 `--layers`, `--properties`, `--3dm-version 7|8`, `--no-instancing`, `--no-spaces`,
 `--no-normals`, `--layer-slicing`. CityJSON adds `--scale STEP` (vertex grid,
 default 0.001) and `--blocks-only`. Experimental `--kernel exact|retained` defaults to `exact`.
 Retained export requires `--format obj` and an engine directory from `--retained-engine DIR`
 or `IFCLITE_RETAINED_ENGINE`; `--retained-report FILE` writes an optional report.
 
-`ifcx`, `usd`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq` and `geoparquet` always export
-the whole model: they ignore `--type`, `--where`, `--storey` and `--limit`.
-`glb` and `gltf` both write binary GLB and require `--out`.
+`ifcx`, `usd`, `usdz`, `radiance`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq` and
+`geoparquet` always export the whole model: they ignore `--type`, `--where`, `--storey`
+and `--limit`. `glb` and `gltf` both write binary GLB and require `--out`.
 
 `geoparquet` writes a GeoParquet 1.1 file (requires `--out`): one row per entity
 with its plan footprint as WKB (`Footprint`, primary geometry) and `FootprintBbox`,
@@ -167,15 +181,17 @@ ifc-lite ids explain rules.ids --lang de --md
 
 ```bash
 ifc-lite bcf create --title "Missing fire door" --description "Level 2" --out topic.bcf
-ifc-lite bcf list topics.bcf
-ifc-lite bcf add-comment --file topics.bcf --text "Fixed in rev 3" --out updated.bcf
+ifc-lite bcf list topic.bcf
+# Without --topic <guid> the comment goes to the first topic in the file. Get the guid from `bcf list`.
+ifc-lite bcf add-comment --file topic.bcf --text "Fixed in rev 3" --out updated.bcf
 ```
 
 ## create
 
-29 element types, with `--pset` / `--qset` / `--material` / `--color`, or
-`--from-json` (reads stdin). Pass `--out <file>`, `--viewer <port>` (stream into
-a running `ifc-lite view`), or both; viewer-only fails if the stream fails.
+29 accepted names, including two hosted forms that cannot run alone, with
+`--pset` / `--qset` / `--material` / `--color`, or `--from-json` (reads stdin).
+Pass `--out <file>`, `--viewer <port>` (stream into a running `ifc-lite view`),
+or both; viewer-only fails if the stream fails.
 
 | Category | Types |
 |----------|-------|
@@ -191,8 +207,9 @@ a running `ifc-lite view`), or both; viewer-only fails if the stream fails.
 
 `wall-door` and `wall-window` need `--wall-id`, but each `create` call builds a
 new model with one element, so the wall does not exist and both currently fail
-with `Unknown wallId`. For hosted doors and windows use the SDK: `addIfcWall`,
-then `addIfcWallDoor` / `addIfcWallWindow` on the same `IfcCreator`.
+with `Unknown wallId`. For hosted doors and windows, import `IfcCreator` from
+`@ifc-lite/create`. Add the wall (`addIfcWall`) and its door or window
+(`addIfcWallDoor` / `addIfcWallWindow`) to the same creator.
 
 ```bash
 ifc-lite create wall --start 0,0,0 --end 5,0,0 --height 3 --thickness 0.2 --out wall.ifc
@@ -213,6 +230,7 @@ Common flags: `--start/--end/--position <x,y,z>` · `--height/--width/--depth/--
 ```bash
 ifc-lite merge arch.ifc struct.ifc --out federated.ifc --json   # unifies storeys by name+elevation, offsets ids
 ifc-lite convert model.ifc --schema IFC4 --out v4.ifc           # IFC2X3|IFC4|IFC4X3|IFC5
+ifc-lite convert m.ifcx --schema IFC4X3 --ifcx-mode products --out m.ifc  # add --ifcx-geometry solids to evaluate extrusions and revolutions
 ifc-lite diff v1.ifc v2.ifc --by-entity --json                  # GlobalId-based entity tracking
 ifc-lite validate model.ifc --json                              # required entities, single IfcProject, GlobalId uniqueness
 ```
@@ -251,7 +269,7 @@ uncertain (`review`) is never applied.
 
 ```bash
 ifc-lite eval model.ifc "bim.query().byType('IfcDoor').toArray().filter(d => d.name.includes('Fire'))"
-ifc-lite run analysis.js model.ifc          # `bim` is global in the script
+ifc-lite run analysis.js model.ifc          # `bim` is in scope in the script body
 ifc-lite schema            # full API JSON (namespaces: bim, query, model, viewer, mutate, store, create, export, clash, schedule, ...)
 ifc-lite schema --compact  # names + descriptions only
 ```
@@ -275,15 +293,20 @@ guide for the full REST surface.
 ```bash
 ifc-lite flow describe graph.flow.json      # inputs (nodeId.param keys) and outputs
 ifc-lite flow validate graph.flow.json
+ifc-lite flow digest graph.flow.json --input filter.threshold=3   # print the graph approval digest
 ifc-lite flow run graph.flow.json model.ifc --input filter.threshold=3 --out paused.ifc --checkpoint review.json
 # Copy the proposal digest printed by the paused run into PROPOSAL_DIGEST.
 ifc-lite flow review review.json --approve "${PROPOSAL_DIGEST:?Set PROPOSAL_DIGEST to the printed proposal digest}"   # or --reject
 ifc-lite flow resume graph.flow.json paused.ifc --input filter.threshold=3 --checkpoint review.json --out result.ifc
 ```
 
-Pass `--checkpoint` before running a graph with a review node. Resume requires that
-checkpoint, the paused IFC and the same input overrides, plus `--next-checkpoint` if
-another review node remains. `flow bcf list` and `check` inspect durable BCF publication
+`flow digest` prints the graph approval digest. Give it the same `--input` values as
+the run, because they're part of the digest. A run paused for review exits 3.
+Review the proposal before approving its printed digest. Pass `--grant`
+separately for each approved external capability. Pass `--checkpoint` before
+running a graph with a review node. Resume requires that checkpoint, the paused
+IFC and the same input overrides, plus `--next-checkpoint` if another review
+node remains. `flow bcf list` and `check` inspect durable BCF publication
 entries; `reconcile` and `confirm-absent` update their local records. See
 `ifc-lite flow --help`.
 

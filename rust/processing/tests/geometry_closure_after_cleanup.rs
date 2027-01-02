@@ -19,7 +19,7 @@
 //! two of them 0.1 mm apart while the body spans ~25 m. Two of its four faces
 //! therefore have an edge-length ratio above the backstop's 1e5 aspect
 //! threshold and are dropped; the other two survive. 0.1 mm is deliberately
-//! above the orienter's 10 µm weld grid, so the short edge's endpoints stay
+//! above the orienter's boundary tolerance, so the short edge's endpoints stay
 //! DISTINCT vertices and the pre-cleanup shell really is a closed, orientable,
 //! single-component solid — the verdict is not wrong when it is taken, it is
 //! wrong by the time it is read.
@@ -27,7 +27,7 @@
 //! The backstop leaves a mesh alone when every edge is used exactly once in
 //! each direction, bit for bit (#8156), so the retraction fixture splits one
 //! corner: face BCD names its own copy of D, 2 µm higher. The shell is closed
-//! for the orienter, whose 10 µm weld merges the two copies, but not bit for
+//! for the orienter, whose boundary search joins the two copies, but not bit for
 //! bit, so the backstop still runs. The unsplit tetrahedron is the control for
 //! #8156: its needle faces are kept and its volume ships.
 
@@ -87,9 +87,9 @@ END-ISO-10303-21;
 "##;
 
 /// [`NEEDLE_TETRA`] with face BCD naming its own copy of D, 2 µm above the
-/// shared one: one f32 step apart at z = 20, inside one cell of the orienter's
-/// 10 µm weld (both round to 2_000_000 cells). Closed for the orienter, not bit
-/// for bit, so the #8156 exemption does not apply and the backstop drops the
+/// shared one: one f32 step apart at z = 20, within the boundary tolerance.
+/// The shell is closed for the orienter but the copies have different
+/// bits, so the #8156 exemption does not apply and the backstop drops the
 /// two needle faces.
 const NEEDLE_TETRA_SPLIT_CORNER: &str = r##"ISO-10303-21;
 HEADER;

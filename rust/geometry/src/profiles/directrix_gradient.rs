@@ -43,8 +43,7 @@ impl CurveMeasure {
         })
     }
 
-    /// The number as written. Directrix types other than `IfcGradientCurve`
-    /// read it as their parameter, as before the select was told apart.
+    /// The number as written, whichever of the two it is.
     pub(crate) fn value(self) -> f64 {
         match self {
             Self::Parameter(v) | Self::Length(v) => v,
@@ -77,13 +76,15 @@ impl ProfileProcessor {
                 return Ok(samples);
             }
         }
-        let points = self.get_plain_directrix_points(
-            directrix,
-            decoder,
-            start.map(CurveMeasure::value),
-            end.map(CurveMeasure::value),
-            quality,
-        )?;
+        let lengths = [start, end].iter().any(|m| matches!(m, Some(CurveMeasure::Length(_))));
+        // A gradient curve that could not be evaluated keeps its refusal below:
+        // a length along its flat base would be the wrong length.
+        let points = if lengths && directrix.ifc_type != IfcType::IfcGradientCurve {
+            self.get_length_trimmed_points(directrix, decoder, start, end, quality)?
+        } else {
+            let (start, end) = (start.map(CurveMeasure::value), end.map(CurveMeasure::value));
+            self.get_plain_directrix_points(directrix, decoder, start, end, quality)?
+        };
         Ok(DirectrixSamples { points, tangents: None })
     }
 
@@ -112,12 +113,13 @@ impl ProfileProcessor {
         if parameter_trim && !base_is_distance_parameterised(curve, decoder)? {
             return Ok(None);
         }
-        let Some(alignment) = AlignmentCurve::parse(curve, decoder)? else {
+        let Some(bounded) = crate::alignment::station::StationCurve::parse(curve, decoder)? else {
             return Ok(None);
         };
+        let alignment = &bounded.curve;
         let length = alignment.horizontal_length();
         let lengths = [start, end].iter().any(|m| matches!(m, Some(CurveMeasure::Length(_))));
-        let arc = lengths.then(|| ArcLengthMap::new(&alignment));
+        let arc = lengths.then(|| ArcLengthMap::new(&bounded));
         let station = |m: CurveMeasure| match (m, &arc) {
             (CurveMeasure::Length(l), Some(arc)) => arc.horizontal_station(l),
             (m, _) => m.value(),
@@ -135,7 +137,7 @@ impl ProfileProcessor {
         let mut stations = vec![start];
         let mut coarse = 0usize;
         for span in breaks.windows(2) {
-            if !refine_span(&alignment, span[0], span[1], tolerance, MAX_SPAN_SPLITS, &mut stations) {
+            if !refine_span(alignment, span[0], span[1], tolerance, MAX_SPAN_SPLITS, &mut stations) {
                 coarse += 1;
             }
         }

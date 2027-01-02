@@ -47,6 +47,7 @@ import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
 import type { ClashSortBy } from '@ifc-lite/clash';
 import { ClashModelTagNotice } from './ClashModelTagNotice';
 import { ClashHelp } from './ClashHelp';
+import { useDeferredAssistantAction } from './assistant/DeferredAssistantAction';
 import { AnalysisPanel, AnalysisStaleRegion } from './analysis/AnalysisPanel';
 import { AnalysisEmptyState } from './analysis/AnalysisEmptyState';
 import { AnalysisResultList } from './analysis/AnalysisResultList';
@@ -62,6 +63,7 @@ const SORT_LABEL_KEY: Record<ClashSortBy, TranslationKey> = {
 };
 
 export function ClashPanel({ onClose }: ClashPanelProps) {
+  const assistant = useDeferredAssistantAction();
   const { t, revision } = useTranslation();
   const {
     result, groups, running, error, progress, mode, tolerance, clearance, groupBy, selectedId,
@@ -232,6 +234,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
 
   return (
     <AnalysisPanel
+      assistant={assistant}
       icon={<Crosshair className="text-clash-overlap" />}
       title={t('clashPanel.title')}
       onClose={onClose}

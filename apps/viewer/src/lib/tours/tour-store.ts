@@ -22,6 +22,8 @@ export interface TourUiState {
   stepPhase: TourStepPhase;
   /** Resolved anchor element for the active step (null for canvas steps). */
   targetEl: HTMLElement | null;
+  /** `data-tour` anchor id of the active step (null for canvas steps or idle). */
+  activeAnchor: string | null;
   /** Gate hint (emphasized Skip) after `hintAfterMs`. */
   hintVisible: boolean;
   /** The step's predicate threw - it degraded to a passive Next step. */
@@ -39,6 +41,7 @@ const INITIAL: TourUiState = {
   stepIndex: 0,
   stepPhase: 'preparing',
   targetEl: null,
+  activeAnchor: null,
   hintVisible: false,
   gateBroken: false,
   redockedPanel: false,
@@ -53,4 +56,18 @@ export function patchTourState(patch: Partial<TourUiState>): void {
 
 export function resetTourState(): void {
   useTourStore.setState({ ...INITIAL });
+}
+
+type TourAnchorResolver = (tourId: TourId, stepIndex: number) => string | null | undefined;
+let anchorResolver: TourAnchorResolver | null = null;
+
+/** Registered by `lib/tours/registry.ts` once loaded so direct store updates still resolve anchors. */
+export function registerTourAnchorResolver(resolver: TourAnchorResolver): void {
+  anchorResolver = resolver;
+}
+
+/** Resolve the current step's anchor id without statically importing the tour registry. */
+export function resolveTourAnchor(tourId: TourId | null, stepIndex: number): string | null {
+  if (!tourId) return null;
+  return anchorResolver?.(tourId, stepIndex) ?? null;
 }

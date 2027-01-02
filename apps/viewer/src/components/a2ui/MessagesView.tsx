@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
-import { validateIfcMessages, type AgentToRendererMessage } from '@ifc-lite/a2ui/agent';
+import { validateIfcMessages } from '@ifc-lite/a2ui/agent';
 import { useTranslation } from '@/i18n';
 import type { FollowUpHandler } from '@/lib/a2ui/actions';
 import { A2uiMessageSession } from '@/lib/a2ui/session';
@@ -17,7 +17,7 @@ import { Note } from './notes';
 import { SegmentsView, useViewerHost } from './SegmentsView';
 
 export interface A2uiMessagesViewProps {
-  messages: AgentToRendererMessage[];
+  messages: unknown[];
   onFollowUp?: FollowUpHandler;
 }
 

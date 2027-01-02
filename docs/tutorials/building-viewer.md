@@ -85,7 +85,8 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    exclude: ['@ifc-lite/wasm'],
+    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
   },
   server: {
     headers: {
@@ -180,10 +181,12 @@ Create the main viewer class:
 ```typescript
 // src/viewer.ts
 import { IfcParser, type IfcDataStore, extractPropertiesOnDemand } from '@ifc-lite/parser';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { Renderer, type RenderOptions } from '@ifc-lite/renderer';
 
 export class IfcViewer {
+  private canvas: HTMLCanvasElement;
   private parser: IfcParser;
   private geometry: GeometryProcessor;
   private renderer: Renderer;
@@ -194,9 +197,12 @@ export class IfcViewer {
   // so the loop passes them on every frame.
   renderOptions: RenderOptions = {};
 
-  constructor(private canvas: HTMLCanvasElement) {
+  // Plain field, not a `constructor(private canvas)` parameter property: the
+  // Vite template enables `erasableSyntaxOnly`, which rejects those.
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
     this.parser = new IfcParser();
-    this.geometry = new GeometryProcessor();
+    this.geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
     this.renderer = new Renderer(canvas);
   }
 
@@ -217,16 +223,20 @@ export class IfcViewer {
       }
     });
 
-    // Process geometry. process() returns everything at once; for large
-    // files, iterate this.geometry.processAdaptive(this.buffer) instead and
-    // call this.renderer.addMeshes(event.meshes, true) per 'batch' event for
-    // progressive display. When hand-rolling that loop, construct the
-    // processor with new GeometryProcessor({ enableInstancing: false }) so
-    // repeated elements stay in event.meshes on the parallel path.
-    const geometryResult = await this.geometry.process(this.buffer);
+    // Process geometry. To show it while it loads, filter each batch and call
+    // this.renderer.addMeshes(batch, true) inside the loop instead.
+    const meshes: MeshData[] = [];
+    for await (const event of this.geometry.processAdaptive(this.buffer)) {
+      if (event.type === 'batch') meshes.push(...event.meshes);
+    }
+
+    // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+    const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+    const model = selectModelMeshes(meshes) // without type geometry
+      .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
 
     // Load into renderer
-    this.renderer.loadGeometry(geometryResult);
+    this.renderer.loadGeometry(model);
     this.renderer.fitToView();
     
     // Start render loop
@@ -306,6 +316,7 @@ export class IfcViewer {
     // Name and GlobalId come from the store accessors, as QueryResultEntity does.
     return {
       ...ref,
+      type: this.dataStore.entities.getTypeName(expressId), // 'IfcWall', not 'IFCWALL'
       name: this.dataStore.entities.getName(expressId),
       globalId: this.dataStore.entities.getGlobalId(expressId),
     };
@@ -351,15 +362,24 @@ export function renderProperties(
 ): void {
   container.innerHTML = '';
 
-  // Entity info
+  // Entity info. Names and values come from the IFC file, which is untrusted
+  // input: insert them with textContent, never innerHTML.
   const header = document.createElement('div');
   header.className = 'prop-section';
-  header.innerHTML = `
-    <h3>Entity #${expressId}</h3>
-    <p><strong>Type:</strong> ${entity.type}</p>
-    <p><strong>Name:</strong> ${entity.name || 'N/A'}</p>
-    <p><strong>GlobalId:</strong> ${entity.globalId}</p>
-  `;
+  const heading = document.createElement('h3');
+  heading.textContent = `Entity #${expressId}`;
+  header.appendChild(heading);
+  for (const [label, value] of [
+    ['Type', entity.type],
+    ['Name', entity.name || 'N/A'],
+    ['GlobalId', entity.globalId],
+  ]) {
+    const line = document.createElement('p');
+    const strong = document.createElement('strong');
+    strong.textContent = `${label}: `;
+    line.append(strong, String(value));
+    header.appendChild(line);
+  }
   container.appendChild(header);
 
   // Property sets
@@ -374,10 +394,11 @@ export function renderProperties(
     const table = document.createElement('table');
     for (const prop of pset.properties) {
       const row = document.createElement('tr');
-      row.innerHTML = `
-        <td>${prop.name}</td>
-        <td>${formatValue(prop.value)}</td>
-      `;
+      for (const text of [prop.name, formatValue(prop.value)]) {
+        const cell = document.createElement('td');
+        cell.textContent = text;
+        row.appendChild(cell);
+      }
       table.appendChild(row);
     }
     section.appendChild(table);
@@ -515,7 +536,9 @@ main();
 
 <!-- docs-check: skip -->
 ```typescript
-// Add to viewer.ts
+// Add to the IfcViewer class in viewer.ts. Then:
+//  - call this.setupKeyboardShortcuts() at the end of init()
+//  - in the click handler, after pick(): this.selectedId = hit?.expressId ?? null;
 private selectedId: number | null = null;
 private hiddenIds = new Set<number>();
 private isolatedIds: Set<number> | null = null;
@@ -562,7 +585,8 @@ private render(): void {
 
 <!-- docs-check: skip -->
 ```typescript
-// Add toolbar buttons
+// Add toolbar buttons: in main.ts, inside main(), after viewer.init()
+const toolbar = document.querySelector('header')!;
 const presets = ['front', 'back', 'left', 'right', 'top'] as const;
 
 presets.forEach(preset => {

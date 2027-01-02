@@ -11,6 +11,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { CRATES, fetchLatestPublishedVersion, readWorkspaceVersion } from './lib/crates-io.mjs';
 import { recoveryFence } from './lib/release-recovery-fence.mjs';
 import { BOOTSTRAP_VERSION } from './bootstrap-npm-package.mjs';
 import { readManifests } from './check-publish-guards.mjs';
@@ -133,21 +134,81 @@ function versionAfter(a, b) {
   return difference >= 0 && left[difference] > right[difference];
 }
 
+function baselineFailure(baselineClass, message, cause) {
+  return Object.assign(new Error(message, cause ? { cause } : undefined), { baselineClass });
+}
+
 export async function checkStartingRegistry(row, previous, versionOf = readVersion, tagsOf = readTags) {
-  assert.equal(await versionOf(row), null, 'initial candidate already exists: ' + row.name);
+  if (await versionOf(row) !== null) throw baselineFailure('target', 'initial candidate already exists: ' + row.name);
   const tags = await tagsOf(row);
   const latest = tags?.latest ?? null;
   if (latest === BOOTSTRAP_VERSION || (latest === null && tags?.bootstrap === BOOTSTRAP_VERSION)) {
     const placeholder = await versionOf({ ...row, version: BOOTSTRAP_VERSION });
-    assert.equal(placeholder?.name, row.name, 'missing npm bootstrap for ' + row.name);
-    assert.equal(placeholder.version, BOOTSTRAP_VERSION);
-    if (previous) assert.equal(await versionOf({ ...row, version: previous }), null, 'prior npm stable version exists');
+    if (placeholder?.name !== row.name) throw baselineFailure('predecessor', 'missing npm bootstrap for ' + row.name);
+    if (placeholder.version !== BOOTSTRAP_VERSION) throw baselineFailure('predecessor', `invalid npm bootstrap version for ${row.name}: ${typeof placeholder.version === 'string' ? placeholder.version : typeof placeholder.version}`);
+    if (previous && await versionOf({ ...row, version: previous }) !== null) throw baselineFailure('predecessor', 'prior npm stable version exists');
     return latest;
   }
-  assert.match(latest ?? '', stableVersion, 'verify first publication and trust for ' + row.name);
-  assert.equal(latest, previous, 'prior release has not reached npm latest for ' + row.name);
-  assert.ok(versionAfter(row.version, latest), 'refusing to move latest backwards for ' + row.name);
+  if (typeof latest !== 'string' || !stableVersion.test(latest)) throw baselineFailure('predecessor', 'verify first publication and trust for ' + row.name);
+  if (latest !== previous) throw baselineFailure('predecessor', 'prior release has not reached npm latest for ' + row.name);
+  if (!versionAfter(row.version, latest)) throw baselineFailure('target', 'refusing to move latest backwards for ' + row.name);
   return latest;
+}
+
+// #15945 merged on top of an unpublished #15943. Check *all* of main,
+// including packages absent from the next bump (param-runtime in #15951).
+// Use the same registry rules as prepare, without running candidate code.
+export async function checkReleaseBaseline(root, squash) {
+  function inventory(dir, baselineClass, label) {
+    try {
+      const packages = new Map();
+      for (const { path, json: pkg } of readManifests(dir)) {
+        if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) throw baselineFailure(baselineClass, `invalid package manifest in ${label}: ${path}`);
+        if (pkg.private) continue;
+        if (typeof pkg.name !== 'string' || !namePattern.test(pkg.name)) throw baselineFailure(baselineClass, `invalid public package name in ${label}: ${path}`);
+        if (typeof pkg.version !== 'string' || !stableVersion.test(pkg.version)) {
+          throw baselineFailure(baselineClass, `invalid public package version in ${label} for ${pkg.name}: ${typeof pkg.version === 'string' ? pkg.version : typeof pkg.version}`);
+        }
+        if (packages.has(pkg.name)) throw baselineFailure(baselineClass, `duplicate package in ${label}: ${pkg.name}`);
+        packages.set(pkg.name, pkg.version);
+      }
+      if (!packages.size) throw baselineFailure(baselineClass, `no public packages found in ${label}`);
+      return packages;
+    } catch (error) {
+      if (error?.baselineClass) throw error;
+      throw baselineFailure(baselineClass, `unreadable manifests in ${label}: ${error?.message ?? String(error)}`, error);
+    }
+  }
+
+  const main = inventory(root, 'main-input', 'main');
+  const next = inventory(squash, 'target', 'version PR squash');
+  if (next.size !== main.size || [...main.keys()].some(name => !next.has(name))) {
+    throw baselineFailure('target', 'version PR changed the public package set');
+  }
+  let version;
+  try { version = readWorkspaceVersion(root); } catch (error) { throw baselineFailure('main-input', `unreadable Cargo.toml workspace version on main: ${error.message}`, error); }
+  if (!stableVersion.test(version)) throw baselineFailure('main-input', `invalid Cargo.toml workspace version on main: ${version}`);
+
+  const rows = [...main];
+  for (let i = 0; i < rows.length; i += 8) {
+    await Promise.all(rows.slice(i, i + 8).map(async ([name, previous]) => {
+      const target = next.get(name);
+      if (target !== previous) {
+        await checkStartingRegistry({ name, version: target }, previous);
+      } else {
+        const tags = await readTags({ name });
+        if (tags?.latest !== previous) throw baselineFailure('predecessor', 'unpublished or mismatched main version for ' + name);
+      }
+    }));
+  }
+
+  // npm and Rust can finish independently. Bound retries across all crates.
+  const deadline = Date.now() + 90000;
+  for (const crate of CRATES) {
+    if (crate !== CRATES[0]) await delay(1000);
+    const latest = await fetchLatestPublishedVersion(crate, fetch, { deadline });
+    if (latest !== version) throw baselineFailure('predecessor', 'unpublished or mismatched main version for ' + crate);
+  }
 }
 
 function candidateTags(rows, head) {

@@ -40,9 +40,11 @@ export function generateSchemaRegistryModules(schema: ExpressSchema): SchemaRegi
   const relationships = JSON.stringify(concreteRelationshipTypes(registry));
   const moduleWith = (imports: string): string => registryModule(schema.name, encoded, relationships, imports);
   return {
-    selfContained: `${moduleWith('')}
+    selfContained: `${moduleWith(`const entityIndexes = new WeakMap<object, EntityNameIndex>();
+
+`)}
 ${SCHEMA_REGISTRY_DECODER_SOURCE}`,
-    registry: moduleWith(`import { decodeSchemaRegistry, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
+    registry: moduleWith(`import { decodeSchemaRegistry, bundledEntityNames, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
 
 `),
     decoder: `/* This Source Code Form is subject to the terms of the Mozilla Public
@@ -58,7 +60,17 @@ ${SCHEMA_REGISTRY_DECODER_SOURCE}`,
 
 import type { AttributeMetadata, EntityMetadata, SchemaRegistry } from './schema-registry.js';
 
-${SCHEMA_REGISTRY_DECODER_SOURCE.replace(/^(?=interface EncodedSchemaRegistry |function decodeSchemaRegistry\()/gm, 'export ')}`,
+const entityIndexes = new WeakMap<object, EntityNameIndex>();
+
+// Only decoded ordinary objects can use a witness. A replacement can be a
+// Proxy whose ownKeys trap hides an otherwise enumerable property.
+export function hasEnumerableEntity(entities: SchemaRegistry['entities']): boolean {
+  const first = entityIndexes.get(entities)?.keys[0];
+  if (first !== undefined && Object.prototype.propertyIsEnumerable.call(entities, first)) return true;
+  return Object.keys(entities).length !== 0;
+}
+
+${SCHEMA_REGISTRY_DECODER_SOURCE.replace(/^(?=interface EncodedSchemaRegistry |function decodeSchemaRegistry\(|function bundledEntityNames\()/gm, 'export ')}`,
   };
 }
 
@@ -196,11 +208,18 @@ function normalizeTypeName(name: string): string {
   // Convert UPPERCASE STEP names: IFCWALL -> IfcWall, IFCWALLTYPE -> IfcWallType
   const upper = name.toUpperCase();
   if (upper.startsWith('IFC')) {
-    const rest = upper.substring(3);
-    // Lookup by matching uppercase keys in the registry
-    for (const key of Object.keys(getSchemaRegistry().entities)) {
-      if (key.toUpperCase() === 'IFC' + rest) return key;
+    const entities = getSchemaRegistry().entities;
+    const tracked = bundledEntityNames(entities, upper);
+    if (tracked !== undefined) {
+      const hit = tracked.get(upper);
+      if (hit !== undefined) return hit;
+    } else {
+      // Lookup by matching uppercase keys in the registry
+      for (const key of Object.keys(entities)) {
+        if (key.toUpperCase() === upper) return key;
+      }
     }
+    const rest = upper.substring(3);
     // Fallback: best-effort single-word conversion
     return 'Ifc' + rest.charAt(0) + rest.substring(1).toLowerCase();
   }

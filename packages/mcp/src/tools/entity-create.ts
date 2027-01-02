@@ -22,13 +22,14 @@
  */
 
 import { isValidIfcGuid } from '@ifc-lite/encoding';
-import { getInheritanceChainAcrossSchemas, normalizeIfcTypeName } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, isInstantiable, normalizeIfcTypeName } from '@ifc-lite/parser';
 import type { Tool } from './types.js';
 import { findByGlobalId, okResult, resolveModel } from './util.js';
 import { stepText } from '@ifc-lite/sdk/headless';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { EDIT } from './annotations.js';
-import { resolveCreateEntityType, validateCreateAttributes } from './entity-create-validate.js';
+import { resolveCreateEntityType, type EffectiveEntityLookup } from './entity-create-schema.js';
+import { validateAndNormalizeCreateAttributes } from './entity-create-validate.js';
 
 function invalid(message: string, details: Record<string, unknown>): ToolExecutionError {
   return new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message, details });
@@ -69,14 +70,37 @@ function withGlobalId(
   return out;
 }
 
+/** Overlay-aware lookup of effective entity existence and type without creating an overlay. */
+function createEffectiveLookup(m: ReturnType<typeof resolveModel>): EffectiveEntityLookup {
+  return {
+    checkRef: (expressId) => m.backend.checkEntityRef({ modelId: m.id, expressId }),
+    getEffectiveType: (expressId) => {
+      const view = m.backend.getMutationView();
+      if (view !== null) {
+        const retyped = view.getEntityTypeMutation(expressId);
+        if (retyped !== null) return retyped.newType;
+        const createdType = view.getNewEntityType(expressId);
+        if (createdType !== null) return createdType;
+      }
+      const indexed = m.store.entityIndex.byId.get(expressId)?.type;
+      if (indexed !== undefined) return indexed;
+      const tableType = m.store.entities.getTypeName(expressId);
+      return tableType && tableType !== 'Unknown' ? tableType : undefined;
+    },
+  };
+}
+
 export const entityCreate: Tool = {
   name: 'entity_create', title: 'Create entity', annotations: EDIT,
   description:
     'Create a new IFC entity with raw positional attributes. Returns the new expressId. ' +
-    'Positional attributes are validated against the IFC schema before writing. ' +
+    'Entity classes and positional attributes are validated against the model\'s active IFC schema before writing: ' +
+    'unknown or abstract classes, surplus or missing mandatory attributes, non-positive lengths/radii, wrong list shapes, ' +
+    'and unresolved or wrong-type "#N" references are refused with INVALID_INPUT. ' +
     'STEP enum values MUST use dot-wrapped syntax (e.g. ".DIFFERENCE.", ".AREA.", ".NOTDEFINED.") — ' +
     'plain strings like "DIFFERENCE" or "AREA" are refused because STEP writes them as quoted text. ' +
-    'Entity references use "#N" pointing to an existing or staged entity in the model; null or "$" omits an optional attribute. ' +
+    'Entity references use "#N" pointing to an existing or staged entity of a compatible type; null or "$" omits an optional attribute. ' +
+    'Typed SELECT values accept {"typed":{"type":"IfcLengthMeasure","value":2}}, ["IfcLengthMeasure",2], or "IFCLENGTHMEASURE(2.)". ' +
     'Optional `global_id` sets the GlobalId of an IfcRoot subtype (attribute 0); it must be a valid ' +
     '22-character IFC GUID not already used in the model.',
   scope: 'mutate',
@@ -84,13 +108,13 @@ export const entityCreate: Tool = {
     type: 'object',
     properties: {
       model_id: { type: 'string' },
-      type: { type: 'string', description: 'Concrete IFC entity name, e.g. IfcWall or IfcBooleanResult.' },
+      type: { type: 'string', description: 'Concrete IFC entity name in the model schema, e.g. IfcWall or IfcBooleanResult.' },
       attributes: {
         type: 'array',
         description:
-          'Positional STEP attributes in schema order: strings, numbers, booleans, null/"$" (omitted), ' +
+          'Positional STEP attributes in schema order: strings, numbers, booleans, null/"$" (optional slots only), "*" (derived), ' +
           'dot-wrapped STEP enums (e.g. ".AREA.", ".DIFFERENCE.", NOT "AREA" or "DIFFERENCE"), ' +
-          'existing/staged entity refs ("#42"), or lists matching the attribute schema.',
+          'existing/staged typed entity refs ("#42"), typed SELECT values, or lists matching the attribute schema.',
         items: {},
       },
       global_id: {
@@ -112,16 +136,19 @@ export const entityCreate: Tool = {
     let attrs = (input.attributes as unknown[] | undefined) ?? [];
     const globalId = input.global_id as string | undefined;
     if (globalId !== undefined) attrs = withGlobalId(m, resolved.canonical, attrs, globalId);
-    validateCreateAttributes(
-      resolved.canonical,
-      resolved.registry,
-      resolved.attributes,
-      attrs,
-      (expressId) => m.backend.checkEntityRef({ modelId: m.id, expressId }),
-    );
-    const ref = m.backend.store.addEntity(m.id, { type, attributes: attrs });
-    return okResult(`Created ${type} as #${ref.expressId}.`, {
-      expressId: ref.expressId,
+    const normalizedAttrs = validateAndNormalizeCreateAttributes(resolved, attrs, createEffectiveLookup(m));
+    let expressId: number;
+    if (isInstantiable(resolved.canonical)) {
+      expressId = m.backend.store.addEntity(m.id, { type, attributes: normalizedAttrs }).expressId;
+    } else {
+      // Concrete in the model's active schema (e.g. IFC2X3 IfcRepresentationContext)
+      // but abstract in newer schemas; StoreEditor's cross-schema normalizer would reject it.
+      const editor = m.backend.ensureEditor();
+      editor.refreshWatermark();
+      expressId = editor.getMutationView().createEntity(resolved.canonical, normalizedAttrs).expressId;
+    }
+    return okResult(`Created ${type} as #${expressId}.`, {
+      expressId,
       type,
       ...(globalId !== undefined ? { globalId } : {}),
     });

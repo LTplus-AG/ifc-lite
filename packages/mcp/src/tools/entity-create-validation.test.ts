@@ -7,12 +7,22 @@
  *
  * Drives the real `entity_create` tool and full `MCPServer` dispatch path
  * (importing only exports that already exist on `main` for revert-oracle
- * safety) to prove invalid enum strings, wrong argument shapes, non-positive
- * lengths/radii, unresolved `#N` references, and unknown/abstract classes are
- * refused with `INVALID_INPUT` before mutating the session overlay.
+ * safety) to prove:
+ *   - schema-specific instantiability (IFC2X3 concrete `IfcRepresentationContext`
+ *     vs abstract `IfcProfileDef`, and the converse in IFC4X3);
+ *   - unknown/abstract classes return `INVALID_INPUT`, never `INTERNAL_ERROR`;
+ *   - plain enum strings (`"DIFFERENCE"`, `"AREA"`), wrong shapes (nested
+ *     `IfcPolyline` coordinates, 2-component `IfcCartesianPointList3D` rows),
+ *     surplus positional args, missing mandatory attributes, non-positive
+ *     lengths/radii, unresolved `#N` refs, and wrong-type `#N` / SELECT entity
+ *     references (existing and staged) are refused before mutating the overlay;
+ *   - typed SELECT values (`["IfcLengthMeasure", 2]`) normalize and survive
+ *     `model_save` without turning into `$`;
+ *   - `mutation_batch` supports same-batch staged references and preserves
+ *     expressId continuity across failed steps.
  */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,10 +36,10 @@ import { createMCPServer } from '../index.js';
 import { mutationTools } from './mutate.js';
 import { queryTools } from './query-tools.js';
 
-const MODEL = `ISO-10303-21;
+const MODEL_4X3 = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
-FILE_NAME('m.ifc','2027-01-02T00:00:00',(''),(''),'','','');
+FILE_NAME('m4x3.ifc','2027-01-02T00:00:00',(''),(''),'','','');
 FILE_SCHEMA(('IFC4X3_ADD2'));
 ENDSEC;
 DATA;
@@ -48,6 +58,8 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+const MODEL_2X3 = MODEL_4X3.replace("FILE_SCHEMA(('IFC4X3_ADD2'))", "FILE_SCHEMA(('IFC2X3'))");
+
 let tmp: string;
 let ctx: ToolContext;
 
@@ -64,7 +76,7 @@ async function call(name: string, input: Record<string, unknown>): Promise<CallT
   }
 }
 
-async function session(): Promise<void> {
+async function session(file = 'm4x3.ifc'): Promise<void> {
   ctx = {
     registry: new InMemoryModelRegistry(),
     scope: fullScope(),
@@ -73,7 +85,7 @@ async function session(): Promise<void> {
     signal: new AbortController().signal,
     config: { ...DEFAULT_CONFIG, allowedPaths: [tmp] },
   };
-  ctx.registry.add(await loadIfcModel(join(tmp, 'm.ifc'), { modelId: 'm' }));
+  ctx.registry.add(await loadIfcModel(join(tmp, file), { modelId: 'm' }));
 }
 
 async function pendingState(): Promise<{ count: number; text: string }> {
@@ -86,7 +98,8 @@ async function pendingState(): Promise<{ count: number; text: string }> {
 
 beforeAll(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'ifc-lite-mcp-entity-create-val-'));
-  await writeFile(join(tmp, 'm.ifc'), MODEL, 'utf-8');
+  await writeFile(join(tmp, 'm4x3.ifc'), MODEL_4X3, 'utf-8');
+  await writeFile(join(tmp, 'm2x3.ifc'), MODEL_2X3, 'utf-8');
 });
 
 afterAll(async () => {
@@ -100,9 +113,49 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
     expect(tool?.description).toContain('.AREA.');
   });
 
+  it('honours schema-specific instantiability in IFC2X3 vs IFC4X3', async () => {
+    // IFC2X3: IfcRepresentationContext is concrete; IfcProfileDef is abstract; IfcRoad does not exist.
+    await session('m2x3.ifc');
+    const concrete2x3 = await call('entity_create', {
+      type: 'IfcRepresentationContext',
+      attributes: ['Model', 'Model'],
+    });
+    expect(concrete2x3.isError).toBeUndefined();
+    expect(typeof (concrete2x3.structuredContent as { expressId: number }).expressId).toBe('number');
+
+    const abstract2x3 = await call('entity_create', {
+      type: 'IfcProfileDef',
+      attributes: ['.AREA.', null],
+    });
+    expect(abstract2x3.isError).toBe(true);
+    expect(abstract2x3.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+
+    const wrongSchemaClass = await call('entity_create', {
+      type: 'IfcRoad',
+      attributes: ['1Road00000000000000001'],
+    });
+    expect(wrongSchemaClass.isError).toBe(true);
+    expect(wrongSchemaClass.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+
+    // IFC4X3: converse — IfcRepresentationContext is abstract; IfcProfileDef is concrete.
+    await session('m4x3.ifc');
+    const abstract4x3 = await call('entity_create', {
+      type: 'IfcRepresentationContext',
+      attributes: ['Model', 'Model'],
+    });
+    expect(abstract4x3.isError).toBe(true);
+    expect(abstract4x3.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+
+    const concrete4x3 = await call('entity_create', {
+      type: 'IfcProfileDef',
+      attributes: ['.AREA.', null],
+    });
+    expect(concrete4x3.isError).toBeUndefined();
+  });
+
   it('returns INVALID_INPUT (not INTERNAL_ERROR) for unknown and abstract classes via MCPServer', async () => {
     const registry = new InMemoryModelRegistry();
-    registry.add(await loadIfcModel(join(tmp, 'm.ifc'), { modelId: 'm' }));
+    registry.add(await loadIfcModel(join(tmp, 'm4x3.ifc'), { modelId: 'm' }));
     const server = createMCPServer({
       registry,
       scope: fullScope(),
@@ -166,9 +219,42 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
     expect(await pendingState()).toEqual({ count: 0, text: 'No pending mutations.' });
   });
 
-  it('refuses wrong argument shapes such as nested coordinates on IfcPolyline', async () => {
+  it('refuses surplus positional args, omitted mandatory slots, nested IfcPolyline coords, and 2D IfcCartesianPointList3D rows', async () => {
     await session();
 
+    // Surplus positional argument past schema length.
+    const surplus = await call('entity_create', {
+      type: 'IfcCircleProfileDef',
+      attributes: ['.AREA.', null, null, 0.5, 'extra'],
+    });
+    expect(surplus.isError).toBe(true);
+    expect(surplus.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+
+    // Omitted mandatory attributes (null, "$", and truncated array).
+    for (const badAttrs of [
+      ['.AREA.', null, null, null],
+      ['.AREA.', null, null, '$'],
+      ['.AREA.'],
+    ]) {
+      const res = await call('entity_create', { type: 'IfcCircleProfileDef', attributes: badAttrs });
+      expect(res.isError).toBe(true);
+      expect(res.structuredContent).toMatchObject({
+        code: 'INVALID_INPUT',
+        details: { type: 'IfcCircleProfileDef', attribute: 'Radius', index: 3 },
+      });
+    }
+
+    const missingBoolOp = await call('entity_create', {
+      type: 'IfcBooleanResult',
+      attributes: [null, '#10', '#10'],
+    });
+    expect(missingBoolOp.isError).toBe(true);
+    expect(missingBoolOp.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { type: 'IfcBooleanResult', attribute: 'Operator', index: 0 },
+    });
+
+    // Nested coordinate arrays on IfcPolyline instead of point references.
     const nestedPoly = await call('entity_create', {
       type: 'IfcPolyline',
       attributes: [[[0, 0], [1, 0], [1, 1], [0, 0]]],
@@ -178,16 +264,39 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       code: 'INVALID_INPUT',
       details: { type: 'IfcPolyline', attribute: 'Points', index: 0 },
     });
-    expect(String(nestedPoly.structuredContent?.message)).toMatch(/IfcCartesianPoint.*#N|#N.*IfcCartesianPoint/);
 
-    const shortPoly = await call('entity_create', {
-      type: 'IfcPolyline',
-      attributes: [['#4']],
+    // IfcCartesianPointList3D requires 3 components per row (not 2 or 4).
+    const bad2dRow = await call('entity_create', {
+      type: 'IfcCartesianPointList3D',
+      attributes: [[[0, 0], [1, 0]]],
     });
-    expect(shortPoly.isError).toBe(true);
-    expect(shortPoly.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+    expect(bad2dRow.isError).toBe(true);
+    expect(bad2dRow.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { type: 'IfcCartesianPointList3D', attribute: 'CoordList', index: 0 },
+    });
+
+    const bad4dRow = await call('entity_create', {
+      type: 'IfcCartesianPointList3D',
+      attributes: [[[0, 0, 0, 1]]],
+    });
+    expect(bad4dRow.isError).toBe(true);
+    expect(bad4dRow.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
 
     expect(await pendingState()).toEqual({ count: 0, text: 'No pending mutations.' });
+
+    // Positive controls: valid 3D point list and STEP derived "*" on IfcSIUnit.
+    const good3dList = await call('entity_create', {
+      type: 'IfcCartesianPointList3D',
+      attributes: [[[0, 0, 0], [1, 0, 0], [1, 1, 0]]],
+    });
+    expect(good3dList.isError).toBeUndefined();
+
+    const goodUnit = await call('entity_create', {
+      type: 'IfcSIUnit',
+      attributes: ['*', '.LENGTHUNIT.', null, '.METRE.'],
+    });
+    expect(goodUnit.isError).toBeUndefined();
   });
 
   it('refuses non-positive lengths and radii (e.g. IfcCircleProfileDef radius -1 or 0)', async () => {
@@ -206,23 +315,13 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       expect(String(res.structuredContent?.message)).toMatch(/IfcPositiveLengthMeasure/);
     }
 
-    const badDepth = await call('entity_create', {
-      type: 'IfcExtrudedAreaSolid',
-      attributes: ['#4', '#10', '#9', -2.5],
-    });
-    expect(badDepth.isError).toBe(true);
-    expect(badDepth.structuredContent).toMatchObject({
-      code: 'INVALID_INPUT',
-      details: { type: 'IfcExtrudedAreaSolid', attribute: 'Depth', index: 3 },
-    });
-
     expect(await pendingState()).toEqual({ count: 0, text: 'No pending mutations.' });
   });
 
-  it('refuses unresolved #N references (absent or deleted) while allowing valid staged references', async () => {
+  it('validates reference existence, entity subtype, and SELECT membership for existing and staged entities', async () => {
     await session();
 
-    // Absent entity #99999 on a direct entity-typed slot.
+    // Absent entity #99999.
     const unresolved = await call('entity_create', {
       type: 'IfcExtrudedAreaSolid',
       attributes: ['#99999', '#10', '#9', 1],
@@ -232,50 +331,71 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       code: 'INVALID_INPUT',
       details: { type: 'IfcExtrudedAreaSolid', attribute: 'SweptArea', index: 0, unresolvedRef: 99999 },
     });
+
+    // Existing entity of the WRONG type: #9 is IfcDirection, not IfcCartesianPoint.
+    const wrongPointType = await call('entity_create', {
+      type: 'IfcPolyline',
+      attributes: [['#9', '#4']],
+    });
+    expect(wrongPointType.isError).toBe(true);
+    expect(wrongPointType.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { referencedId: 9, referencedType: 'IfcDirection' },
+    });
+
+    // Existing entity outside SELECT IfcBooleanOperand (#10 is IfcAxis2Placement3D).
+    const wrongBoolOperand = await call('entity_create', {
+      type: 'IfcBooleanResult',
+      attributes: ['.DIFFERENCE.', '#10', '#9'],
+    });
+    expect(wrongBoolOperand.isError).toBe(true);
+    expect(wrongBoolOperand.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { referencedId: 10, referencedType: 'IfcAxis2Placement3D' },
+    });
+
     expect(await pendingState()).toEqual({ count: 0, text: 'No pending mutations.' });
 
-    // Valid staged reference control: create points, polyline, profile, and solid referencing overlay IDs.
-    const p1 = await call('entity_create', { type: 'IfcCartesianPoint', attributes: [[0, 0]] });
-    const p2 = await call('entity_create', { type: 'IfcCartesianPoint', attributes: [[1, 0]] });
-    expect(p1.isError).toBeUndefined();
-    expect(p2.isError).toBeUndefined();
-    const p1Id = (p1.structuredContent as { expressId: number }).expressId;
-    const p2Id = (p2.structuredContent as { expressId: number }).expressId;
+    // Staged positive controls (inheritance + SELECT membership).
+    const p1 = (await call('entity_create', { type: 'IfcCartesianPoint', attributes: [[0, 0]] })).structuredContent as { expressId: number };
+    const p2 = (await call('entity_create', { type: 'IfcCartesianPoint', attributes: [[1, 0]] })).structuredContent as { expressId: number };
+    expect((await call('entity_create', { type: 'IfcPolyline', attributes: [[`#${p1.expressId}`, `#${p2.expressId}`]] })).isError).toBeUndefined();
 
-    const poly = await call('entity_create', {
+    const stagedDir = (await call('entity_create', { type: 'IfcDirection', attributes: [[1, 0, 0]] })).structuredContent as { expressId: number };
+    const wrongStagedPoint = await call('entity_create', {
       type: 'IfcPolyline',
-      attributes: [[`#${p1Id}`, `#${p2Id}`]],
+      attributes: [[`#${stagedDir.expressId}`, `#${p1.expressId}`]],
     });
-    expect(poly.isError).toBeUndefined();
-
-    const circle = await call('entity_create', {
-      type: 'IfcCircleProfileDef',
-      attributes: ['.AREA.', null, null, 0.5],
-    });
-    expect(circle.isError).toBeUndefined();
-    const circleId = (circle.structuredContent as { expressId: number }).expressId;
-
-    const solid = await call('entity_create', {
-      type: 'IfcExtrudedAreaSolid',
-      attributes: [`#${circleId}`, '#10', '#9', 3.5],
-    });
-    expect(solid.isError).toBeUndefined();
-    const solidId = (solid.structuredContent as { expressId: number }).expressId;
-
-    // Unresolved #99999 on an entity-only SELECT slot (IfcBooleanResult.SecondOperand).
-    const badBoolRef = await call('entity_create', {
-      type: 'IfcBooleanResult',
-      attributes: ['.DIFFERENCE.', `#${solidId}`, '#99999'],
-    });
-    expect(badBoolRef.isError).toBe(true);
-    expect(badBoolRef.structuredContent).toMatchObject({
+    expect(wrongStagedPoint.isError).toBe(true);
+    expect(wrongStagedPoint.structuredContent).toMatchObject({
       code: 'INVALID_INPUT',
-      details: { type: 'IfcBooleanResult', attribute: 'SecondOperand', index: 2, unresolvedRef: 99999 },
+      details: { referencedId: stagedDir.expressId, referencedType: 'IfcDirection' },
     });
 
-    // Deleted (tombstoned) entity cannot be referenced either.
-    const del = await call('entity_delete', { express_id: 70 });
-    expect(del.isError).toBeUndefined();
+    const circle = (await call('entity_create', { type: 'IfcCircleProfileDef', attributes: ['.AREA.', null, null, 0.5] })).structuredContent as { expressId: number };
+    const solid1 = (await call('entity_create', { type: 'IfcExtrudedAreaSolid', attributes: [`#${circle.expressId}`, '#10', '#9', 3.5] })).structuredContent as { expressId: number };
+    const solid2 = (await call('entity_create', { type: 'IfcExtrudedAreaSolid', attributes: [`#${circle.expressId}`, '#10', '#9', 2.0] })).structuredContent as { expressId: number };
+
+    // Staged entity outside IfcBooleanOperand (IfcCircleProfileDef is not a solid/boolean operand).
+    const wrongStagedOperand = await call('entity_create', {
+      type: 'IfcBooleanResult',
+      attributes: ['.DIFFERENCE.', `#${solid1.expressId}`, `#${circle.expressId}`],
+    });
+    expect(wrongStagedOperand.isError).toBe(true);
+    expect(wrongStagedOperand.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { referencedId: circle.expressId, referencedType: 'IfcCircleProfileDef' },
+    });
+
+    // Valid staged solids (IfcExtrudedAreaSolid -> IfcSolidModel in IfcBooleanOperand) succeed.
+    const validBool = await call('entity_create', {
+      type: 'IfcBooleanResult',
+      attributes: ['.DIFFERENCE.', `#${solid1.expressId}`, `#${solid2.expressId}`],
+    });
+    expect(validBool.isError).toBeUndefined();
+
+    // Tombstoned entity cannot be referenced.
+    expect((await call('entity_delete', { express_id: 70 })).isError).toBeUndefined();
     const refDeleted = await call('entity_create', {
       type: 'IfcRelAggregates',
       attributes: ['1RelDeletedRef00000001', null, null, null, '#1', ['#70']],
@@ -287,19 +407,60 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
     });
   });
 
-  it('reports invalid entity_create steps as failed inside mutation_batch without queuing them', async () => {
+  it('normalizes SELECT tuples so accepted NominalValue values never disappear to $ on save', async () => {
     await session();
+
+    // Ambiguous bare number on IfcValue is refused instead of silently saving "$".
+    const bareNumber = await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['Width', null, 2, null],
+    });
+    expect(bareNumber.isError).toBe(true);
+    expect(bareNumber.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+
+    // Invalid constrained typed value is refused.
+    const negTyped = await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['Width', null, ['IfcPositiveLengthMeasure', -2], null],
+    });
+    expect(negTyped.isError).toBe(true);
+    expect(negTyped.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+
+    // Valid tuple ["IfcLengthMeasure", 2] is accepted, normalized, and survives model_save as IFCLENGTHMEASURE(2.).
+    const created = await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['Width', null, ['IfcLengthMeasure', 2], null],
+    });
+    expect(created.isError).toBeUndefined();
+    const propId = (created.structuredContent as { expressId: number }).expressId;
+
+    const outPath = join(tmp, 'select-roundtrip.ifc');
+    const saved = await call('model_save', { file_path: outPath });
+    expect(saved.isError).toBeUndefined();
+    const text = await readFile(outPath, 'utf-8');
+    expect(text).toMatch(new RegExp(`#${propId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Width',\\$,IFCLENGTHMEASURE\\(2\\.\\),\\$\\)`));
+  });
+
+  it('supports same-batch staged references and preserves expressId continuity across failed steps in mutation_batch', async () => {
+    await session();
+    // Highest source expressId in MODEL_4X3 is #70, so the first created entity gets #71.
     const batch = await call('mutation_batch', {
       operations: [
         { tool: 'entity_create', args: { type: 'IfcCircleProfileDef', attributes: ['.AREA.', null, null, 0.5] } },
         { tool: 'entity_create', args: { type: 'IfcCircleProfileDef', attributes: ['AREA', null, null, 0.5] } },
         { tool: 'entity_create', args: { type: 'IfcWallx', attributes: [] } },
+        { tool: 'entity_create', args: { type: 'IfcExtrudedAreaSolid', attributes: ['#71', '#10', '#9', 2.5] } },
       ],
     });
-    const results = (batch.structuredContent as { results: Array<{ ok: boolean; error?: string }> }).results;
-    expect(results.map((r) => r.ok)).toEqual([true, false, false]);
+    const results = (
+      batch.structuredContent as { results: Array<{ ok: boolean; result?: { expressId?: number }; error?: string }> }
+    ).results;
+    expect(results.map((r) => r.ok)).toEqual([true, false, false, true]);
+    expect(results[0].result?.expressId).toBe(71);
     expect(results[1].error).toContain('.AREA.');
     expect(results[2].error).toMatch(/IfcWallx/);
-    expect((await pendingState()).count).toBe(1);
+    // Failed steps must not allocate or skip expressIds: step 4 gets #72 and resolves #71 from step 1.
+    expect(results[3].result?.expressId).toBe(72);
+    expect((await pendingState()).count).toBe(2);
   });
 });

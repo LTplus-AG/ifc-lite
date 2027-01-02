@@ -9,12 +9,14 @@
  * framing (no built `dist/cli.js` required, keeping revert-oracle runs live
  * against source) with an IFC4X3_ADD2 model in metres. Verifies:
  *   - invalid inputs (`"DIFFERENCE"`, `"AREA"`, nested `IfcPolyline`, radius `-1`,
- *     unresolved `#99999`, unknown `IfcWallx`) are refused with `INVALID_INPUT`
- *     before saving;
+ *     unresolved `#99999`, wrong-type refs, 2D `IfcCartesianPointList3D` rows,
+ *     unknown `IfcWallx`) are refused with `INVALID_INPUT` before saving;
  *   - a 4 × 3 × 2.5 m rectangular extrusion cut by a radius 0.5 m circular
  *     extrusion from z = -0.5 to 3.0 m succeeds with `.DIFFERENCE.` and `.AREA.`,
- *     persists `.DIFFERENCE.` (never `'DIFFERENCE'`), reloads cleanly, and
- *     measures ~28.0465 m³ when the WASM geometry runtime is available.
+ *     persists `.DIFFERENCE.` (never `'DIFFERENCE'`), and reloads cleanly;
+ *   - an explicit WASM geometry test measures the saved cut proxy mesh volume
+ *     (~28.0465 m³, strictly below the 30 m³ uncut box) so WASM coverage is
+ *     never silently omitted when WASM is built.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -60,6 +62,9 @@ interface RpcResponse {
 
 const wasmPath = new URL('../../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url);
 const wasmAvailable = existsSync(wasmPath);
+if (!wasmAvailable) {
+  console.warn('[mcp] skipping WASM mesh volume check in entity-create-stdio.test.ts: run `pnpm build:wasm`');
+}
 
 function computeMeshVolume(meshes: readonly MeshData[], expressId: number): { volume: number; triangles: number } {
   let signed6 = 0;
@@ -163,6 +168,62 @@ class StdioHarness {
   }
 }
 
+async function buildCutProxyOverStdio(
+  harness: StdioHarness,
+  modelId: string,
+  outPath: string,
+): Promise<{ boxSolid: number; cutSolid: number; boolResult: number; proxyId: number }> {
+  const createId = async (type: string, attributes: unknown[], globalId?: string): Promise<number> => {
+    const res = await harness.callTool('entity_create', {
+      model_id: modelId,
+      type,
+      attributes,
+      ...(globalId ? { global_id: globalId } : {}),
+    });
+    expect(res.isError, `${type}: ${JSON.stringify(res.structuredContent)}`).toBeUndefined();
+    return (res.structuredContent as { expressId: number }).expressId;
+  };
+
+  const rectProfile = await createId('IfcRectangleProfileDef', ['.AREA.', null, null, 4, 3]);
+  const boxSolid = await createId('IfcExtrudedAreaSolid', [`#${rectProfile}`, '#10', '#9', 2.5]);
+  const circleProfile = await createId('IfcCircleProfileDef', ['.AREA.', null, null, 0.5]);
+  const cutOrigin = await createId('IfcCartesianPoint', [[0, 0, -0.5]]);
+  const cutPos = await createId('IfcAxis2Placement3D', [`#${cutOrigin}`, null, null]);
+  const cutSolid = await createId('IfcExtrudedAreaSolid', [`#${circleProfile}`, `#${cutPos}`, '#9', 3.5]);
+
+  const countBeforeBadBool = (
+    (await harness.callTool('mutation_diff', { model_id: modelId })).structuredContent as { count: number }
+  ).count;
+
+  const badBool = await harness.callTool('entity_create', {
+    model_id: modelId,
+    type: 'IfcBooleanResult',
+    attributes: ['DIFFERENCE', `#${boxSolid}`, `#${cutSolid}`],
+  });
+  expect(badBool.isError).toBe(true);
+  expect(badBool.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+  expect(String(badBool.structuredContent?.message)).toContain('.DIFFERENCE.');
+
+  const countAfterBadBool = (
+    (await harness.callTool('mutation_diff', { model_id: modelId })).structuredContent as { count: number }
+  ).count;
+  expect(countAfterBadBool).toBe(countBeforeBadBool);
+
+  const boolResult = await createId('IfcBooleanResult', ['.DIFFERENCE.', `#${boxSolid}`, `#${cutSolid}`]);
+  const shapeRep = await createId('IfcShapeRepresentation', ['#2', 'Body', 'CSG', [`#${boolResult}`]]);
+  const prodShape = await createId('IfcProductDefinitionShape', [null, null, [`#${shapeRep}`]]);
+  const placement = await createId('IfcLocalPlacement', [null, '#10']);
+  const proxyId = await createId(
+    'IfcBuildingElementProxy',
+    [null, null, 'CutProxy', null, null, `#${placement}`, `#${prodShape}`, null, '.ELEMENT.'],
+    '1CutProxyGuid000000001',
+  );
+
+  const saved = await harness.callTool('model_save', { model_id: modelId, file_path: outPath });
+  expect(saved.isError).toBeUndefined();
+  return { boxSolid, cutSolid, boolResult, proxyId };
+}
+
 let tmp: string;
 let basePath: string;
 
@@ -189,109 +250,34 @@ describe('entity_create over stdio (#16210 Repair 1)', () => {
       const loaded = await harness.callTool('model_load', { file_path: basePath, model_id: 'cut' });
       expect(loaded.isError).toBeUndefined();
 
-      // 1. Unknown IFC class -> clean INVALID_INPUT (not INTERNAL_ERROR).
-      const unknown = await harness.callTool('entity_create', {
-        model_id: 'cut',
-        type: 'IfcWallx',
-        attributes: [],
-      });
-      expect(unknown.isError).toBe(true);
-      expect(unknown.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+      for (const [type, attributes] of [
+        ['IfcWallx', []],
+        ['IfcRectangleProfileDef', ['AREA', null, null, 4, 3]],
+        ['IfcPolyline', [[[0, 0], [1, 0], [1, 1], [0, 0]]]],
+        ['IfcPolyline', [['#9', '#4']]],
+        ['IfcCircleProfileDef', ['.AREA.', null, null, -1]],
+        ['IfcCartesianPointList3D', [[[0, 0], [1, 0]]]],
+        ['IfcExtrudedAreaSolid', ['#99999', '#10', '#9', 1]],
+      ] as const) {
+        const res = await harness.callTool('entity_create', { model_id: 'cut', type, attributes });
+        expect(res.isError, `${type} should fail`).toBe(true);
+        expect(res.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+      }
 
-      // 2. Plain "AREA" enum string -> refused with .AREA. explanation.
-      const badArea = await harness.callTool('entity_create', {
-        model_id: 'cut',
-        type: 'IfcRectangleProfileDef',
-        attributes: ['AREA', null, null, 4, 3],
-      });
-      expect(badArea.isError).toBe(true);
-      expect(badArea.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
-      expect(String(badArea.structuredContent?.message)).toContain('.AREA.');
-
-      // 3. Nested coordinate array on IfcPolyline -> refused.
-      const badPoly = await harness.callTool('entity_create', {
-        model_id: 'cut',
-        type: 'IfcPolyline',
-        attributes: [[[0, 0], [1, 0], [1, 1], [0, 0]]],
-      });
-      expect(badPoly.isError).toBe(true);
-      expect(badPoly.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
-
-      // 4. Negative radius on IfcCircleProfileDef -> refused.
-      const badRadius = await harness.callTool('entity_create', {
-        model_id: 'cut',
-        type: 'IfcCircleProfileDef',
-        attributes: ['.AREA.', null, null, -1],
-      });
-      expect(badRadius.isError).toBe(true);
-      expect(badRadius.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
-
-      // 5. Unresolved #99999 reference on IfcExtrudedAreaSolid -> refused.
-      const badRef = await harness.callTool('entity_create', {
-        model_id: 'cut',
-        type: 'IfcExtrudedAreaSolid',
-        attributes: ['#99999', '#10', '#9', 1],
-      });
-      expect(badRef.isError).toBe(true);
-      expect(badRef.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
-
-      // All five refusals left zero mutations queued.
       const diffBefore = await harness.callTool('mutation_diff', { model_id: 'cut' });
       expect(diffBefore.structuredContent).toMatchObject({ count: 0 });
 
-      // 6. Build the 4x3x2.5 m box and radius 0.5 m through-cylinder using staged refs.
-      const createId = async (type: string, attributes: unknown[], globalId?: string): Promise<number> => {
-        const res = await harness.callTool('entity_create', {
-          model_id: 'cut',
-          type,
-          attributes,
-          ...(globalId ? { global_id: globalId } : {}),
-        });
-        expect(res.isError, `${type}: ${JSON.stringify(res.structuredContent)}`).toBeUndefined();
-        return (res.structuredContent as { expressId: number }).expressId;
-      };
-
-      const rectProfile = await createId('IfcRectangleProfileDef', ['.AREA.', null, null, 4, 3]);
-      const boxSolid = await createId('IfcExtrudedAreaSolid', [`#${rectProfile}`, '#10', '#9', 2.5]);
-      const circleProfile = await createId('IfcCircleProfileDef', ['.AREA.', null, null, 0.5]);
-      const cutOrigin = await createId('IfcCartesianPoint', [[0, 0, -0.5]]);
-      const cutPos = await createId('IfcAxis2Placement3D', [`#${cutOrigin}`, null, null]);
-      const cutSolid = await createId('IfcExtrudedAreaSolid', [`#${circleProfile}`, `#${cutPos}`, '#9', 3.5]);
-
-      const countBeforeBadBool = (
-        (await harness.callTool('mutation_diff', { model_id: 'cut' })).structuredContent as { count: number }
-      ).count;
-
-      // 7. Quoted/plain "DIFFERENCE" is refused BEFORE saving and queues nothing.
-      const badBool = await harness.callTool('entity_create', {
+      // SELECT tuple ["IfcLengthMeasure", 2] survives save without dropping to $.
+      const prop = await harness.callTool('entity_create', {
         model_id: 'cut',
-        type: 'IfcBooleanResult',
-        attributes: ['DIFFERENCE', `#${boxSolid}`, `#${cutSolid}`],
+        type: 'IfcPropertySingleValue',
+        attributes: ['Thickness', null, ['IfcLengthMeasure', 2], null],
       });
-      expect(badBool.isError).toBe(true);
-      expect(badBool.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
-      expect(String(badBool.structuredContent?.message)).toContain('.DIFFERENCE.');
+      expect(prop.isError).toBeUndefined();
+      const propId = (prop.structuredContent as { expressId: number }).expressId;
 
-      const countAfterBadBool = (
-        (await harness.callTool('mutation_diff', { model_id: 'cut' })).structuredContent as { count: number }
-      ).count;
-      expect(countAfterBadBool).toBe(countBeforeBadBool);
-
-      // 8. Dot-wrapped ".DIFFERENCE." succeeds and attaches to an IfcBuildingElementProxy.
-      const boolResult = await createId('IfcBooleanResult', ['.DIFFERENCE.', `#${boxSolid}`, `#${cutSolid}`]);
-      const shapeRep = await createId('IfcShapeRepresentation', ['#2', 'Body', 'CSG', [`#${boolResult}`]]);
-      const prodShape = await createId('IfcProductDefinitionShape', [null, null, [`#${shapeRep}`]]);
-      const placement = await createId('IfcLocalPlacement', [null, '#10']);
-      const proxyId = await createId(
-        'IfcBuildingElementProxy',
-        [null, null, 'CutProxy', null, null, `#${placement}`, `#${prodShape}`, null, '.ELEMENT.'],
-        '1CutProxyGuid000000001',
-      );
-
-      // 9. Save and reload the edited model over stdio.
       const savedPath = join(tmp, 'cut-proxy.ifc');
-      const saved = await harness.callTool('model_save', { model_id: 'cut', file_path: savedPath });
-      expect(saved.isError).toBeUndefined();
+      const { boxSolid, cutSolid, boolResult } = await buildCutProxyOverStdio(harness, 'cut', savedPath);
 
       const reloaded = await harness.callTool('model_load', { file_path: savedPath, model_id: 'reloaded' });
       expect(reloaded.isError).toBeUndefined();
@@ -305,25 +291,35 @@ describe('entity_create over stdio (#16210 Repair 1)', () => {
         name: 'CutProxy',
       });
 
-      // Verify the saved STEP file wrote .DIFFERENCE. and .AREA. (never quoted strings).
       const savedText = await readFile(savedPath, 'utf-8');
       expect(savedText).toMatch(new RegExp(`#${boolResult}\\s*=\\s*IFCBOOLEANRESULT\\(\\.DIFFERENCE\\.,\\s*#${boxSolid},\\s*#${cutSolid}\\)`));
+      expect(savedText).toMatch(new RegExp(`#${propId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Thickness',\\$,IFCLENGTHMEASURE\\(2\\.\\),\\$\\)`));
       expect(savedText).not.toContain("'DIFFERENCE'");
       expect(savedText).not.toContain("'AREA'");
+    } finally {
+      harness.close();
+    }
+  }, 60_000);
 
-      // 10. When WASM geometry is built, verify the round-tripped cut volume (~28.0465 m³, not 30 m³).
-      if (wasmAvailable) {
-        const processor = new GeometryProcessor({ enableInstancing: false });
-        try {
-          await processor.init();
-          const { meshes } = await processor.process(new Uint8Array(await readFile(savedPath)));
-          const { volume, triangles } = computeMeshVolume(meshes, proxyId);
-          expect(triangles).toBeGreaterThan(12);
-          expect(volume).toBeCloseTo(28.0465, 2);
-          expect(volume).toBeLessThan(29.0);
-        } finally {
-          processor.dispose();
-        }
+  it.skipIf(!wasmAvailable)('meshes the saved 4x3x2.5m cut proxy via WASM and verifies ~28.0465 m3 volume (not 30 m3)', async () => {
+    const harness = new StdioHarness(tmp);
+    try {
+      await harness.start();
+      expect((await harness.callTool('model_load', { file_path: basePath, model_id: 'cut-wasm' })).isError).toBeUndefined();
+
+      const savedPath = join(tmp, 'cut-proxy-wasm.ifc');
+      const { proxyId } = await buildCutProxyOverStdio(harness, 'cut-wasm', savedPath);
+
+      const processor = new GeometryProcessor({ enableInstancing: false });
+      try {
+        await processor.init();
+        const { meshes } = await processor.process(new Uint8Array(await readFile(savedPath)));
+        const { volume, triangles } = computeMeshVolume(meshes, proxyId);
+        expect(triangles).toBeGreaterThan(12);
+        expect(volume).toBeCloseTo(28.0465, 2);
+        expect(volume).toBeLessThan(29.0);
+      } finally {
+        processor.dispose();
       }
     } finally {
       harness.close();

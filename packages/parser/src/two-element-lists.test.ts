@@ -16,7 +16,9 @@ import { namedAttributeValues } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
 import { parsePropertyValue } from './property-value-parser.js';
 import { extractElevation } from './spatial-hierarchy-attributes.js';
-import type { IfcAttributeValue } from '@ifc-lite/data';
+import { planeAngleUnitToDegrees } from './georef-coordinate-operation.js';
+import { decodedStepArray } from './decoded-step-kind.js';
+import type { IfcAttributeValue, IfcEntity } from '@ifc-lite/data';
 
 const MODEL = `ISO-10303-21;
 HEADER;
@@ -153,5 +155,18 @@ describe('two-element STEP lists are not treated as typed values (#16136)', () =
     const parsed = parsePropertyValue(entity!);
     expect(parsed.dataType).toBeUndefined();
     expect(parsed.value).not.toBe(20);
+  });
+
+  it('rejects two-element lists in georef-coordinate-operation while keeping real typed measures', () => {
+    const entities = new Map<number, IfcEntity>([
+      [1, { expressId: 1, type: 'IFCSIUNIT', attributes: ['*', '.PLANEANGLEUNIT.', null, '.RADIAN.'] }],
+      [2, { expressId: 2, type: 'IFCMEASUREWITHUNIT', attributes: [decodedStepArray([1.0, 0.017453292519943295], false), 1] }],
+      [3, { expressId: 3, type: 'IFCCONVERSIONBASEDUNIT', attributes: [null, '.PLANEANGLEUNIT.', 'BROKEN', 2] }],
+      [4, { expressId: 4, type: 'IFCMEASUREWITHUNIT', attributes: [decodedStepArray(['IFCPLANEANGLEMEASURE', 0.017453292519943295], true), 1] }],
+      [5, { expressId: 5, type: 'IFCCONVERSIONBASEDUNIT', attributes: [null, '.PLANEANGLEUNIT.', 'DEGREE', 4] }],
+    ]);
+    const resolve = (id: number) => entities.get(id);
+    expect(planeAngleUnitToDegrees(3, resolve)).toBeUndefined();
+    expect(planeAngleUnitToDegrees(5, resolve)).toBeCloseTo(1, 9);
   });
 });

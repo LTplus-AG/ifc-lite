@@ -9,7 +9,8 @@ import { costQuantityExactValue, extractCostQuantities } from './cost-quantities
 import { asEnum, asRef, asString, CostEntityReader } from './cost-reader.js';
 import { diagnoseCostGraphs, extractCostRelationships } from './cost-relationships.js';
 import { isZeroCostNumericLexeme } from './cost-step-lexemes.js';
-import { getInheritanceChain } from './ifc-schema.js'; import { isDecodedTyped } from './decoded-step-kind.js';
+import { getInheritanceChain } from './ifc-schema.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import type {
   CostAppliedValue,
   CostDiagnostic,

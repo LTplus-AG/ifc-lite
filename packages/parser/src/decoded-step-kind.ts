@@ -45,8 +45,8 @@ export function carryIntegerDigits(original: readonly unknown[], copy: readonly 
 
 /** The digits of a typed INTEGER beyond 2^53, from the file or from an edit that gave them as text. */
 export function typedIntegerDigits(value: unknown): string | null {
-  if (!Array.isArray(value) || value.length !== 2) return null;
-  return roundedDigits.get(value) ?? (holdsInteger(String(value[0])) ? largeIntegerDigits(value[1]) : null);
+  if (!isDecodedTyped(value)) return null;
+  return roundedDigits.get(value) ?? (holdsInteger(value[0]) ? largeIntegerDigits(value[1]) : null);
 }
 
 // #16153. Only malformed SingleValue records have an entry. Carry it over

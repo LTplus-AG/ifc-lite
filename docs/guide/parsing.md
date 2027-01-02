@@ -580,6 +580,16 @@ const files = readIfcxStack(
 
 ### Direct IFCX Parsing
 
+By default, `parseIfcx` and `parseFederatedIfcx` return absolute Y-up positions in metres.
+For distant sites pass `{ useMeshOrigins: true }`. A mesh can then carry an `origin` in
+the same axes. Add `mesh.origin?.[axis] ?? 0` to each coordinate in double precision.
+For rendering, subtract the shared viewing origin before storing coordinates as floats.
+This applies to inspection meshes too. Point clouds keep their existing format.
+The viewer records a shared site offset for meshes and inline clouds. It cannot
+recover cloud detail already rounded away or keep widely separated sites in
+one file close to zero. The standalone clash adapter still uses absolute
+single-precision positions. At 2,600,000 m its distance error can reach 250 mm.
+
 ```typescript
 import { parseIfcx } from '@ifc-lite/ifcx';
 

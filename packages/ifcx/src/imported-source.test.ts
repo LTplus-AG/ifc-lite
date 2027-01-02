@@ -36,7 +36,7 @@ it('retains source coefficients and edge identity before compatible display narr
   assert.deepEqual(source.occurrences[0].lineage, [
     { path: 'root', edgeName: null }, { path: 'shared', edgeName: 'Body' },
   ]);
-  assert.equal(meshes[0].positions[0], Math.fround(Math.fround(shift) + raw.points[0][0]));
+  assert.equal(meshes[0].positions[0], Math.fround(shift + raw.points[0][0]));
   // The internal document owns its numbers even after the adapter is released.
   raw.points[0][0] = 42;
   assert.equal(source.occurrences[0].definition.points[0][0], 1 + 2 ** -35);
@@ -62,7 +62,7 @@ it('shares raw definitions while retaining two transformed traversal occurrences
   assert.deepEqual(meshes.map(mesh => mesh.positions[0]), [3, 5]);
 });
 
-it('retains inline point source before the legacy float32 input stage', async () => {
+it('retains inline point source and rounds only after placement (#16156)', async () => {
   const { extractPointClouds } = await import('./pointcloud-extractor.js');
   const raw = 10_000_000 + 0.125;
   const scan = node('scan', {
@@ -77,9 +77,9 @@ it('retains inline point source before the legacy float32 input stage', async ()
   assert.equal(source.pointOccurrences[0].definition.positions[0], raw);
   assert.equal(source.pointOccurrences[0].definition.sourceEncoding, 'points-array');
   assert.equal(source.pointOccurrences[0].definition.sourcePrecision, 'f64');
-  // Compatible output intentionally rounds before placement, while source retains .125.
-  assert.deepEqual([...clouds[0].positions], [0, 3, -2]);
-  assert.deepEqual(clouds[0].bbox, { min: [0, 3, -2], max: [0, 3, -2] });
+  // Subtract the placement before converting the point to Float32.
+  assert.deepEqual([...clouds[0].positions], [0.125, 3, -2]);
+  assert.deepEqual(clouds[0].bbox, { min: [0.125, 3, -2], max: [0.125, 3, -2] });
   assert.deepEqual(clouds[0].colors, new Float32Array([0.1, 0.2, 0.3]));
 });
 
@@ -218,4 +218,59 @@ it('keeps a mesh without faceVertexIndices (or with only optional arrays missing
   const byIndices = meshes.map(mesh => mesh.indices.length).sort();
   assert.deepEqual(byIndices, [0, 3]);
   for (const mesh of meshes) assert.equal(mesh.positions.length, 9);
+});
+
+for (const [x, gap] of [[2_600_000, 0.125], [64, 2 ** -19]]) {
+  it(`keeps distinct copies of one body below a float step at ${x} m (#16156)`, () => {
+    // Same owner, path and color. One genuine alias and two different placements.
+    assert.equal(Math.fround(x), Math.fround(x + gap));
+    const root = node('root', { [ATTR.CLASS]: { code: 'IfcWall' } });
+    // Bring both copies back near zero so their final positions are distinguishable.
+    const body = node('body', { [ATTR.MESH]: {
+      points: [[-x, 0, 0], [-x + 1, 0, 0], [-x, 1, 0]], faceVertexIndices: [0, 1, 2],
+    } });
+    const nodes = [root, body];
+    for (const [key, offset] of [['first', x], ['second', x + gap], ['alias', x]] as const) {
+      const parent = node(key, { [ATTR.TRANSFORM]: translation(offset) });
+      root.children.set(key, parent);
+      parent.children.set('Body', body);
+      nodes.push(parent);
+    }
+    const meshes = extractGeometry(new Map(nodes.map(n => [n.path, n])), new Map([['root', 1]]));
+    assert.deepEqual(meshes.map(mesh => mesh.expressId), [1, 1]);
+    assert.deepEqual(meshes.map(mesh => mesh.positions[0]), [0, gap]);
+    const source = importedSourceFor(meshes);
+    assert.ok(source);
+    assert.deepEqual(source.occurrences.map(o => o.transforms[0][3][0]), [x, x + gap]);
+  });
+}
+
+it('#16156 compares every placed vertex across decimal and identity aliases', () => {
+  const root = node('owner', { [ATTR.CLASS]: { code: 'IfcWall' } });
+  const body = node('body', { [ATTR.MESH]: {
+    points: [[0, 0, 0], [100, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2],
+  } });
+  const nodes = [root, body];
+  const add = (key: string, shifts: number[], scale = 1) => {
+    let parent = root;
+    for (const [i, dx] of shifts.entries()) {
+      const t = translation(dx);
+      if (i === 0) t.transform[0][0] = scale;
+      const part = node(key + i, { [ATTR.TRANSFORM]: t });
+      parent.children.set(part.path, part);
+      parent = part;
+      nodes.push(part);
+    }
+    parent.children.set('Body', body);
+  };
+  add('a', [0.1, 0.2]);
+  add('b', [0.3]);
+  add('c', [0.3 + 0.9e-6]);
+  add('d', [0.3], 1 + 2e-8); // Same pivot, second vertex moves by 2 µm.
+  add('e', [0.1, 0.2, -0.3]);
+  add('f', [0]);
+  const meshes = extractGeometry(new Map(nodes.map(n => [n.path, n])), new Map([['owner', 1]]));
+  assert.equal(meshes.length, 3);
+  assert.deepEqual(meshes.slice(0, 2).map(m => m.positions[0]), [Math.fround(0.3), Math.fround(0.3)]);
+  assert.ok(Math.abs(meshes[2].positions[0]) < 1e-12);
 });

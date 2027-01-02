@@ -382,3 +382,26 @@ fn a_later_failure_clears_earlier_retained_occurrences() {
     assert!(p.retained().is_empty());
     assert_eq!(p.retained_bytes, 0);
 }
+
+#[test]
+fn affine_roundoff_paths_with_an_unused_nan_vertex_draw_once_16156() {
+    let mut p = GraphProgram::new(1, 2, 1, vec![
+        node("entity", &[("first", 1), ("alias", 1)]), node("mesh", &[]),
+    ]).unwrap();
+    let root = event(&mut p);
+    p.node_reply(root.sequence, attributes(true, false, false)).unwrap();
+    let placed = |x| NodeReply { local_transform: Some(translation(x, 0., 0.)), ..attributes(false, true, false) };
+    let request = to_mesh_source(&mut p, placed(0.3), "mesh");
+    let mut raw = triangle();
+    raw.points.insert(0, vec![f64::NAN, 0., 0.]);
+    raw.face_vertex_indices = vec![1., 2., 3.];
+    p.mesh_reply(request.sequence, raw).unwrap();
+    let output = event(&mut p);
+    p.ack(output.sequence).unwrap();
+    let alias = event(&mut p);
+    p.node_reply(alias.sequence, placed(0.1 + 0.2)).unwrap();
+    let key = event(&mut p);
+    p.key_reply(key.sequence, "mesh".into()).unwrap();
+    assert!(p.poll().unwrap().is_none());
+    assert_eq!(p.retained().len(), 1);
+}

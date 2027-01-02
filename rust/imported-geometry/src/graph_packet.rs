@@ -96,9 +96,11 @@ fn parse(input: &[u8]) -> Result<Command, ImportError> {
     if r.u32()? != 1 { return Err(ImportError::InvalidPacket); }
     let kind = r.u32()?;
     let command = match kind {
-        100 => { let store = r.u64()?; let revision = r.u64()?; let mode = r.u32()?;
+        100 | 108 => { let store = r.u64()?; let revision = r.u64()?; let mode = r.u32()?;
             let candidates = r.u32()? as usize;
-            Command::Open(Box::new(GraphProgram::with_candidates(store, revision, mode, r.nodes()?, candidates)?)) }
+            let mut program = GraphProgram::with_candidates(store, revision, mode, r.nodes()?, candidates)?;
+            program.use_mesh_origins = kind == 108;
+            Command::Open(Box::new(program)) }
         101 => Command::Poll(r.u32()?),
         102 => Command::Node(r.u32()?, r.u32()?, r.node_reply()?),
         103 => Command::Key(r.u32()?, r.u32()?, r.string()?),
@@ -122,11 +124,11 @@ fn color(out: &mut Vec<u8>, value: &Option<[f64; 4]>) {
     word(out, u32::from(value.is_some()));
     if let Some(values) = value { for value in values { out.extend(value.to_le_bytes()); } }
 }
-fn event(out: &mut Vec<u8>, event: Option<&Event>) -> Result<(), ImportError> {
+fn event(out: &mut Vec<u8>, event: Option<&Event>, origin: Option<[f64; 3]>) -> Result<(), ImportError> {
     let Some(event) = event else { word(out, 0); return Ok(()); };
     let kind = match event.kind {
         EventKind::Node(_) => 1, EventKind::Key { .. } => 2, EventKind::MeshSource => 3,
-        EventKind::PointsSource => 4, EventKind::MeshOutput { .. } => 5, EventKind::PointsOutput { .. } => 6,
+        EventKind::PointsSource => 4, EventKind::MeshOutput { .. } => if origin.is_some() { 7 } else { 5 }, EventKind::PointsOutput { .. } => 6,
     };
     word(out, kind); word(out, event.sequence);
     out.extend(event.frame.to_le_bytes()); word(out, event.node);
@@ -149,6 +151,9 @@ fn event(out: &mut Vec<u8>, event: Option<&Event>) -> Result<(), ImportError> {
             color(out, value); floats(out, &output.positions)?; floats(out, &output.normals)?;
             word(out, length(output.indices.len())?);
             for index in &output.indices { word(out, *index); }
+            if let Some(values) = origin {
+                for value in values { out.extend(value.to_le_bytes()); }
+            }
         }
         EventKind::PointsOutput { output, colors, count } => {
             floats(out, &output.positions)?; word(out, u32::from(colors.is_some()));
@@ -172,7 +177,11 @@ impl Registry {
                     |next| (next <= u64::from(u32::MAX)).then_some(next + 1))
                     .map_err(|_| ImportError::InvalidPacket)? as u32; self.programs.insert(handle, *program); word(&mut out, handle);
             }
-            Command::Poll(handle) => event(&mut out, self.program(handle)?.poll()?)?,
+            Command::Poll(handle) => {
+                let program = self.program(handle)?;
+                let origin = program.mesh_origin;
+                event(&mut out, program.poll()?, origin)?;
+            }
             // Closing a stale handle is idempotent, but IDs are never reused.
             Command::Close(handle) => { self.programs.remove(&handle); }
             Command::Node(handle, sequence, reply) => self.program(handle)?.node_reply(sequence, reply)?,

@@ -49,7 +49,7 @@ export async function composeIfcxViewerModel(
   // Dynamic: keeps the IFCX parser and its imported-geometry kernel out of the eager chunks.
   const { parseFederatedIfcx } = await import('@ifc-lite/ifcx');
   const result = await withIfcxParamEvaluation(
-    (param) => parseFederatedIfcx(inputs, { ...param, onProgress: ifcxLoadProgress(onProgress) }),
+    (param) => parseFederatedIfcx(inputs, { ...param, useMeshOrigins: true, onProgress: ifcxLoadProgress(onProgress) }),
     { isCurrent },
   );
   // A stack may hold only overlays (a single overlay dropped on the Layers

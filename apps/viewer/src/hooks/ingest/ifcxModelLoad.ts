@@ -8,6 +8,8 @@
  * (module-size budget).
  */
 
+import { convergeGeometryOntoRtcAnchor } from '@ifc-lite/geometry/rtc-rebase';
+import type { LocalLoadFrame } from './localLoadFrame.js';
 import { useViewerStore } from '@/store';
 import { captureModelLoaded, snapshotFromGeometry } from '../../utils/loadTelemetry.js';
 import { classifyLoadError } from '../../lib/load-errors.js';
@@ -22,6 +24,7 @@ import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 export interface IfcxModelLoadOptions extends LoadBranchContext {
   buffer: ArrayBuffer | SharedArrayBuffer;
+  frame: LocalLoadFrame;
   /** A composed stack whose base is this file (#12217). */
   overlays: ModelLoadOptions['ifcxOverlays'];
   holdLayerStack: ModelLoadOptions['holdLayerStack'];
@@ -41,13 +44,16 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
     const onProgress: typeof setProgress = (progress) => { if (isCurrent()) setProgress(progress); };
     const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], onProgress, isCurrent) : null;
     const result = composed ?? await parseIfcxViewerModel(source, onProgress, { isCurrent });
-    // Stale-guard-after-await sweep: a newer load or a Cancel may have
-    // superseded this one during the parse (removing the model does not).
-    // IFCX acquires no renderer/registry resource before this point: write nothing.
-    if (isStale()) {
+    // A removed primary has released its waiters. An add has no row
+    // until finalize, so its removal check uses the load token instead.
+    if (isStale() || opts.frame.removed()) {
       console.warn(`[useIfc] IFCX finalize ABORTED: stale session (${describeSession()}) — result discarded`);
       return;
     }
+    // An earlier load may already own the frame, even before it registers.
+    // IFCX can still move here. STEP instances cannot move after meshing.
+    if (opts.frame.rtcOffset) convergeGeometryOntoRtcAnchor([result.geometryResult], opts.frame.rtcOffset);
+    opts.frame.announceFrame(result.geometryResult.coordinateInfo.wasmRtcOffset);
     if (targetKind === 'primary') {
       setGeometryResult(result.geometryResult);
       setIfcDataStore(result.dataStore);

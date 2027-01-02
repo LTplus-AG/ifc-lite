@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
-use crate::ImportIdentity;
+use crate::{execute, ImportIdentity};
 
 fn definition(occurrence: u64) -> ImportedDefinition {
     ImportedDefinition {

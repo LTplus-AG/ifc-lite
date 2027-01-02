@@ -352,6 +352,16 @@ export function useIfcLoader() {
         describeSession: () => `mine=${currentSession}, current=${loadSessionRef.current}`, identity: sourceIdentity, session, firstPaint, facts, live, streamingMode,
         federatedHead, earlyScout, geometryKernel, localAdmission, loadFileRef,
         adoptPreparedSource: (prepared) => { finalizedSourceFile = prepared; placeholderSourceFile = prepared; }, initializeModel, beginLoad, tryServer, tryResourceRetry, finalizeModel, announceFrame: primarySession?.announceFrame, showLoadError,
+        // A removed primary has no ids or frame to publish. Leave the scene
+        // session intact so its pending additions can still finish (#16156).
+        primaryRemoved: () => {
+          cancelled = true;
+          activity.cancelled = true;
+          primarySession?.releaseIds();
+          metadataAbort.abort();
+          abortGeometry?.();
+          settleLoadUi();
+        },
         settleLoadUi, revalidateServedCacheHit, loadFromCache, loadFederatedFromCache, saveToCache, setProgress, setError, ...writers,
         updateModel, setGeometryStreamingActive, appendGeometryBatch,
       });

@@ -35,7 +35,7 @@ import { createStreamWatchdogState } from './geometryStreamWatchdog.js';
 import { loadFromLocalCache } from './localCacheLoad.js';
 import type { LoadBranchContext } from './modelFinalize.js';
 import { createModelLoadCompletion } from './modelLoadCompletion.js';
-import { sharedRtcOffsetForAdd } from './pendingPrimarySession.js';
+import { joinLocalFrame } from './localLoadFrame.js';
 import { headIsZip } from './sourceBuffers.js';
 import { holdStoredModel } from './storedModelUse.js';
 import { startStepDataModelParse } from './stepDataModelParse.js';
@@ -86,7 +86,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     maxMeshOnlySize: CACHE_MESH_ONLY_MAX_SIZE,
   }));
 
-  const sceneOffset = () => sharedRtcOffsetForAdd(() => useViewerStore.getState().models.values(), metadataAbort.signal);
+  const sceneOffset = () => joinLocalFrame(ctx);
   // From before the first read no tab clears the copies of this file, until the model is closed (#14851).
   const copyHeld = holdStoredModel(cacheKey, modelId, metadataAbort.signal);
 
@@ -105,7 +105,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     if (!b.serverAttempted && await tryServer({ byteLength: b.loadedBufferByteLength })) return;
   }
   if (b.format === 'ifc' && !await localAdmission.admit(b.loadedBufferByteLength)) return;
-  const shared = target.kind === 'federated' ? await sceneOffset() : { rtcOffset: undefined, announceFrame: ctx.announceFrame };
+  const shared = await sceneOffset();
   if (!shared || isStale()) return;
   setProgress({ ...loadPhase('startingGeometry'), percent: 10 });
   let opfsCapturedScene: import('../sceneSnapshotWrite.js').CapturedScene | null = null;

@@ -75,7 +75,7 @@ import {
 import { equalRotation, isZeroRotation, ZERO_ROTATION, type ModelRotation } from './rotation.js';
 import { fromRenderTranslation, subtractTranslation, toRenderTranslation } from './translation.js';
 
-type Geometry = Pick<GeometryResult, 'meshes' | 'coordinateInfo' | 'instancedGeometryAabbs'>;
+type Geometry = Pick<GeometryResult, 'meshes' | 'displayOnlyMeshes' | 'coordinateInfo' | 'instancedGeometryAabbs'>;
 
 export interface RotationTarget {
   geometry: Geometry | null | undefined;
@@ -132,7 +132,7 @@ export class ModelRotationBaker {
       const geometry = target.geometry;
       // An instanced-only model has no meshes but can still carry a declared
       // heading — its instanced boxes are what a bake turns (#4890).
-      if (!geometry || (geometry.meshes.length === 0 && !geometry.instancedGeometryAabbs?.size)) continue;
+      if (!geometry || (geometry.meshes.length === 0 && !geometry.displayOnlyMeshes?.length && !geometry.instancedGeometryAabbs?.size)) continue;
       let entry = this.entries.get(modelId);
       if (entry && baselineIsForeign(geometry, entry.baseline)) {
         // The meshes this baseline described are gone — the model was

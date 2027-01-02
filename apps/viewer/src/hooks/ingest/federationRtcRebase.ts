@@ -47,6 +47,13 @@ import { shiftLandXmlRenderedLines } from './landXmlSpatialLines.js';
  * alignment takes both halves from there together (#14862).
  */
 function convergeSnapshot(snapshot: PreAlignmentSnapshot, anchor: Readonly<Vec3>): boolean {
+  // capturePreAlignment stores inspection pieces separately so their slots
+  // cannot be confused with editable meshes. Both snapshots share the frame.
+  if (snapshot.displayOnly) moveSnapshot(snapshot.displayOnly, anchor);
+  return moveSnapshot(snapshot, anchor);
+}
+
+function moveSnapshot(snapshot: PreAlignmentSnapshot, anchor: Readonly<Vec3>): boolean {
   if (isOnRtcAnchor(snapshot.coordinateInfo, anchor)) return false;
   const delta = rtcRebaseDeltaFor(snapshot.coordinateInfo, anchor);
   snapshot.origins = snapshot.origins.map((origin) => rebaseOriginByRtcDelta(origin, delta));

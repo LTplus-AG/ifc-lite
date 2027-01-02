@@ -169,3 +169,35 @@ fn native_thread_handles_cannot_close_or_poll_another_threads_graph() {
     assert_eq!(poll(first), original);
     close(first);
 }
+
+#[test]
+fn mesh_origin_packet_preserves_y_up_world_position_and_ack_16156() {
+    let bytes = Packet::new(108).wide(7).wide(11).word(1).word(1).word(1)
+        .string("wall").word(0).run().unwrap();
+    let handle = u32::from_le_bytes(bytes.try_into().unwrap());
+    let (_, seq) = header(&poll(handle), 1);
+    node_reply(handle, seq, true).run().unwrap();
+    let (_, seq) = header(&poll(handle), 2);
+    Packet::new(103).word(handle).word(seq).string("wall").run().unwrap();
+    let (_, seq) = header(&poll(handle), 3);
+    let x = 2_600_000.125;
+    Packet::new(104).word(handle).word(seq).word(3)
+        .values(&[x, 3., 4.]).values(&[x + 0.2, 3., 4.]).values(&[x, 4., 4.])
+        .values(&[0., 1., 2.]).word(0).word(0).run().unwrap();
+    let bytes = poll(handle);
+    assert_eq!(poll(handle), bytes);
+    let (mut r, seq) = header(&bytes, 7);
+    assert!(!r.boolean().unwrap());
+    let positions = floats(&mut r);
+    assert_eq!(floats(&mut r), [0., 1., 0.].repeat(3));
+    assert_eq!(r.u32().unwrap(), 3);
+    assert_eq!([r.u32().unwrap(), r.u32().unwrap(), r.u32().unwrap()], [0, 1, 2]);
+    let origin = [r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap()];
+    assert_eq!(origin, [x + 0.1, 4., -3.5]);
+    assert!((origin[0] + f64::from(positions[0]) - x).abs() < 1e-5);
+    assert!((origin[0] + f64::from(positions[3]) - (x + 0.2)).abs() < 1e-5);
+    assert_eq!(r.offset, bytes.len());
+    Packet::new(106).word(handle).word(seq).run().unwrap();
+    assert_eq!(poll(handle), 0u32.to_le_bytes());
+    close(handle);
+}

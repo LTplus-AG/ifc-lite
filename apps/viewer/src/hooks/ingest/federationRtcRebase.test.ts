@@ -17,6 +17,7 @@ import assert from 'node:assert';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { federationFrameInfo, ifcToViewerAxes } from '@ifc-lite/geometry/world-frame';
 import { useViewerStore, type FederatedModel } from '../../store/index.js';
+import { capturePreAlignment, restorePreAlignment } from './federationPreAlignment.js';
 import { convergeFederationRtcFrame } from './federationRtcRebase.js';
 import { noteInstancedShardModel, noteInstancedShardsWithdrawn } from '../../store/instancedShardModels.js';
 
@@ -203,6 +204,23 @@ describe('convergeFederationRtcFrame - load order and overlapping loads', () => 
       ANCHOR,
       'a raw point cloud loaded first must not define the reported frame',
     );
+  });
+
+  it('#16156 moves inspection geometry with the live IFCX model and its restored snapshot', () => {
+    const a = rawModel(2);
+    const g = a.geometryResult!;
+    g.displayOnlyMeshes = [mesh([2, 1, -3])];
+    a.preAlignment = capturePreAlignment(g);
+    seed([anchoredModel(1), a]);
+    convergeFederationRtcFrame();
+    const live = liveModel('A');
+    const actual = live.geometryResult!;
+    assert.deepStrictEqual(actual.coordinateInfo.wasmRtcOffset, ANCHOR);
+    assert.deepStrictEqual(actual.displayOnlyMeshes![0].origin, actual.meshes[0].origin);
+    assert.deepStrictEqual(live.preAlignment!.displayOnly!.coordinateInfo.wasmRtcOffset, ANCHOR);
+    restorePreAlignment(actual, live.preAlignment!);
+    assert.deepStrictEqual(actual.displayOnlyMeshes![0].origin, actual.meshes[0].origin);
+    assert.deepStrictEqual(actual.meshes[0].origin, [2 - DELTA_YUP.x, 1 - DELTA_YUP.y, -3 - DELTA_YUP.z]);
   });
 
   it('carries the pre-alignment snapshot onto the anchor too', () => {

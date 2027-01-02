@@ -44,6 +44,7 @@ import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureRe
 import type { FinalizeModel, LiveLoadFacts, LoadBranchContext, ModelFinalizerContext } from './modelFinalize.js';
 import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import type { LoadSessionState } from './modelInitialize.js';
+import { joinLocalFrame } from './localLoadFrame.js';
 import { waitForPrimaryIds } from './pendingPrimarySession.js';
 import { detectPointCloudFormat } from './pointCloudFormat.js';
 import type { LoadSourceIdentity } from './serverLoadComplete.js';
@@ -108,6 +109,7 @@ export interface LocalLoadContext extends ModelDataWriters {
   tryServer(source: Pick<ArrayBuffer, 'byteLength'>): Promise<boolean>;
   tryResourceRetry: ReturnType<typeof createResourceRetry>;
   finalizeModel: FinalizeModel;
+  primaryRemoved(): void;
   /** Set for a primary (`pendingPrimarySession`). */
   announceFrame?(rtcOffset?: { x: number; y: number; z: number }): void;
   showLoadError: LoadFailureReporter;
@@ -201,8 +203,15 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   const earlyReadPromise = !contextFormat && !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
   earlyReadPromise?.catch(() => { /* swallow-ok: re-awaited or dropped if superseded */ });
   beginLoad();
-  // Only IFC and LandXML decide an RTC offset: a model added beside anything else need not wait for one.
-  if (contextFormat || pointCloudFormat || headFormat === 'ifcx' || headFormat === 'glb' || headFormat === '3dm') ctx.announceFrame?.();
+  // Reserve the IFCX add before awaiting the file read. A later STEP
+  // must not start meshing instances in a different frame (#16156).
+  const noOffset = contextFormat || pointCloudFormat || headFormat === 'glb' || headFormat === '3dm';
+  if (noOffset && target.kind === 'primary' && isCurrent()) {
+    if (!useViewerStore.getState().models.has(modelId)) { ctx.primaryRemoved(); return; }
+    ctx.announceFrame?.();
+  }
+  const ifcxFrame = !noOffset && !landXmlCandidate && headFormat === 'ifcx' ? await joinLocalFrame(ctx) : undefined;
+  if (ifcxFrame === null || isStale()) return;
 
   if (landXmlCandidate && !pointCloudFormat) {
     // A .xml file is handed to the authoritative LandXML parser, which
@@ -308,7 +317,11 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   // IFCX files must be parsed client-side (server only supports IFC4 STEP)
   if (b.format === 'ifcx') {
     const { loadIfcxModel } = await import('./ifcxModelLoad.js'); if (isStale()) return;
-    await loadIfcxModel({ ...branch, buffer, overlays: options?.ifcxOverlays, holdLayerStack: options?.holdLayerStack, describeSession });
+    // An archive can reveal its IFCX format only after unwrapping.
+    const frame = ifcxFrame ?? await joinLocalFrame(ctx);
+    if (frame === null || isStale()) return;
+    await loadIfcxModel({ ...branch, buffer, frame,
+      overlays: options?.ifcxOverlays, holdLayerStack: options?.holdLayerStack, describeSession });
     return;
   }
 

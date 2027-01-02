@@ -134,6 +134,7 @@ export function retainParametricScene(
   composed: ReadonlyMap<string, ComposedNode>,
   pathToId: ReadonlyMap<string, number>,
   getDefinition: EmbeddedDefinitionReader,
+  useMeshOrigins = false,
 ): ParametricScene | undefined {
   const pinned = [...composed.values()].filter(node => node.attributes.has(PARAM_REF));
   if (!pinned.length) return undefined;
@@ -372,7 +373,7 @@ export function retainParametricScene(
         }
         const evaluated: EvaluatedScene = { edges: new Map(), meshes: new Map() };
         applyEvaluatedMeshes(evaluated, drawn, node, outputDigest, result.meshes, result.records, materialNodes);
-        const { meshes } = extractImportedScene(drawn, expressIdOf, evaluated);
+        const { meshes } = extractImportedScene(drawn, expressIdOf, evaluated, undefined, useMeshOrigins);
         return { status: 'ok', meshes: meshes.filter(mesh => mesh.expressId === expressId), records: result.records };
       } catch (error) {
         return { status: 'failed', ...faultOf(error) };

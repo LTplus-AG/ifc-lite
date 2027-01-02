@@ -88,7 +88,7 @@ export async function finalizeIfcx(
     },
   }, getDefinition);
   const evaluated = pending ? await pending : undefined;
-  const { meshes, displayOnlyMeshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated, invalidBakePaths);
+  const { meshes, displayOnlyMeshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated, invalidBakePaths, options.useMeshOrigins);
   options.onProgress?.({ phase: 'geometry', percent: 100 });
 
   // The composed scene also has an empty node where an edge leads to none.
@@ -109,7 +109,7 @@ export async function finalizeIfcx(
   // Phase 8: Build quantities (from properties that look like quantities)
   const quantities = buildQuantities(composed, pathToId, strings);
 
-  const parametric = options.retainParametric ? retainParametricScene(composed, pathToId, getDefinition) : undefined;
+  const parametric = options.retainParametric ? retainParametricScene(composed, pathToId, getDefinition, options.useMeshOrigins) : undefined;
 
   const parseTime = performance.now() - startTime;
   // @raw-entity-enumeration-ok parser construction reports the count of freshly composed IFCX source rows before any live mutation view exists

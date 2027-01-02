@@ -192,9 +192,9 @@ docker run -p 3001:8080 \
 
 Without a tag, Docker runs `latest`, the newest release. Pin a version tag in production — see [Image tags](server.md#image-tags).
 
-### Option 2: Native Binary (Quick and Local)
+### Option 2: Native Binary
 
-The native launcher downloads the binary on first use.
+Quick and local: the native launcher downloads the binary on first use.
 
 ```bash
 # Run directly without installing

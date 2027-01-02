@@ -62,12 +62,6 @@ function compose(layers: readonly IfcxFile[]): Map<string, ComposedNode> {
   return composeFederated(stack).composed;
 }
 
-function fileOrder(layers: readonly IfcxFile[]): Map<string, number> {
-  const order = new Map<string, number>();
-  for (const { data } of layers) for (const { path } of data) if (!order.has(path)) order.set(path, order.size);
-  return order;
-}
-
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 
 function libraryOf(node: ComposedNode, uri: string | undefined): ExportProduct['library'] {
@@ -263,15 +257,20 @@ export async function readEvaluatedExportScene(layers: readonly IfcxFile[], eval
 
 function readScene(layers: readonly IfcxFile[], instances?: ExportInstance[]) {
   const composed = compose(layers);
-  const order = fileOrder(layers);
+  const order = new Map<string, number>();
+  for (const { data } of layers) for (const { path } of data) if (!order.has(path)) order.set(path, order.size);
   const orderOf = (path: string): number => order.get(path) ?? order.size;
   const inFileOrder = [...composed.values()].sort((a, b) => orderOf(a.path) - orderOf(b.path));
   const [project, ...others] = inFileOrder.filter(node => classOf(node) === 'IfcProject');
   if (!project) throw new Error('The IFCX file has no node of class IfcProject, which an IFC file needs');
 
   const issues: ExportIssue[] = [];
-  const report = (path: string, effect: ExportIssue['effect']): Report =>
-    (code, message) => { issues.push({ path, code, message, effect }); };
+  const report = (path: string, effect: ExportIssue['effect']): Report => (code, message, shapeError) => {
+    const issue = { path, code, message, effect };
+    // Private CLI signal. Keep the library's issue schema and serialized warnings unchanged.
+    if (shapeError) Object.defineProperty(issue, Symbol.for('ifc-lite.ifcx.storedShapeError'), { value: shapeError });
+    issues.push(issue);
+  };
   for (const { path } of others) report(path, 'dropped')('unsupportedClass', 'An IFC file has one IfcProject, and the first one is written');
   if (layers.some(({ imports }) => imports?.length)) report(project.path, 'loss')('notMapped', 'Imported files are not read');
 

@@ -33,7 +33,7 @@ import { UnitWarnings } from './merged-unit-verdict.js';
 import { MergedGuids } from './merged-content-guids.js';
 import { fileSchemaIdentifier, validateStepTargetSchema, yieldForPaint } from '@ifc-lite/data';
 import { parseStepAttributeToken } from './merged-spatial-unify.js';
-import { buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, noteExcludedFeatures, renderMergedEntity, settleMergedVisibilityWithheld } from './merged-entity-render.js';
+import { buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, noteExcludedFeatures, renderMergedEntity, settleMergedVisibilityWithheld, type MergedWithheldRecord } from './merged-entity-render.js';
 import { MergedRelationSplits } from './merged-relation-splits.js';
 import { applyContainerDrops, buildMergeSetup, claimModelParents, planMergedContainerDrops, planMergedModel, resolveModelMode } from './merged-model-plan.js';
 import type { MergeBlobExportResult, MergeExportOptions, MergeExportResult, MergeModelInput, MergeStoreAccess, ModelVisibility } from './merged-exporter-types.js';
@@ -146,7 +146,7 @@ export class MergedExporter {
       styleFlatten?.retainGrids(written);
       const warningLabel = mergeWarningLabel(model, this.models);
 
-      const withheldIds = visibility ? new Map<number, string>() : undefined;
+      const withheldIds = visibility ? new Map<number, MergedWithheldRecord>() : undefined;
       for (const [expressId, entityRef] of plan.order) {
         if (!written(expressId)) continue;
         const line = renderMergedEntity(
@@ -297,7 +297,7 @@ export class MergedExporter {
       const warningLabel = mergeWarningLabel(model, this.models);
 
       let entityCount = 0;
-      const withheldIds = visibility ? new Map<number, string>() : undefined;
+      const withheldIds = visibility ? new Map<number, MergedWithheldRecord>() : undefined;
       for (const [expressId, entityRef] of plan.order) {
         if (!written(expressId)) continue;
         const line = renderMergedEntity(

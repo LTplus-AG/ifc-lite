@@ -8,6 +8,7 @@ import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { RoundedSlots } from './rounded-records.js';
 import type { SourceLineMutations } from './step-export-types.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { serializeEntityArgs } from './attribute-real-slots.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
@@ -15,17 +16,17 @@ import { readStepSlots } from './step-argument-parser.js';
 import { stepString } from './schema-converter-structural-source.js';
 
 export function nativeSetLine(ctx: PropertySetContext, id: number, sourceSchema: IfcSchemaVersion,
-  attributeMutations?: Map<string, string>, warnings: string[] = []): string {
+  attributeMutations?: Map<string, string>, warnings: ExportWarningDetail[] = []): string {
   return nativeSetRecord(ctx, id, sourceSchema, attributeMutations, warnings).text;
 }
 
 /** {@link nativeSetLine} with the class it is written as and the values that were rounded in it. */
 function nativeSetRecord(ctx: PropertySetContext, id: number, sourceSchema: IfcSchemaVersion,
-  attributeMutations?: Map<string, string>, warnings: string[] = []): Pick<SourceLineMutations, 'text' | 'rounded'> {
+  attributeMutations?: Map<string, string>, warnings: ExportWarningDetail[] = []): Pick<SourceLineMutations, 'text' | 'rounded'> {
   const rounded: RoundedSlots = new Map();
   const created = ctx.mutationView?.getNewEntity?.(id);
   const original = created
-    ? `#${id}=${created.type.toUpperCase()}(${serializeEntityArgs(created.type, created.attributes, sourceSchema, rounded, ctx.countSchema, (attr, reason) => warnings.push(`entity #${id}: attribute ${attr} not written - ${reason}`))});`
+    ? `#${id}=${created.type.toUpperCase()}(${serializeEntityArgs(created.type, created.attributes, sourceSchema, rounded, ctx.countSchema, (attr, reason) => warnings.push(warningDetail('attributeEditRefused', { id, attribute: attr, reason })))});`
     : entityLineText(ctx, id);
   if (original === null) throw new Error(`Type quantity source #${id} is unreadable`);
   // @raw-entity-enumeration-ok original source type for canonical mutation serialization; created records use their authored type above
@@ -112,7 +113,7 @@ export function currentSetLine(ctx: PropertySetContext, id: number): string | nu
 }
 
 /** {@link currentSetLine} with the values that were rounded in it. The edits it refused go to `refused`. */
-export function currentSetRecord(ctx: PropertySetContext, id: number, refused?: string[]): Pick<SourceLineMutations, 'text' | 'rounded'> | null {
+export function currentSetRecord(ctx: PropertySetContext, id: number, refused?: ExportWarningDetail[]): Pick<SourceLineMutations, 'text' | 'rounded'> | null {
   const view = ctx.mutationView;
   const attributes = view?.getAttributeMutationsForEntity?.(id) ?? [];
   const edited = view?.getNewEntity?.(id) || view?.getPositionalMutationsForEntity?.(id)?.size || attributes.length;

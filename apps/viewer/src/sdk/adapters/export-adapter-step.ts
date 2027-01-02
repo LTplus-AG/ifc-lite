@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
-import type { StepExporter, StepExportOptions } from '@ifc-lite/export';
+import type { ExportWarningDetail, StepExporter, StepExportOptions } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../../lib/appearance/serialization.js';
@@ -24,12 +24,18 @@ interface IfcExportOptions {
   filename?: string;
   includeMutations?: boolean;
   visibleOnly?: boolean;
-  onWarnings?: (warnings: readonly string[]) => void;
+  onWarnings?: (warnings: readonly string[], details: readonly ExportWarningDetail[]) => void;
 }
 
 /** The caller gets only the file's text, so the export's warnings go to `onWarnings`, or on screen and to the console (#14882). */
-function reportWarnings(warnings: readonly string[], onWarnings: IfcExportOptions['onWarnings']): void {
-  if (warnings.length > 0) (onWarnings ?? showExportWarnings)(warnings);
+function reportWarnings(
+  warnings: readonly string[],
+  details: readonly ExportWarningDetail[],
+  onWarnings: IfcExportOptions['onWarnings'],
+): void {
+  if (warnings.length === 0) return;
+  if (onWarnings) onWarnings(warnings, details);
+  else showExportWarnings(warnings);
 }
 
 /** Validate that a value is an IfcExportOptions object. */
@@ -90,7 +96,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       throw new Error('export.ifc: first argument must be an array of entity references');
     }
     if (!isIfcExportOptions(candidateOptions)) {
-      throw new Error('export.ifc: second argument must be { schema?: a supported STEP family or revision, filename?: string, includeMutations?: boolean, visibleOnly?: boolean, onWarnings?: (warnings: readonly string[]) => void }');
+      throw new Error('export.ifc: second argument must be { schema?: a supported STEP family or revision, filename?: string, includeMutations?: boolean, visibleOnly?: boolean, onWarnings?: (warnings: readonly string[], details: readonly ExportWarningDetail[]) => void }');
     }
     const targetSchema = validateStepTargetSchema(candidateOptions.schema);
     const refs = rawRefs == null ? null : normalizeRefs(rawRefs);
@@ -169,7 +175,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
     // in lockstep with the viewer's ExportDialog / ExportChangesButton
     // so bugs can't differ across surfaces.
     const exportResult = exporter.export(exportOptions);
-    reportWarnings(exportResult.stats.warnings, options.onWarnings);
+    reportWarnings(exportResult.stats.warnings, exportResult.stats.warningDetails ?? [], options.onWarnings);
     const spliced = options.includeMutations === false ? exportResult : spliceScheduleIntoExport(exportResult, modelId, model.ifcDataStore as IfcDataStore, {
       scheduleData: state.scheduleData ?? null,
       scheduleIsEdited: state.scheduleIsEdited === true,

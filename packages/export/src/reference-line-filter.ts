@@ -87,17 +87,39 @@ export const BARE_REF_RE = new RegExp(`^${STEP_TRIVIA}#(\\d+)${STEP_TRIVIA}$`); 
  * `narrowNonRelPositionalRefLists` already makes for the sibling
  * non-relationship rule (#5181).
  */
-export function filterHiddenRefsFromRelationshipLine(
+/** Why {@link filterRelationshipLineDetailed} withheld a relationship or style record. */
+export type WithholdReason = 'unreadable' | 'empty-list' | 'bare-ref';
+
+/** Outcome of filtering excluded references out of a relationship or style line. */
+export type RelationshipLineFilterResult =
+  | { readonly kind: 'kept'; readonly line: string }
+  | {
+      readonly kind: 'withheld';
+      readonly reason: WithholdReason;
+      readonly slotIndex?: number;
+      readonly excludedIds: readonly number[];
+    };
+
+/**
+ * Like {@link filterHiddenRefsFromRelationshipLine}, but records why a record
+ * was withheld (`unreadable`, `empty-list`, or `bare-ref`), which slot caused
+ * it, and which excluded ids were removed from that slot.
+ */
+export function filterRelationshipLineDetailed(
   line: string,
   isExcluded: (id: number) => boolean,
   schemaVersion?: IfcSchemaVersion,
-): string | null {
+): RelationshipLineFilterResult {
   const record = readStepSlots(line);
   // This helper is also the output gate for relationship/source-style lines.
   // Once a line identifies itself as a STEP entity, refusing its slot layout
   // must withhold the whole record; emitting it unchanged can retain exactly
   // the dangling reference this gate exists to remove (#4200).
-  if (record === null) return opensStepRecord(line) ? null : line;
+  if (record === null) {
+    return opensStepRecord(line)
+      ? { kind: 'withheld', reason: 'unreadable', excludedIds: [] }
+      : { kind: 'kept', line };
+  }
   const attrs = [...record.slots];
   const entityType = record.type;
 
@@ -108,13 +130,21 @@ export function filterHiddenRefsFromRelationshipLine(
     const list = unwrapReferenceListSlot(rawAttr);
     if (list !== null) {
       const items = splitStepListBody(list.body);
-      const survivors = items.filter((item) => {
+      const survivors: string[] = [];
+      const excludedIds: number[] = [];
+      for (const item of items) {
         const refMatch = item.match(BARE_REF_RE);
-        return !(refMatch && isExcluded(Number(refMatch[1])));
-      });
+        if (refMatch && isExcluded(Number(refMatch[1]))) {
+          excludedIds.push(Number(refMatch[1]));
+        } else {
+          survivors.push(item);
+        }
+      }
       if (survivors.length !== items.length) {
         const emptyLayerStyles = entityType === 'IFCPRESENTATIONLAYERWITHSTYLE' && attrs.length === 8 && index === 7;
-        if (survivors.length === 0 && !emptyLayerStyles) return null;
+        if (survivors.length === 0 && !emptyLayerStyles) {
+          return { kind: 'withheld', reason: 'empty-list', slotIndex: index, excludedIds };
+        }
         if (schemaVersion !== undefined) {
           const lowerBound = readRelationshipSlotLowerBound(entityType, index, schemaVersion);
           if (lowerBound !== undefined && survivors.length < lowerBound) {
@@ -146,13 +176,22 @@ export function filterHiddenRefsFromRelationshipLine(
         nextAttrs.push(`${leading}$${trailing}`);
         continue;
       }
-      return null;
+      return { kind: 'withheld', reason: 'bare-ref', slotIndex: index, excludedIds: [Number(refMatch[1])] };
     }
     nextAttrs.push(rawAttr);
   }
 
-  if (!changed) return line;
-  return `${record.prefix}${nextAttrs.join(',')}${record.suffix}`;
+  if (!changed) return { kind: 'kept', line };
+  return { kind: 'kept', line: `${record.prefix}${nextAttrs.join(',')}${record.suffix}` };
+}
+
+export function filterHiddenRefsFromRelationshipLine(
+  line: string,
+  isExcluded: (id: number) => boolean,
+  schemaVersion?: IfcSchemaVersion,
+): string | null {
+  const result = filterRelationshipLineDetailed(line, isExcluded, schemaVersion);
+  return result.kind === 'kept' ? result.line : null;
 }
 
 /**

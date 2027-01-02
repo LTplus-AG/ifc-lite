@@ -32,6 +32,7 @@
 import type { IfcSourceHeader } from '@ifc-lite/parser';
 import { generateHeader } from '@ifc-lite/parser';
 import { assembleStepByteBatches } from './step-file-assembly.js';
+import { alignWarningDetails } from './step-export-warnings.js';
 import { placeObjectsForSchemaSteps } from './schema-ifc2x3-placements.js';
 import type { ExportPass, StepExportOptions, StepExportResult } from './step-exporter.js';
 
@@ -127,7 +128,7 @@ export function* assembleExportResult(pass: ExportPass): Generator<void, StepExp
       modifiedEntityCount,
       fileSize: content.byteLength,
       warnings: pass.warnings,
-      warningDetails: pass.warningDetails,
+      warningDetails: alignWarningDetails(pass.warnings, pass.warningDetails),
       georeferencingWarnings: pass.georeferencingWarnings,
       changedValues: pass.changedValues,
       unitWarnings: pass.unitWarnings,

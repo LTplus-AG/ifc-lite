@@ -3,8 +3,9 @@ import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView, QuantityMutation } from '@ifc-lite/mutations';
 import type { QuantityUnitEdit } from '@ifc-lite/parser';
 import { copySetIdentity, setRecordId } from './step-overlay-property-base.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
-export type QuantityRefusal = (entityId: number, setName: string, quantityName: string, warning: string) => void;
+export type QuantityRefusal = (entityId: number, setName: string, quantityName: string, warning: string, detail?: ExportWarningDetail) => void;
 
 function negative(value: number, type: QuantityType | undefined): boolean {
   return Number.isFinite(value) && value < 0 && type !== QuantityType.Number;
@@ -139,7 +140,8 @@ export function writableQuantitySets(
         continue;
       }
       const kind = QuantityType[q.type] ?? 'Count';
-      report?.(entityId, set.name, q.name, `Element #${entityId}, set '${set.name}': Quantity '${q.name}': ${q.value} is negative, and IfcQuantity${kind} must be at least 0`);
+      const detail = warningDetail('quantityNegativeRefused', { id: entityId, set: set.name, name: q.name, value: q.value, kind });
+      report?.(entityId, set.name, q.name, detail.message, detail);
       rejected.add(set.name);
       if (old) quantities.push(old.name === q.name ? old : { ...old, name: q.name });
     }

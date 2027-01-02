@@ -35,6 +35,7 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { ExportPass, StepExportOptions, StepExportResult } from './step-export-types.js';
+import { alignWarningDetails } from './step-export-warnings.js';
 
 /**
  * Either the export is already over, or here are the two things the output
@@ -158,7 +159,7 @@ export function* evaluateOmissionPredicates(
           modifiedEntityCount: 0,
           fileSize: emptyContent.byteLength,
           warnings: pass.warnings,
-          warningDetails: pass.warningDetails,
+          warningDetails: alignWarningDetails(pass.warnings, pass.warningDetails),
           georeferencingWarnings: pass.georeferencingWarnings,
           changedValues: pass.changedValues,
           unitWarnings: pass.unitWarnings,

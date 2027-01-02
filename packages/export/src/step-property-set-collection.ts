@@ -377,7 +377,7 @@ export function* collectPropertyAndQuantitySetMutations(
         stepMembers = linkStepQuantityMemberIds(pass, ctx, relevantQsets, source);
         return source;
       },
-      (id, _set, _name, warning) => warnAboutRecords(pass, [id], warning), 'STEP', q => stepMembers?.get(q), typeProjection?.carried);
+      (id, _set, _name, warning, detail) => warnAboutRecords(pass, [id], detail ?? warning), 'STEP', q => stepMembers?.get(q), typeProjection?.carried);
 
     const typeCopy = typeOwned
       ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments, typeProjection?.carried) : undefined;

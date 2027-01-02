@@ -39,7 +39,7 @@ import { effectiveCreatedRecord } from './effective-source-record.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { computeWithheldRefIds } from './schema-untranslatable.js';
-import { warnAboutRecords } from './record-warnings.js';
+import { warnAboutRecords } from './record-warnings.js'; import { warningDetail } from './export-warning-details.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { prepareSourceConversion } from './step-pass-source-conversion.js';
 import { createRetypedAssignmentFilter } from './step-retype-type-link.js';
@@ -369,7 +369,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
       if (mutationView && effective.isOverlayCreated(id)) {
         try { return effectiveCreatedRecord(mutationView, id, sourceSchema)?.text; } catch (error) {
           const why = error instanceof Error ? error.message : String(error);
-          warnAboutRecords(pass, [id], `${why.startsWith(`#${id}:`) ? why : `#${id}: ${why}`}; it was read while resolving an IfcMaterialProperties Material (#10763).`);
+          warnAboutRecords(pass, [id], warningDetail('materialReferentUnreadable', { id, reason: why }));
           return undefined;
         }
       }

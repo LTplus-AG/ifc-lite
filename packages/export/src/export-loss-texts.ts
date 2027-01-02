@@ -77,4 +77,21 @@ export const LOSS_TEXT = {
   anonymizeRecordUnreadable: ({ id, type }: { id: number; type: string }) => `Entity #${id} (${type}): its source record could not be read, so its name/GlobalId scrub was skipped and it is exported unmodified.`,
   anonymizeGlobalIdUnreadable: ({ id, type }: { id: number; type: string }) => `Entity #${id} (${type}): its GlobalId could not be read, so it was not regenerated.`,
   anonymizeReferenceUnreadable: ({ id }: { id: number }) => `IfcPropertyReferenceValue #${id}: its source record could not be read, so PropertyReference was not changed or reported as dropped.`,
+  // Edits refused, unreadable records, list/quantity fallbacks, and planner refusals
+  attributeEditRefused: ({ id, attribute, reason }: { id: number; attribute: string; reason: string }) => `entity #${id}: attribute ${attribute} not written - ${reason}`,
+  recordEditsDropped: ({ id, type }: { id: number; type: string }) =>
+    `Entity #${id} (${type}): its argument list could not be read as a list of attributes, so every edit queued for it (attribute, retype and positional alike) was dropped rather than applied to a slot that may not be the one meant. The usual cause is an apostrophe inside a string attribute that was not doubled.`,
+  propertyListAsStrings: ({ property, schema }: { property: string; schema: string }) =>
+    `Wrote ${property} as strings because the list has no single compatible member type or certain source unit in ${schema}.`,
+  propertyListFallback: ({ id, set, name, reason, cause }: { id: number; set: string; name: string; reason: string; cause: string }) =>
+    `Element #${id}, set '${set}': Property '${name}': ${reason}; wrote fallback output because ${cause}`,
+  propertyListEditLeftOut: ({ id, set, name, reason }: { id: number; set: string; name: string; reason: string }) =>
+    `Element #${id}, set '${set}': Property '${name}': ${reason}; edit left out`,
+  quantityNegativeRefused: ({ id, set, name, value, kind }: { id: number; set: string; name: string; value: number; kind: string }) =>
+    `Element #${id}, set '${set}': Quantity '${name}': ${value} is negative, and IfcQuantity${kind} must be at least 0`,
+  materialReferentUnreadable: ({ id, reason }: { id: number; reason: string }) =>
+    `${reason.startsWith(`#${id}:`) ? reason : `#${id}: ${reason}`}; it was read while resolving an IfcMaterialProperties Material (#10763).`,
+  mapGeometryRefused: ({ reason }: { reason: string }) => reason,
+  mergeRelationOverrideBlocked: ({ id, setId, count }: { id: number; setId: number; count: number }) =>
+    `A later model's relationship (merged id #${id}) could not attach property set #${setId}: an earlier IfcRelOverridesProperties already owns it in IFC2X3, so ${count} object(s) lost that relationship.`,
 };

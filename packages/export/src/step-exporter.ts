@@ -14,7 +14,8 @@ import { hasGeorefEdits } from './step-coordinate-options.js'; import { georefRe
 import type { IfcDataStore, IfcSourceHeader } from '@ifc-lite/parser';
 import { EntityExtractor, parseSourceHeader } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { fileSchemaIdentifier, validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
+import { fileSchemaIdentifier, type ResolvedStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
+import { normalizeStepExportOptions, notifyStepWarnings, resolveStepExportSchema } from './step-export-warnings.js';
 import { needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { getCompleteEntityIndex, scanMaxExpressId } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
@@ -99,25 +100,29 @@ export class StepExporter {
   }
 
   /**
-   * Export to STEP format
+   * Export to STEP format. Uses the file's own schema version when `schema` is omitted
+   * (throwing naming `schema` if unknown or unwritable); calls `onWarnings` once when
+   * warnings occur. Sandbox scripts and remote backends cannot pass callbacks.
    */
-  export(options: StepExportOptions): StepExportResult {
-    const target = validateStepTargetSchema(options.schema);
-    if (options.normalizeMapGeometry) {
-      throw new Error('Map geometry normalization requires exportAsync().');
-    }
-    const settled = this.mutationView && settledStepView(this.dataStore, this.mutationView, options);
-    const prepared = finishStepWork((settled === this.mutationView ? this : new StepExporter(this.dataStore, settled ?? undefined)).preparePass(options, target));
-    return 'result' in prepared ? prepared.result : finishStepWork(assembleExportResult(prepared.pass));
+  export(options?: Omit<StepExportOptions, 'schema'> & { schema?: StepTargetIdentifier }): StepExportResult;
+  export(options: StepExportOptions): StepExportResult;
+  export(options?: Omit<StepExportOptions, 'schema'> & { schema?: StepTargetIdentifier }): StepExportResult {
+    const opts = normalizeStepExportOptions(options);
+    const resolved = resolveStepExportSchema(this.dataStore, opts.schema);
+    const resolvedOpts: StepExportOptions = { ...opts, schema: resolved.schema };
+    if (resolvedOpts.normalizeMapGeometry) throw new Error('Map geometry normalization requires exportAsync().');
+    const settled = this.mutationView && settledStepView(this.dataStore, this.mutationView, resolvedOpts);
+    const prepared = finishStepWork((settled === this.mutationView ? this : new StepExporter(this.dataStore, settled ?? undefined)).preparePass(resolvedOpts, resolved.explicitTarget));
+    return notifyStepWarnings('result' in prepared ? prepared.result : finishStepWork(assembleExportResult(prepared.pass)), opts.onWarnings);
   }
 
   private *preparePass(
     options: StepExportOptions,
-    explicitTarget: ResolvedStepTargetSchema | undefined = validateStepTargetSchema(options.schema),
+    explicitTarget: ResolvedStepTargetSchema | undefined,
   ): Generator<void, { pass: ExportPass } | { result: StepExportResult }> {
     assertStepRecordsAvailable(this.dataStore);
-    const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
-    const schema: IfcSchemaVersion = explicitTarget?.family ?? sourceSchema;
+    const schema: IfcSchemaVersion = explicitTarget?.family ?? (options.schema as IfcSchemaVersion);
+    const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || schema;
     const normalizedOptions: StepExportOptions = options.schema === schema ? options : { ...options, schema };
     const sourceSave = trySourceSave(this.dataStore, this.mutationView, normalizedOptions);
     if (sourceSave) return { result: sourceSave };
@@ -273,21 +278,32 @@ export class StepExporter {
     return { pass };
   }
 
-  /** Yield between batches without exposing partially written edits. */
-  async exportAsync(options: StepExportOptions): Promise<StepExportResult> {
-    const target = validateStepTargetSchema(options.schema);
+  /**
+   * Async STEP export yielding between batches without exposing partially written edits.
+   * Uses the file's own schema version when `schema` is omitted (throwing naming `schema`
+   * if unknown or unwritable); calls `onWarnings` once when warnings occur. Sandbox
+   * scripts and remote backends cannot pass callbacks.
+   */
+  exportAsync(options?: Omit<StepExportOptions, 'schema'> & { schema?: StepTargetIdentifier }): Promise<StepExportResult>;
+  exportAsync(options: StepExportOptions): Promise<StepExportResult>;
+  async exportAsync(options?: Omit<StepExportOptions, 'schema'> & { schema?: StepTargetIdentifier }): Promise<StepExportResult> {
+    const opts = normalizeStepExportOptions(options);
+    const resolved = resolveStepExportSchema(this.dataStore, opts.schema);
+    const resolvedOpts: StepExportOptions = { ...opts, schema: resolved.schema };
     const totalEntities = getCompleteEntityIndex(this.dataStore).size;
-    await reportStepExportProgress(options.onProgress, 'preparing', 0, totalEntities);
-    await reportStepExportProgress(options.onProgress, 'entities', 0.1, totalEntities);
-    const result = await this.writeSnapshot(options, target);
-    await reportStepExportProgress(options.onProgress, 'assembling', 0.95, totalEntities);
-    return result;
+    await reportStepExportProgress(resolvedOpts.onProgress, 'preparing', 0, totalEntities);
+    await reportStepExportProgress(resolvedOpts.onProgress, 'entities', 0.1, totalEntities);
+    const result = await this.writeSnapshot(resolvedOpts, resolved.explicitTarget);
+    await reportStepExportProgress(resolvedOpts.onProgress, 'assembling', 0.95, totalEntities);
+    return notifyStepWarnings(result, opts.onWarnings);
   }
 
   /** Capture edits at invocation, before yielding. Use for a confirmed upload
    * that must exclude even edits made during the first progress turns. */
   async exportSnapshotAsync(options: Omit<StepExportOptions, 'onProgress'>): Promise<StepExportResult> {
-    return this.writeSnapshot(options, validateStepTargetSchema(options.schema));
+    const opts = normalizeStepExportOptions(options);
+    const resolved = resolveStepExportSchema(this.dataStore, opts.schema);
+    return notifyStepWarnings(await this.writeSnapshot({ ...opts, schema: resolved.schema }, resolved.explicitTarget), opts.onWarnings);
   }
 
   private async writeSnapshot(options: StepExportOptions, target: ResolvedStepTargetSchema | undefined): Promise<StepExportResult> {
@@ -316,16 +332,7 @@ export class StepExporter {
     });
   }
 
-  /**
-   * The exporter state `step-georeferencing.ts` cannot read off the pass.
-   *
-   * `allocateExpressId` hands out ids from THIS exporter's `nextExpressId`,
-   * which the property-set and quantity-set generators in
-   * `step-property-set-generators.ts` increment at six further sites through the same
-   * callback — hoisting the counter onto the pass would change what it
-   * computes, not merely where it is named, so both phases get a callback
-   * instead (#2475 step 2a).
-   */
+  /** Exporter state `step-georeferencing.ts` needs beyond `pass` (#2475 2a). */
   private georefContext(deltaOnly: boolean): GeorefContext {
     return {
       dataStore: this.dataStore,
@@ -336,23 +343,7 @@ export class StepExporter {
     };
   }
 
-  /**
-   * The state the property-set phase cannot read off the pass (#2475 2b/2c).
-   *
-   * `allocateExpressId` is the same callback `georefContext` hands out, over
-   * the same counter, so the ids the two phases allocate stay in one sequence.
-   * `ownerHistory` is passed by reference — the object is this exporter's, and
-   * `export()` resets it. `isReadableSourceRef` is the instance predicate, not
-   * `pass.isReadableSourceRef`, because two consumers of that module
-   * (`buildRelDefinesByPropertiesIndex`, and `retainSharedAtoms` in
-   * `step-source-iteration.ts`) run with no pass in hand; both readers are
-   * built over the same source.
-   *
-   * Rebuilt per call, as `georefContext` is: every call site runs once per
-   * export bar `retainSharedAtoms`, which hoists it out of its loop — hence
-   * `buildSourceIterationContext` (`step-export-contexts.ts`) takes this as a
-   * thunk rather than a value.
-   */
+  /** Exporter state the property-set phase needs beyond `pass` (#2475 2b/2c). */
   private propertySetContext(): PropertySetContext {
     return {
       dataStore: this.dataStore,
@@ -366,14 +357,7 @@ export class StepExporter {
     };
   }
 
-  /**
-   * The state `step-collection.ts` cannot read off the pass (#2475, the
-   * collection block). `propertySetContext` and `georefContext` are handed
-   * over as the SAME thunks {@link propertySetContext} and
-   * {@link georefContext} already are — this phase calls the first twice per
-   * export and the second once, and nothing here should change how often
-   * either is rebuilt.
-   */
+  /** Exporter state `step-collection.ts` needs beyond `pass` (#2475). */
   private collectionContext(): CollectionContext {
     return {
       dataStore: this.dataStore,
@@ -391,10 +375,11 @@ export class StepExporter {
  * For large files, use StepExporter directly and work with the Uint8Array content.
  */
 export function exportToStep(dataStore: IfcDataStore, options?: Partial<StepExportOptions>): string {
+  const opts = normalizeStepExportOptions(options);
   const result = new StepExporter(dataStore).export({
-    ...options,
+    ...opts,
     // Default to the source schema when omitted; explicit invalid/blank values fail in StepExporter.
-    schema: options?.schema !== undefined ? options.schema : ((dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4'),
+    schema: opts.schema !== undefined ? opts.schema : ((dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4'),
   });
   return new TextDecoder().decode(result.content);
 }

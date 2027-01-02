@@ -5,6 +5,7 @@
 import { editedQuantityUnit, editsInSets, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, quantitySetsUnchanged, type IfcEntity, type QuantityUnitEdit } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ExportPass } from './step-export-types.js';
+import type { ExportWarningDetail } from './export-warning-details.js';
 import { getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
@@ -34,7 +35,7 @@ export interface TypeQuantitySource {
 
 /** The current line of a set or quantity of type `entityId`. An edit it refuses is a warning about both: the export may write a copy instead. */
 function typeSetLine(pass: ExportPass, ctx: PropertySetContext, entityId: number, id: number): string {
-  const refused: string[] = [];
+  const refused: ExportWarningDetail[] = [];
   const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), refused);
   warnAboutRecords(pass, [id, entityId], ...refused);
   return line;

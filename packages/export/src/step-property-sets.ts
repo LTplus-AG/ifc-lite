@@ -33,6 +33,7 @@ import {
 import { recordSourceLineDelivery } from './delta-modification-ledger.js';
 import { noteRoundedRecord } from './rounded-records.js';
 import { warnAboutElements, warnAboutRecords } from './record-warnings.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { type PropertySetContext, getPropertySetName } from './step-property-set-readers.js';
@@ -138,7 +139,12 @@ export function* generatePropertyAndQuantitySetEntities(
     for (const { id, type, rounded, refused } of newEntities.memberCopies) {
       noteRoundedRecord(pass, id, type, rounded);
       // A shared property is copied more than once, and its own record may have said it already.
-      pass.warnings.push(...refused.filter((message) => !pass.warnings.includes(message)));
+      for (const detail of refused) {
+        if (!pass.warnings.includes(detail.message)) {
+          pass.warnings.push(detail.message);
+          pass.warningDetails.push(detail);
+        }
+      }
     }
     // Replacement content for this host actually landed, so a delta really
     // does carry its PROPERTY-SET modification — and only that one (#2462).
@@ -149,8 +155,7 @@ export function* generatePropertyAndQuantitySetEntities(
   }
 
   for (const [property, ids] of listWarnings) {
-    warnAboutRecords(pass, ids,
-      `Wrote ${property} as strings because the list has no single compatible member type or certain source unit in ${pass.countSchema}.`);
+    warnAboutRecords(pass, ids, warningDetail('propertyListAsStrings', { property, schema: pass.countSchema }));
   }
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).
@@ -268,7 +273,7 @@ export function* generatePropertyAndQuantitySetEntities(
       // ids (`rewrittenEntityIds`) — a refusal reported only there would be
       // silent for exactly the entities this branch owns, and a pass that
       // remembered one of the two warnings would be silent about the other.
-      const refused: string[] = [];
+      const refused: ExportWarningDetail[] = [];
       mutated = applySourceLineMutationsReported(
         ctx.applySourceLineMutations,
         refused,

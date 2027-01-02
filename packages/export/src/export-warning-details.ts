@@ -241,6 +241,14 @@ export interface ExportWarningDetail {
   model?: string;
   /** Further sentences of the same line, in their order. `code` and `params` are those of the first. */
   also?: readonly ExportWarningDetail[];
+  /**
+   * Present and `true` only when the warning is proven harmless clean-up
+   * (nothing the user would miss, such as withholding a relationship or
+   * presentation layer whose member list became empty because every member was
+   * omitted on purpose). Absent on every real loss or unclear case; does not
+   * change the exported file.
+   */
+  routine?: true;
 }
 
 /** The two lists of a pass such a warning goes to. */

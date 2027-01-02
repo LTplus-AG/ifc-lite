@@ -5,6 +5,7 @@
 import { runStepWork } from './step-work.js';
 import { assembleStepByteBatches } from './step-file-assembly.js';
 import { readStepSlots } from './step-argument-parser.js';
+import { addWarning } from './export-warning-details.js';
 import type { ExportPass } from './step-export-types.js';
 
 interface EntityPatch { expressId: number; line: string }
@@ -29,7 +30,7 @@ export async function normalizeMapGeometry(pass: ExportPass, reserveId: (id: num
   }
   if (plan.warnings.length) {
     if (plan.replacements.length || plan.newEntities.length) throw new Error('Non-atomic map normalization plan.');
-    pass.warnings.push(...plan.warnings);
+    for (const reason of plan.warnings) addWarning(pass, 'mapGeometryRefused', { reason });
     return;
   }
   // Validate the entire patch set before changing an output line. A binding

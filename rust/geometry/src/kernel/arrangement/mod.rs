@@ -37,6 +37,7 @@ mod classify;
 mod coincident;
 pub(super) use coincident::coincident_planes;
 mod ray_parity;
+mod same_points;
 pub(crate) use ray_parity::exact_ray_hits_tri;
 pub(super) use ray_parity::exact_seg_touches_tri;
 #[cfg(test)]
@@ -123,14 +124,26 @@ type EndLam<'a> = (&'a super::interval::IvLam, &'a ImplicitPoint);
 /// the returned sign is the EXACT sign, so callers are byte-identical to recomputing.
 #[inline]
 fn orient2d_end(a: EndLam, b: EndLam, c: EndLam, axis: super::DropAxis) -> Sign {
-    super::interval::orient2d_from_lam_iv(a.0, b.0, c.0, axis)
-        .unwrap_or_else(|| orient2d_any(a.1, b.1, c.1, axis))
+    // Given points charge nothing either way.
+    if same_points::plain(a.1) && same_points::plain(b.1) && same_points::plain(c.1) {
+        return super::predicates::orient2d(a.1, b.1, c.1, axis);
+    }
+    super::interval::orient2d_from_lam_iv(a.0, b.0, c.0, axis).unwrap_or_else(|| {
+        if same_points::repeated(a.1, b.1, c.1) {
+            // The cascade would charge its one unit, and then compute the zero.
+            super::budget::note_escalation();
+            return Sign::Zero;
+        }
+        orient2d_any(a.1, b.1, c.1, axis)
+    })
 }
 
 /// Do segments `(a1,b1)` and `(a2,b2)` (in `T`'s plane, projected by `axis`)
 /// properly cross at an interior point? (Shared endpoints don't count.) Lambda-
 /// cached variant of the classic four-orientation test.
 fn segments_cross(a1: EndLam, b1: EndLam, a2: EndLam, b2: EndLam, axis: super::DropAxis) -> bool {
+    // `s1` or `s2` is zero then, and given ends charge nothing on the way to it.
+    if same_points::common_end(a1.1, b1.1, a2.1, b2.1) { return false; }
     let s1 = orient2d_end(a1, b1, a2, axis);
     if s1 == Sign::Zero { return false; }
     let s2 = orient2d_end(a1, b1, b2, axis);

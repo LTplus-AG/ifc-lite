@@ -26,6 +26,9 @@ import {
     pointCloudsUnavailableError,
 } from './point-cloud-support.js';
 import { runGuardedGpuUpload, type GpuUploadOutcome } from './gpu-upload-guard.js';
+import { isUsableBounds } from './camera-guards.js';
+import { FIT_TO_VIEW_OFFSET, fitBoundsAlongOffset } from './camera-fit-geometry.js';
+import type { Vec3 } from './types.js';
 
 export interface RendererEdlOptions {
     enabled: boolean;
@@ -342,18 +345,32 @@ export function addRendererMeshes<TPipeline, TDevice>(
 
 export function fitRendererCameraToView(
     bounds: ModelBoundsBox | null,
-    camera: { setPosition(x: number, y: number, z: number): void; setTarget(x: number, y: number, z: number): void },
+    camera: {
+        setPosition(x: number, y: number, z: number): void;
+        setTarget(x: number, y: number, z: number): void;
+        getAspect?(): number; getFOV?(): number; getUp?(): Vec3;
+        getProjectionMode?(): 'perspective' | 'orthographic';
+        getOrthoSize?(): number; setOrthoSize?(size: number): void;
+        getActiveLensShift?(): { x: number; y: number };
+    },
 ): void {
     if (!bounds) {
         console.warn('[Renderer] fitToView called but no geometry loaded');
         return;
     }
-    const { min, max } = bounds;
-    const center = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 };
-    const size = Math.max(max.x - min.x, max.y - min.y, max.z - min.z);
-    const distance = size * 1.5;
-    camera.setPosition(center.x + distance * 0.5, center.y + distance * 0.5, center.z + distance);
-    camera.setTarget(center.x, center.y, center.z);
+    if (!isUsableBounds(bounds.min, bounds.max)) return;
+    const orthographic = camera.getProjectionMode?.() === 'orthographic';
+    const fit = fitBoundsAlongOffset(bounds, FIT_TO_VIEW_OFFSET, 1.5, {
+        up: camera.getUp?.() ?? { x: 0, y: 1, z: 0 },
+        aspect: camera.getAspect?.() ?? Number.NaN,
+        fov: camera.getFOV?.() ?? Number.NaN,
+        orthographic,
+        orthoSize: camera.getOrthoSize?.() ?? Number.NaN,
+        lensShift: camera.getActiveLensShift?.(),
+    });
+    if (orthographic && fit.orthoSize !== undefined) camera.setOrthoSize?.(fit.orthoSize);
+    camera.setPosition(fit.position.x, fit.position.y, fit.position.z);
+    camera.setTarget(fit.target.x, fit.target.y, fit.target.z);
 }
 
 export function guardedRendererHighlightUpload<T>(

@@ -5,12 +5,11 @@
 /**
  * Geometry tools (spec §7.3).
  *
- * v0.1 strategy: serve the cheap, accurate values that come straight off
- * IfcElementQuantity (volume, area), and surface a UNSUPPORTED_OPERATION
- * with a useful hint for tools that need WASM-driven mesh tessellation
- * (geometry_get, raycast). Clash detection has moved to clash.ts, which
- * meshes headlessly via @ifc-lite/geometry. When `@ifc-lite/wasm` lands in
- * the MCP container we wire geometry_get/raycast in here too.
+ * Serve the values that come straight off IfcElementQuantity (`geometry_bbox`,
+ * `geometry_volume`, `geometry_area`). Clash detection lives in `clash.ts`,
+ * which meshes headlessly via `@ifc-lite/geometry`. `geometry_get` and
+ * `raycast` are omitted from `tools/list` until a mesh/ray pipeline is wired
+ * for them.
  */
 
 import { QuantityType } from '@ifc-lite/data';
@@ -131,7 +130,7 @@ function resolveExpressIds(m: ReturnType<typeof resolveModel>, input: Record<str
 
 const geometryGet: Tool = {
   name: 'geometry_get', title: 'Get mesh geometry', annotations: READ_ONLY,
-  description: 'Mesh data (positions, indices, normals) for an entity selection. Requires the WASM geometry pipeline; returns UNSUPPORTED_OPERATION when the server runs without it.',
+  description: 'Mesh data (positions, indices, normals) for an entity selection. Advertised only when the mesh geometry pipeline is available.',
   scope: 'read',
   inputSchema: {
     type: 'object',
@@ -146,13 +145,10 @@ const geometryGet: Tool = {
     additionalProperties: false,
   },
   handler() {
-    // The geometry tessellation pipeline lives in @ifc-lite/wasm and is
-    // browser-shaped today. v0.1 surfaces a clear refusal so agents can
-    // pick a different path (geometry_bbox / geometry_volume).
     throw new ToolExecutionError({
       code: ToolErrorCode.UNSUPPORTED_OPERATION,
-      message: 'geometry_get requires the WASM geometry pipeline, which is not loaded in this MCP build.',
-      hint: 'Use geometry_bbox / geometry_volume / geometry_area for quantity-based answers, or run the server with the geometry profile (planned for v0.2).',
+      message: 'geometry_get is not available in this MCP build because mesh extraction is not wired for this tool.',
+      hint: 'Use geometry_bbox, geometry_volume, or geometry_area for IfcElementQuantity values, or export_glb / export_obj / clash_check for mesh-based operations.',
     });
   },
 };
@@ -339,7 +335,7 @@ const geometryArea: Tool = {
 
 const raycast: Tool = {
   name: 'raycast', title: 'Raycast', annotations: READ_ONLY,
-  description: 'Cast a world-space ray against the model. Requires the WASM geometry pipeline.',
+  description: 'Cast a world-space ray against the model. Advertised only when the ray geometry pipeline is available.',
   scope: 'read',
   inputSchema: {
     type: 'object',
@@ -354,15 +350,20 @@ const raycast: Tool = {
   handler() {
     throw new ToolExecutionError({
       code: ToolErrorCode.UNSUPPORTED_OPERATION,
-      message: 'raycast requires the WASM geometry pipeline (planned for v0.2).',
+      message: 'raycast is not available in this MCP build because ray intersection is not wired for this tool.',
+      hint: 'Use geometry_bbox, clash_check, or query_entities instead.',
     });
   },
 };
 
-export const geometryTools: Tool[] = [
-  geometryGet,
-  geometryBbox,
-  geometryVolume,
-  geometryArea,
-  raycast,
-];
+/**
+ * Build the geometry tool list, advertising `geometry_get` and `raycast` only
+ * when a usable mesh/ray geometry pipeline is wired.
+ */
+export function buildGeometryTools(meshRayPipelineUsable = false): Tool[] {
+  return meshRayPipelineUsable
+    ? [geometryGet, geometryBbox, geometryVolume, geometryArea, raycast]
+    : [geometryBbox, geometryVolume, geometryArea];
+}
+
+export const geometryTools: Tool[] = buildGeometryTools(false);

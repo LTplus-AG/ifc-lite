@@ -256,8 +256,8 @@ describe('starters say when parts cannot be shown', () => {
   });
 
   it.each([
-    [1, /1 shape did not finish and was skipped/],
-    [2, /2 shapes did not finish and were skipped/],
+    [1, '1 shape did not finish and was skipped'],
+    [2, '2 shapes did not finish and were skipped'],
   ] as const)('shapes the engine skipped are reported without throwing, and the rest is delivered: %s', async (count, wording) => {
     const dir = create(createReactTemplate);
     const { createGeometryProcessor, describeSkipped, streamModelMeshes } = await sourceOf<ModelMeshes>(dir, 'model-meshes.ts');
@@ -295,7 +295,7 @@ describe('starters say when parts cannot be shown', () => {
     expect(hungJobTimeoutMs).toBeGreaterThan(0);
     expect(delivered.length).toBeGreaterThan(0);
     expect(skipped).toBe(count);
-    expect(describeSkipped(skipped)).toMatch(wording);
+    expect(describeSkipped(skipped)).toBe(wording);
   });
 
   it('a graphics card that refuses the upload stops with that reason', async () => {

@@ -68,10 +68,15 @@ describe('parseColumnar column scan with stand-in engine', () => {
     expect(fast.facts.byType.find(([t]) => t === 'IFCWALL')?.[1]).toEqual([70, 71]);
   });
 
-  it('reads across a 16 MiB block border and grows the margin past a long gap', async () => {
+  // Two full parses of a >16 MiB file: ~1.3 s locally, and past the 5 s default
+  // on a contended CI runner (#16236). The timeout only keeps that from being
+  // reported as a hang; the assertions still require the 16 MiB border and the
+  // >256 KiB gap.
+  it('reads across a 16 MiB block border and grows the margin past a long gap', { timeout: 30_000 }, async () => {
     // Pad the first wall so the block boundary (16 MiB) lands mid-record, and put a >256 KiB gap before the next record.
     const longWall = `#70=IFCWALL('${gid(70)}',$,'Wall 70','${'x'.repeat((16 << 20) + 1024)}',$,$,$,$,$);`;
-    const big = encode(fileOf([RECORDS[0], RECORDS[1], longWall, ...RECORDS.slice(3)], `\n${' '.repeat((1 << 18) + 4096)}\n`));
+    const gap = `\n${' '.repeat((1 << 18) + 4096)}\n`;
+    const big = encode(HEAD + [RECORDS[0], RECORDS[1], longWall].join('\n') + gap + RECORDS.slice(3).join('\n') + TAIL);
     const api = standIn();
     const calls = vi.spyOn(api, 'scanEntityIndexShard');
     const fast = await read(big, api as WasmScanApi);
@@ -122,14 +127,20 @@ async function engine() {
 async function read(text: string | Uint8Array, wasmApi?: WasmScanApi, options: ParseOptions = {}) {
   const bytes = typeof text === 'string' ? encode(text) : text;
   const said: string[] = [];
-  vi.spyOn(console, 'warn').mockImplementation((...parts) => { said.push(parts.join(' ')); });
+  // Restore before returning: a later `read` in the same test spies again, and
+  // a timed-out parse must not keep writing into this call's `said` (#16236).
+  const warn = vi.spyOn(console, 'warn').mockImplementation((...parts) => { said.push(parts.join(' ')); });
   let path: string | undefined;
-  const store = await new IfcParser().parseColumnar(bytes.slice().buffer, {
-    disableWorkerScan: true, wasmApi, ...options,
-    onDiagnostic: (m) => { if (/^(scan|schema|units): /.test(m)) said.push(m); },
-    onScanReport: (report) => { path = report.scanPath; },
-  });
-  return { path, facts: facts(store), said };
+  try {
+    const store = await new IfcParser().parseColumnar(bytes.slice().buffer, {
+      disableWorkerScan: true, wasmApi, ...options,
+      onDiagnostic: (m) => { if (/^(scan|schema|units): /.test(m)) said.push(m); },
+      onScanReport: (report) => { path = report.scanPath; },
+    });
+    return { path, facts: facts(store), said };
+  } finally {
+    warn.mockRestore();
+  }
 }
 
 function facts(store: IfcDataStore) {

@@ -158,7 +158,7 @@ describe('ifc-lite georef fix', () => {
       '--map-unit', 'METRE', '--eastings', '623616.103', '--northings', '8988912.711', '--height', '0'])).toBe(0);
     const args = ['fix', p('islands.ifc'), '--out', p('islands-fixed.ifc')];
     await run(args);
-    expect(stdout).toContain('149.34 m');
+    expect(stdout).toContain('160.06 m');
     expect(existsSync(p('islands-fixed.ifc'))).toBe(false);
     await run([...args, '--accept-approximate-datum', '--json']);
     expect(json<FixJson>().applied).toContain('SITE_LOCATION_DEFAULT.1');

@@ -155,7 +155,10 @@ geocentre and combined small rotations to first order. Tokyo 1892 also needs
 the longitude rotation from the operation.
 
 For each candidate we compare the largest distance from PROJ across the
-samples. We keep the current definition if it does better. We exclude ballpark
+samples. We keep the current definition if it does better. When a system spans
+multiple regional operations, a replacement must cover the first valid sample
+(the extent centre when valid) within each step's EPSG bounds and must not
+increase the distance from PROJ there. We exclude ballpark
 operations and points outside the EPSG bounds of any step in a candidate
 operation. For example, two Atlantic samples of EPSG:3035 selected the
 Estonian operations 1331 and 1333. The remaining samples use EPSG:1149,

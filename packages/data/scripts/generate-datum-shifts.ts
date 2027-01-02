@@ -70,12 +70,21 @@ for (const system of systems) {
   row.candidates = candidates.size;
   const original = entry.proj4;
   const before = worstError(entry, points);
+  const centre = samples[0];
+  const beforeCentre = candidates.size > 1 ? worstError(entry, [points[0]]) : Infinity;
   let best = before;
   if (!original.includes('+nadgrids=@null')) {
     for (const op of candidates) {
       const shift = operations[op];
       if (!shift?.operations.length) continue;
+      // When regional operations differ across the extent, do not install an
+      // operation outside its own area at the first valid sample (the extent
+      // centre when valid) or degrade that sample to trim a corner residual.
+      if (candidates.size > 1 && !shift.operations.every(step => withinOperation(centre.lon, centre.lat, step))) {
+        continue;
+      }
       const proj4 = replaceShift(original, shift);
+      if (candidates.size > 1 && worstError({ ...entry, proj4 }, [points[0]]) > beforeCentre) continue;
       const error = worstError({ ...entry, proj4 }, points);
       // A second run starts with the corrections installed. Keep those pins.
       // AGD84's grid name contains spaces. Pin its offline operation too.

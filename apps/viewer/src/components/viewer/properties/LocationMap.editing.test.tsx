@@ -219,10 +219,26 @@ describe('a picked position before writing the map conversion', () => {
     });
   }
 
+  it('updates and clears the datum warning dynamically when the CRS changes (#16114)', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    let setCrs!: (next: ProjectedCRS) => void;
+    function Host() {
+      const [crs, setCrsState] = useState<ProjectedCRS>({ ...EPSG_32632, name: 'EPSG:2978' });
+      setCrs = setCrsState;
+      return <LocationMap mapConversion={CONVERSION} projectedCRS={crs} editable startPicking />;
+    }
+    const ui = render(<Host />);
+    await waitFor(() => ui.textContent?.includes('160.06 m') === true, 'initial regional warning renders');
+    act(() => setCrs({ ...EPSG_32632, name: 'EPSG:2039' }));
+    await waitFor(() => ui.querySelector('[role="alert"]') === null, 'exact CRS clears the warning');
+    act(() => setCrs({ ...EPSG_32632, name: 'EPSG:2000' }));
+    await waitFor(() => ui.textContent?.includes('EPSG:1447') === true, 'refused CRS shows its reason');
+  });
+
   for (const [code, lat, lon, expected] of [
     [2000, 18.215, -63.06878, 'EPSG:1447'],
     [9311, 45.13479, -129.02136, 'sphere radius'],
-    [2978, -9.144507, -139.876414, '149.34 m'],
+    [2978, -9.144507, -139.876414, '160.06 m'],
     [2044, 15.865, 105.07, 'could not be verified'],
     [2039, 31.365373231416484, 34.930693978872384, ''],
   ] as const) {

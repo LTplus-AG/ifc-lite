@@ -310,6 +310,19 @@ if ! node scripts/lib/stitch-wasm-extras.mjs "$PKG_REL" "$EXTRAS_REL"; then
   build_failed "WASM runtime stitching"
 fi
 
+# Generic code compiled for several types ends up as identical functions, and
+# wasm-ld cannot fold them. Keep one copy of each in the engine and drop
+# wasm-bindgen's debug names; function table slots stay as they are. This is not
+# wasm-opt: no instruction is rewritten. Only this engine gets the step, because
+# it is the download every page load pays for and the one the size limit
+# covers; pkg-extras, pkg-core, pkg-retained and pkg-threaded keep their copies.
+if ! env -u CARGO_UNSTABLE_BUILD_STD -u CARGO_UNSTABLE_TRIM_PATHS -u CARGO_PROFILE_RELEASE_TRIM_PATHS \
+  rustup run nightly-2025-11-15 cargo run --locked --release -p ifc-lite-wasm-shrink -- \
+    "$PKG_REL/ifc-lite_bg.wasm" "$PKG_REL/ifc-lite_bg.wasm"
+then
+  build_failed "Shrinking the engine WASM"
+fi
+
 # Engine-binary marker. `@ifc-lite/geometry` compiles the engine binary once
 # and hands the compiled module to every glue instance (wasm-shared-module.ts).
 # It must compile the binary THIS glue was generated for: a consumer that

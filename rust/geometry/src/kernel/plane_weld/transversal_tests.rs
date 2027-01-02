@@ -55,7 +55,7 @@ fn issue_7292_raw_key_rejection_is_coherent_and_admitted_paths_are_exempt() {
     let(s,h,q)=actual();let band=NearBand::from_operands(&[s],&[h]);let f=Face::new(h,&band).unwrap();
     let mut p=vec![Proposal{admitted_q20_face:None,ti:0,vi:0,original:s[0],target:Some(q),refused_face:Some(&f),initial_foot:Some(q)},
         Proposal{admitted_q20_face:None,ti:1,vi:0,original:s[0],target:Some(q),refused_face:Some(&f),initial_foot:Some(q)}];
-    budget::begin();assert_eq!(rejected_keys(&[s,s],&p,&band),HashSet::from([vertex_bits(&s[0])]));
+    budget::begin();assert_eq!(rejected_keys(&[s,s],&p,&band).into_iter().collect::<Vec<_>>(),[vertex_bits(&s[0])]);
     p[1].refused_face=None;assert!(rejected_keys(&[s,s],&p,&band).is_empty());
     // Geometrically equal signedzero owners remain separate resolution keys.
     let shift=|p:[f64;3]|[p[0]-s[0][0],p[1],p[2]];
@@ -65,7 +65,7 @@ fn issue_7292_raw_key_rejection_is_coherent_and_admitted_paths_are_exempt() {
     let shifted_face=Face::new(shifted_host,&shifted_band).unwrap();let mut target=shift(q);target[0]= -0.0;
     let p=[Proposal{admitted_q20_face:None,ti:0,vi:0,original:minus[0],target:Some(target),refused_face:Some(&shifted_face),initial_foot:Some(target)},
         Proposal{admitted_q20_face:None,ti:1,vi:0,original:plus[0],target:Some(target),refused_face:None,initial_foot:None}];
-    assert_eq!(rejected_keys(&[minus,plus],&p,&shifted_band),HashSet::from([vertex_bits(&minus[0])]));
+    assert_eq!(rejected_keys(&[minus,plus],&p,&shifted_band).into_iter().collect::<Vec<_>>(),[vertex_bits(&minus[0])]);
 }
 #[test]
 fn issue_7292_budget_exhaustion_never_certifies_a_new_veto() {

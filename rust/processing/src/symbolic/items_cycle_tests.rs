@@ -20,14 +20,13 @@ use super::primitives::SymbolicData;
 use super::rebase::RenderFrameRebase;
 use super::transform::Transform2D;
 use ifc_lite_core::{build_entity_index, EntityDecoder};
-use std::collections::HashMap;
 
 fn run(step: &str, start_id: u32) -> SymbolicData {
     let content = step.as_bytes();
     let index = build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, index);
     let item = decoder.decode_by_id(start_id).expect("fixture entity decodes");
-    let styled: HashMap<u32, Vec<u32>> = HashMap::new();
+    let styled = Default::default();
     let mut out = SymbolicAccumulator::new();
     extract_symbolic_item(
         &item,
@@ -50,7 +49,7 @@ fn run_with_budget(step: &str, start_id: u32, budget: u32) -> SymbolicData {
     let index = build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, index);
     let item = decoder.decode_by_id(start_id).expect("fixture entity decodes");
-    let styled: HashMap<u32, Vec<u32>> = HashMap::new();
+    let styled = Default::default();
     // The revisit budget now lives on the accumulator (#2937), shared across
     // the whole extraction rather than reset per top-level item -- so
     // injecting a small budget for a test means constructing the accumulator

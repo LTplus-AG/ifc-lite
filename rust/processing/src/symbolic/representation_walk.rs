@@ -26,7 +26,7 @@ pub(super) fn emit_shape_representation(
     decoder: &mut EntityDecoder,
     unit_scale: f64,
     rebase: RenderFrameRebase,
-    styled_items: &std::collections::HashMap<u32, Vec<u32>>,
+    styled_items: &rustc_hash::FxHashMap<u32, Vec<u32>>,
     out: &mut SymbolicAccumulator,
 ) {
     let Some(items_attr) = shape_rep.attr(slot::IfcShapeRepresentation::ITEMS) else {
@@ -72,7 +72,7 @@ pub(super) fn walk_own_representations(
     decoder: &mut EntityDecoder,
     unit_scale: f64,
     rebase: RenderFrameRebase,
-    styled_items: &std::collections::HashMap<u32, Vec<u32>>,
+    styled_items: &rustc_hash::FxHashMap<u32, Vec<u32>>,
     out: &mut SymbolicAccumulator,
 ) -> bool {
     let Some(representation_attr) = entity.attr(slot::IfcProduct::REPRESENTATION) else {

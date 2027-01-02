@@ -67,6 +67,20 @@ API surfaces, or native hot-loop codegen:
   line, and converts order-independent internal `std::collections::HashMap`/
   `HashSet` instances to `FxHashMap`/`FxHashSet`.
 
+## One copy of identical functions in the engine WASM (`perf/wasm-size-pr1`)
+
+**Verdict: bit-identical browser meshes; cuts uncompressed single-thread engine WASM size materially with flat executed-operator counts and negligible Brotli change.**
+Generic Rust code compiled for several types often ends up as identical functions, and `wasm-ld` cannot fold them. `rust/wasm-shrink` runs after linking on the main engine WASM: it folds identical internal functions, preserves externally observable identities (exported functions, observable `funcref` tables, and exported globals) as well as every table slot so function pointers keep their values, drops `wasm-bindgen`'s `name` section, and validates the output. Three source changes in the same PR provide the remaining uncompressed savings and reach every WASM bundle containing that code: deriving `IfcType` display names on `wasm32` from `KNOWN_UPPER_BLOB` plus a capital-letter bitmask, sorting source-boundary rings by a packed `u64`, and consolidating additional internal maps/sets onto `FxHashMap`/`FxHashSet` (plus replacing a bounded 64-entry set in `mesh_compact_weld.rs` with a small linear `Vec`). The win is uncompressed WASM size (which the bundle cap counts); Brotli-compressed download size barely changes because dictionary compression already absorbed most duplicate function bodies.
+
+**Rejected:**
+
+- LLVM's `mergefunc` pass: no size reduction on this target (identical output).
+- A hand-written three-item sort: negligible size reduction at the cost of a measurable executed-operator increase on `ISSUE_129`.
+- Moving `hashbrown`'s table growth (`rehash`/`resize`/`reserve`) out of line: per-function operator profiling showed table growth is hot on both `AC20` and `ISSUE_129`.
+- Patching `i_overlay` to deduplicate its sorts: requires a crate patch, and post-link function merging already folds the identical copies.
+
+**Lesson:** Pair uncompressed byte measurements with per-function executed-operator profiling, not bytes alone. Reconstructing `IfcType` names byte-by-byte at engine startup initially added noticeable startup operator overhead compared with word-sized capital-bitmask flipping, and shifting static data size can perturb allocator work on larger fixtures. Preserve JS-observable function and exported-table reference identities when folding functions after linking.
+
 ## Shared wasm32 stable sort for rare geometry and bindings sorts (#13918)
 
 **Shipped: route rare and short-list sorts through one shared `wasm32` index sort (`rust/geometry/src/shared_sort.rs`).**

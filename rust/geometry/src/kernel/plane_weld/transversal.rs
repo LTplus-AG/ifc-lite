@@ -6,7 +6,6 @@
 //! axis rescue's INITIAL foot. Existing secondary-axis completion is unchanged.
 //! This is an admission restriction, not a Boolean closure proof.
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::HashSet;
 use super::{selection::Face, NearBand, Tri};
 use crate::kernel::{budget, near_band::vertex_bits, predicates::orient3d_explicit,
     tritri::{tri_tri_intersection_with_band, TriTri}, Sign};
@@ -43,7 +42,7 @@ fn certificate(source: &Tri, initial_foot: [f64; 3], face: &Face, band: &NearBan
     segment && !budget::tripped()
 }
 
-pub(super) fn rejected_keys(source: &[Tri], proposals: &[Proposal<'_>], band: &NearBand) -> HashSet<Key> {
+pub(super) fn rejected_keys(source: &[Tri], proposals: &[Proposal<'_>], band: &NearBand) -> FxHashSet<Key> {
     let mut groups: FxHashMap<Key, Option<(&Face, [f64; 3], [f64; 3])>> = FxHashMap::default();
     for p in proposals {
         let key = vertex_bits(&p.original);
@@ -55,7 +54,7 @@ pub(super) fn rejected_keys(source: &[Tri], proposals: &[Proposal<'_>], band: &N
                     && vertex_bits(&x)==vertex_bits(&y)) { *old=None; }
         }).or_insert(candidate);
     }
-    if !groups.values().any(Option::is_some) || budget::tripped() { return HashSet::new(); }
+    if !groups.values().any(Option::is_some) || budget::tripped() { return FxHashSet::default(); }
     // Borrow source triangles; retain only original face indices, not a clone,
     // and only for corners that still carry a candidate to certify.
     let mut owners: FxHashMap<Key, Vec<usize>> = FxHashMap::default();
@@ -68,7 +67,7 @@ pub(super) fn rejected_keys(source: &[Tri], proposals: &[Proposal<'_>], band: &N
         }
     }
     let mut seen = FxHashSet::default();
-    let mut rejected = HashSet::new();
+    let mut rejected = FxHashSet::default();
     // Hash lookup only: predicates follow original proposal and source order.
     for p in proposals {
         let key=vertex_bits(&p.original);

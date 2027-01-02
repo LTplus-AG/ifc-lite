@@ -2153,6 +2153,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifc-lite-wasm-shrink"
+version = "41.1.0"
+dependencies = [
+ "wasm-encoder 0.264.0",
+ "wasmparser 0.264.0",
+]
+
+[[package]]
 name = "ifcx-param"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

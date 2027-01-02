@@ -15,8 +15,7 @@ use super::output_cap_types::SymbolicTruncationReason;
 use super::rebase::RenderFrameRebase;
 use super::transform::Transform2D;
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
-use rustc_hash::FxHashSet;
-use std::collections::HashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Maximum representation-item nesting this walk follows.
 ///
@@ -158,7 +157,7 @@ pub(super) fn extract_symbolic_item(
     unit_scale: f64,
     transform: &Transform2D,
     rebase: RenderFrameRebase,
-    styled_items: &HashMap<u32, Vec<u32>>,
+    styled_items: &FxHashMap<u32, Vec<u32>>,
     out: &mut SymbolicAccumulator,
     direct_item_id: Option<u32>,
 ) {
@@ -183,7 +182,7 @@ pub(super) fn extract_symbolic_item_at(
     unit_scale: f64,
     transform: &Transform2D,
     rebase: RenderFrameRebase,
-    styled_items: &HashMap<u32, Vec<u32>>,
+    styled_items: &FxHashMap<u32, Vec<u32>>,
     out: &mut SymbolicAccumulator,
     depth: u32,
     walk: &mut ItemWalk,

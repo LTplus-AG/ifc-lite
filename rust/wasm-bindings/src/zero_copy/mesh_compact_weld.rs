@@ -255,7 +255,7 @@ pub(super) fn weld_mesh(mesh: &MeshDataJs, window: [i64; 3], step: f64, s: &mut 
 /// distorts (#9068, #11444, #12879) or leaves without a triangle. `step` is the lattice step in metres.
 fn triangles(mesh: &MeshDataJs, step: f64, s: &mut Scratch) -> Result<(), Refusal> {
     let p = &mesh.positions;
-    let mut rim_segments = std::collections::HashSet::new();
+    let mut rim_segments = Vec::new(); // at most 64: a scan is cheaper than a hash
     let (mut area, mut collapsed, mut turned) = (0.0f64, 0.0f64, 0.0f64);
     let (mut tris, mut distorted_tris, mut severe_tris) = (0usize, 0usize, 0usize);
     for t in mesh.indices.chunks_exact(3) {
@@ -290,9 +290,10 @@ fn triangles(mesh: &MeshDataJs, step: f64, s: &mut Scratch) -> Result<(), Refusa
                     if (na != nb || na != nc) && (na == nb || na == nc || nb == nc) {
                         let other = if na == nb { nc } else { nb };
                         let segment = (na.min(other), na.max(other));
-                        if rim_segments.len() >= 64 || !rim_segments.insert(segment) {
+                        if rim_segments.len() >= 64 || rim_segments.contains(&segment) {
                             return Err(Refusal::Collapse);
                         }
+                        rim_segments.push(segment);
                     }
                     collapsed += tri_area;
                 }

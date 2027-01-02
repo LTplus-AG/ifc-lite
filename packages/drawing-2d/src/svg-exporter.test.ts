@@ -8,6 +8,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { exportToSVG } from './svg-exporter.js';
+import { exportToDXF } from './dxf-exporter.js';
+import { parseDxf } from './dxf/parser.js';
 import {
   DEFAULT_SECTION_CONFIG,
   type Drawing2D,
@@ -632,5 +634,43 @@ describe('SVGExporter hidden lines are dashed (overhead band #979, #12617)', () 
 
   it('keeps a visible per-type cut line at its cut weight', () => {
     expect(exportWith('cut', 'visible', 'IfcWall')).toContain('stroke-width="0.7"');
+  });
+
+  it('exports annotation and hidden-category lines consistently with DXF', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [
+      {
+        line: { start: { x: 0, y: 0 }, end: { x: 5, y: 0 } },
+        category: 'cut', visibility: 'visible', entityId: 1, ifcType: 'IfcWall', modelIndex: 0, depth: 0,
+      },
+      {
+        line: { start: { x: 0, y: 2 }, end: { x: 5, y: 2 } },
+        category: 'annotation', visibility: 'visible', entityId: 2, ifcType: 'IfcAnnotation', modelIndex: 0, depth: 0,
+      },
+      {
+        line: { start: { x: 0, y: 4 }, end: { x: 5, y: 4 } },
+        category: 'hidden', visibility: 'visible', entityId: 3, ifcType: 'IfcBeam', modelIndex: 0, depth: 0,
+      },
+    ];
+
+    const svg = exportToSVG(drawing);
+    const dxfLines = parseDxf(exportToDXF(drawing)).entities.filter((e) => e.kind === 'line');
+    expect(lineTags(svg)).toHaveLength(3);
+    expect(dxfLines).toHaveLength(3);
+
+    const annoLayer = /<g id="annotation-lines"[^>]*>([\s\S]*?)<\/g>/.exec(svg)?.[1] ?? '';
+    expect(annoLayer).toContain('data-entity-id="2"');
+    expect(annoLayer).toContain('stroke-width="0.13"');
+    const coords = /x1="([-\d.]+)"[^>]*x2="([-\d.]+)"/.exec(annoLayer);
+    expect(coords).not.toBeNull();
+    // 5 m at 1:100 = 50 mm on paper, matching the 5 m DXF segment.
+    expect(Math.abs(Number(coords![2]) - Number(coords![1]))).toBeCloseTo(50, 3);
+
+    const svgNoHidden = exportToSVG(drawing, { showHiddenLines: false });
+    const dxfNoHidden = parseDxf(exportToDXF(drawing, { showHiddenLines: false })).entities.filter((e) => e.kind === 'line');
+    expect(lineTags(svgNoHidden)).toHaveLength(2);
+    expect(dxfNoHidden).toHaveLength(2);
+    expect(svgNoHidden).toContain('data-entity-id="2"');
+    expect(svgNoHidden).not.toContain('data-entity-id="3"');
   });
 });

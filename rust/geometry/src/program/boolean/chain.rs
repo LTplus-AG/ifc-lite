@@ -74,15 +74,12 @@ impl BooleanMachine {
             }
             None => {
                 let mut input = Some((host, second));
-                let mut evaluate = || input.take().map(|(host, second)| {
-                    plan.evaluate(recorder, host, second, explained, exact, &|| steps.certain(recorder))
-                });
                 // No other cut of the product is refused for a small one, so once the
                 // allowance for these is used up it is refused and not charged to the product.
-                let made = match small && !budget::in_second_cut() {
-                    true => budget::small_cuts(&mut evaluate),
-                    false => evaluate(),
-                };
+                let made = budget::small_cuts_if(small && !budget::in_second_cut(), || {
+                    let (host, second) = input.take()?;
+                    Some(plan.evaluate(recorder, host, second, explained, exact, &|| steps.certain(recorder)))
+                });
                 match (made, input) {
                     (Some(made), _) => made?,
                     (None, Some((host, second))) => {
@@ -95,25 +92,23 @@ impl BooleanMachine {
                 }
             }
         };
-        let chain = chain.map(|mut chain| {
+        let mut chain = chain.map(|mut chain| {
             chain.records.push(start..recorder.failure_mark());
             if chain.sound.is_none() && recorder.lost_since(start) {
                 chain.sound = Some(result.0.clone());
             }
             chain
         });
-        if !steps.nodes.is_empty() {
-            self.applied(steps, result)?;
-            if let Some(Frame::Steps(steps)) = self.frames.last_mut() {
-                steps.chain = chain;
-            }
-            return Ok(());
-        }
-        let again = chain.and_then(|chain| chain.cut_again(steps.mark, &result.0, recorder));
-        if let Some(mesh) = again {
+        // After the last step the whole chain may be cut again.
+        let whole = chain.take_if(|_| steps.nodes.is_empty());
+        if let Some(mesh) = whole.and_then(|chain| chain.cut_again(steps.mark, &result.0, recorder)) {
             result = (mesh, false);
         }
-        self.applied(steps, result)
+        self.applied(steps, result)?;
+        if let (Some(chain), Some(Frame::Steps(steps))) = (chain, self.frames.last_mut()) {
+            steps.chain = Some(chain);
+        }
+        Ok(())
     }
 
     /// The chain with this step in it. `None` unless the step and all before it are solid
@@ -141,17 +136,19 @@ impl Chain {
     /// the `first`. `mark`: the failure log before the spine.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn cut_again(self, mark: usize, first: &Mesh, recorder: &BooleanClippingProcessor) -> Option<Mesh> {
-        let log = recorder.take_failures_since(mark);
+        let mut log = recorder.take_failures_since(mark);
         let of_a_cut = |place: usize| self.records.iter().any(|cut| cut.contains(&(mark + place)));
         if let Some(refused) = self.first_refused(mark, &log) {
             // What was lost while an operand was read stays lost.
-            let read: Vec<_> = (log.iter().enumerate())
-                .filter(|(place, _)| !of_a_cut(*place)).map(|(_, failure)| failure.clone()).collect();
-            if !records_a_loss(&read) {
+            let lost = log.iter().enumerate()
+                .any(|(place, failure)| !of_a_cut(place) && records_a_loss(std::slice::from_ref(failure)));
+            if !lost {
                 let again = budget::recut_chain(|| self.without_contacts(refused));
-                if let Some((mesh, records)) = again.filter(|(mesh, _)| no_larger(mesh, first)) {
-                    recorder.absorb_failures(read);
-                    recorder.absorb_failures(records);
+                if let Some((mesh, mut records)) = again.filter(|(mesh, _)| no_larger(mesh, first)) {
+                    let mut places = 0..;
+                    log.retain(|_| !places.next().is_some_and(of_a_cut));
+                    log.append(&mut records);
+                    recorder.absorb_failures(log);
                     return Some(mesh);
                 }
             }

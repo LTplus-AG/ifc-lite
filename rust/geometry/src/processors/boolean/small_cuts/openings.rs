@@ -14,8 +14,9 @@
 //! the cutter as it is stored, its own faces included. Whatever does not add up, such as an
 //! edge that is not between two triangles, is a doubt, and the answer is no.
 use super::convex::{dot, normal, triangle, Convex};
-use super::{meets, Bounds, V};
-use crate::Mesh;
+use super::{Bounds, V};
+use crate::mesh_check::Key3;
+use crate::{Mesh, UnionFind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Cutters that meet more triangles of the part are not examined.
@@ -74,21 +75,29 @@ impl<'a> Reached<'a> {
     fn opens_once(&self) -> bool {
         let count = self.cutters.len();
         let mut euler = 0;
-        let mut joined = Groups::new(count);
-        let mut opens = vec![false; count];
+        let mut joined = UnionFind::new(count);
+        // One bit for each cutter, as in `set`.
+        let mut opens = 0_usize;
         for set in 1_usize..1 << count {
-            let members: Vec<usize> = (0..count).filter(|i| set >> i & 1 == 1).collect();
-            let shared = members[1..].iter().fold(self.cutters[members[0]].copy(), |solid, &i| solid.with(self.cutters[i]));
+            let first = set.trailing_zeros();
+            let mut shared = self.cutters[first as usize].copy();
+            for (i, other) in self.cutters.iter().enumerate().skip(first as usize + 1) {
+                if set >> i & 1 == 1 {
+                    shared = shared.with(other);
+                }
+            }
             let Some(surface) = self.surface(&shared) else { return false };
-            match members[..] {
-                [_] if surface.pieces > 1 => return false,
-                [one] => opens[one] = surface.pieces == 1,
-                [a, b] if surface.pieces > 0 => joined.join(a, b),
+            match set.count_ones() {
+                1 if surface.pieces > 1 => return false,
+                1 if surface.pieces == 1 => opens |= set,
+                2 if surface.pieces > 0 => {
+                    joined.union(first, set.ilog2());
+                }
                 _ => {}
             }
-            euler += if members.len() % 2 == 1 { surface.euler } else { -surface.euler };
+            euler += if set.count_ones() % 2 == 1 { surface.euler } else { -surface.euler };
         }
-        let mut open = (0..count).filter(|&i| opens[i]).map(|i| joined.of(i));
+        let mut open = (0..count as u32).filter(|i| opens >> i & 1 == 1).map(|i| joined.find(i));
         match open.next() {
             // Closed in on all sides, which takes no opening at all.
             None => true,
@@ -98,29 +107,34 @@ impl<'a> Reached<'a> {
 
     /// The surface of the part inside `solid`. `None` if it does not add up.
     fn surface(&self, solid: &Convex) -> Option<Surface> {
-        let inside: Vec<&[V; 3]> = self.triangles.iter().filter(|&&corners| solid.reaches(corners, self.grow)).collect();
-        let mut pieces = Groups::new(inside.len());
-        let mut edges: FxHashMap<[Key; 2], (usize, u32)> = FxHashMap::default();
-        let mut corners: FxHashSet<Key> = FxHashSet::default();
-        for (at, triangle) in inside.iter().enumerate() {
+        let mut pieces = UnionFind::new(self.triangles.len());
+        // The first triangle at an edge, and how many there are. The map has the type of the one
+        // in `EdgeLedger`, so that the browser engine needs no code for another.
+        let mut edges: FxHashMap<(Key3, Key3), (u32, u32)> = FxHashMap::default();
+        let mut corners: FxHashSet<Key3> = FxHashSet::default();
+        let mut inside = 0;
+        for triangle in &self.triangles {
+            if !solid.reaches(*triangle, self.grow) {
+                continue;
+            }
             for i in 0..3 {
                 let (p, q) = (triangle[i], triangle[(i + 1) % 3]);
                 if solid.holds(p, self.grow) {
                     corners.insert(key(p));
                 }
                 if solid.reaches([p, q, q], self.grow) {
-                    let mut edge = [key(p), key(q)];
-                    edge.sort_unstable();
-                    let (first, uses) = edges.entry(edge).or_insert((at, 0));
+                    let (a, b) = (key(p), key(q));
+                    let (first, uses) = edges.entry((a.min(b), a.max(b))).or_insert((inside, 0));
                     *uses += 1;
-                    pieces.join(at, *first);
+                    pieces.union(*first, inside);
                 }
             }
+            inside += 1;
         }
         let whole = edges.values().all(|&(_, uses)| uses == 2);
         whole.then(|| Surface {
-            pieces: (0..inside.len()).filter(|&at| pieces.of(at) == at).count(),
-            euler: inside.len() as i64 - edges.len() as i64 + corners.len() as i64,
+            pieces: (0..inside).filter(|&at| pieces.find(at) == at).count(),
+            euler: i64::from(inside) - edges.len() as i64 + corners.len() as i64,
         })
     }
 }
@@ -130,45 +144,25 @@ struct Surface {
     euler: i64,
 }
 
-type Key = [u64; 3];
-
 /// Adding zero makes the two zeros one.
-fn key(corner: V) -> Key {
-    corner.map(|v| (v + 0.0).to_bits())
+fn key(corner: V) -> Key3 {
+    corner.map(|v| (v + 0.0).to_bits() as i64)
 }
 
-/// The boxes that meet, directly or through others, in groups.
-pub(super) fn groups(boxes: &[&Bounds], gap: f64) -> Vec<Vec<usize>> {
-    let mut joined = Groups::new(boxes.len());
-    for (i, a) in boxes.iter().enumerate() {
-        for j in (0..i).filter(|&j| meets(a, boxes[j], gap)) {
-            joined.join(i, j);
+/// The numbers below `count` in groups of those that `meet`, directly or through others. Each
+/// group is in ascending order.
+pub(super) fn groups(count: usize, meet: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
+    let mut joined = UnionFind::new(count);
+    for i in 0..count {
+        for j in (0..i).filter(|&j| meet(i, j)) {
+            joined.union(j as u32, i as u32);
         }
     }
-    let mut groups: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
-    for i in 0..boxes.len() {
-        groups.entry(joined.of(i)).or_default().push(i);
+    let mut groups = Vec::new();
+    groups.resize_with(count, Vec::new);
+    for i in 0..count {
+        groups[joined.find(i as u32) as usize].push(i);
     }
-    groups.into_values().collect()
-}
-
-/// Numbered things that are joined into groups, each named by its lowest number.
-struct Groups(Vec<usize>);
-
-impl Groups {
-    fn new(count: usize) -> Self {
-        Self((0..count).collect())
-    }
-
-    fn of(&self, mut at: usize) -> usize {
-        while self.0[at] != at {
-            at = self.0[at];
-        }
-        at
-    }
-
-    fn join(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.of(a), self.of(b));
-        self.0[a.max(b)] = a.min(b);
-    }
+    groups.retain(|group| !group.is_empty());
+    groups
 }

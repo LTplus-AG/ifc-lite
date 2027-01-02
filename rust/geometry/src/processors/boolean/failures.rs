@@ -60,6 +60,7 @@ impl BooleanClippingProcessor {
         std::mem::take(&mut *self.failures.borrow_mut())
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn record_failure(&self, op: BoolOp, reason: BoolFailureReason) {
         self.failures.borrow_mut().push(BoolFailure::new(op, reason));
     }
@@ -69,6 +70,7 @@ impl BooleanClippingProcessor {
     /// `IfcCsgSolid` operand — is about to drop and would take its records
     /// with it. Takes the drained `Vec` rather than the producer, so one
     /// method covers every transient kind.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn absorb_failures(&self, failures: Vec<BoolFailure>) {
         self.failures.borrow_mut().extend(failures);
     }
@@ -79,6 +81,7 @@ impl BooleanClippingProcessor {
     }
 
     /// Whether anything recorded since `mark` is a loss.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn lost_since(&self, mark: usize) -> bool {
         self.failures.borrow().get(mark..).is_some_and(records_a_loss)
     }

@@ -151,26 +151,29 @@ impl Part {
     /// to go through.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn to_cut(&self, host: &Mesh, held: &[Small]) -> Vec<bool> {
-        let boxes: Vec<Bounds> = held.iter().map(|small| small.cutter.bounds()).collect();
-        let litres: Vec<f64> = boxes.iter().map(|cutter| self.litres(cutter)).collect();
-        let mut cut: Vec<bool> = held.iter().zip(&boxes).zip(&litres).map(|((small, cutter), &litres)| {
+        let seen: Vec<(Bounds, f64)> = held.iter().map(|small| {
+            let cutter = small.cutter.bounds();
+            (cutter, self.litres(&cutter))
+        }).collect();
+        let mut cut: Vec<bool> = held.iter().zip(&seen).map(|(small, &(cutter, litres))| {
             small.convex.is_none() || !self.small_enough(litres)
-                || !cutter_below_skip_ratio(sides(&self.bounds), sides(cutter))
-                || (!self.slender && self.spans_thickness(cutter))
+                || !cutter_below_skip_ratio(sides(&self.bounds), sides(&cutter))
+                || (!self.slender && self.spans_thickness(&cutter))
         }).collect();
         // Those that turn out to go through count as well: a limit for each one alone would
         // let hundreds of them add up.
         let maybe: Vec<usize> = (0..held.len()).filter(|&i| !cut[i]).collect();
-        if maybe.iter().map(|&i| litres[i]).sum::<f64>() > self.together {
-            return vec![true; held.len()];
+        if maybe.iter().map(|&i| seen[i].1).sum::<f64>() > self.together {
+            cut.fill(true);
+            return cut;
         }
-        let near: Vec<&Bounds> = maybe.iter().map(|&i| &boxes[i]).collect();
-        for group in groups(&near, self.slack) {
-            let group: Vec<usize> = group.into_iter().map(|i| maybe[i]).collect();
+        let meet = |i: usize, j: usize| meets(&seen[maybe[i]].0, &seen[maybe[j]].0, self.slack);
+        for mut group in groups(maybe.len(), meet) {
+            group.iter_mut().for_each(|i| *i = maybe[*i]);
             let cutters: Vec<(&Convex, &Bounds)> = group.iter()
-                .filter_map(|&i| Some((held[i].convex.as_ref()?, &boxes[i]))).collect();
+                .filter_map(|&i| Some((held[i].convex.as_ref()?, &seen[i].0))).collect();
             // Cutters that meet are one cut: two halves of a hole are not two recesses.
-            if !self.small_enough(group.iter().map(|&i| litres[i]).sum()) || self.goes_through(host, &cutters) {
+            if !self.small_enough(group.iter().map(|&i| seen[i].1).sum()) || self.goes_through(host, &cutters) {
                 group.iter().for_each(|&i| cut[i] = true);
             }
         }
@@ -226,27 +229,25 @@ impl Part {
     }
 }
 
-/// The cuts of one round of [`settle`]: `holes` in the order they have in the file, each cut
-/// out of `host` as it is then with the operation of full mode (`SolidBooleanPlan::evaluate`),
-/// but on the allowance for small cuts. One that is refused leaves the part as it was and is
-/// on record. It is not tried again, as full mode may do with a chain (`recut_chain`).
+/// Cuts `cutter` out of `host` as it is now with the operation of full mode
+/// (`SolidBooleanPlan::evaluate`), but on the allowance for small cuts. One that is refused
+/// leaves the part as it was and is on record. It is not tried again, as full mode may do
+/// with a chain (`recut_chain`).
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn cut_all(recorder: &BooleanClippingProcessor, host: &mut Mesh, holes: &[Small], scale: f64) {
-    for Small { cutter, .. } in holes {
-        let made = budget::small_cuts(|| {
-            let clipper = ClippingProcessor::with_unit_scale(scale);
-            let cut = clipper.subtract_operand(host, cutter).into_mesh();
-            recorder.absorb_failures(clipper.take_failures());
-            Some(cut)
-        });
-        match made {
-            Some(Some(cut)) => *host = cut,
-            Some(None) => {}
-            // The allowance was used up before.
-            None => recorder.record_failure(BoolOp::Difference, BoolFailureReason::OperandTooLarge {
-                polys_a: host.triangle_count(), polys_b: cutter.triangle_count(),
-            }),
-        }
+fn cut_one(recorder: &BooleanClippingProcessor, host: &mut Mesh, cutter: &Mesh, scale: f64) {
+    let made = budget::small_cuts(|| {
+        let clipper = ClippingProcessor::with_unit_scale(scale);
+        let cut = clipper.subtract_operand(host, cutter).into_mesh();
+        recorder.absorb_failures(clipper.take_failures());
+        Some(cut)
+    });
+    match made {
+        Some(Some(cut)) => *host = cut,
+        Some(None) => {}
+        // The allowance was used up before.
+        None => recorder.record_failure(BoolOp::Difference, BoolFailureReason::OperandTooLarge {
+            polys_a: host.triangle_count(), polys_b: cutter.triangle_count(),
+        }),
     }
 }
 
@@ -254,7 +255,7 @@ fn cut_all(recorder: &BooleanClippingProcessor, host: &mut Mesh, holes: &[Small]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn settle(recorder: &BooleanClippingProcessor, mut host: Mesh, mut held: Vec<Small>, scale: f64) -> Mesh {
     // One that stays inside the part can still go through once a pocket is cut, so those
-    // left are looked at again after every cut.
+    // left are looked at again after every round of cuts.
     loop {
         let bounds = host.bounds();
         held.retain(|small| !host.is_empty() && !apart(&bounds, &small.cutter.bounds())
@@ -263,12 +264,18 @@ pub(crate) fn settle(recorder: &BooleanClippingProcessor, mut host: Mesh, mut he
             return host;
         }
         let mut to_cut = Part::of(&host, scale).to_cut(&host, &held).into_iter();
-        let (now, later): (Vec<_>, Vec<_>) = held.into_iter().partition(|_| to_cut.next().unwrap_or(true));
-        if now.is_empty() {
+        let waiting = held.len();
+        // Those of one round are made in the order they have in the file.
+        held.retain(|small| {
+            let stays = to_cut.next() == Some(false);
+            if !stays {
+                cut_one(recorder, &mut host, &small.cutter, scale);
+            }
+            stays
+        });
+        if held.len() == waiting {
             return host;
         }
-        held = later;
-        cut_all(recorder, &mut host, &now, scale);
     }
 }
 

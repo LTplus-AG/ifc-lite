@@ -16,6 +16,7 @@ pub struct UnionFind {
 
 impl UnionFind {
     /// `n` singleton sets.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn new(n: usize) -> Self {
         Self {
             parent: (0..n as u32).collect(),

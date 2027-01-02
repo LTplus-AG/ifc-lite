@@ -31,6 +31,14 @@ pub(super) struct Used {
     pairs: usize,
 }
 
+impl Used {
+    /// Counts `pairs` more. `false` if they are too many.
+    fn may_compare(&mut self, pairs: usize) -> bool {
+        self.pairs = self.pairs.saturating_add(pairs);
+        self.pairs <= MOST_PAIRS
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Allowance {
     Cuts,
@@ -69,9 +77,8 @@ thread_local! {
     pub(super) static SPENT: Cell<Spent> = const { Cell::new(Spent::NOTHING) };
 }
 
-/// Restores the outer element's counters and persists what the allowance has left
-/// when an outermost [`second_try`], a [`recut_chain`] or [`small_cuts`] return or unwind.
-struct OuterGuard {
+/// What [`Running`] puts back.
+struct Outer {
     allowance: Allowance,
     first: (u64, u64, incidence_work::Snapshot),
     first_refunded: u64,
@@ -79,21 +86,71 @@ struct OuterGuard {
     in_element: bool,
 }
 
-impl Drop for OuterGuard {
+/// Work on one of the allowances. When an outermost one returns or unwinds, the counters of
+/// the element are restored and what it has used is kept. The browser engine has this code
+/// once, and not in every caller of [`run`].
+#[derive(Default)]
+struct Running(Option<Outer>);
+
+impl Running {
+    /// Whether work that compares up to `pairs` pairs may start. Inside another second cut
+    /// it shares that one's allowance, if it is a second cut itself.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn start(&mut self, allowance: Allowance, pairs: usize) -> bool {
+        let current = SPENT.with(Cell::get);
+        let mut spent = current;
+        if let Some(active) = current.active {
+            if allowance != Allowance::Cuts || !spent.of(active).may_compare(pairs) {
+                return false;
+            }
+            SPENT.with(|s| s.set(spent));
+        } else {
+            let first = snapshot_counters();
+            let in_element = first.2.in_element();
+            if !in_element {
+                spent = Spent::default();
+            }
+            spent.active = Some(allowance);
+            if !spent.of(allowance).may_compare(pairs) {
+                return false;
+            }
+            let used = *spent.of(allowance);
+            self.0 = Some(Outer { allowance, first, first_refunded: refund::refunded(), prev_spent: current, in_element });
+            SPENT.with(|s| s.set(spent));
+            restore_counters((0, used.exact, first.2.with_element(used.incidence)));
+            refund::restore(used.refunded);
+        }
+        begin();
+        !tripped()
+    }
+}
+
+impl Drop for Running {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn drop(&mut self) {
-        if self.in_element {
+        let Some(outer) = self.0.take() else { return };
+        // Outside an element each call has the whole allowance, and so has anyone else.
+        if outer.in_element {
+            // A panic is no refusal.
+            let refused = outer.allowance == Allowance::Small && tripped() && !std::thread::panicking();
             let (_, exact, incidence) = snapshot_counters();
             let mut spent = SPENT.with(Cell::get);
-            let used = spent.of(self.allowance);
+            let used = spent.of(outer.allowance);
             *used = Used { exact, incidence: incidence.element(), refunded: refund::refunded(), pairs: used.pairs };
+            spent.small_refused |= refused;
             spent.active = None;
             SPENT.with(|s| s.set(spent));
         } else {
-            SPENT.with(|s| s.set(self.prev_spent));
+            SPENT.with(|s| s.set(outer.prev_spent));
         }
-        restore_counters(self.first);
-        refund::restore(self.first_refunded);
+        restore_counters(outer.first);
+        refund::restore(outer.first_refunded);
     }
+}
+
+fn run<T>(allowance: Allowance, pairs: usize, work: impl FnOnce() -> Option<T>) -> Option<T> {
+    let mut running = Running::default();
+    if running.start(allowance, pairs) { work() } else { None }
 }
 
 /// Runs `work`, which compares up to `pairs` pairs, on the allowance above. `None`
@@ -101,18 +158,7 @@ impl Drop for OuterGuard {
 /// element each call has an allowance of its own. Nested calls share the active
 /// second-try counters without resetting them.
 pub(crate) fn second_try<T>(pairs: usize, work: impl FnOnce() -> Option<T>) -> Option<T> {
-    let mut current = SPENT.with(Cell::get);
-    let Some(active) = current.active else {
-        return outermost(Allowance::Cuts, pairs, work);
-    };
-    let used = current.of(active);
-    used.pairs = used.pairs.saturating_add(pairs);
-    if used.pairs > MOST_PAIRS {
-        return None;
-    }
-    SPENT.with(|s| s.set(current));
-    begin();
-    if tripped() { None } else { work() }
+    run(Allowance::Cuts, pairs, work)
 }
 
 /// Runs `work`, a whole chain of cuts made again, on the allowance for chains. `None`
@@ -122,30 +168,23 @@ pub(crate) fn second_try<T>(pairs: usize, work: impl FnOnce() -> Option<T>) -> O
 /// cost no unit ([`shared_corners_free`]). A first cut charges them as ever, so that no
 /// element gets a different result than before unless a cut of it was refused.
 pub(crate) fn recut_chain<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
-    if in_second_cut() {
-        return None;
-    }
-    outermost(Allowance::Chains, 0, work)
+    run(Allowance::Chains, 0, work)
 }
 
 /// Runs `work`, one or more small cuts of an item, on an allowance of their own. `None`
 /// where that is used up, and inside another second cut. The counters of the element stay
 /// as they are, so no other cut of it is refused for these.
 pub(crate) fn small_cuts<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
-    if in_second_cut() {
+    small_cuts_if(true, work)
+}
+
+/// Runs `work` as [`small_cuts`] if it is `small`, and else as any other cut.
+pub(crate) fn small_cuts_if<T>(small: bool, work: impl FnOnce() -> Option<T>) -> Option<T> {
+    let mut running = Running::default();
+    if small && !running.start(Allowance::Small, 0) {
         return None;
     }
-    let mut refused = true;
-    let made = outermost(Allowance::Small, 0, || {
-        let made = work();
-        refused = tripped();
-        made
-    });
-    // Outside an element each call has the whole allowance, and so has anyone else.
-    if refused && snapshot_counters().2.in_element() {
-        SPENT.with(|s| s.set(Spent { small_refused: true, ..s.get() }));
-    }
-    made
+    work()
 }
 
 /// Whether a second cut is being made. A small cut inside it uses its allowance.
@@ -162,33 +201,6 @@ pub(crate) fn cut_refused() -> bool {
 /// Whether the current cut belongs to a [`recut_chain`].
 pub(crate) fn shared_corners_free() -> bool {
     SPENT.with(Cell::get).active == Some(Allowance::Chains)
-}
-
-fn outermost<T>(allowance: Allowance, pairs: usize, work: impl FnOnce() -> Option<T>) -> Option<T> {
-    let current = SPENT.with(Cell::get);
-    let first = snapshot_counters();
-    let first_refunded = refund::refunded();
-    let in_element = first.2.in_element();
-    let mut spent = if in_element { current } else { Spent::default() };
-    spent.active = Some(allowance);
-    let used = spent.of(allowance);
-    used.pairs = used.pairs.saturating_add(pairs);
-    if used.pairs > MOST_PAIRS {
-        return None;
-    }
-    let used = *used;
-    SPENT.with(|s| s.set(spent));
-    restore_counters((0, used.exact, first.2.with_element(used.incidence)));
-    refund::restore(used.refunded);
-    let _guard = OuterGuard {
-        allowance,
-        first,
-        first_refunded,
-        prev_spent: current,
-        in_element,
-    };
-    begin();
-    if tripped() { None } else { work() }
 }
 
 #[cfg(test)]

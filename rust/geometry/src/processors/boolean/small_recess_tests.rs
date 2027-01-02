@@ -4,9 +4,7 @@
 use super::*;
 use crate::kernel::arrangement::box_mesh;
 use crate::kernel::mesh_bridge::{orient_outward, snap, tris_to_mesh};
-use crate::kernel::retriangulate::projection_axis;
 use crate::mesh_check::{unpaired_edges, ClosureVerdict};
-use std::io::Write;
 
 /// On the grid of the kernel, which puts every corner there that it is given. In metres a wall
 /// of 0.2 is 0.003 mm thinner after any cut, so 10 x 3 m of it would lose 0.09 litres more
@@ -51,13 +49,6 @@ fn fast(mut host: Mesh, cutters: &[&Mesh], scale: f64) -> Mesh {
 fn filled(name: &str, host: &Mesh, cutters: &[&Mesh], scale: f64) -> f64 {
     let (mesh, full) = (fast(host.clone(), cutters, scale), minus(host, cutters, scale));
     let edges = [&mesh, &full].map(unpaired_edges);
-    for (way, mesh, edges) in [("fast", &mesh, edges[0]), ("full", &full, edges[1])] {
-        if !strict_closed_mesh(mesh) {
-            // Not by `eprintln`, which the log shows only for a test that fails.
-            let flat = (0..mesh.triangle_count()).filter(|&t| projection_axis(&triangle(mesh, t)).is_none()).count();
-            writeln!(std::io::stderr(), "not strictly closed: {name}, {way}: {edges} edges without a partner, {flat} triangles without area").unwrap();
-        }
-    }
     let closed = ClosureVerdict::for_mesh_in_units(&mesh, scale).closed_enough_to_emit();
     assert!(closed && edges[0] <= edges[1], "{name}: closed {closed}, {} edges without a partner, {} with every cut made", edges[0], edges[1]);
     litres(&mesh, scale) - litres(&full, scale)

@@ -218,3 +218,20 @@ fn small_cuts_have_an_allowance_of_their_own_16101() {
     }
     assert!(cut_refused());
 }
+
+/// A cut that is not small is charged to the element, and to the second cut it is in.
+#[test]
+fn a_cut_that_is_not_small_is_charged_as_any_other_16101() {
+    let _lock = GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let profile = TestProfile::new();
+    profile.set_cap(Some(100));
+    profile.set_element_cap(Some(100));
+    let _element = enter_element();
+    begin();
+    assert_eq!(small_cuts_if(false, || work(3)), Some(false));
+    assert_eq!((count(), element_count()), (3, 3));
+    assert_eq!(small_cuts_if(true, || { work(5); Some(element_count()) }), Some(5));
+    assert_eq!((count(), element_count()), (3, 3));
+    assert_eq!(second_try(1, || small_cuts_if(false, || { work(2); Some(element_count()) })), Some(2));
+    assert_eq!(small_cuts_if(true, || Some(element_count())), Some(5), "none of it was taken");
+}

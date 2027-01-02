@@ -286,6 +286,8 @@ restoreOverlay(mutationView, snapshot, { sourceContentHash }); // input capped a
 
 Use `@ifc-lite/rules` to evaluate property filter groups and pass the resulting Express IDs in `select.expressIds`.
 
+Pass explicit `IfcTypeEnum` values in `select.entityTypes`: an empty `entityTypes` array (`[]`) disables the type filter and updates every entity in the model.
+
 Spatial filters (`storeys`, `buildings`, `sites`, `spaces`) use the supplied
 `SpatialHierarchy` for an unchanged source model. After session edits, supply a
 live container-membership reader as the seventh `BulkQueryEngine` constructor
@@ -294,13 +296,13 @@ session has no live reader, so a bulk edit cannot silently target a wider set.
 
 ```typescript
 import { BulkQueryEngine } from '@ifc-lite/mutations';
-import { PropertyValueType } from '@ifc-lite/data';
+import { IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
 
 const engine = new BulkQueryEngine(store.entities, view);
 
 const result = engine.execute({
   select: {
-    entityTypes: [/* IfcWall enum value */],
+    entityTypes: [IfcTypeEnum.IfcWall, IfcTypeEnum.IfcWallStandardCase],
   },
   action: {
     type: 'SET_PROPERTY',
@@ -318,14 +320,14 @@ Preview without applying:
 
 ```typescript
 import { BulkQueryEngine, type BulkQuery } from '@ifc-lite/mutations';
-import { PropertyValueType } from '@ifc-lite/data';
+import { IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
 
 const engine = new BulkQueryEngine(store.entities, view);
 
 // The same query the execute example above runs.
 const bulkQuery: BulkQuery = {
   select: {
-    entityTypes: [/* IfcWall enum value */],
+    entityTypes: [IfcTypeEnum.IfcWall, IfcTypeEnum.IfcWallStandardCase],
   },
   action: {
     type: 'SET_PROPERTY',

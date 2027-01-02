@@ -12,6 +12,7 @@ vi.mock('../src/utils/config-fixers.js', async (importOriginal) => {
   return { ...actual, getPinnedPackageVersion: () => '1.0.0-test' };
 });
 
+import { createBasicTemplate } from '../src/templates/basic.js';
 import { createReactTemplate } from '../src/templates/react.js';
 import { createServerNativeTemplate } from '../src/templates/server-native.js';
 import { createServerTemplate } from '../src/templates/server.js';
@@ -27,6 +28,22 @@ describe('scaffold templates', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     rmSync(workDir, { recursive: true, force: true });
+  });
+
+  it('scaffolds the basic template with parseModel and completeness check', () => {
+    createBasicTemplate(workDir, 'demo-basic');
+
+    for (const rel of ['package.json', 'tsconfig.json', 'src/index.ts', 'README.md']) {
+      expect(existsSync(join(workDir, rel))).toBe(true);
+    }
+
+    const index = readFileSync(join(workDir, 'src/index.ts'), 'utf8');
+    // @source-text-assertion-ok asserts on the scaffolder's emitted output file in temp dir, not unexecuted production source
+    expect(index).toContain("import { parseModel } from '@ifc-lite/parser'");
+    // @source-text-assertion-ok asserts on the scaffolder's emitted output file in temp dir, not unexecuted production source
+    expect(index).toContain("report.completeness !== 'complete'");
+    // @source-text-assertion-ok asserts on the scaffolder's emitted output file in temp dir, not unexecuted production source
+    expect(index).not.toContain('parseColumnar');
   });
 
   it('scaffolds the react template files and project heading', () => {
@@ -65,6 +82,8 @@ describe('scaffold templates', () => {
     const example = readFileSync(join(workDir, 'src/example.ts'), 'utf8');
     // @source-text-assertion-ok asserts on the scaffolder's emitted output file in temp dir, not unexecuted production source
     expect(example).toContain('http://localhost:8080');
+    // @source-text-assertion-ok asserts on the scaffolder's emitted output file in temp dir, not unexecuted production source
+    expect(example).not.toContain('15x smaller');
   });
 
   it('scaffolds the Docker server template files and client defaults', () => {
@@ -96,5 +115,9 @@ describe('scaffold templates', () => {
     const index = readFileSync(join(workDir, 'src/index.ts'), 'utf8');
     // @source-text-assertion-ok asserts on the scaffolder's emitted output file in temp dir, not unexecuted production source
     expect(index).toContain("export const DEFAULT_SERVER_URL = 'http://localhost:3001';");
+
+    const example = readFileSync(join(workDir, 'src/example.ts'), 'utf8');
+    // @source-text-assertion-ok asserts on the scaffolder's emitted output file in temp dir, not unexecuted production source
+    expect(example).not.toContain('15x smaller');
   });
 });

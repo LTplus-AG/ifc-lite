@@ -87,7 +87,7 @@ The server will:
     const parquetAvailable = await client.isParquetSupported();
 
     if (parquetAvailable) {
-      console.log('Using Parquet format (15x smaller than JSON)');
+      console.log('Using Parquet format');
       const result = await client.parseParquet(buffer);
 
       const elapsed = performance.now() - startTime;

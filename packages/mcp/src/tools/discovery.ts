@@ -121,13 +121,13 @@ const modelList: Tool = {
 
 export const modelLoad: Tool = {
   name: 'model_load', title: 'Load IFC model', annotations: DESTRUCTIVE,
-  description: 'Load IFC STEP, IFCZIP or IFCX from an allowed local path. Loading from an allowed OCI registry also requires mutate scope.',
+  description: 'Load an IFC model (.ifc STEP, .ifczip, or .ifcx/.ifcx.json) from an allowed local path or oci:// reference. Relative local paths resolve from the server working directory and must stay within configured --allow roots (or default workspace roots: server cwd, loaded model directories, and OS temp dir; sensitive $HOME paths are refused). OCI references require configured OCI hosts and mutate scope.',
   // Local loading needs read scope. The model allowlist also governs replacements.
   scope: 'read',
   inputSchema: {
     type: 'object',
     properties: {
-      file_path: { type: 'string', description: 'Absolute local model path or an oci:// reference.' },
+      file_path: { type: 'string', minLength: 1, description: 'Non-empty local path (absolute, or relative to server cwd, inside allowed paths) to .ifc/.ifczip/.ifcx/.ifcx.json, or an oci:// reference.' },
       model_id: { type: 'string', description: 'Optional explicit ID. Defaults to a slug of the file name.' },
     },
     required: ['file_path'],

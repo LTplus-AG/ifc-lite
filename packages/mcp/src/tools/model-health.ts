@@ -5,24 +5,30 @@
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPackageVersion } from '@ifc-lite/data/node';
-import { filterWorstHosts, readGeometryDiagnostics } from '@ifc-lite/export';
+import { filterWorstHosts } from '@ifc-lite/export';
+import { GeometryProcessor, type GeometryDiagnostics } from '@ifc-lite/geometry';
 import { computeModelStats, foldedEntityCount, overlayFromView } from '@ifc-lite/sdk/headless';
 import { loadDeliveryRecipe, loadModelForDelivery, runDeliveryRecipe } from '@ifc-lite/sdk/headless/delivery';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { withSafeReads } from '../safe-read.js';
 import { withIfcBytes } from './export-source.js';
 import { doorTopologyTool } from './door-topology.js';
+import {
+  buildAuditGeometryCoverageFromSummary,
+  formatGeometryDiagnosticsPayload,
+  summarizeDiagnosticsRun,
+  type CachedGeometryDiagnosticsSummary,
+  type DiagnosticsRun,
+} from './model-audit-geometry.js';
 import type { LoadedModel, ToolContext } from '../context.js';
 import type { Tool } from './types.js';
 import { okResult, resolveModel } from './util.js';
-
-type GeometryDiagnosticsResult = NonNullable<Awaited<ReturnType<typeof readGeometryDiagnostics>>>;
 
 interface DiagnosticsCacheEntry {
   readonly store: LoadedModel['store'];
   readonly source: LoadedModel['store']['source'];
   readonly rev: number;
-  readonly diagnostics: GeometryDiagnosticsResult;
+  readonly run: DiagnosticsRun;
 }
 
 /**
@@ -33,7 +39,61 @@ interface DiagnosticsCacheEntry {
  */
 const diagnosticsCache = new WeakMap<LoadedModel, DiagnosticsCacheEntry>();
 
-async function cachedGeometryDiagnostics(model: LoadedModel): Promise<GeometryDiagnosticsResult | null> {
+/**
+ * Return cached geometry diagnostics for the exact current source revision of
+ * `model`, or `null` when diagnostics have not run on this revision or edits
+ * are pending. Shared with `model_audit` so it can report geometry coverage.
+ */
+export function getCachedGeometryDiagnostics(model: LoadedModel): CachedGeometryDiagnosticsSummary | null {
+  if (model.store.schemaVersion === 'IFC5' || model.backend.hasPendingChanges()) return null;
+  const store = model.store;
+  const source = store.source;
+  if (source.byteLength === 0) return null;
+  const rev = model.backend.getMutationView()?.getMutationRevision() ?? 0;
+  const hit = diagnosticsCache.get(model);
+  if (!hit || hit.store !== store || hit.source !== source || hit.rev !== rev) return null;
+  return summarizeDiagnosticsRun(hit.run);
+}
+
+/** Build `model_audit`'s geometry coverage block and optional geometry issues. */
+export function buildAuditGeometryCoverage(model: LoadedModel, hasPendingOverlay: boolean) {
+  return buildAuditGeometryCoverageFromSummary(getCachedGeometryDiagnostics(model), hasPendingOverlay, model.store.schemaVersion);
+}
+
+async function runGeometryDiagnostics(bytes: Uint8Array): Promise<DiagnosticsRun> {
+  const processor = new GeometryProcessor({ preferNative: false });
+  try {
+    try {
+      await processor.init();
+      await processor.ensureExtras();
+    } catch (err) {
+      throw new ToolExecutionError({
+        code: ToolErrorCode.UNSUPPORTED_OPERATION,
+        message: `Geometry diagnostics unavailable: WASM geometry engine failed to initialize (${err instanceof Error ? err.message : String(err)}).`,
+      });
+    }
+    if (!processor.getApi()) {
+      throw new ToolExecutionError({
+        code: ToolErrorCode.UNSUPPORTED_OPERATION,
+        message: 'Geometry diagnostics unavailable: WASM geometry engine is not initialized.',
+      });
+    }
+    let diagnostics: GeometryDiagnostics | undefined;
+    try {
+      diagnostics = processor.diagnoseGeometry(bytes);
+    } catch (err) {
+      throw new ToolExecutionError({
+        code: ToolErrorCode.INTERNAL_ERROR,
+        message: `Geometry diagnostics failed during execution: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+    return diagnostics ? { kind: 'reported', diagnostics } : { kind: 'completed_empty' };
+  } finally {
+    processor.dispose();
+  }
+}
+
+async function cachedGeometryDiagnostics(model: LoadedModel): Promise<DiagnosticsRun> {
   const store = model.store;
   const source = store.source;
   const cacheable = source.byteLength > 0;
@@ -41,21 +101,20 @@ async function cachedGeometryDiagnostics(model: LoadedModel): Promise<GeometryDi
   if (cacheable) {
     const hit = diagnosticsCache.get(model);
     if (hit && hit.store === store && hit.source === source && hit.rev === rev) {
-      return hit.diagnostics;
+      return hit.run;
     }
   }
-  const diagnostics = await withIfcBytes(model, readGeometryDiagnostics);
+  const run = await withIfcBytes(model, runGeometryDiagnostics);
   if (
     cacheable
-    && diagnostics
     && model.store === store
     && model.store.source === source
     && !model.backend.hasPendingChanges()
     && (model.backend.getMutationView()?.getMutationRevision() ?? 0) === rev
   ) {
-    diagnosticsCache.set(model, { store, source, rev, diagnostics });
+    diagnosticsCache.set(model, { store, source, rev, run });
   }
-  return diagnostics;
+  return run;
 }
 
 const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -112,7 +171,19 @@ const diagnoseGeometry: Tool = {
     },
     additionalProperties: false,
   },
-  outputSchema: { type: 'object', properties: { diagnostics: { type: 'object' } } },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      status: { type: 'string', enum: ['clean', 'completed_no_diagnostics', 'issues_found'] },
+      totalCsgFailures: { type: 'integer' },
+      productsWithFailures: { type: 'integer' },
+      failuresByReason: { type: 'array', items: { type: 'object' } },
+      worstHostMatches: { type: 'integer' },
+      filtered: { type: 'boolean' },
+      reportOmitted: { type: 'boolean' },
+      diagnostics: { type: ['object', 'null'] },
+    },
+  },
   async handler(input, ctx) {
     const model = resolveModel(ctx, input.model_id as string | undefined);
     if (model.store.schemaVersion === 'IFC5') {
@@ -131,13 +202,14 @@ const diagnoseGeometry: Tool = {
         throw new ToolExecutionError({ code: ToolErrorCode.ENTITY_NOT_FOUND, message: `Unknown GlobalId '${input.global_id}'.` });
       }
     }
-    const diagnostics = await cachedGeometryDiagnostics(model);
-    if (!diagnostics) {
-      throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'The geometry engine returned no diagnostics for this model.' });
-    }
-    const worstHosts = filterWorstHosts(diagnostics.worstHosts, { productId, ifcType: input.type as string | undefined });
-    return okResult(`Geometry diagnostics for ${model.name}. ${worstHosts.length} matching entries in the bounded worst-host list.`,
-      { diagnostics: structuredClone({ ...diagnostics, worstHosts }) });
+    const run = await cachedGeometryDiagnostics(model);
+    const ifcType = input.type as string | undefined;
+    const filtered = productId !== undefined || Boolean(ifcType);
+    const worstHosts = run.kind === 'reported'
+      ? filterWorstHosts(run.diagnostics.worstHosts, { productId, ifcType })
+      : [];
+    const { text, data } = formatGeometryDiagnosticsPayload(model.name, run, worstHosts, filtered);
+    return okResult(text, data);
   },
 };
 

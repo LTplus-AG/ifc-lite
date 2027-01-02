@@ -53,6 +53,12 @@ const XML_INPUT = {
   ids_path: { type: 'string', description: 'Path to an .ids file (subject to allowedPaths).' },
 } as const;
 
+const IDS_READ_SOURCE_RULE = 'Provide ids_xml or ids_path; when both are given, ids_xml takes precedence and ids_path is ignored.';
+const IDS_READ_INPUT = {
+  ids_xml: { type: 'string', description: `Inline IDS XML content. ${IDS_READ_SOURCE_RULE}` },
+  ids_path: { type: 'string', description: `Path to an .ids file (relative to server cwd, subject to allowedPaths). ${IDS_READ_SOURCE_RULE}` },
+} as const;
+
 const DOC_INPUT = {
   type: 'object',
   description: 'A Studio document as returned by ids_read or ids_apply_ops (`doc`).',
@@ -144,12 +150,23 @@ const idsLint: Tool = {
 const idsRead: Tool = {
   name: 'ids_read', title: 'Read IDS', annotations: READ_ONLY,
   description:
-    'Read IDS XML into a Studio document (JSON with a stable UUID for every specification, facet and constraint). Pass the returned `doc` to ids_apply_ops, ids_lint and ids_write. Reading the same XML twice gives the same ids.',
+    'Parse IDS 1.0 XML into a Studio JSON document (`doc` with stable node UUIDs) for inspection or editing via ids_apply_ops/ids_lint/ids_write. Does not validate a loaded model (use ids_validate for IDS XML model checks or check_rules for .rules.json checks). Provide ids_xml or ids_path; ids_xml takes precedence when both are given.',
   scope: 'read',
-  inputSchema: { type: 'object', properties: { ...XML_INPUT }, additionalProperties: false },
+  inputSchema: {
+    type: 'object',
+    properties: { ...IDS_READ_INPUT },
+    anyOf: [{ required: ['ids_xml'] }, { required: ['ids_path'] }],
+    additionalProperties: false,
+  },
   handler: withSafeReads(async (input: Record<string, unknown>, _ctx: ToolContext, read) => {
+    const bothProvided = typeof input.ids_xml === 'string' && typeof input.ids_path === 'string';
     const doc = await loadDocument(input, read.text);
-    return okResult(`Read "${doc.ids.info.title}": ${doc.ids.specifications.length} specification(s).`, { doc, outline: outline(doc) });
+    const note = bothProvided ? ' (used inline ids_xml; ignored ids_path)' : '';
+    return okResult(`Read "${doc.ids.info.title}": ${doc.ids.specifications.length} specification(s).${note}`, {
+      doc,
+      outline: outline(doc),
+      ...(bothProvided ? { sourceUsed: 'ids_xml', ignoredSource: 'ids_path' } : {}),
+    });
   }),
 };
 

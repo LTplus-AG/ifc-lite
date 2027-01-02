@@ -22,6 +22,7 @@ import type { ToolContext } from '../context.js';
 import { buildIdsAccessor } from './ids-accessor.js';
 import { nativeReviewModel, retainedReport, reviewCaptures, reviewAccess } from './review-captures.js';
 import { buildDropCensusIssues, dropCensusJson } from './drop-census-issues.js';
+import { buildAuditGeometryCoverage } from './model-health.js';
 import { READ_ONLY } from './annotations.js';
 
 export const idsValidate = {
@@ -182,7 +183,7 @@ const idsExplain: Tool = {
 
 const modelAudit: Tool = {
   name: 'model_audit', title: 'Model health audit', annotations: READ_ONLY,
-  description: 'Comprehensive model health check: required entities, GlobalId uniqueness, orphan detection, naming conventions, broken relationships. Returns Lighthouse-style scores per category.',
+  description: 'Model health check: structure, GlobalId uniqueness, naming, and drop census. Does not run geometry meshing; surfaces cached model_diagnose_geometry findings for this revision or reports geometry as unchecked.',
   scope: 'validate',
   inputSchema: {
     type: 'object',
@@ -303,6 +304,12 @@ const modelAudit: Tool = {
     const dropCensus = m.store.dropCensus;
     issues.push(...buildDropCensusIssues(dropCensus));
 
+    // 5. Geometry coverage: model_audit does not mesh geometry on its own.
+    // Surface cached diagnostics for the same source revision or state clearly
+    // that geometry was unchecked and point to model_diagnose_geometry.
+    const geometry = buildAuditGeometryCoverage(m, overlay !== null);
+    issues.push(...geometry.issues);
+
     // Lighthouse-style category scores: % of entities that pass each category check.
     const scores = {
       structure: scoreFromIssues(issues, 'structure'),
@@ -311,13 +318,14 @@ const modelAudit: Tool = {
     };
     const overall = Math.round((scores.structure + scores.identity + scores.dataQuality) / 3);
     return okResult(
-      `Audit score: ${overall}/100 (${issues.length} issue${issues.length === 1 ? '' : 's'}).`,
+      `Audit score: ${overall}/100 (${issues.length} issue${issues.length === 1 ? '' : 's'}; structure, identity, data quality — ${geometry.summaryText}).`,
       {
         overall,
         scores,
         issues,
         totals: { products: totalProducts, unnamed, duplicateGlobalIds: duplicates },
         dropCensus: dropCensusJson(dropCensus),
+        geometryCoverage: geometry.coverage,
         ...pendingMutationsField(overlay),
       },
     );

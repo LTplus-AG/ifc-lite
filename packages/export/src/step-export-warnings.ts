@@ -184,7 +184,7 @@ export function isRoutineWithheld(
   line: string,
   filtered: WithheldFilter,
   isExcluded: (id: number) => boolean,
-  deltaOnly = false,
+  deltaOnly: boolean,
 ): boolean {
   if (filtered.reason !== 'empty-list' || filtered.excludedIds.length === 0) return false;
   if (filtered.entityType !== entityType) return false;

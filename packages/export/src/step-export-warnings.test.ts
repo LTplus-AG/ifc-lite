@@ -289,9 +289,10 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
     const dBadById = new Map(dStore.entityIndex.byId);
     dBadById.set(22, { ...ref22!, byteOffset: dStore.source.byteLength + 100, byteLength: 10 });
     const dBrokenStore = { ...dStore, entityIndex: { ...dStore.entityIndex, byId: dBadById } } as IfcDataStore;
-    dView.createEntity('IfcPolyline', [['#10', '#11']], { expressId: 200 });
-    dView.createEntity('IfcPresentationLayerAssignment', ['OverlayLayer', null, ['#200'], null], { expressId: 201 });
-    dView.createEntity('IfcPresentationLayerAssignment', ['UnreadableLayer', null, ['#22'], null], { expressId: 202 });
+    dView.setExpressIdWatermark(199);
+    dView.createEntity('IfcPolyline', [['#10', '#11']]);
+    dView.createEntity('IfcPresentationLayerAssignment', ['OverlayLayer', null, ['#200'], null]);
+    dView.createEntity('IfcPresentationLayerAssignment', ['UnreadableLayer', null, ['#22'], null]);
     const deltaGeom = new StepExporter(dBrokenStore, dView).export({ deltaOnly: true, includeGeometry: false });
     const deltaGeomDetails = assertDetailsAlign(deltaGeom.stats.warnings, deltaGeom.stats.warningDetails);
     const layer201 = deltaGeomDetails.find((d) => d.code === 'styleWithheld' && d.params?.id === 201);
@@ -448,7 +449,8 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
       "#6=IFCPROPERTYSINGLEVALUE('Density',$,IFCREAL(2400.),$);",
       "#5=IFCMATERIALPROPERTIES('P',$,(#6),#100);",
     ]);
-    matView.createEntity('IfcMaterial', ['Concrete', null, null], { expressId: 100 });
+    matView.setExpressIdWatermark(99);
+    matView.createEntity('IfcMaterial', ['Concrete', null, null]);
     vi.spyOn(matView, 'getAttributeMutationsForEntity').mockImplementationOnce(() => {
       throw new Error('unreadable material referent');
     });
@@ -581,7 +583,7 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
       entityIndex: { byId: new Map(), byType: new Map() },
     } as unknown as IfcDataStore;
     const sfView = new MutablePropertyView(null, 'sf');
-    sfView.createEntity('IfcWall', [guid('sfwall'), null, 'SF', null, null, null, null, null, '.STANDARD.'], { expressId: 1 });
+    sfView.createEntity('IfcWall', [guid('sfwall'), null, 'SF', null, null, null, null, null, '.STANDARD.']);
     const sfOk = dec(new StepExporter({ ...sourceFreeBase, schemaVersion: 'IFC4' } as IfcDataStore, sfView).export().content);
     expect(sfOk).toContain("FILE_SCHEMA(('IFC4'));");
     for (const badVersion of [undefined, '', '   ', 'IFC2X2', 'UNKNOWN']) {

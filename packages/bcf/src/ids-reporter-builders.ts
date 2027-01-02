@@ -201,10 +201,13 @@ export function buildEntityDescription(
   return lines.join('\n');
 }
 
-export function buildSpecDescription(specResult: IDSSpecResultInput): string {
+export function buildSpecDescription(
+  specResult: IDSSpecResultInput,
+  failedCount = specResult.failedCount,
+): string {
   const lines: string[] = [];
 
-  lines.push(`IDS Specification Failure — ${specResult.failedCount} of ${specResult.applicableCount} entities failed`);
+  lines.push(`IDS Specification Failure — ${failedCount} of ${specResult.applicableCount} entities failed`);
 
   if (specResult.specification.description) {
     lines.push('');
@@ -214,7 +217,7 @@ export function buildSpecDescription(specResult: IDSSpecResultInput): string {
   lines.push('');
   lines.push(`Applicable: ${specResult.applicableCount}`);
   lines.push(`Passed: ${specResult.passedCount}`);
-  lines.push(`Failed: ${specResult.failedCount}`);
+  lines.push(`Failed: ${failedCount}`);
 
   return lines.join('\n');
 }

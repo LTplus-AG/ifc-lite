@@ -56,9 +56,10 @@ export function validateEntityRequirements(
     const result = checkRequirement(requirement, expressId, accessor, descriptionCache, translator);
     const gap = gaps.inspect(expressId, requirement.facet);
     if (gap) {
-      gaps.record(gap);
+      const reason = descriptionCache.get(requirement)?.boundsFailure?.reason ?? gap.reason;
+      gaps.record({ expressId: gap.expressId, reason });
       result.status = 'fail';
-      result.failureReason = descriptionCache.get(requirement)?.boundsFailure?.reason ?? gap.reason;
+      result.failureReason = reason;
     } else if (result.status === 'fail') {
       gaps.definiteFailure = true;
     }

@@ -12,6 +12,7 @@ import {
   type IDSReportInput,
   type IDSSpecResultInput,
   type IDSEntityResultInput,
+  type IDSRequirementResultInput,
   createTopic,
   createComment,
   createCardinalityFailureTopic,
@@ -30,6 +31,37 @@ export const DEFAULT_PASS_TOPIC_TYPE = 'Info';
  * Remaining entities are summarized with a "... and N more" comment.
  */
 const MAX_COMMENTS_PER_TOPIC = 50;
+
+/** True when a requirement failed only because its input could not be evaluated. */
+function isNotEvaluatedRequirement(
+  spec: IDSSpecResultInput,
+  entity: IDSEntityResultInput,
+  req: IDSRequirementResultInput,
+): boolean {
+  if (req.status !== 'fail' || !req.failureReason || !spec.notEvaluated?.length) return false;
+  const reason = req.failureReason;
+  return spec.notEvaluated.some(gap =>
+    (gap.expressId === null || gap.expressId === entity.expressId) &&
+    (gap.reason === reason || gap.reason.startsWith(`${reason} `) ||
+      gap.reason.endsWith(` ${reason}`) || gap.reason.includes(` ${reason} `)),
+  );
+}
+
+function provenFailedRequirements(spec: IDSSpecResultInput, entity: IDSEntityResultInput): IDSRequirementResultInput[] {
+  return entity.requirementResults.filter(r => r.status === 'fail' && !isNotEvaluatedRequirement(spec, entity, r));
+}
+
+function hasProvenEntityFailure(spec: IDSSpecResultInput, entity: IDSEntityResultInput): boolean {
+  if (entity.passed) return false;
+  if (!spec.notEvaluated?.length) return true;
+  const failed = entity.requirementResults.filter(r => r.status === 'fail');
+  return failed.length === 0 || failed.some(r => !isNotEvaluatedRequirement(spec, entity, r));
+}
+
+function needsCardinalityFallback(spec: IDSSpecResultInput, provenFailedCount: number): boolean {
+  return spec.entityResults.length === 0 ||
+    (Boolean(spec.notEvaluated?.length) && provenFailedCount === 0 && spec.cardinalityResult?.passed === false);
+}
 
 /** One diagnostic per specification, including file-level gaps without entities. */
 function addIncompleteTopic(project: BCFProject, spec: IDSSpecResultInput, author: string): void {
@@ -86,9 +118,10 @@ export function buildTopicsPerEntity(
     if (specResult.status === 'not_applicable') continue;
 
     // A cardinality-only failure (required entity type matched zero
-    // times) has no entities to iterate below — without this branch the
-    // failure is invisible in per-entity grouping.
-    if (specResult.status === 'fail' && specResult.entityResults.length === 0) {
+    // times, or all failing entities were unreadable) has no proven failing
+    // entity to attach a per-entity topic to.
+    const provenFailedCount = specResult.entityResults.filter(e => hasProvenEntityFailure(specResult, e)).length;
+    if (specResult.status === 'fail' && needsCardinalityFallback(specResult, provenFailedCount)) {
       qualifyingCount++;
       if (topicCount < opts.maxTopics) {
         const topic = createCardinalityFailureTopic(specResult, opts.author, opts.failureTopicType);
@@ -99,17 +132,20 @@ export function buildTopicsPerEntity(
     }
 
     for (const entity of specResult.entityResults) {
-      // Skip passing entities unless requested
-      if (entity.passed && !opts.includePassingEntities) continue;
+      const isFailed = hasProvenEntityFailure(specResult, entity);
+      // Skip passing entities unless requested, and skip unreadable-only entities
+      // (already reported in the incomplete Info topic above).
+      if (!isFailed && !(entity.passed && opts.includePassingEntities)) continue;
 
       qualifyingCount++;
       if (topicCount >= opts.maxTopics) continue;
 
-      const failedReqs = entity.requirementResults.filter(r => r.status === 'fail');
-      const totalReqs = entity.requirementResults.filter(r => r.status !== 'not_applicable').length;
+      const failedReqs = provenFailedRequirements(specResult, entity);
+      const totalReqs = entity.requirementResults.filter(
+        r => r.status !== 'not_applicable' && !isNotEvaluatedRequirement(specResult, entity, r),
+      ).length;
 
       const entityLabel = entity.entityName || `#${entity.expressId}`;
-      const isFailed = !entity.passed;
 
       // Build topic
       const topic = createTopic({
@@ -188,15 +224,16 @@ export function buildTopicsPerSpecification(
     qualifyingCount++;
     if (topicCount >= opts.maxTopics) continue;
 
-    const failedEntities = specResult.entityResults.filter(e => !e.passed);
+    const failedEntities = specResult.entityResults.filter(e => hasProvenEntityFailure(specResult, e));
+    const failedCount = specResult.notEvaluated?.length ? failedEntities.length : specResult.failedCount;
 
     const topic = createTopic({
       title: `[FAIL] ${specResult.specification.name}`,
-      description: buildSpecDescription(specResult),
+      description: buildSpecDescription(specResult, failedCount),
       author: opts.author,
       topicType: opts.failureTopicType,
       topicStatus: 'Open',
-      priority: specResult.failedCount > specResult.passedCount ? 'High' : 'Medium',
+      priority: failedCount > specResult.passedCount ? 'High' : 'Medium',
       labels: ['IDS', specResult.specification.name],
     });
 
@@ -223,7 +260,7 @@ export function buildTopicsPerSpecification(
 
     for (const entity of entitiesToComment) {
       const entityLabel = entity.entityName || `#${entity.expressId}`;
-      const failedReqs = entity.requirementResults.filter(r => r.status === 'fail');
+      const failedReqs = provenFailedRequirements(specResult, entity);
       const failureSummary = failedReqs
         .map(r => r.failureReason ?? r.checkedDescription)
         .join('; ');
@@ -274,10 +311,9 @@ export function buildTopicsPerRequirement(
     }
     if (specResult.status !== 'fail') continue;
 
-    // Cardinality-only failure — no entity/requirement to attach a topic
-    // to below. Same fallback as buildTopicsPerEntity, for the same
-    // reason: otherwise the failure has no BCF topic anywhere.
-    if (specResult.entityResults.length === 0) {
+    // Cardinality-only failure (or all failing entities were unreadable).
+    const provenFailedEntities = specResult.entityResults.filter(e => hasProvenEntityFailure(specResult, e));
+    if (needsCardinalityFallback(specResult, provenFailedEntities.length)) {
       qualifyingCount++;
       if (topicCount < opts.maxTopics) {
         const topic = createCardinalityFailureTopic(specResult, opts.author, opts.failureTopicType);
@@ -287,11 +323,8 @@ export function buildTopicsPerRequirement(
       continue;
     }
 
-    for (const entity of specResult.entityResults) {
-      if (entity.passed) continue;
-
-      for (const req of entity.requirementResults) {
-        if (req.status !== 'fail') continue;
+    for (const entity of provenFailedEntities) {
+      for (const req of provenFailedRequirements(specResult, entity)) {
         qualifyingCount++;
         if (topicCount >= opts.maxTopics) continue;
 

@@ -80,7 +80,7 @@ Unset / `'medium'` reproduces the engine's historical densities byte-for-byte. L
 
 ## Coordinate handling
 
-To [recover IFC world coordinates from a mesh vertex](https://ifclite.dev/docs/guide/geometry/#from-a-mesh-vertex-to-ifc-coordinates), add the mesh origin, rotate to IFC Z-up with `viewerToIfcAxes`, then add `renderFrameWorldOffset(result.coordinateInfo)`.
+To [recover IFC world coordinates from a mesh vertex](https://ifclite.dev/docs/guide/geometry/#from-a-mesh-vertex-to-ifc-coordinates), add the mesh origin, rotate to IFC Z-up with `viewerToIfcAxes`, then add `renderFrameWorldOffset(coordinateInfo)` with the metadata from the `complete` event.
 
 The mesh pre-pass also publishes its exact IFC Z-up, metre-based `RtcFrame` as
 `coordinateInfo.wasmRtcFrame`. Pass that frame to auxiliary parsers for the

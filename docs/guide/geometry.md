@@ -253,8 +253,9 @@ Keep the sums in JavaScript numbers so large coordinates retain their precision.
 
 Use `result.coordinateInfo` from `process()`. For `processAdaptive()`,
 `processStreaming()` or `processParallel()`, keep `event.coordinateInfo` from
-`complete`. A batch may lack it, and small adaptive loads skip the `rtcOffset`
-event. That event describes only the WASM part of the translation.
+`complete`. A batch may lack it, and small adaptive loads normally skip the
+`rtcOffset` event (from the next release they emit it before `unitRefused`).
+That event describes only the WASM part of the translation.
 
 ```typescript
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';

@@ -524,7 +524,8 @@ handler.reset();
 `processStreaming()` and the worker pool announce the RTC decision before
 meshes arrive. On an `rtcOffset` event, `hasRtc` tells you whether WASM used
 the offset. The pool can correct that decision before the first jobs.
-Small `processAdaptive()` loads skip this event. Keep the final
+Small `processAdaptive()` loads normally skip this event. From the next release
+they emit it before `unitRefused` when geometry is refused. Keep the final
 `coordinateInfo` for world coordinates on all three paths.
 
 ```typescript

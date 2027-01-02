@@ -37,6 +37,16 @@ import {
 } from './blob-raster-extras.js';
 import { assertNoWasmStreamOn } from './wasm-streaming-guard.js';
 
+/** Accept only complete GeometryDiagnostics payloads so partial stubs do not break merges. */
+function readBatchDiagnostics(raw: unknown): GeometryDiagnostics | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const d = raw as Record<string, unknown>;
+  if (!Array.isArray(d.failuresByReason) || !Array.isArray(d.worstHosts)
+    || typeof d.classification !== 'object' || d.classification === null
+    || typeof d.rectFast !== 'object' || d.rectFast === null) return undefined;
+  return raw as GeometryDiagnostics;
+}
+
 /**
  * Surface the world→render metadata (unit scale + applied RTC offset) from
  * a pre-pass result onto the coordinate handler (issue #945). Used by the
@@ -129,7 +139,7 @@ function collectMeshesFromPrePass(
       try {
         diagnostics = mergeGeometryDiagnostics(
           diagnostics,
-          collection.diagnostics as GeometryDiagnostics | undefined,
+          readBatchDiagnostics(collection.diagnostics),
         );
       } catch (error) {
         freeWasmInstanceQuietly(collection);
@@ -311,7 +321,7 @@ export async function* processStreamingBytes(
           gp = extractCollectionGpuParametric(collection);
           diagnostics = mergeGeometryDiagnostics(
             diagnostics,
-            collection.diagnostics as GeometryDiagnostics | undefined,
+            readBatchDiagnostics(collection.diagnostics),
           );
         } catch (error) {
           freeWasmInstanceQuietly(collection); // the conversion below frees it otherwise

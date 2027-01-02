@@ -25,7 +25,7 @@ const read = (path: string) => readFileSync(fileURLToPath(new URL(`../../../../a
 /** Tools that take a `model_id` and answer without asking for one. */
 const ASKS_FOR_NONE = new Set([
   'model_load', 'model_unload', // It is the name to give, or required.
-  'geometry_get', 'raycast', 'ids_preview', 'ids_infer', 'ids_coverage', // Planned: they refuse every call.
+  'ids_preview', 'ids_infer', 'ids_coverage', // Planned: they refuse every call.
   'mutation_batch', // Its operations ask.
   'viewer_select', // The model the viewer shows.
   // Most definitions need no model. The message of a document that is not found asks for one.

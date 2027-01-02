@@ -31,6 +31,11 @@ function readViteEnv(key: string): string | undefined {
 }
 
 function sourceFor(id: LcaSourceId): LcaDataSource {
+  if (id === 'openepd') {
+    return {
+      load: () => Promise.reject(new Error('openEPD files are imported locally in the LCA panel.')),
+    };
+  }
   if (id === 'oekobaudat') {
     const url = readViteEnv('VITE_OEKOBAUDAT_URL');
     const baseUrl = readViteEnv('VITE_OEKOBAUDAT_BASE_URL');

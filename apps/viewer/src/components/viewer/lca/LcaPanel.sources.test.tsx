@@ -108,7 +108,8 @@ describe('LcaPanel multi-source (KBOB & ÖKOBAUDAT)', () => {
       mutationVersion: 0,
       lcaSource: 'kbob',
       lcaOverrides: EMPTY_HISTORY,
-      lcaOverridesBySource: { kbob: EMPTY_HISTORY, oekobaudat: EMPTY_HISTORY },
+      lcaOverridesBySource: { kbob: EMPTY_HISTORY, oekobaudat: EMPTY_HISTORY, openepd: EMPTY_HISTORY },
+      lcaOpenEpdFiles: [],
       lcaColoursShown: false,
       lcaIndicator: 'ubp21',
     });

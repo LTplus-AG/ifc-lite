@@ -10,15 +10,16 @@
  */
 
 import type { StateCreator } from 'zustand';
-import type { IndicatorKey, Override } from '@ifc-lite/lca';
+import type { IndicatorKey, OpenEpdFileInput, Override } from '@ifc-lite/lca';
 import { commit, EMPTY_HISTORY, redo, undo, withOverride, withoutOverride, type OverrideHistory } from '@/lib/lca/override-history';
 import { defineSliceTeardown, type TeardownState } from '../teardown.js';
 
-export type LcaSourceId = 'kbob' | 'oekobaudat';
+export type LcaSourceId = 'kbob' | 'oekobaudat' | 'openepd';
 
 const EMPTY_BY_SOURCE: Readonly<Record<LcaSourceId, OverrideHistory>> = {
   kbob: EMPTY_HISTORY,
   oekobaudat: EMPTY_HISTORY,
+  openepd: EMPTY_HISTORY,
 };
 
 export interface LcaSlice {
@@ -28,6 +29,8 @@ export interface LcaSlice {
   lcaOverrides: OverrideHistory;
   lcaIndicator: IndicatorKey;
   lcaColoursShown: boolean;
+  /** User-imported openEPD JSON files held in memory for the current browser session only. */
+  lcaOpenEpdFiles: readonly OpenEpdFileInput[];
 
   setLcaSource: (source: LcaSourceId) => void;
   setLcaOverride: (override: Override) => void;
@@ -37,6 +40,9 @@ export interface LcaSlice {
   redoLcaOverride: () => void;
   setLcaIndicator: (indicator: IndicatorKey) => void;
   setLcaColoursShown: (shown: boolean) => void;
+  addLcaOpenEpdFiles: (files: readonly OpenEpdFileInput[]) => void;
+  removeLcaOpenEpdFile: (fileName: string) => void;
+  clearLcaOpenEpdFiles: () => void;
 }
 
 export const createLcaSlice: StateCreator<LcaSlice, [], [], LcaSlice> = (set, get) => {
@@ -57,14 +63,15 @@ export const createLcaSlice: StateCreator<LcaSlice, [], [], LcaSlice> = (set, ge
     lcaOverrides: EMPTY_HISTORY,
     lcaIndicator: 'gwp',
     lcaColoursShown: false,
+    lcaOpenEpdFiles: [],
 
     setLcaSource: (nextSource) => {
       const { lcaSource, lcaOverrides, lcaOverridesBySource, lcaIndicator } = get();
       if (nextSource === lcaSource) return;
       const saved = { ...lcaOverridesBySource, [lcaSource]: lcaOverrides };
       const restored = saved[nextSource] ?? EMPTY_HISTORY;
-      // ÖKOBAUDAT only publishes GWP among panel indicators; reset unavailable indicators to gwp.
-      const nextIndicator = nextSource === 'oekobaudat' ? 'gwp' : lcaIndicator;
+      // EN 15804 sources (ÖKOBAUDAT, openEPD) only publish GWP among panel indicators.
+      const nextIndicator = nextSource === 'kbob' ? lcaIndicator : 'gwp';
       set({
         lcaSource: nextSource,
         lcaOverridesBySource: saved,
@@ -82,6 +89,21 @@ export const createLcaSlice: StateCreator<LcaSlice, [], [], LcaSlice> = (set, ge
     redoLcaOverride: () => step(redo),
     setLcaIndicator: (lcaIndicator) => set({ lcaIndicator }),
     setLcaColoursShown: (lcaColoursShown) => set({ lcaColoursShown }),
+    addLcaOpenEpdFiles: (incoming) => {
+      if (incoming.length === 0) return;
+      const current = get().lcaOpenEpdFiles;
+      const byName = new Map(current.map((f) => [f.fileName, f]));
+      for (const file of incoming) byName.set(file.fileName, file);
+      set({ lcaOpenEpdFiles: [...byName.values()] });
+    },
+    removeLcaOpenEpdFile: (fileName) => {
+      const current = get().lcaOpenEpdFiles;
+      const next = current.filter((f) => f.fileName !== fileName);
+      if (next.length !== current.length) set({ lcaOpenEpdFiles: next });
+    },
+    clearLcaOpenEpdFiles: () => {
+      if (get().lcaOpenEpdFiles.length > 0) set({ lcaOpenEpdFiles: [] });
+    },
   };
 };
 

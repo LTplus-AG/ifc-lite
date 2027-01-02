@@ -1883,6 +1883,10 @@
     "value": "ÖKOBAUDAT",
     "reason": "ÖKOBAUDAT is the official proper name of the German federal construction LCA database."
   },
+  "lcaPanel.source.openepd": {
+    "value": "openEPD",
+    "reason": "openEPD is the open-source JSON EPD format name used unchanged across languages."
+  },
   "paramDefinition.mode.script": {
     "value": "Script",
     "reason": "“Script” is the standard Italian term for a program written in the editor."

@@ -25,6 +25,7 @@ import { assumedEqualShares, availablePanelIndicators, issueCounts, sourceDispla
 import type { RGBA } from '@/store/slices/overlaySlice';
 import { LcaEn15804Summary } from './LcaEn15804Summary';
 import { LcaMaterialTable } from './LcaMaterialTable';
+import { LcaOpenEpdImporter } from './LcaOpenEpdImporter';
 import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
 import { useLcaAssessment } from './useLcaAssessment';
 import { useLcaImpactColours } from './useLcaImpactColours';
@@ -39,6 +40,7 @@ const GAP_KEYS: Record<RowIssue, TranslationKey> = {
 const SOURCES: readonly { value: LcaSourceId; labelKey: TranslationKey }[] = [
   { value: 'kbob', labelKey: 'lcaPanel.source.kbob' },
   { value: 'oekobaudat', labelKey: 'lcaPanel.source.oekobaudat' },
+  { value: 'openepd', labelKey: 'lcaPanel.source.openepd' },
 ];
 
 const css = ([r, g, b]: RGBA) => `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)})`;
@@ -53,6 +55,10 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
   const assessment = useLcaAssessment(readVolumes);
   const source = useViewerStore((s) => s.lcaSource);
   const setSource = useViewerStore((s) => s.setLcaSource);
+  const openEpdFiles = useViewerStore((s) => s.lcaOpenEpdFiles);
+  const addOpenEpdFiles = useViewerStore((s) => s.addLcaOpenEpdFiles);
+  const removeOpenEpdFile = useViewerStore((s) => s.removeLcaOpenEpdFile);
+  const clearOpenEpdFiles = useViewerStore((s) => s.clearLcaOpenEpdFiles);
   const storedIndicator = useViewerStore((s) => s.lcaIndicator);
   const setIndicator = useViewerStore((s) => s.setLcaIndicator);
   const shown = useViewerStore((s) => s.lcaColoursShown);
@@ -94,6 +100,15 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
           onValueChange={setSource}
           options={SOURCES.map((s) => ({ value: s.value, label: t(s.labelKey) }))}
         />
+        {source === 'openepd' && (
+          <LcaOpenEpdImporter
+            files={openEpdFiles}
+            importResult={assessment.openEpdImport ?? null}
+            onAddFiles={addOpenEpdFiles}
+            onRemoveFile={removeOpenEpdFile}
+            onClearFiles={clearOpenEpdFiles}
+          />
+        )}
         {assessment.status === 'loading' && <p className="text-muted-foreground">{t('lcaPanel.loading')}</p>}
         {assessment.status === 'error' && (
           <div role="alert" className="space-y-2">

@@ -22,6 +22,8 @@ export function invalidPropertyListReason(value: unknown, target: IfcSchemaVersi
   return null;
 }
 
+const isEmpty = (value: unknown) => value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+
 /** Leave out invalid list edits in the plain case (unique set name, unrenamed); warn and keep existing output otherwise. */
 export function writableListPropertySets(
   view: MutablePropertyView, entityId: number, sets: PropertySet[], sourceOf: () => PropertySet[],
@@ -57,7 +59,8 @@ export function writableListPropertySets(
         continue;
       }
       const rare = multiSet ? `the element has multiple sets named '${set.name}'`
-        : bad.renamed || set.renamedFrom !== undefined ? 'the property or set was renamed or moved' : null;
+        : bad.renamed || set.renamedFrom !== undefined ? 'the property or set was renamed or moved'
+        : old && isEmpty(old.value) && target === 'IFC2X3' ? 'the value in the file is empty, which IFC2X3 does not allow' : null;
       if (rare !== null) {
         report?.(`Element #${entityId}, set '${set.name}': Property '${prop.name}': ${bad.reason}; wrote fallback output because ${rare}`);
         otherEdit = true;

@@ -624,6 +624,16 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     }
   });
 
+  it('replaces an empty list that IFC2X3 does not allow, even by a bad edit', async () => {
+    const store = await parse(SHARED_PSET_IFC.replace("(IFCLABEL('p'),IFCLABEL('q')),$", '$,$'));
+    const view = liveView(store);
+    view.setProperty(WALL_A, 'Custom_B', 'Layers', [['a']], PropertyValueType.List);
+    const result = new StepExporter(store, view).export({ schema: 'IFC2X3', applyMutations: true });
+    const text = new TextDecoder().decode(result.content);
+    expect(psetMembersOf(text, WALL_A, 'Custom_B')[0].members.get('Layers')?.args).toBe("'Layers',$,(IFCLABEL('a')),$");
+    expect(result.stats.warnings).toContainEqual(expect.stringMatching(/Custom_B.*Layers.*nested list.*fallback output/));
+  });
+
   it('leaves out a bad IFC2X3 list edit during merge with model name while saving other edits', async () => {
     const storeA = await parse(SHARED_PSET_IFC.replace("(IFCLABEL('p'),IFCLABEL('q'))", "(IFCLABEL('a1'),IFCLABEL('a2'))"));
     const storeB = await parse(SHARED_PSET_IFC
@@ -714,7 +724,7 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     });
     expect(psetMembersOf(text, WALL_A, 'Custom_B')[0].members.get('B1')).toBeDefined();
     expect(result.stats.warnings).toContainEqual(
-      new RegExp(`#20.*${destSet}.*Depths.*empty member \\(null\\).*fallback output.*renamed or moved`),
+      expect.stringMatching(new RegExp(`#20.*${destSet}.*Depths.*empty member \\(null\\).*fallback output.*renamed or moved`)),
     );
   });
 
@@ -744,7 +754,7 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
       id: 42, type: 'IFCPROPERTYSINGLEVALUE', args: "'Extra',$,IFCLABEL('keep'),$",
     });
     expect(result.stats.warnings).toContainEqual(
-      /#20.*Custom_B.*Layers.*empty member \(null\).*fallback output.*multiple sets named 'Custom_B'/,
+      expect.stringMatching(/#20.*Custom_B.*Layers.*empty member \(null\).*fallback output.*multiple sets named 'Custom_B'/),
     );
   });
 

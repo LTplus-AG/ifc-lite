@@ -18,7 +18,7 @@
 //! so exact duplicates share an ID and boundary gaps are checked by distance),
 //! propagates a consistent orientation
 //! across shared edges per connected component, then flips each CLOSED component
-//! so its signed volume is positive (outward); a closed component nested an odd number of closed shells deep AND authored opposite to its innermost container (a revolved bore) is kept wound into its cavity, so its volume is negative (#7755); a same-wound nested solid is a separate solid and is made positive. An OPEN component (a TIN /
+//! so its signed volume is positive (outward); a closed component authored opposite to its innermost container, where that container is solid (a revolved bore), is kept wound into its cavity, so its volume is negative (#7755); a same-wound nested solid is a separate solid and is made positive. An OPEN component (a TIN /
 //! `SurfaceModel` sheet with boundary edges — no meaningful enclosed volume) or a
 //! non-manifold / non-orientable one is left untouched: re-orienting it is
 //! ambiguous and would reverse authored normals. The winding-invariant geometry
@@ -145,7 +145,7 @@ impl OrientVerdict {
     ///
     /// Why not the weaker "all components closed". Two disjoint solids sum
     /// correctly, and a solid whose cavity is a second, inner shell now does
-    /// too (the orienter faces a shell nested an odd number of levels deep INTO
+    /// too (the orienter faces a shell authored against its solid container INTO
     /// its cavity, #7755), but a volume consumer still has to know which
     /// arrangement it has, and the containment is not part of this verdict.
     /// One component has no such ambiguity.
@@ -373,7 +373,7 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, pass: Pass) -> Or
     }
 
     // Face every closed component outward; a nested cavity faces inward (#7755).
-    nesting::face_closed_components(closed_spans, closed_tris, flip, &corners);
+    nesting::face_closed_components(mesh, closed_spans, closed_tris, flip, &corners);
 
     verdict
 }

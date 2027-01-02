@@ -133,8 +133,9 @@ use census_golden::{is_closed_solid, totals, Delta, HostRow, PreVoid};
 use census_rtc::ModelFrame;
 use ifc_lite_core::{EntityDecoder, EntityScanner};
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
+use ifc_lite_geometry::mesh_check::closed_enough_to_emit;
 use ifc_lite_geometry::take_plane_weld_stats;
-use ifc_lite_geometry::{propagate_voids_to_parts, Mesh};
+use ifc_lite_geometry::{orient_mesh_outward, orient_mesh_outward_verdict, propagate_voids_to_parts, Mesh};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -271,6 +272,133 @@ fn process(frame: &ModelFrame, host_id: u32, voids: &FxHashMap<u32, Vec<u32>>) -
     let entity = decoder.decode_by_id(host_id).ok()?;
     let router = frame.router(&mut decoder);
     router.process_element_with_voids(&entity, &mut decoder, voids).ok()
+}
+
+/// What a cut and the winding pass did to one host's volume (#14136), in m3.
+///
+/// The winding pass is part of the reading because that is where the volume
+/// went wrong: a slab part came out of a right cut, the pass turned the eight
+/// void pieces inside it outward, and the part read 2.8798 m3 against 2.76 m3
+/// uncut, with no failed cut and a right volume straight after the cut.
+#[derive(Clone, Copy, Debug)]
+struct CutVolumes {
+    /// The uncut body, wound as the pipeline winds every element.
+    uncut: f64,
+    /// The cut body as the cut returns it.
+    cut: f64,
+    /// The cut body after the winding pass.
+    wound: f64,
+    /// The winding pass left the uncut body's volume alone. Its winding is
+    /// then as authored, and the pass has nothing to repair in the cut body.
+    winding_as_authored: bool,
+}
+
+/// [`CutVolumes`] for a host whose cut body the cut itself calls closed and
+/// whose uncut body is closed; no other host has volumes to compare.
+///
+/// What the two checks on it cannot see: a host the cut leaves torn, a host
+/// whose uncut body is open, a shell wrongly kept inward in a host whose
+/// authored winding the pass had to repair, and anything below their slack.
+/// The uncut body is one more full processing pass per compared host: about
+/// a tenth more instructions for the whole census.
+fn cut_volumes(frame: &ModelFrame, id: u32, cut: &Mesh) -> Option<CutVolumes> {
+    if !closed_enough_to_emit(cut) {
+        return None;
+    }
+    let mut uncut = process_no_voids(frame, id)?;
+    let authored = mesh_volume(&uncut);
+    if !orient_mesh_outward_verdict(&mut uncut).all_closed {
+        return None;
+    }
+    let uncut = mesh_volume(&uncut);
+    let mut wound = cut.clone();
+    orient_mesh_outward(&mut wound);
+    Some(CutVolumes {
+        uncut,
+        cut: mesh_volume(cut),
+        wound: mesh_volume(&wound),
+        winding_as_authored: !turned_by_winding(authored, uncut),
+    })
+}
+
+/// Whether `cut` m3 is more than `uncut` m3 beyond rounding: 0.1 % of the
+/// uncut volume, at least 100 cm3. A cut only takes material away.
+fn grown_by_cut(uncut: f64, cut: f64) -> bool {
+    cut > uncut + (uncut.abs() * 1.0e-3).max(1.0e-4)
+}
+
+/// Whether the winding pass changed a volume: it only turns triangles, so
+/// anything beyond the rounding of a sum (a millionth, at least 1 cm3) is a
+/// shell it turned. This also sees a host whose through openings outweigh
+/// what was turned, which [`grown_by_cut`] does not.
+fn turned_by_winding(before: f64, after: f64) -> bool {
+    (after - before).abs() > (before.abs() * 1.0e-6).max(1.0e-6)
+}
+
+/// What [`sweep`] found about cut volumes (#14136). Its callers assert it
+/// after they have written their run report, so a failing run keeps its rows.
+#[derive(Default)]
+struct CutCheck {
+    hosts: usize,
+    compared: usize,
+    winding_checked: usize,
+    grown: Vec<String>,
+    turned: Vec<String>,
+}
+
+impl CutCheck {
+    fn take(&mut self, model: &str, id: u32, volumes: Option<CutVolumes>) {
+        self.hosts += 1;
+        let Some(v) = volumes else { return };
+        self.compared += 1;
+        if grown_by_cut(v.uncut, v.wound) {
+            self.grown.push(format!("{model} #{id}: {:.6} m3 uncut, {:.6} m3 cut", v.uncut, v.wound));
+        }
+        if v.winding_as_authored {
+            self.winding_checked += 1;
+            if turned_by_winding(v.cut, v.wound) {
+                self.turned.push(format!("{model} #{id}: {:.6} m3 as cut, {:.6} m3 after the winding pass", v.cut, v.wound));
+            }
+        }
+    }
+
+    fn assert_sound(&self) {
+        println!(
+            "\n=== cut volumes (#14136): {} of {} hosts compared with their uncut body, {} of them before and after the winding pass ===",
+            self.compared, self.hosts, self.winding_checked
+        );
+        assert!(
+            self.grown.is_empty(),
+            "{} host(s) hold more material after their openings than before them (#14136):\n  {}",
+            self.grown.len(),
+            self.grown.join("\n  ")
+        );
+        assert!(
+            self.turned.is_empty(),
+            "the winding pass changed the volume of {} host(s) the cut calls closed (#14136):\n  {}",
+            self.turned.len(),
+            self.turned.join("\n  ")
+        );
+        // A sweep that stopped comparing would pass with nothing checked.
+        assert!(self.compared > 0 || self.hosts == 0, "no host was compared with its uncut body");
+    }
+}
+
+/// The slab part of #14136 is caught both ways; what rounding adds is not.
+/// Through the whole pipeline, rounding added at most 0.01 % of an element's
+/// volume on the fixture models, and at most 9,305 cm3 (on one of 391 m3).
+#[test]
+fn a_cut_that_adds_material_is_told_from_rounding() {
+    // `issue_14136_enclosed_formers_a.ifc`: 2.76 m3 uncut, 2.031886 m3 cut.
+    assert!(grown_by_cut(2.76, 2.879848));
+    assert!(turned_by_winding(2.031823, 2.879848));
+    assert!(!grown_by_cut(2.76, 2.031823));
+    assert!(!turned_by_winding(2.031823, 2.0318234));
+    assert!(grown_by_cut(0.001, 0.0012));
+    assert!(!grown_by_cut(391.178025, 391.187330));
+    assert!(!grown_by_cut(0.001, 0.00105));
+    // Through openings of 2 m3 hide 0.5 m3 of turned voids from the net check.
+    assert!(!grown_by_cut(10.0, 8.5) && turned_by_winding(7.5, 8.5));
 }
 
 /// Two readings of watertightness plus the degenerate-triangle count, all from
@@ -811,7 +939,7 @@ fn fmt_host(r: &HostRow) -> String {
 /// lane at the bottom of this file (#3434), so the two lanes characterize a
 /// host through the exact same walk rather than two implementations that can
 /// drift apart.
-fn sweep(models: &[(String, PathBuf)]) -> (Vec<HostRow>, BTreeSet<String>) {
+fn sweep(models: &[(String, PathBuf)]) -> (Vec<HostRow>, BTreeSet<String>, CutCheck) {
     let mut rows: Vec<HostRow> = Vec::new();
     let mut swept_models: BTreeSet<String> = BTreeSet::new();
     // #3353 weld telemetry, printed and NEVER written to the golden: a count
@@ -828,6 +956,7 @@ fn sweep(models: &[(String, PathBuf)]) -> (Vec<HostRow>, BTreeSet<String>) {
     // concurrently, so per-model attribution is indicative, not exact.
     let mut weld_totals: Vec<(String, [(u64, u64, u64); 2])> = Vec::new();
     let _ = take_plane_weld_stats(); // discard anything earlier tests accrued
+    let mut cut_check = CutCheck::default();
 
     for (rel, _path) in models {
         // Discovered on disk, so present; gate-aware read via the testkit.
@@ -858,6 +987,7 @@ fn sweep(models: &[(String, PathBuf)]) -> (Vec<HostRow>, BTreeSet<String>) {
             let alt = process(&frame, id, &voids);
             set_alt(false);
 
+            cut_check.take(rel, id, cut_volumes(&frame, id, &base));
             let stats = edge_stats(&base);
             let open = stats.open;
             // Only taken for torn hosts: it is a full second processing pass,
@@ -927,7 +1057,7 @@ fn sweep(models: &[(String, PathBuf)]) -> (Vec<HostRow>, BTreeSet<String>) {
         "  plane-weld TOTAL: all callers {}/{}/{}, union only {}/{}/{}",
         all.0, all.1, all.2, uni.0, uni.1, uni.2
     );
-    (rows, swept_models)
+    (rows, swept_models, cut_check)
 }
 
 /// Two gates share this one test. They cannot be split into two `#[test]`s
@@ -972,7 +1102,7 @@ fn watertightness_census_and_triangulator_invariance() {
     }
 
     let models = discover_models();
-    let (rows, swept_models) = sweep(&models);
+    let (rows, swept_models, cut_check) = sweep(&models);
 
     let models_seen = swept_models.len();
     let run = totals(&rows);
@@ -1155,6 +1285,7 @@ fn watertightness_census_and_triangulator_invariance() {
         Ok(()) => println!("\nthis run's rows: {}", report_path.display()),
         Err(e) => println!("\ncould not write {}: {e}", report_path.display()),
     }
+    cut_check.assert_sound();
 
     // FLOOR. Every check below is an upper bound or a comparison scoped to the
     // models actually swept, so a missing or partial `tests/models` tree (shallow
@@ -1557,6 +1688,26 @@ fn issue_10834_shared_grid_preserves_the_mixed_slab() {
     assert_eq!((edges.open, edges.strict), (0, 0));
     let volume = volume_cm3(&mesh);
     assert!((volume - 171_654_111).abs() <= 1000, "slab volume: {volume} cm³");
+}
+
+/// The reading [`cut_volumes`] takes has to see what went wrong in #14136, or
+/// the sweep's check proves nothing. This part has eight void formers wholly
+/// inside it and a hairline on its outer shell; with the formers turned
+/// outward it reads 2.8798 m3, more than its 2.76 m3 uncut.
+#[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
+#[test]
+fn issue_14136_cut_volumes_read_the_part_as_the_pipeline_winds_it() {
+    let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _reset = AltTriangulatorReset;
+    set_alt(false);
+    let path = crate_dir().join("../processing/tests/fixtures/issue_14136_enclosed_formers_a.ifc");
+    let content = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let frame = ModelFrame::new(&content);
+    let cut = process(&frame, 124, &void_index(&content)).expect("part #124 must mesh");
+    let v = cut_volumes(&frame, 124, &cut).expect("the cut calls the part closed, and its uncut body is closed");
+    assert!((v.uncut - 2.76).abs() < 1.0e-4 && v.winding_as_authored, "{v:?}");
+    assert!((v.cut - 2.031886).abs() < 2.1e-4, "{v:?}: the file gives 2.031886 m3");
+    assert!(!turned_by_winding(v.cut, v.wound) && !grown_by_cut(v.uncut, v.wound), "{v:?}");
 }
 
 #[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
@@ -2220,7 +2371,7 @@ fn run_heavy_lane(model: &str, min_hosts: usize) -> Option<census_golden::Totals
          before running this lane"
     );
 
-    let (rows, swept_models) = sweep(&[(model.to_string(), path)]);
+    let (rows, swept_models, cut_check) = sweep(&[(model.to_string(), path)]);
     let run = totals(&rows);
 
     println!("\n=== heavy lane: {model} ===");
@@ -2257,6 +2408,7 @@ fn run_heavy_lane(model: &str, min_hosts: usize) -> Option<census_golden::Totals
         Ok(()) => println!("\nthis run's rows: {}", report_path.display()),
         Err(e) => println!("\ncould not write {}: {e}", report_path.display()),
     }
+    cut_check.assert_sound();
 
     // FLOOR, and it sits above the bless path for the same reason the main
     // census's does: an under-populated run must never be able to write a

@@ -96,7 +96,7 @@ fn issue_15311_unit_payload_cache_keys_match_current_geometry() {
     );
     assert_eq!(
         data_model_cache_key(request_key, DataModelEntities::All),
-        format!("{request_key}-datamodel-v26")
+        format!("{request_key}-datamodel-v27")
     );
     assert_eq!(
         parquet_geometry_key(request_key, ParquetLayout::Flat),

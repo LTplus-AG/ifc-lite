@@ -142,6 +142,26 @@ function compareRowSets(label, { nativeIds, tsIds, store, parser, typeOf }) {
   };
 }
 
+/** The source text of one top-level argument of a STEP record, with its quotes. */
+export function stepToken(record, slot) {
+  let depth = 0;
+  let quoted = false;
+  let index = 0;
+  let token = '';
+  for (const char of record) {
+    if (char === "'") quoted = !quoted;
+    else if (!quoted && char === '(' && depth++ === 0) continue;
+    else if (!quoted && char === ')' && --depth === 0) break;
+    else if (!quoted && char === ',' && depth === 1) {
+      if (index++ === slot) return token.trim();
+      token = '';
+      continue;
+    }
+    if (depth > 0) token += char;
+  }
+  return index === slot ? token.trim() : undefined;
+}
+
 /** The raw STEP value of `attribute` on `id`: a string, `null` for `$`, or `undefined` when undeclared. */
 function rawAttribute(extractor, parser, store, buffer, id, attribute) {
   const ref = store.entityIndex.byId.get(id);
@@ -151,8 +171,7 @@ function rawAttribute(extractor, parser, store, buffer, id, attribute) {
   const value = extractor.extractEntity(ref).attributes[slot];
   if (value === null || value === undefined) return null;
   // A bare `*` (derived) reads as no value; the decoded record cannot tell it from a quoted `'*'`.
-  const record = () => Buffer.from(buffer, ref.byteOffset, ref.byteLength).toString('latin1');
-  if (value === '*' && !record().includes("'*'")) return null;
+  if (value === '*' && stepToken(Buffer.from(buffer, ref.byteOffset, ref.byteLength).toString('latin1'), slot) === '*') return null;
   assert.equal(typeof value, 'string', `#${id} ${attribute} is a string attribute`);
   return value;
 }

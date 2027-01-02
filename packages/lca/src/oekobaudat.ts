@@ -122,7 +122,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 async function readBytesCapped(response: Response, maxBytes: number, shownUrl: string): Promise<Uint8Array> {
   const tooLarge = () => new DatasetError(`ÖKOBAUDAT response exceeded ${maxBytes} bytes for ${shownUrl}`);
   if (Number(response.headers.get('content-length')) > maxBytes) {
-    void Promise.resolve().then(() => response.body?.cancel?.()).catch(() => { /* swallow-ok */ });
+    void Promise.resolve().then(() => response.body?.cancel?.()).catch(() => { /* swallow-ok: cancel response stream after limit or HTTP error */ });
     throw tooLarge();
   }
   if (!response.body) return new Uint8Array(await response.arrayBuffer());
@@ -134,7 +134,7 @@ async function readBytesCapped(response: Response, maxBytes: number, shownUrl: s
     if (done) break;
     size += value.byteLength;
     if (size > maxBytes) {
-      void reader.cancel().catch(() => { /* swallow-ok */ });
+      void reader.cancel().catch(() => { /* swallow-ok: cancel response stream after limit or HTTP error */ });
       throw tooLarge();
     }
     chunks.push(value);
@@ -180,7 +180,7 @@ export function oekobaudatSource(options: OekobaudatOptions = {}): LcaDataSource
         throw new DatasetError(`could not reach ÖKOBAUDAT release at ${shown}: ${err instanceof Error ? err.message : String(err)}`);
       }
       if (!response.ok) {
-        void Promise.resolve().then(() => response.body?.cancel?.()).catch(() => { /* swallow-ok */ });
+        void Promise.resolve().then(() => response.body?.cancel?.()).catch(() => { /* swallow-ok: cancel response stream after limit or HTTP error */ });
         throw new DatasetError(
           response.status === 404
             ? `ÖKOBAUDAT release '${release}' was not found at ${shown} (404)`

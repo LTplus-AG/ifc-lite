@@ -399,51 +399,50 @@ describe('oekobaudatSource & oekobaudatFileSource', () => {
 });
 
 describe('source-scoped ÖKOBAUDAT lexical matching', () => {
-  const ds = parseOekobaudatCsv(
-    csv(
-      row({
-        UUID: '55550001-0000-0000-0000-000000000001',
-        'Name (de)': 'Transportbeton C25/30',
-        'Name (en)': 'Ready-mix concrete C25/30',
-        Typ: 'generic dataset',
-        Modul: 'A1-A3',
-        'GWPfossil (A2)': '220',
-      }),
-      row({
-        UUID: '55550002-0000-0000-0000-000000000002',
-        'Name (de)': 'Transportbeton C30/37',
-        'Name (en)': 'Ready-mix concrete C30/37',
-        Typ: 'generic dataset',
-        Modul: 'A1-A3',
-        'GWPfossil (A2)': '260',
-      }),
-      row({
-        UUID: '55550003-0000-0000-0000-000000000003',
-        'Name (de)': 'Brettschichtholz Nadelholz (generisch)',
-        'Name (en)': 'Glued laminated timber softwood',
-        'Kategorie (original)': "'Holz'",
-        'Kategorie (en)': "'Wood'",
-        Typ: 'generic dataset',
-        Modul: 'A1-A3',
-        'GWPfossil (A2)': '240',
-      }),
-      row({
-        UUID: '55550004-0000-0000-0000-000000000004',
-        'Name (de)': 'Bewehrungsstahl',
-        'Name (en)': 'Reinforcement steel wire',
-        'Kategorie (original)': "'Metalle'",
-        'Kategorie (en)': "'Metals'",
-        Bezugseinheit: 'kg',
-        'Rohdichte (kg/m3)': '7850',
-        Typ: 'generic dataset',
-        Modul: 'A1-A3',
-        'GWPfossil (A2)': '0.64',
-      }),
-    ),
-    { version: 'OBD_MATCH_TEST' },
-  );
-
   it('matches multilingual names with ÖKOBAUDAT vocabulary and holds ambiguous multi-material names for review', async () => {
+    const ds = parseOekobaudatCsv(
+      csv(
+        row({
+          UUID: '55550001-0000-0000-0000-000000000001',
+          'Name (de)': 'Transportbeton C25/30',
+          'Name (en)': 'Ready-mix concrete C25/30',
+          Typ: 'generic dataset',
+          Modul: 'A1-A3',
+          'GWPfossil (A2)': '220',
+        }),
+        row({
+          UUID: '55550002-0000-0000-0000-000000000002',
+          'Name (de)': 'Transportbeton C30/37',
+          'Name (en)': 'Ready-mix concrete C30/37',
+          Typ: 'generic dataset',
+          Modul: 'A1-A3',
+          'GWPfossil (A2)': '260',
+        }),
+        row({
+          UUID: '55550003-0000-0000-0000-000000000003',
+          'Name (de)': 'Brettschichtholz Nadelholz (generisch)',
+          'Name (en)': 'Glued laminated timber softwood',
+          'Kategorie (original)': "'Holz'",
+          'Kategorie (en)': "'Wood'",
+          Typ: 'generic dataset',
+          Modul: 'A1-A3',
+          'GWPfossil (A2)': '240',
+        }),
+        row({
+          UUID: '55550004-0000-0000-0000-000000000004',
+          'Name (de)': 'Bewehrungsstahl',
+          'Name (en)': 'Reinforcement steel wire',
+          'Kategorie (original)': "'Metalle'",
+          'Kategorie (en)': "'Metals'",
+          Bezugseinheit: 'kg',
+          'Rohdichte (kg/m3)': '7850',
+          Typ: 'generic dataset',
+          Modul: 'A1-A3',
+          'GWPfossil (A2)': '0.64',
+        }),
+      ),
+      { version: 'OBD_MATCH_TEST' },
+    );
     const shares: MaterialQuantity[] = [
       { elementId: 1, ifcType: 'IfcSlab', materialName: 'Concrete - Cast In Situ', quantities: { m3: 5 } },
       { elementId: 2, ifcType: 'IfcColumn', materialName: 'Béton armé C30/37', quantities: { m3: 3 } },

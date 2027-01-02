@@ -1,4 +1,12 @@
 {
+  "costEstimate.detail.perUnit": {
+    "value": "per {unit}",
+    "reason": "The Italian preposition per before a unit symbol matches the English phrasing per {unit}."
+  },
+  "costEstimate.dialog.basisVolume": {
+    "value": "Volume (m³)",
+    "reason": "The Italian quantity-basis option uses Volume with the international SI symbol m³, identical to English."
+  },
   "solarAnalysis.acUnit": {
     "value": "kWh AC",
     "reason": "The Italian solar study retains the international unit notation kWh AC."

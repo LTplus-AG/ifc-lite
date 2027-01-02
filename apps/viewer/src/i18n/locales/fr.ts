@@ -69,6 +69,7 @@ import { pack41Fr } from './fr/pack-41';
 import { commandWordsFr } from './fr/command-words';
 import { storeyManagerFr } from './fr/storey-manager';
 import { lcaPanelFr } from './fr/lca-panel';
+import { costEstimateFr } from './fr/cost-estimate';
 
 export default {
   ...solarReviewFr,
@@ -137,4 +138,5 @@ export default {
   ...fileOpeningFr,
   ...captureValidationRefusalsFr,
   ...paramPanelFr,
+  ...costEstimateFr,
 } satisfies Catalogue;

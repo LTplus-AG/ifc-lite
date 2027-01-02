@@ -3,47 +3,43 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * CostPanel — read-only IFC 5D cost inspector (#4858, parent #4322).
+ * CostPanel — IFC 5D cost inspector & estimate starter (#4858, parent #4322).
  *
- * Consumes the merged read model (#4863 `packages/parser/src/cost-evaluator.ts`)
- * and its SDK/viewer surface (#4867 `apps/viewer/src/sdk/adapters/cost-adapter.ts`)
- * exactly as scripting's `bim.cost` does — no cost arithmetic, currency
- * handling, or cycle detection is reimplemented here.
+ * Consumes the merged read model (`packages/parser/src/cost-evaluator.ts`)
+ * and its SDK/viewer surface (`apps/viewer/src/sdk/adapters/cost-adapter.ts`)
+ * exactly as scripting's `bim.cost` does. When a model has no cost data yet,
+ * renders a full-width empty state matching the 4D schedule pattern (create
+ * estimate first, import CSV second), writing real IFC4/IFC4X3 cost entities
+ * through `createCostStoreBackend` with one-step undo and STEP export.
  *
- * Read-only by design: every action below either selects something in the
- * viewport or reads a value. Nothing here mutates cost data — spreadsheet
- * editing is explicitly out of scope for this issue.
- *
- * Selection is federation-safe: a clicked product/task ref carries its own
- * `modelId` (from `getAssignedTargets`, `lib/cost/cost-tree.ts`) and is
- * translated to a renderer global id via the store's own `toGlobalId`
- * (FederationRegistry-backed) before it reaches the 3D selection channels —
- * never treated as a bare expressId that could collide across models.
- *
- * Teardown: this panel holds no cache of its own — `useCostModels` recomputes
- * straight from the live `models` Map every render. `selectedRef` is a bare
- * ref, never trusted on its own: `selectedEntry` looks it up fresh in the
- * CURRENT `entries` every render, so the instant a model is removed (or
- * "open another model" replaces it), that lookup finds nothing and the
- * `selectedEntry?.graph` guard below falls through to the empty-selection
- * prompt — the detail pane can never render a stale cross-model reference,
- * with no separate effect required to "clear" anything (mutation-tested:
- * an explicit clear-on-removal effect here was provably redundant against
- * this same guard).
+ * Selection is federation-safe: a clicked item resolves its assigned targets
+ * via `getAssignedTargets` and translates them through `FederationRegistry`
+ * (`selectCostTargets`).
  */
 
-import { Coins, Download } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import '@/i18n/catalogues/cost-estimate.register';
+import { Calculator, Coins, Download, Upload } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { useTranslation } from '@/i18n/useTranslation';
 import { buildCostCsvReport } from '@/lib/analysis/export-csv';
+import { getAssignedTargets, type EntityRefLike } from '@/lib/cost/cost-tree';
 import { selectCostTargets } from '@/lib/cost/select-targets';
-import type { EntityRefLike } from '@/lib/cost/cost-tree';
+import { collectCostElementGroups } from '@/lib/cost/cost-estimate-generator';
+import { checkCostAuthoringEligibility } from '@/lib/cost/cost-estimate-writer';
+import { costAuthoringBlockMessage } from './cost/cost-authoring-ui';
 import { downloadFile } from '@/lib/export/download';
 import { trackExportCompleted } from '@/lib/analytics';
+import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, isUnboundedStreamingStore } from '@/store/unboundedStreaming';
+import { getAllModelEntries, getModelForRef } from '@/sdk/adapters/model-compat';
+import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { useAssistantAction } from './assistant/AssistantAction';
+import { CostCsvImportDialog } from './cost/CostCsvImportDialog';
 import { CostDetail } from './cost/CostDetail';
+import { CostEmptyState } from './cost/CostEmptyState';
 import { CostTreeView } from './cost/CostTreeView';
+import { CreateCostEstimateDialog } from './cost/CreateCostEstimateDialog';
 import { useCostBackend } from './cost/useCostBackend';
 import { useCostModels } from './cost/useCostModels';
 
@@ -57,8 +53,56 @@ export function CostPanel({ onClose }: CostPanelProps) {
   const entries = useCostModels();
   const backend = useCostBackend();
 
+  const models = useViewerStore(s => s.models);
+  const ifcDataStore = useViewerStore(s => s.ifcDataStore);
+  const activeModelId = useViewerStore(s => s.activeModelId);
+  const loading = useViewerStore(s => s.loading);
+  const editEnabled = useViewerStore(s => s.editEnabled);
+  const canCollabEdit = useViewerStore(s => s.canCollabEdit);
+  const serverPropertiesRuns = useViewerStore(s => s.serverPropertiesRuns);
+  const mutationViews = useViewerStore(s => s.mutationViews);
+  const mutationVersion = useViewerStore(s => s.mutationVersion);
+
   const [selectedRef, setSelectedRef] = useState<EntityRefLike | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+
+  const hasModel = models.size > 0 || !!ifcDataStore;
+  const targetModelId = activeModelId ?? getAllModelEntries({ models, ifcDataStore })[0]?.[0] ?? null;
+  const targetModel = targetModelId ? getModelForRef({ models, ifcDataStore }, targetModelId) : undefined;
+  const streamed = isUnboundedStreamingStore(targetModel?.ifcDataStore) || hasUnboundedStreamingModel(models);
+
+  const hasAnyCostData = entries.some(entry => entry.graph?.HasCostData === true);
+  const allUnavailable = entries.length > 0 && entries.every(entry => entry.graph === null);
+
+  const eligibility = useMemo(
+    () => checkCostAuthoringEligibility(
+      { editEnabled, canCollabEdit, models, ifcDataStore, serverPropertiesRuns, mutationViews },
+      targetModelId,
+    ),
+    [editEnabled, canCollabEdit, models, ifcDataStore, serverPropertiesRuns, mutationViews, targetModelId],
+  );
+
+  const hasElementsToGroup = useMemo(() => {
+    if (hasAnyCostData || !eligibility.eligible || !targetModel?.ifcDataStore) return true;
+    const normalizedId = normalizeMutationModelId({ models }, eligibility.modelId);
+    const view = mutationViews.get(normalizedId);
+    return collectCostElementGroups(targetModel.ifcDataStore, view, 'class').groups.length > 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion invalidates in-place edits in mutationViews
+  }, [hasAnyCostData, eligibility, targetModel?.ifcDataStore, models, mutationViews, mutationVersion]);
+
+  const blockedMessage = useMemo(() => {
+    if (!hasModel || streamed || allUnavailable) return undefined;
+    if (!eligibility.eligible) {
+      return eligibility.reason.kind === 'no-model' ? undefined : costAuthoringBlockMessage(eligibility, t);
+    }
+    if (!hasElementsToGroup) return t('costEstimate.empty.blockedNoElements');
+    return undefined;
+  }, [hasModel, streamed, allUnavailable, eligibility, hasElementsToGroup, t]);
+
+  const canCreate = eligibility.eligible && hasElementsToGroup;
+  const canImport = eligibility.eligible;
 
   const handleExport = useCallback(() => {
     try {
@@ -72,13 +116,26 @@ export function CostPanel({ onClose }: CostPanelProps) {
     }
   }, [entries, backend]);
 
-  const handleSelectItem = useCallback((_modelId: string, ref: EntityRefLike) => {
+  const handleSelectItem = useCallback((modelId: string, ref: EntityRefLike) => {
     setSelectedRef(ref);
+    const entry = entries.find(e => e.modelId === modelId);
+    if (entry?.graph) {
+      const targets = getAssignedTargets(entry.graph, ref);
+      if (targets.length > 0) selectCostTargets(targets, { frame: false });
+    }
+  }, [entries]);
+
+  const handleSelectTargets = useCallback((refs: EntityRefLike[]) => {
+    selectCostTargets(refs, { frame: true });
   }, []);
 
-  const handleSelectTargets = useCallback((refs: EntityRefLike[]) => { selectCostTargets(refs); }, []);
+  const handleCreatedOrImported = useCallback((modelId: string, firstItemExpressId?: number) => {
+    if (firstItemExpressId !== undefined) {
+      setSelectedRef({ modelId, expressId: firstItemExpressId });
+    }
+  }, []);
 
-  const selectedEntry = selectedRef ? entries.find((e) => e.modelId === selectedRef.modelId) : undefined;
+  const selectedEntry = selectedRef ? entries.find(e => e.modelId === selectedRef.modelId) : undefined;
 
   return (
     <div className="flex h-full flex-col">
@@ -86,30 +143,80 @@ export function CostPanel({ onClose }: CostPanelProps) {
         icon={<Coins />}
         title={t('costPanel.title')}
         actions={[
-          { id: 'cost-export', label: t('costPanel.exportCsv'), icon: <Download className="h-4 w-4" />, onSelect: handleExport,
-            disabled: !entries.some((entry) => (entry.graph?.CostItems.length ?? 0) > 0) },
+          {
+            id: 'cost-create',
+            label: t('costEstimate.actions.create'),
+            icon: <Calculator className="h-4 w-4" />,
+            onSelect: () => setCreateOpen(true),
+            disabled: !canCreate,
+          },
+          {
+            id: 'cost-import',
+            label: t('costEstimate.actions.importCsv'),
+            icon: <Upload className="h-4 w-4" />,
+            onSelect: () => setImportOpen(true),
+            disabled: !canImport,
+          },
+          {
+            id: 'cost-export',
+            label: t('costPanel.exportCsv'),
+            icon: <Download className="h-4 w-4" />,
+            onSelect: handleExport,
+            disabled: !entries.some(entry => (entry.graph?.CostItems.length ?? 0) > 0),
+          },
           assistantAction,
         ]}
         onClose={onClose}
       />
+
       {exportError && <div role="alert" className="px-3 py-1 text-xs text-destructive">{exportError}</div>}
-      <div className="flex flex-1 overflow-hidden">
-        <div className="w-1/2 overflow-y-auto border-r">
-          <CostTreeView entries={entries} selectedRef={selectedRef} onSelectItem={handleSelectItem} />
+
+      <CreateCostEstimateDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        defaultModelId={targetModelId ?? undefined}
+        onCreated={handleCreatedOrImported}
+      />
+      <CostCsvImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        defaultModelId={targetModelId ?? undefined}
+        onImported={handleCreatedOrImported}
+      />
+
+      {!hasAnyCostData ? (
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <CostEmptyState
+            loading={loading}
+            hasModel={hasModel}
+            streamed={streamed}
+            unavailable={allUnavailable}
+            canCreate={canCreate}
+            canImport={canImport}
+            blockedMessage={blockedMessage}
+            onCreate={() => setCreateOpen(true)}
+            onImport={() => setImportOpen(true)}
+          />
         </div>
-        <div className="w-1/2 overflow-y-auto">
-          {selectedRef && selectedEntry?.graph ? (
-            <CostDetail
-              graph={selectedEntry.graph}
-              itemRef={selectedRef}
-              backend={backend}
-              onSelectTargets={handleSelectTargets}
-            />
-          ) : (
-            <div className="p-3 text-xs text-muted-foreground">{t('costPanel.selectPrompt')}</div>
-          )}
+      ) : (
+        <div className="@container flex flex-1 min-h-0 flex-col overflow-hidden @md:flex-row">
+          <div className="max-h-1/2 overflow-y-auto border-b border-border @md:max-h-none @md:w-1/2 @md:border-b-0 @md:border-r">
+            <CostTreeView entries={entries} selectedRef={selectedRef} onSelectItem={handleSelectItem} />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto @md:w-1/2">
+            {selectedRef && selectedEntry?.graph ? (
+              <CostDetail
+                graph={selectedEntry.graph}
+                itemRef={selectedRef}
+                backend={backend}
+                onSelectTargets={handleSelectTargets}
+              />
+            ) : (
+              <div className="p-3 text-xs text-muted-foreground">{t('costPanel.selectPrompt')}</div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

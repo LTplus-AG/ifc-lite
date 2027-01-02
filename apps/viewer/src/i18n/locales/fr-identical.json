@@ -1,4 +1,8 @@
 {
+  "costEstimate.dialog.basisVolume": {
+    "value": "Volume (m³)",
+    "reason": "The French quantity-basis option uses Volume with the international SI symbol m³, identical to English."
+  },
   "solarAnalysis.acUnit": {
     "value": "kWh AC",
     "reason": "The French solar study retains the international unit notation kWh AC."

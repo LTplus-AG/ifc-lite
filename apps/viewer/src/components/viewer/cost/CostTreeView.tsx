@@ -19,8 +19,10 @@
 
 import { AlertTriangle, ChevronDown, ChevronRight, Coins, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import type { CostBackendMethods } from '@ifc-lite/sdk';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n/useTranslation';
+import { formatLocaleNumber } from '@/i18n/intlFormat';
 import {
   buildCostTree,
   classifyCostModel,
@@ -42,23 +44,46 @@ function refEquals(a: EntityRefLike | null, b: EntityRefLike): boolean {
   return !!a && a.modelId === b.modelId && a.expressId === b.expressId;
 }
 
+function formatCompactAmount(locale: string, amount: string | undefined, currency: string | undefined): string | null {
+  if (amount === undefined) return null;
+  const num = Number(amount);
+  const formatted = Number.isFinite(num)
+    ? formatLocaleNumber(locale, num, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : amount;
+  return currency ? `${formatted} ${currency}` : formatted;
+}
+
 function ItemRow({
   node,
   depth,
   modelId,
   selectedRef,
   onSelectItem,
+  backend,
+  graphVersion,
 }: {
   node: CostTreeItemNode;
   depth: number;
   modelId: string;
   selectedRef: EntityRefLike | null;
   onSelectItem: (modelId: string, ref: EntityRefLike) => void;
+  backend: CostBackendMethods;
+  graphVersion: object;
 }) {
   const [expanded, setExpanded] = useState(true);
   const hasChildren = node.children.length > 0;
   const selected = refEquals(selectedRef, node.ref);
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const amountLabel = useMemo(() => {
+    try {
+      const evaluation = backend.evaluateItem(node.ref);
+      return formatCompactAmount(locale, evaluation.Amount, evaluation.Currency);
+    } catch (err) {
+      console.warn('[CostTreeView] cost item evaluation failed', err);
+      return null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- graphVersion triggers re-evaluation when the underlying cost graph changes
+  }, [backend, node.ref, locale, graphVersion]);
   return (
     <div>
       <div
@@ -97,9 +122,12 @@ function ItemRow({
         ) : (
           <span className="w-3 shrink-0" />
         )}
-        <span className="truncate">{node.item.Name || t('costPanel.itemFallbackName', { id: node.ref.expressId })}</span>
+        <span className="min-w-0 flex-1 truncate">{node.item.Name || t('costPanel.itemFallbackName', { id: node.ref.expressId })}</span>
         {node.item.Identification && (
           <span className="shrink-0 text-2xs text-muted-foreground">{node.item.Identification}</span>
+        )}
+        {amountLabel && (
+          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">{amountLabel}</span>
         )}
       </div>
       {hasChildren && expanded && node.children.map((child) => (
@@ -110,6 +138,8 @@ function ItemRow({
           modelId={modelId}
           selectedRef={selectedRef}
           onSelectItem={onSelectItem}
+          backend={backend}
+          graphVersion={graphVersion}
         />
       ))}
     </div>
@@ -194,6 +224,11 @@ function CostGraphTree({
       {tree.schedules.map((schedule) => (
         <div key={`${modelId}:${schedule.ref.expressId}`} className="mb-1">
           <div className="truncate text-2xs font-semibold">{schedule.schedule.Name || t('costPanel.scheduleFallbackName', { id: schedule.ref.expressId })}</div>
+          {schedule.schedule.Description && (
+            <div className="truncate text-2xs text-muted-foreground" title={schedule.schedule.Description}>
+              {schedule.schedule.Description}
+            </div>
+          )}
           {schedule.items.length === 0 ? (
             <div className="pl-4 text-2xs text-muted-foreground">{t('costPanel.noItemsInSchedule')}</div>
           ) : (
@@ -205,6 +240,8 @@ function CostGraphTree({
                 modelId={modelId}
                 selectedRef={selectedRef}
                 onSelectItem={onSelectItem}
+                backend={backend}
+                graphVersion={graph}
               />
             ))
           )}
@@ -221,6 +258,8 @@ function CostGraphTree({
               modelId={modelId}
               selectedRef={selectedRef}
               onSelectItem={onSelectItem}
+              backend={backend}
+              graphVersion={graph}
             />
           ))}
         </div>

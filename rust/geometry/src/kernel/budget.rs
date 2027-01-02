@@ -39,7 +39,7 @@
 
 pub(crate) mod incidence_work;
 mod second_try;
-pub(crate) use second_try::second_try;
+pub(crate) use second_try::{recut_chain, second_try, shared_corners_free};
 #[cfg(test)]
 mod test_profile;
 #[cfg(test)]

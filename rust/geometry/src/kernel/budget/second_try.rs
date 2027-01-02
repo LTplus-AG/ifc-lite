@@ -8,6 +8,12 @@
 //! element has left for its other openings. It is not free either: all second cuts
 //! of an element together may do as much exact and incidence work as the element
 //! itself, and compare [`MOST_PAIRS`] pairs of triangles.
+//!
+//! Chains that are cut again ([`recut_chain`]) have a second allowance of the same size,
+//! one for all chains of an element. So a chain never takes work from the second cuts
+//! after it, whether it succeeds or not (#16102). The exact work of an element is bounded
+//! by its first cuts, its second cuts and its chains, with a cap each, and by the one
+//! refund each of them may get ([`refund`]).
 use super::{begin, incidence_work, refund, restore_counters, snapshot_counters, tripped};
 use std::cell::Cell;
 
@@ -15,25 +21,52 @@ use std::cell::Cell;
 /// kernel lists the pairs whose boxes meet, at 16 bytes each: at most 64 MiB.
 pub(crate) const MOST_PAIRS: usize = 1 << 22;
 
-/// What the second cuts of the current element have used.
+/// What is used of one allowance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Spent {
+pub(super) struct Used {
     exact: u64,
     incidence: u64,
     refunded: u64,
     pairs: usize,
-    active: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Allowance {
+    Cuts,
+    Chains,
+}
+
+/// What the second cuts of the current element have used, and the allowance the
+/// current cut runs on, if it is a second one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Spent {
+    cuts: Used,
+    chains: Used,
+    active: Option<Allowance>,
+}
+
+impl Spent {
+    const NOTHING: Self = {
+        let unused = Used { exact: 0, incidence: 0, refunded: 0, pairs: 0 };
+        Self { cuts: unused, chains: unused, active: None }
+    };
+
+    fn of(&mut self, allowance: Allowance) -> &mut Used {
+        match allowance {
+            Allowance::Cuts => &mut self.cuts,
+            Allowance::Chains => &mut self.chains,
+        }
+    }
 }
 
 thread_local! {
-    pub(super) static SPENT: Cell<Spent> = const {
-        Cell::new(Spent { exact: 0, incidence: 0, refunded: 0, pairs: 0, active: false })
-    };
+    pub(super) static SPENT: Cell<Spent> = const { Cell::new(Spent::NOTHING) };
 }
 
-/// Restores the outer element's counters and persists the active second-try
-/// allowance when an outermost [`second_try`] returns or unwinds.
+/// Restores the outer element's counters and persists what the allowance has left
+/// when an outermost [`second_try`] or a [`recut_chain`] returns or unwinds.
 struct OuterGuard {
+    allowance: Allowance,
     first: (u64, u64, incidence_work::Snapshot),
     first_refunded: u64,
     prev_spent: Spent,
@@ -44,16 +77,11 @@ impl Drop for OuterGuard {
     fn drop(&mut self) {
         if self.in_element {
             let (_, exact, incidence) = snapshot_counters();
-            let pairs = SPENT.with(Cell::get).pairs;
-            SPENT.with(|s| {
-                s.set(Spent {
-                    exact,
-                    incidence: incidence.element(),
-                    refunded: refund::refunded(),
-                    pairs,
-                    active: false,
-                });
-            });
+            let mut spent = SPENT.with(Cell::get);
+            let used = spent.of(self.allowance);
+            *used = Used { exact, incidence: incidence.element(), refunded: refund::refunded(), pairs: used.pairs };
+            spent.active = None;
+            SPENT.with(|s| s.set(spent));
         } else {
             SPENT.with(|s| s.set(self.prev_spent));
         }
@@ -67,31 +95,56 @@ impl Drop for OuterGuard {
 /// element each call has an allowance of its own. Nested calls share the active
 /// second-try counters without resetting them.
 pub(crate) fn second_try<T>(pairs: usize, work: impl FnOnce() -> Option<T>) -> Option<T> {
-    let current = SPENT.with(Cell::get);
-    if current.active {
-        let next_pairs = current.pairs.saturating_add(pairs);
-        if next_pairs > MOST_PAIRS {
-            return None;
-        }
-        SPENT.with(|s| s.set(Spent { pairs: next_pairs, ..current }));
-        begin();
-        return if tripped() { None } else { work() };
+    let mut current = SPENT.with(Cell::get);
+    let Some(active) = current.active else {
+        return outermost(Allowance::Cuts, pairs, work);
+    };
+    let used = current.of(active);
+    used.pairs = used.pairs.saturating_add(pairs);
+    if used.pairs > MOST_PAIRS {
+        return None;
     }
+    SPENT.with(|s| s.set(current));
+    begin();
+    if tripped() { None } else { work() }
+}
 
+/// Runs `work`, a whole chain of cuts made again, on the allowance for chains. `None`
+/// where that is used up, and inside another second cut, whose allowance it would use.
+///
+/// In it, two segments that end in the same corner are not tested against each other and
+/// cost no unit ([`shared_corners_free`]). A first cut charges them as ever, so that no
+/// element gets a different result than before unless a cut of it was refused.
+pub(crate) fn recut_chain<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
+    if SPENT.with(Cell::get).active.is_some() {
+        return None;
+    }
+    outermost(Allowance::Chains, 0, work)
+}
+
+/// Whether the current cut belongs to a [`recut_chain`].
+pub(crate) fn shared_corners_free() -> bool {
+    SPENT.with(Cell::get).active == Some(Allowance::Chains)
+}
+
+fn outermost<T>(allowance: Allowance, pairs: usize, work: impl FnOnce() -> Option<T>) -> Option<T> {
+    let current = SPENT.with(Cell::get);
     let first = snapshot_counters();
     let first_refunded = refund::refunded();
     let in_element = first.2.in_element();
     let mut spent = if in_element { current } else { Spent::default() };
-    let next_pairs = spent.pairs.saturating_add(pairs);
-    if next_pairs > MOST_PAIRS {
+    spent.active = Some(allowance);
+    let used = spent.of(allowance);
+    used.pairs = used.pairs.saturating_add(pairs);
+    if used.pairs > MOST_PAIRS {
         return None;
     }
-    spent.pairs = next_pairs;
-    spent.active = true;
+    let used = *used;
     SPENT.with(|s| s.set(spent));
-    restore_counters((0, spent.exact, first.2.with_element(spent.incidence)));
-    refund::restore(spent.refunded);
+    restore_counters((0, used.exact, first.2.with_element(used.incidence)));
+    refund::restore(used.refunded);
     let _guard = OuterGuard {
+        allowance,
         first,
         first_refunded,
         prev_spent: current,

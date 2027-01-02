@@ -133,3 +133,61 @@ fn nested_second_try_shares_active_counters_and_pairs_14164() {
         assert_eq!(second_try(1, || work(0)), None);
     }
 }
+
+/// Whatever a chain uses, the other second cuts of the element have what they always had.
+#[test]
+fn chains_have_an_allowance_of_their_own_16102() {
+    let _lock = GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let profile = TestProfile::new();
+    profile.set_cap(Some(100));
+    profile.set_element_cap(Some(10));
+    {
+        let _element = enter_element();
+        begin();
+        work(4);
+        // A chain that succeeds, and one that fails at the limit.
+        assert_eq!(recut_chain(|| work(6)), Some(false));
+        assert_eq!(recut_chain(|| { work(6); None::<()> }), None);
+        assert_eq!(recut_chain(|| work(0)), None, "all chains of an element share one allowance");
+        assert_eq!((count(), element_count()), (4, 4));
+        assert_eq!(second_try(MOST_PAIRS, || work(9)), Some(false), "the second cuts still have all of theirs");
+        assert_eq!(second_try(0, || work(1)), Some(true));
+    }
+    {
+        let _element = enter_element();
+        assert_eq!(second_try(0, || work(10)), Some(true));
+        assert_eq!(second_try(0, || work(0)), None);
+        assert_eq!(recut_chain(|| work(9)), Some(false), "nor do they take anything from a chain");
+    }
+    let mut state = ElementState::new();
+    state.with_scope(|| assert_eq!(recut_chain(|| work(10)), Some(true)));
+    state.with_scope(|| {
+        assert_eq!(recut_chain(|| work(0)), None, "kept between polls");
+        assert_eq!(second_try(0, || work(9)), Some(false));
+    });
+}
+
+/// A second cut inside a chain is paid by the chain. A chain inside a second cut is not
+/// cut again: it would take the work from that cut.
+#[test]
+fn a_chain_and_a_second_cut_inside_each_other_16102() {
+    let _lock = GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let profile = TestProfile::new();
+    profile.set_cap(Some(100));
+    profile.set_element_cap(Some(10));
+    let _element = enter_element();
+    let chain = recut_chain(|| {
+        assert!(shared_corners_free());
+        assert_eq!(second_try(MOST_PAIRS, || work(6)), Some(false));
+        assert_eq!(second_try(1, || work(0)), None, "the pairs of a chain are bounded too");
+        Some(element_count())
+    });
+    assert_eq!(chain, Some(6));
+    assert!(!shared_corners_free());
+    let cut = second_try(MOST_PAIRS, || {
+        assert!(!shared_corners_free());
+        assert_eq!(recut_chain(|| work(0)), None);
+        work(9)
+    });
+    assert_eq!(cut, Some(false));
+}

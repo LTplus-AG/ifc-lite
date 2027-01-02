@@ -8,6 +8,7 @@ use super::opening_pairing::Pairing;
 use super::{record_csg_op, BoolFailureReason, BoolOp, ClippingProcessor, GroupCut, GroupReject};
 use crate::error::Result;
 use crate::mesh::Mesh;
+use crate::mesh_check::{signed_volume_about, volume_reference};
 
 impl ClippingProcessor {
     /// Check if two meshes' bounding boxes overlap
@@ -36,6 +37,31 @@ impl ClippingProcessor {
         let overlap_z = open_min.z - eps <= host_max.z && open_max.z + eps >= host_min.z;
 
         overlap_x && overlap_y && overlap_z
+    }
+
+    /// Whether `cutter` provably shares no more than a face with `host`, so that the cut
+    /// would hand back the same solid. A full arrangement over that face removes nothing
+    /// but can use up the work limit of the element, and the cutters after it then fail.
+    ///
+    /// On some axis the cutter's box has to end where the host's begins, or begin where it
+    /// ends. That is compared exactly, as the operands came: no tolerance, and not on the
+    /// kernel's grid, where an overlap below half a step would read as contact. An operand
+    /// that is flat on the axis has no inside there. One that is far enough away for
+    /// [`Self::bounds_overlap`] is not a contact but a miss, and is recorded as that.
+    ///
+    /// The host has to be closed and face outwards. The kernel turns an inverted host and
+    /// re-tessellates an open one, and both can matter to what follows.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn only_touches(host: &Mesh, cutter: &Mesh) -> bool {
+        let (host_min, host_max) = host.bounds();
+        let (cut_min, cut_max) = cutter.bounds();
+        (0..3).any(|k| {
+            host_min[k] < host_max[k]
+                && cut_min[k] < cut_max[k]
+                && (cut_min[k] >= host_max[k] || cut_max[k] <= host_min[k])
+        }) && Self::bounds_overlap(host, cutter)
+            && crate::exact_topology::strict_closed_mesh(host)
+            && signed_volume_about(host, &volume_reference(host)) > 0.0
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -142,3 +168,7 @@ impl ClippingProcessor {
         Ok(result).inspect(|m| self.record_topology_tear(BoolOp::Intersection, m))
     }
 }
+
+#[cfg(test)]
+#[path = "touching_operand_tests.rs"]
+mod touching_tests;

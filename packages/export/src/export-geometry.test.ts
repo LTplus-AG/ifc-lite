@@ -359,6 +359,64 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
       .rejects.toThrow(/length unit/i);
   });
 
+  it('rejects post-meshing GLB assembly failure when project length units are unconfirmed', async () => {
+    const omittedAssignment = new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false))
+        .replace("#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#20),#2);", "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#20),$);"),
+    );
+    const spy = vi.spyOn(GeometryProcessor.prototype, 'exportGlbFromMeshes').mockReturnValueOnce(null);
+    await expect(generateLod1(omittedAssignment)).rejects.toThrow(/length unit/i);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    const deeplyWrapped = new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false))
+        .replace('#2=IFCUNITASSIGNMENT((#13));', '#2=IFCUNITASSIGNMENT((#10));')
+        .replace(
+          "#10=IFCCONVERSIONBASEDUNITWITHOFFSET(#11,.LENGTHUNIT.,'YARD',#12,10.);",
+          "#10=IFCCONVERSIONBASEDUNIT(#11,.LENGTHUNIT.,'CUSTOM',#12);",
+        )
+        .replace(
+          '#12=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.9144),#13);',
+          `#12=IFCMEASUREWITHUNIT(${'IFCLENGTHMEASURE('.repeat(120)}0.3048${')'.repeat(120)},#13);`,
+        ),
+    );
+    spy.mockClear();
+    spy.mockReturnValueOnce(null);
+    await expect(generateLod1(deeplyWrapped)).rejects.toThrow(/length unit/i);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to accurately scaled LOD0 boxes for chained zero-offset conversion units', async () => {
+    const chainedZeroOffset = new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false))
+        .replace('#2=IFCUNITASSIGNMENT((#13));', '#2=IFCUNITASSIGNMENT((#10));')
+        .replace(
+          "#10=IFCCONVERSIONBASEDUNITWITHOFFSET(#11,.LENGTHUNIT.,'YARD',#12,10.);",
+          "#10=IFCCONVERSIONBASEDUNITWITHOFFSET(#11,.LENGTHUNIT.,'TRIPLE',#12,0.);",
+        )
+        .replace(
+          '#12=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.9144),#13);',
+          "#12=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(3.),#14);\n#14=IFCCONVERSIONBASEDUNITWITHOFFSET(#11,.LENGTHUNIT.,'BASE',#15,0.);\n#15=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#13);",
+        ),
+    );
+    const normal = await generateLod1(chainedZeroOffset);
+    expect(normal.meta.status).toBe('ok');
+    const normalMeshes = parseGLBToMeshData(normal.glb);
+    checkWalls(normalMeshes, 0.9144);
+
+    const fallback = await generateLod1(chainedZeroOffset, { __forceMeshingErrorForTest: true });
+    expect(fallback.meta.status).toBe('degraded');
+    expect(fallback.meta.fallback).toBe('boxes_from_lod0');
+    expect(fallback.meta.failedElements).toEqual(ids);
+    const fallbackMeshes = parseGLBToMeshData(fallback.glb);
+    checkFallbackBoxCentres(fallbackMeshes, normalMeshes, 0.9144);
+    const firstBox = fallbackMeshes.find(m => m.expressId === ids[0])!;
+    const firstCentre = meshWorldBounds(firstBox).map(([lo, hi]) => 0.5 * (lo + hi));
+    expect(firstCentre[0]).toBeCloseTo(9.144, 5);
+    expect(firstCentre[1]).toBeCloseTo(27.432, 5);
+    expect(firstCentre[2]).toBeCloseTo(-18.288, 5);
+  });
+
   it('explains why a refused file cannot be simplified', async () => {
     const session = new DemeshSession(fixture(walls, true));
     try {

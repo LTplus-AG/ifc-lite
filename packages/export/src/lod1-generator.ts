@@ -5,7 +5,7 @@
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { collectExportMeshes, ExportGeometryError } from './export-geometry.js';
-import { extractProjectUnits, resolveLengthUnit, scanIfcEntities, type EntityRef } from '@ifc-lite/parser';
+import { resolveLengthUnit, scanIfcEntities, type EntityRef } from '@ifc-lite/parser';
 import { ifcToViewerAxes, renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 import { extractGlbMapping } from './glb.js';
 import { generateLod0 } from './lod0-generator.js';
@@ -133,8 +133,7 @@ async function everyProjectHasConfirmedLengthUnit(buffer: ArrayBuffer): Promise<
     const index = { byId, byType: new Map([['IFCPROJECT', projectIds]]) };
     return projectIds.every((projectId) => {
       const unit = resolveLengthUnit(source, index, projectId, undefined, () => {});
-      return unit.source === 'declared' && !unit.unusableFactor && Number.isFinite(unit.scale) && unit.scale > 0
-        && !extractProjectUnits(source, index, projectId).isUnreadable('LENGTHUNIT');
+      return unit.source === 'declared' && !unit.unusableFactor && Number.isFinite(unit.scale) && unit.scale > 0;
     });
   } catch {
     // swallow-ok: fail closed — any unit-read error leaves length units unconfirmed.
@@ -149,7 +148,6 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
 
   const notes: string[] = [];
   let unitRefused = false;
-  let unitConfirmed = false;
   const buffer = toIfcArrayBuffer(input);
 
   try {
@@ -165,7 +163,6 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
       await gp.ensureExtras();
       const geom = await collectExportMeshes(gp, new Uint8Array(buffer));
       unitRefused = geom.unitRefused;
-      unitConfirmed = !unitRefused && (geom.meshes.length > 0 || geom.coordinateInfo !== undefined);
       if (unitRefused) notes.push('A project has an unusable length unit.');
 
       // Assemble the GLB in Rust over the meshes (no re-meshing); extractGlbMapping
@@ -213,7 +210,7 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
     if (unitRefused) {
       throw new ExportGeometryError('Meshing failed on a file with an unusable IFC length unit.', { cause: e });
     }
-    if (!unitConfirmed && !(await everyProjectHasConfirmedLengthUnit(buffer))) {
+    if (!(await everyProjectHasConfirmedLengthUnit(buffer))) {
       throw new ExportGeometryError('Meshing failed without a confirmed usable IFC length unit.', { cause: e });
     }
     // Full failure => mandatory fallback GLB from LOD0 bboxes

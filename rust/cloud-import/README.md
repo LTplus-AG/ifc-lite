@@ -1,5 +1,7 @@
 # IFC-Lite cloud import
 
+> **Internal crate for maintainers and self-host operators (not published to crates.io).** Invoked by [`apps/autodesk-service`](../../apps/autodesk-service/README.md) for Autodesk Forma imports.
+
 Native Rust conversion of an immutable Autodesk Forma element snapshot into IFCX. The service fetches authorized elements and bounded GLB blobs into a private workspace; this converter performs the domain normalization. Run `cargo build --release -p ifc-lite-cloud-import`, then configure `AUTODESK_FORMA_CONVERTER` with the binary's absolute path.
 
 Usage: `ifc-lite-cloud-import snapshot.json model.ifcx <max-output-bytes>`. The manifest contains `revisionId`, `elements`, `site` and a `blobs` map from blob ID to a basename in the manifest directory. It contains no OAuth token. External GLB buffers and filesystem traversal are rejected. Iterative walks bound depth, cycles, occurrences and vertex counts. Occurrence source payloads are reserved against the output budget before queueing, and IFCX records stream through the same hard byte limit. Selection supports mesh-name equality and prefixes, including older `id` links.

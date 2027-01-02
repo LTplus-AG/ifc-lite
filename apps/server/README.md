@@ -1,5 +1,7 @@
 # IFC-Lite server
 
+> **How to run the server:** for quick local runs use `npx @ifc-lite/server-bin`; for production use Docker; build from source here (always with `--profile server-release`) only for development or custom builds. Connect from JavaScript/TypeScript with `@ifc-lite/server-client`. See the [server guide](../../docs/guide/server.md).
+
 ## Run the HTTP server
 
 From the repository root, start the processing server with a nonempty

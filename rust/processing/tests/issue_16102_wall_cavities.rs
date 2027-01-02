@@ -52,16 +52,18 @@ fn cavity_as_deep_as_its_layer() {
 #[test]
 fn a_recess_that_leaves_a_millimetre_of_finish_opens_rvt01_6934() {
     let bytes = ifc_lite_testkit::fixture_bytes_or_skip!("various/rvt01.ifc");
-    // The direction along the wall.
+    // The direction along the wall, in the world. The meshes are in the axes of the site.
     let along = [-0.742_920_945_366_950_97, 0.669_379_166_791_943_09];
     let request = ProcessingRequest::full_pass().ids(Some(Arc::new([6934].into())));
     for (skip, drawn) in [(true, 3.062), (false, 3.042)] {
         let result = process(&bytes, &request.clone().skip_voids(skip), &mut ());
         assert_eq!((result.meshes.len(), result.stats.total_csg_failures), (3, 0), "without openings: {skip}");
-        let at: Vec<f64> = result.meshes[1]
+        let (to_world, finish) = (result.frame.world_mapper(), &result.meshes[1]);
+        let at: Vec<f64> = finish
             .positions
             .chunks_exact(3)
-            .map(|p| f64::from(p[0]) * along[0] + f64::from(p[1]) * along[1])
+            .map(|p| to_world(std::array::from_fn(|k| f64::from(p[k]) + finish.origin[k])))
+            .map(|p| p[0] * along[0] + p[1] * along[1])
             .collect();
         let length = at.iter().copied().fold(f64::MIN, f64::max) - at.iter().copied().fold(f64::MAX, f64::min);
         assert!((length - drawn).abs() < 1.0e-4, "{length} m long instead of {drawn}, without openings: {skip}");

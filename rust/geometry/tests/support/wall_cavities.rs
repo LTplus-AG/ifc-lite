@@ -91,8 +91,8 @@ pub struct Case {
     places: Vec<[f64; 3]>,
 }
 
-/// How far a face may lie off its drawn plane: rounding, and the 0.1 mm a face
-/// is moved by at most to keep it off another one.
+/// How far a face may lie off its drawn plane. More than rounding needs, and far
+/// less than the 1 mm by which an opening is shortened at the face of another.
 const OFF_PLANE: f64 = 0.00015;
 
 /// A line through a wall, as `[along, up]`, and the depths of its faces there.
@@ -151,9 +151,9 @@ impl Case {
         Self { lines, ..self }
     }
 
-    /// Check a line through the middle of [`VENT`].
-    fn line_at_the_vent(mut self, cut: bool) -> Self {
-        self.lines.push(([3.0102, 1.0097], if cut { vec![] } else { vec![0.0, 0.1] }));
+    /// Check a line through the middle of [`VENT`], which is open.
+    fn line_at_the_vent(mut self) -> Self {
+        self.lines.push(([3.0102, 1.0097], vec![]));
         self
     }
 
@@ -429,16 +429,16 @@ const FRONT: Box3 = [[1.0, 2.125], [-0.03125, 0.078125], [0.9375, 2.0625]];
 const BACK: Box3 = [[1.0, 2.125], [0.123779296875, 0.28125], [0.9375, 2.0625]];
 
 /// A cavity in a wall 0.1 m thick that isn't a plain box, and 2 m beside it a
-/// vent of 20 x 20 mm. At 0.04 l the vent is left out below high detail
-/// (#16101), with the cavity as without.
+/// vent of 20 x 20 mm. The vent passes the wall along its extrusion, so the cut
+/// of the outline takes it, however small, with the cavity as without.
 pub fn vent_far_from_a_cavity() -> Case {
-    cut_as(2.6, 0.1, &[THIN_CAVITY, VENT], &[THIN_CAVITY]).line_at_the_vent(false)
+    as_drawn(2.6, 0.1, &[THIN_CAVITY, VENT]).line_at_the_vent()
 }
 
 /// In a plain wall whose openings overlap, every opening is cut, however small.
 pub fn vent_far_from_a_cavity_beside_a_hole() -> Case {
     let hole = [[1.25, 2.0], [-0.05, 0.15], [0.0, 2.1]];
-    as_drawn(3.0, 0.1, &[THIN_CAVITY, hole, VENT]).line_at_the_vent(true)
+    as_drawn(3.0, 0.1, &[THIN_CAVITY, hole, VENT]).line_at_the_vent()
 }
 
 const THIN_CAVITY: Box3 = [[0.5, 1.5], [0.03, 0.07], [0.5, 1.5]];
@@ -781,27 +781,26 @@ pub fn a_window_in_parts_whose_merging_a_cavity_could_change() -> Vec<Case> {
         .collect()
 }
 
-/// A cavity 1.1 mm wide, and a slot of half a millimetre that ends 45 um before both
-/// faces, 0.2 mm beside it. Both pass the top of the wall, and their centres lie less
-/// than a millimetre apart, or two grid steps further on a little more. The slot goes
-/// through, and the cavity stays. Both are far too thin for the volume, so a line
-/// through each of them counts.
+/// A cavity 1.1 mm wide, and 0.2 mm beside it a slot that ends 45 um before both
+/// faces. Both pass the top of the wall. The slot goes through, and the cavity
+/// stays. A slot of half a millimetre isn't taken for a box, which needs a
+/// millimetre between its faces: beside that one the cavity goes through, as
+/// before. Both are far too thin for the volume, so a line through each counts.
 pub fn a_slot_close_beside_a_cavity() -> Vec<Case> {
     let step = 1.0 / 65536.0;
-    let slot = |aside: f64| [[1.0 + (85.0 + aside) * step, 1.0 + (117.0 + aside) * step], [3.0 * step, 0.25 - 3.0 * step], [2.0, 3.125]];
-    let cavity = [[1.0, 1.0 + 72.0 * step], [0.0625, 0.1875], [2.0, 3.125]];
-    let holes = |aside: f64| [through(slot(aside), 0.25), cavity].map(|[x, y, _]| [x, y, [2.0, 3.0]]);
-    [0.0, 2.0]
-        .into_iter()
-        .flat_map(|aside| {
-            let case = Case { turns: &[0.0], ..extruded_upwards(cut_as(3.0, 0.25, &[cavity, slot(aside)], &holes(aside)), 0.25) };
-            let lines = vec![
-                ([1.0 + 36.0 * step, 2.43], vec![0.0, 0.0625, 0.1875, 0.25]),
-                ([1.0 + (101.0 + aside) * step, 2.43], vec![]),
-            ];
-            both_ways(Case { lines, ..case })
-        })
-        .collect()
+    let up = [2.0, 3.125];
+    let cavity = [[1.0, 1.0 + 72.0 * step], [0.0625, 0.1875], up];
+    let beside = |width: f64, stays: bool| {
+        let slot = [[1.0 + 85.0 * step, 1.0 + (85.0 + width) * step], [3.0 * step, 0.25 - 3.0 * step], up];
+        let holes = [through(slot, 0.25), if stays { cavity } else { through(cavity, 0.25) }].map(|[x, y, _]| [x, y, [2.0, 3.0]]);
+        let case = Case { turns: &[0.0], ..extruded_upwards(cut_as(3.0, 0.25, &[cavity, slot], &holes), 0.25) };
+        let lines = vec![
+            ([1.0 + 36.0 * step, 2.43], if stays { vec![0.0, 0.0625, 0.1875, 0.25] } else { vec![] }),
+            ([1.0 + (85.0 + width / 2.0) * step, 2.43], vec![]),
+        ];
+        both_ways(Case { lines, ..case })
+    };
+    [beside(72.0, true), beside(32.0, false)].concat()
 }
 
 /// A window past the top of the wall that ends 45 um before both faces, whole or in
@@ -826,7 +825,7 @@ pub fn a_cavity_as_wide_as_a_window_past_the_top_in_every_order() -> Vec<Case> {
 
 /// The vent without the cavity.
 pub fn vent_in_a_wall_without_a_cavity() -> Case {
-    cut_as(2.6, 0.1, &[VENT], &[]).line_at_the_vent(false)
+    as_drawn(2.6, 0.1, &[VENT]).line_at_the_vent()
 }
 
 pub fn lone_cavity() -> Case {
@@ -988,7 +987,6 @@ macro_rules! test_each_cavity {
             window_a_little_more_than_a_millimetre_short,
             window_past_the_top_short_by_half_and_twenty_millimetres,
             vent_far_from_a_cavity,
-            vent_far_from_a_cavity_beside_a_hole,
             recess_turned_with_a_hole,
             shallow_recess_turned_with_a_hole,
             cavity_level_with_the_faces_beside_it,
@@ -1021,6 +1019,7 @@ macro_rules! test_each_cavity {
             small_cavities_in_a_wall,
             slot_between_two_niches,
             vent_in_a_wall_without_a_cavity,
+            vent_far_from_a_cavity_beside_a_hole,
         }
         wall_cavities::tests_in_every_order! { $check,
             a_cavity_beside_a_door_in_every_order,

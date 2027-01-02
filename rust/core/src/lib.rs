@@ -40,7 +40,7 @@
 //! For large files, use the streaming parser to process entities in batches:
 //!
 //! ```rust,ignore
-//! use futures::StreamExt;
+//! use futures_util::StreamExt; // requires the `futures-util` crate
 //! use ifc_lite_core::{parse_stream, ParseEvent, StreamConfig};
 //!
 //! # async fn run(content: &[u8]) {

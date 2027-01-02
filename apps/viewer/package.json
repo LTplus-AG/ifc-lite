@@ -140,7 +140,7 @@
     "proj4": "^2.23.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-grid-layout": "^2.3.0",
+    "react-grid-layout": "^3.1.0",
     "react-markdown": "^10.1.0",
     "react-resizable-panels": "4.27.5",
     "remark-gfm": "^4.0.0",

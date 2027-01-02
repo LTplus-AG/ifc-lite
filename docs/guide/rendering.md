@@ -670,6 +670,11 @@ new point, and prepare again when it is false. Instanced occurrences read back a
 decoded shards are expanded with `materializeShardOccurrences(shard, modelIndex, keyPrefix)`,
 the same preparation an upload uses, then placed like flat pieces.
 
+!!! note "Switching to another building"
+    Call `renderer.getScene().clear()` before you load a different building.
+    `clearFlatGeometry()` is for rebuilding the same model: it keeps the old
+    extent, so `fitToView()` would frame both places.
+
 ### Rebuilding a released scene
 
 When the scene must be rebuilt (a content reload: realign, rebase, collaboration),

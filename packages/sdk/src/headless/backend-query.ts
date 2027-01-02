@@ -24,9 +24,7 @@ import {
   extractDocumentsOnDemand,
   extractMaterialsOnDemand,
   extractRelationshipsOnDemand,
-  extractExactRelatedIds,
   expandTypes,
-  QUERY_REL_TYPE_MAP,
   isQueryableObjectType,
 } from '@ifc-lite/parser';
 import { attributeNamesForSchema } from './schema-tables.js';
@@ -34,8 +32,9 @@ import { EntityNode } from '@ifc-lite/query';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 
 import type { CreatedEntity, PendingOverlay } from './overlay.js';
+import { createOverlayReadScope } from './overlay-cache.js';
 import { authoredValue } from './authored-attribute-value.js';
-import { foldRelationshipRows, relatedDecompositionRefs } from './backend-query-relationships.js';
+import { foldRelationshipRows, relatedDecompositionRefs, relatedEntityRefs } from './backend-query-relationships.js';
 import { createTypePropertiesReader } from './backend-query-type-properties.js';
 import { iterateQueryCandidates, validatePagination } from './backend-query-fast.js';
 import { filterQueryCandidates } from './backend-query-filter.js';
@@ -47,6 +46,7 @@ export { expandTypes };
 
 const QUERY_REVISION_SYMBOL = Symbol.for('ifc-lite.query.mutationRevision');
 const QUERY_DECOMPOSITION_SYMBOL = Symbol.for('ifc-lite.query.decompositionRelated');
+const QUERY_READ_SCOPE_SYMBOL = Symbol.for('ifc-lite.query.readScope');
 
 /** Shared predicate for unfiltered headless object queries. */
 export const isProductType = isQueryableObjectType;
@@ -83,6 +83,7 @@ export function createQueryAdapter(
   const PaginationError = options.paginationError ?? Error;
   const normalizeTypePropertyValue = options.normalizeTypePropertyValue ??
     ((value: unknown) => value as string | number | boolean | null);
+  const readScope = createOverlayReadScope(store, overlay, mutationView);
   /** The mutation view, only once it holds edits: an untouched session reads the store as parsed. */
   function liveView(): MutablePropertyView | undefined {
     const view = mutationView();
@@ -90,7 +91,7 @@ export function createQueryAdapter(
   }
 
   function entityData(ref: EntityRef): EntityData | null {
-    const pending = overlay();
+    const pending = readScope.overlay();
     if (pending?.deleted.has(ref.expressId)) return null;
     const created = pending?.createdEntity(ref.expressId);
     if (created) {
@@ -155,7 +156,7 @@ export function createQueryAdapter(
     // `captured` lets a caller that already has the overlay pass it in rather
     // than have it rebuilt per entity — the filter loop in `entities()` runs
     // this once per candidate row.
-    const pending = captured !== undefined ? captured : overlay();
+    const pending = captured !== undefined ? captured : readScope.overlay();
     // An entity this session deleted answers nothing, as `entityData` and
     // `entities` already have it answer nothing (#2014 review).
     if (pending?.deleted.has(ref.expressId)) return [];
@@ -172,7 +173,7 @@ export function createQueryAdapter(
   }
 
   function quantities(ref: EntityRef): QuantitySetData[] {
-    const pending = overlay();
+    const pending = readScope.overlay();
     if (pending?.deleted.has(ref.expressId)) return [];
     const mapQuantity = createStoreQuantityMapper(store, pending ? liveView() : null);
     const qsets = pending
@@ -185,7 +186,7 @@ export function createQueryAdapter(
   }
 
   function attributes(ref: EntityRef): EntityAttributeData[] {
-    const pending = overlay();
+    const pending = readScope.overlay();
     if (pending?.deleted.has(ref.expressId)) return [];
     const created = pending?.createdEntity(ref.expressId);
     const base = created
@@ -244,7 +245,7 @@ export function createQueryAdapter(
 
   const adapter: QueryBackendMethods = {
     entities(descriptor: QueryDescriptor): EntityData[] {
-      const pending = overlay();
+      const pending = readScope.overlay();
       const requested = descriptor.types && descriptor.types.length > 0
         ? expandTypes(descriptor.types, store.schemaVersion)
         : null;
@@ -305,7 +306,7 @@ export function createQueryAdapter(
     properties: (ref: EntityRef) => properties(ref),
     quantities,
     entityUnits(ref: EntityRef) {
-      const pending = overlay();
+      const pending = readScope.overlay();
       if (pending?.deleted.has(ref.expressId)) return null;
       return createEntityUnitsResolver(store, liveView())(ref.expressId);
     },
@@ -322,10 +323,12 @@ export function createQueryAdapter(
       return extractDocumentsOnDemand(store, ref.expressId, liveView());
     },
     relationships(ref: EntityRef): EntityRelationshipsData {
-      const result = extractRelationshipsOnDemand(store, ref.expressId);
-      const pending = overlay();
-      if (!pending) return result;
-      return foldRelationshipRows(result, pending, ref, entityData);
+      return readScope.run(() => {
+        const result = extractRelationshipsOnDemand(store, ref.expressId);
+        const pending = readScope.overlay();
+        if (!pending) return result;
+        return foldRelationshipRows(result, pending, ref, entityData);
+      });
     },
     /**
      * Containment, aggregation and typing, with the session's queued edits
@@ -354,36 +357,22 @@ export function createQueryAdapter(
      * its parts); `inverse` walks back.
      */
     related(ref: EntityRef, relType: string, direction: 'forward' | 'inverse'): EntityRef[] {
-      const relEnum = QUERY_REL_TYPE_MAP[relType];
-      if (relEnum === undefined) return [];
-      const pending = overlay();
-      // A deleted entity relates to nothing (#2014 review).
-      if (pending?.deleted.has(ref.expressId)) return [];
-      const out: number[] = [];
-      const seen = new Set<number>();
-      const take = (expressId: number): void => {
-        if (pending?.deleted.has(expressId) || seen.has(expressId)) return;
-        seen.add(expressId);
-        out.push(expressId);
-      };
-      const isDeleted = pending
-        ? (id: number) => pending.deleted.has(id) || pending.supersededRelationshipIds.has(id)
-        : () => false;
-      for (const id of extractExactRelatedIds(store, ref.expressId, relType, direction, isDeleted)) take(id);
-      for (const edge of pending?.relationshipEdges(ref.expressId, relType) ?? []) {
-        if (edge.direction === direction) take(edge.targetId);
-      }
-      return out.map((expressId: number) => ({ modelId: ref.modelId, expressId }));
+      return relatedEntityRefs(store, readScope.overlay(), ref, relType, direction);
     },
   };
   Object.defineProperty(adapter, QUERY_REVISION_SYMBOL, {
-    value: () => mutationView()?.getMutationRevision?.() ?? -1,
+    value: () => readScope.revision(),
     enumerable: false,
     configurable: true,
   });
   Object.defineProperty(adapter, QUERY_DECOMPOSITION_SYMBOL, {
     value: (ref: EntityRef, direction: 'forward' | 'inverse') =>
-      relatedDecompositionRefs(store, overlay(), ref, direction),
+      relatedDecompositionRefs(store, readScope.overlay(), ref, direction),
+    enumerable: false,
+    configurable: true,
+  });
+  Object.defineProperty(adapter, QUERY_READ_SCOPE_SYMBOL, {
+    value: readScope.run,
     enumerable: false,
     configurable: true,
   });

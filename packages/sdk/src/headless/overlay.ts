@@ -42,6 +42,7 @@ import {
 } from '@ifc-lite/parser';
 import { literalText, sealMark, sealNamedText, unsealMark } from './authored-attribute-value.js';
 import { effectiveSourceIds, pendingEntityMembership } from './effective-entity-membership.js';
+import { getOrCreateCachedOverlay } from './overlay-cache.js';
 /** An entity that exists only in the overlay (`entity_create`). */
 export interface CreatedEntity {
   expressId: number;
@@ -135,24 +136,10 @@ export function pendingOverlay(model: { backend: { pendingOverlay(): PendingOver
  * query adapter, so it cannot go through `pendingOverlay` — that would need a
  * `LoadedModel`, which is the registry entry wrapped *around* the backend.
  */
-const cachedViewOverlays = new WeakMap<MutablePropertyView, { readonly store: IfcDataStore; readonly revision: number; readonly overlay: ViewOverlay }>();
-
 export function overlayFromView(view: MutablePropertyView | null, store: IfcDataStore): PendingOverlay | null {
-  if (!view || !view.hasPendingChanges()) {
-    if (view) cachedViewOverlays.delete(view);
-    return null;
-  }
-  const revision = view.getMutationRevision?.();
-  if (typeof revision === 'number' && Number.isFinite(revision)) {
-    const cached = cachedViewOverlays.get(view);
-    if (cached && cached.store === store && cached.revision === revision) return cached.overlay;
-    const overlay = new ViewOverlay(view, store);
-    cachedViewOverlays.set(view, { store, revision, overlay });
-    return overlay;
-  }
-  return new ViewOverlay(view, store);
+  return getOrCreateCachedOverlay(view, store, (liveView, liveStore) => new ViewOverlay(liveView, liveStore));
 }
-/** Lazy overlay reader cached per `(view, store, revision)` via `getMutationRevision()`. */
+/** Lazy overlay reader cached per `(view, store)` and invalidated on mutation revisions or escaped attribute edits. */
 class ViewOverlay implements PendingOverlay {
   private readonly view: MutablePropertyView;
   private readonly store: IfcDataStore;

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RelationshipType } from '@ifc-lite/data';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { extractExactRelatedIds, QUERY_REL_TYPE_MAP, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityData, EntityRef, EntityRelationshipsData } from '../index.js';
 import type { PendingOverlay } from './overlay.js';
 
@@ -105,4 +105,33 @@ export function relatedDecompositionRefs(
     }
   }
   return out.map((expressId) => ({ modelId: ref.modelId, expressId }));
+}
+
+/** Resolve one IFC relationship type with tombstones, retypes, and overlay edges folded in. */
+export function relatedEntityRefs(
+  store: IfcDataStore,
+  pending: PendingOverlay | null,
+  ref: EntityRef,
+  relType: string,
+  direction: 'forward' | 'inverse',
+): EntityRef[] {
+  const relEnum = QUERY_REL_TYPE_MAP[relType];
+  if (relEnum === undefined) return [];
+  // A deleted entity relates to nothing (#2014 review).
+  if (pending?.deleted.has(ref.expressId)) return [];
+  const out: number[] = [];
+  const seen = new Set<number>();
+  const take = (expressId: number): void => {
+    if (pending?.deleted.has(expressId) || seen.has(expressId)) return;
+    seen.add(expressId);
+    out.push(expressId);
+  };
+  const isDeleted = pending
+    ? (id: number) => pending.deleted.has(id) || pending.supersededRelationshipIds.has(id)
+    : () => false;
+  for (const id of extractExactRelatedIds(store, ref.expressId, relType, direction, isDeleted)) take(id);
+  for (const edge of pending?.relationshipEdges(ref.expressId, relType) ?? []) {
+    if (edge.direction === direction) take(edge.targetId);
+  }
+  return out.map((expressId: number) => ({ modelId: ref.modelId, expressId }));
 }

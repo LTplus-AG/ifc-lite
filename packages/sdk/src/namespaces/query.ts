@@ -23,6 +23,7 @@ import type {
 } from '../types.js';
 
 const QUERY_DECOMPOSITION_SYMBOL = Symbol.for('ifc-lite.query.decompositionRelated');
+const QUERY_READ_SCOPE_SYMBOL = Symbol.for('ifc-lite.query.readScope');
 
 /**
  * Chainable query builder — collects filters, executes on terminal call.
@@ -210,13 +211,20 @@ export class QueryReader {
 
   /** Get related entities by IFC relationship type */
   related(ref: EntityRef, relType: string, direction: 'forward' | 'inverse'): EntityData[] {
-    const refs = this.backend.query.related(ref, relType, direction);
-    const result: EntityData[] = [];
-    for (const r of refs) {
-      const data = this.backend.query.entityData(r);
-      if (data) result.push(data);
-    }
-    return result;
+    return this.withReadScope(() => {
+      const refs = this.backend.query.related(ref, relType, direction);
+      const result: EntityData[] = [];
+      for (const r of refs) {
+        const data = this.backend.query.entityData(r);
+        if (data) result.push(data);
+      }
+      return result;
+    });
+  }
+
+  private withReadScope<T>(fn: () => T): T {
+    const scope: unknown = Reflect.get(this.backend.query, QUERY_READ_SCOPE_SYMBOL);
+    return typeof scope === 'function' ? (scope as <R>(run: () => R) => R)(fn) : fn();
   }
 
   private decompositionRefs(ref: EntityRef, direction: 'forward' | 'inverse'): EntityRef[] {
@@ -264,8 +272,10 @@ export class QueryReader {
 
   /** IfcRelContainedInSpatialStructure (inverse) — what spatial element contains this entity */
   containedIn(ref: EntityRef): EntityData | null {
-    const refs = this.backend.query.related(ref, 'IfcRelContainedInSpatialStructure', 'inverse');
-    return this.spatialReach.pickPreferredRef(ref, refs, 'containedIn');
+    return this.withReadScope(() => {
+      const refs = this.backend.query.related(ref, 'IfcRelContainedInSpatialStructure', 'inverse');
+      return this.spatialReach.pickPreferredRef(ref, refs, 'containedIn');
+    });
   }
 
   /** IfcRelContainedInSpatialStructure (forward) — elements contained in this spatial element */
@@ -275,18 +285,22 @@ export class QueryReader {
 
   /** IfcRelAggregates / IfcRelNests (inverse) — the whole that this entity is a part of */
   decomposedBy(ref: EntityRef): EntityData | null {
-    const refs = this.decompositionRefs(ref, 'inverse');
-    return this.spatialReach.pickPreferredRef(ref, refs, 'decomposedBy');
+    return this.withReadScope(() => {
+      const refs = this.decompositionRefs(ref, 'inverse');
+      return this.spatialReach.pickPreferredRef(ref, refs, 'decomposedBy');
+    });
   }
 
   /** IfcRelAggregates / IfcRelNests (forward) — parts of this entity */
   decomposes(ref: EntityRef): EntityData[] {
-    const result: EntityData[] = [];
-    for (const related of this.decompositionRefs(ref, 'forward')) {
-      const data = this.backend.query.entityData(related);
-      if (data) result.push(data);
-    }
-    return result;
+    return this.withReadScope(() => {
+      const result: EntityData[] = [];
+      for (const related of this.decompositionRefs(ref, 'forward')) {
+        const data = this.backend.query.entityData(related);
+        if (data) result.push(data);
+      }
+      return result;
+    });
   }
 
   /** Canonical upward parent: spatial structures follow decomposition before containment (`spatial-hierarchy-canonical-parent.ts`); `IfcProject` is terminal. */
@@ -301,31 +315,35 @@ export class QueryReader {
 
   /** Navigate up to the building storey */
   storey(ref: EntityRef): EntityData | null {
-    let current = this.entity(ref);
-    const visited = new Set<string>();
-    while (current) {
-      const key = `${current.ref.modelId}:${current.ref.expressId}`;
-      if (visited.has(key)) break;
-      visited.add(key);
-      if (current.type === 'IfcBuildingStorey') return current;
-      current = this.parentOf(current);
-    }
-    return null;
+    return this.withReadScope(() => {
+      let current = this.entity(ref);
+      const visited = new Set<string>();
+      while (current) {
+        const key = `${current.ref.modelId}:${current.ref.expressId}`;
+        if (visited.has(key)) break;
+        visited.add(key);
+        if (current.type === 'IfcBuildingStorey') return current;
+        current = this.parentOf(current);
+      }
+      return null;
+    });
   }
 
   /** Walk the spatial/aggregation chain from an entity up to the root */
   path(ref: EntityRef): EntityData[] {
-    const result: EntityData[] = [];
-    let current = this.entity(ref);
-    const visited = new Set<string>();
-    while (current) {
-      const key = `${current.ref.modelId}:${current.ref.expressId}`;
-      if (visited.has(key)) break;
-      visited.add(key);
-      result.push(current);
-      current = this.parentOf(current);
-    }
-    return result.reverse();
+    return this.withReadScope(() => {
+      const result: EntityData[] = [];
+      let current = this.entity(ref);
+      const visited = new Set<string>();
+      while (current) {
+        const key = `${current.ref.modelId}:${current.ref.expressId}`;
+        if (visited.has(key)) break;
+        visited.add(key);
+        result.push(current);
+        current = this.parentOf(current);
+      }
+      return result.reverse();
+    });
   }
 
   /** Get all storeys across the current model scope */

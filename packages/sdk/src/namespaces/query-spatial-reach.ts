@@ -22,6 +22,7 @@ import { IfcTypeEnum, IfcTypeEnumFromString, isSpatialStructureType } from '@ifc
 import type { BimBackend, EntityData, EntityRef } from '../types.js';
 
 const QUERY_REVISION_SYMBOL = Symbol.for('ifc-lite.query.mutationRevision');
+const QUERY_READ_SCOPE_SYMBOL = Symbol.for('ifc-lite.query.readScope');
 
 interface ReachState {
   reachesProject: boolean;
@@ -81,11 +82,14 @@ export class SpatialReachResolver {
     const revFn: unknown = Reflect.get(this.query, QUERY_REVISION_SYMBOL);
     if (typeof revFn === 'function') {
       const revision = Number(revFn());
-      if (this.reachCache?.revision === revision) {
+      if (Number.isFinite(revision)) {
+        if (this.reachCache?.revision === revision) {
+          return { cache: this.reachCache, persistent: true };
+        }
+        this.reachCache = createCache(revision);
         return { cache: this.reachCache, persistent: true };
       }
-      this.reachCache = createCache(revision);
-      return { cache: this.reachCache, persistent: true };
+      this.reachCache = null;
     }
     return { cache: createCache(-1), persistent: false };
   }
@@ -332,6 +336,17 @@ export class SpatialReachResolver {
   ): EntityData | null {
     if (refs.length === 0) return null;
     if (refs.length === 1) return this.query.entityData(refs[0]);
+    const scope: unknown = Reflect.get(this.query, QUERY_READ_SCOPE_SYMBOL);
+    return typeof scope === 'function'
+      ? (scope as <T>(run: () => T) => T)(() => this.pickPreferredRefInScope(origin, refs, kind))
+      : this.pickPreferredRefInScope(origin, refs, kind);
+  }
+
+  private pickPreferredRefInScope(
+    origin: EntityRef,
+    refs: EntityRef[],
+    kind: 'containedIn' | 'decomposedBy',
+  ): EntityData | null {
 
     const { cache, persistent } = this.getReachCache();
     const originKey = refKey(origin);

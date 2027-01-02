@@ -6,9 +6,10 @@ import type { EntityBoundsInput, IDSReportInput } from '@ifc-lite/bcf';
 import { isSpatialStructureTypeName } from '@ifc-lite/data';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
+import { worldBoxToRenderFrame } from '@/lib/render-frame/world-box';
 import { createEntityBoundsLookup } from '@/utils/viewportUtils';
 
-type BoundsGeometry = Pick<GeometryResult, 'meshes' | 'instancedGeometryAabbs'>;
+type BoundsGeometry = Pick<GeometryResult, 'meshes' | 'instancedGeometryAabbs'> & Partial<Pick<GeometryResult, 'coordinateInfo'>>;
 
 /**
  * Every grouped failure needs bounds: one missing box removes the group's
@@ -64,9 +65,10 @@ export function collectIdsBcfEntityBounds(
             meshReaders.set(geometry, read);
           }
           bounds = read(presentationId);
-          const occurrence = geometry.instancedGeometryAabbs?.get(presentationId);
-          if (occurrence) {
+          const worldBox = geometry.instancedGeometryAabbs?.get(presentationId);
+          if (worldBox) {
             if (bounds) boxes.push(bounds);
+            const occurrence = worldBoxToRenderFrame(worldBox, geometry);
             bounds = {
               min: { x: occurrence.min[0], y: occurrence.min[1], z: occurrence.min[2] },
               max: { x: occurrence.max[0], y: occurrence.max[1], z: occurrence.max[2] },

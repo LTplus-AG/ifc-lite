@@ -1082,7 +1082,7 @@ try {
 To only render specific entity types, filter the meshes after processing:
 
 ```typescript
-import { parseModel } from '@ifc-lite/parser';
+import { expandTypes, parseModel } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 
 const { store, report } = await parseModel(buffer);
@@ -1091,12 +1091,11 @@ if (report.completeness !== 'complete') {
 }
 
 // Get expressIds for types you want
-const wantedIds = new Set([
-  ...(store.entityIndex.byType.get('IFCWALL') ?? []),
-  ...(store.entityIndex.byType.get('IFCWALLSTANDARDCASE') ?? []), // many files store walls under this name
-  ...(store.entityIndex.byType.get('IFCDOOR') ?? []),
-  ...(store.entityIndex.byType.get('IFCWINDOW') ?? [])
-]);
+// (expandTypes adds subtypes: many files store walls as IFCWALLSTANDARDCASE)
+const wantedIds = new Set(
+  expandTypes(['IfcWall', 'IfcDoor', 'IfcWindow'], store.schemaVersion)
+    .flatMap((type) => store.entityIndex.byType.get(type) ?? []),
+);
 
 // Process all geometry
 const geometry = new GeometryProcessor({ enableInstancing: false });

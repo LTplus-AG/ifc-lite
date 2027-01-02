@@ -2334,6 +2334,7 @@ If you already hold an `IfcDataStore` from `parseModel()`, read names from the c
 
 ```typescript
 import {
+  expandTypes,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
   type IfcDataStore,
@@ -2345,7 +2346,9 @@ interface StoreCustomFormat {
 }
 
 export function exportCustomWallsFromStore(store: IfcDataStore): StoreCustomFormat {
-  const wallIds = store.entityIndex.byType.get('IFCWALL') ?? [];
+  // The index lists exact types only; expandTypes adds subtypes such as IFCWALLSTANDARDCASE
+  const wallIds = expandTypes(['IfcWall'], store.schemaVersion)
+    .flatMap((type) => store.entityIndex.byType.get(type) ?? []);
   return {
     metadata: {
       schema: store.schemaVersion,

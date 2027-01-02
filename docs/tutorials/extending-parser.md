@@ -37,6 +37,7 @@ views, because it re-parses the STEP source buffer on every call.
 import {
   type IfcDataStore,
   type EntityRef,
+  expandTypes,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
 } from '@ifc-lite/parser';
@@ -85,7 +86,9 @@ class DoorDecoder {
   }
 
   decodeAll(): CustomDoorData[] {
-    const doorIds = this.store.entityIndex.byType.get('IFCDOOR') ?? [];
+    // The index lists exact types only; expandTypes adds subtypes such as IFCDOORSTANDARDCASE
+    const doorIds = expandTypes(['IfcDoor'], this.store.schemaVersion)
+      .flatMap(type => this.store.entityIndex.byType.get(type) ?? []);
     return doorIds.map(id => {
       const ref = this.store.entityIndex.byId.get(id)!;
       return this.decode(ref);

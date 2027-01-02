@@ -41,7 +41,7 @@ for (const wall of walls) {
 }
 ```
 
-Convenience methods for the common building elements:
+Convenience methods for the common building elements. `walls()` covers both wall classes, `ofType('IfcWall')` alone leaves out `IfcWallStandardCase`:
 
 ```typescript
 query.walls().execute();
@@ -57,7 +57,7 @@ query.spaces().execute();
 
 ```typescript
 query
-  .ofType('IfcWall')
+  .walls()
   .whereProperty('Qto_WallBaseQuantities', 'NetVolume', '>', 5.0)
   .whereProperty('Pset_WallCommon', 'FireRating', 'startsWith', 'REI')
   .execute();
@@ -182,7 +182,7 @@ function isPropertyValue(v: unknown): v is PropertyValue {
 
 if (isPropertyValue(input)) {
   const walls = query
-    .ofType('IfcWall')
+    .walls()
     .whereProperty('Pset_WallCommon', 'FireRating', '=', input)
     .execute();
 }

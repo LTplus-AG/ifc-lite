@@ -141,7 +141,7 @@ Start with [`parseModel`](#load-step-data-without-a-viewer) and check
 `report.completeness` before using the returned store:
 
 ```typescript
-import { parseModel } from '@ifc-lite/parser';
+import { expandTypes, parseModel } from '@ifc-lite/parser';
 
 const { store, report } = await parseModel(buffer, {
   onProgress: ({ phase, percent }) => {
@@ -152,9 +152,12 @@ if (report.completeness !== 'complete') {
   throw new Error(`Incomplete IFC scan (${report.completeness})`);
 }
 
-// Access entities by type
-const wallIds = store.entityIndex.byType.get('IFCWALL') ?? [];
-const doorIds = store.entityIndex.byType.get('IFCDOOR') ?? [];
+// Access entities by type. The index lists exact types only, and many files
+// store walls as IFCWALLSTANDARDCASE, so add the subtypes with expandTypes.
+const idsOf = (type: string) =>
+  expandTypes([type], store.schemaVersion).flatMap((t) => store.entityIndex.byType.get(t) ?? []);
+const wallIds = idsOf('IfcWall');
+const doorIds = idsOf('IfcDoor');
 
 // Access entity by ID
 const entityRef = store.entityIndex.byId.get(123);

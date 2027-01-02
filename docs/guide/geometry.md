@@ -507,7 +507,7 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 ```
 
-In 20.1.0, `unitRefused` has no `partial` field. A streamed refusal can affect only some projects, and the small-file path can finish without emitting a refusal. Check that placed meshes were received. From the next release, `partial: true` means other projects have usable units. An absent `partial` on a refusal means the whole file was refused. Listen throughout the stream and treat any refusal as incomplete geometry.
+In 20.1.0, `unitRefused` has no `partial` field. A streamed refusal can affect only some projects, and the small-file path can finish without emitting a refusal. Check that placed meshes were received. From the next release, `partial: true` means other projects have usable units. An absent `partial` on a refusal means the whole file was refused. Listen throughout the stream and treat any refusal as incomplete geometry. A worker pool can report the refusal after `rtcOffset`. From the next release, even a small refused load can reach `complete` with zero meshes and no `batch` event.
 
 Other ways: `process` when you want one awaited `GeometryResult`; `processStreaming` when you must stay on the main thread.
 
@@ -1042,7 +1042,7 @@ try {
 }
 ```
 
-To stay on the main thread with a fixed batch size instead of the adaptive path, pass the batch size as the third argument to `processStreaming`:
+To stream on the browser's main thread, pass a requested batch size as the third argument to `processStreaming`. The example requests 50 geometry jobs per batch. The processor can increase that size for large models and split batches by project units. The number of meshes in each event can vary.
 
 ```typescript
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';

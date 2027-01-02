@@ -1330,16 +1330,34 @@ The classification readers accept an optional native mutation view: `extractClas
 
 ### Results of `IfcParser.parse()`
 
-New code should use the on-demand readers above. If you maintain code that still consumes a legacy eager `ParseResult` from `IfcParser.parse()`, pass its entity maps (not an `IfcDataStore`) to these batch extractors:
+New code should use the on-demand readers above. For a legacy `ParseResult` from `IfcParser.parse()`, prepare PascalCase entity names and type-index keys before calling these batch extractors. The eager parser stores uppercase STEP names, and with those the extractors return empty results:
 
 ```typescript
 import {
+  extractClassifications,
+  extractGeoreferencing,
   extractMaterials,
+  getClassificationPath,
+  getClassificationsForElement,
   getMaterialForElement,
   getMaterialNameForElement,
+  groupElementsByClassification,
+  normalizeIfcTypeName,
+  transformToWorld,
+  type IfcEntity,
 } from '@ifc-lite/parser';
 
-const materials = extractMaterials(parseResult.entities, parseResult.entityIndex.byType);
+const entities = new Map<number, IfcEntity>();
+const entitiesByType = new Map<string, number[]>();
+for (const [id, entity] of parseResult.entities) {
+  const type = normalizeIfcTypeName(entity.type);
+  entities.set(id, { ...entity, type });
+  const ids = entitiesByType.get(type) ?? [];
+  ids.push(id);
+  entitiesByType.set(type, ids);
+}
+
+const materials = extractMaterials(entities, entitiesByType);
 const materialName = getMaterialNameForElement(wallId, materials);
 const materialId = getMaterialForElement(wallId, materials);
 if (materialId !== undefined) {
@@ -1355,32 +1373,16 @@ if (materialId !== undefined) {
     }
   }
 }
-```
-
-```typescript
-import {
-  extractGeoreferencing,
-  transformToWorld,
-} from '@ifc-lite/parser';
 
 // Always returns an object; hasGeoreference says whether the model declares one.
-const georef = extractGeoreferencing(parseResult.entities, parseResult.entityIndex.byType);
+const georef = extractGeoreferencing(entities, entitiesByType);
 if (georef.hasGeoreference) {
   console.log(georef.projectedCRS?.name, georef.mapConversion?.eastings, georef.mapConversion?.northings);
   const world = transformToWorld([10, 20, 0], georef);
   if (world) console.log(world);
 }
-```
 
-```typescript
-import {
-  extractClassifications,
-  getClassificationsForElement,
-  getClassificationPath,
-  groupElementsByClassification,
-} from '@ifc-lite/parser';
-
-const classifications = extractClassifications(parseResult.entities, parseResult.entityIndex.byType);
+const classifications = extractClassifications(entities, entitiesByType);
 for (const code of getClassificationsForElement(wallId, classifications)) {
   const path = getClassificationPath(code.id, classifications);
   console.log(`${code.identification} - ${code.name}`, path);

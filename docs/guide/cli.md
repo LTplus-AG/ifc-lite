@@ -1797,7 +1797,7 @@ Cost reads include pending edits by default; pass `{ includeMutations: false }`
 to read the cost data as the file on disk states it.
 
 !!! tip "Power Move for LLMs"
-    The `eval` command is the most flexible tool. LLMs can write arbitrary SDK code and execute it without needing dedicated subcommands. The full API is discoverable via `ifc-lite schema`.
+    The `eval` command is the most flexible tool. LLMs can write arbitrary SDK code and execute it without needing dedicated subcommands. Use `ifc-lite schema` to discover script methods and usage hints. Check namespace signatures against the direct SDK before using them in `eval`.
 
 ---
 
@@ -2382,7 +2382,7 @@ The CLI is designed to work seamlessly with AI coding assistants like Claude Cod
 
 ### Discovery
 
-An LLM can discover all capabilities by running:
+An LLM can discover CLI commands and script methods by running the following commands.
 
 ```bash
 ifc-lite --help          # Overview of all commands

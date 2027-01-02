@@ -10,7 +10,7 @@ export function writeReactAppSource(targetDir: string, projectName: string): voi
   writeFileSync(join(targetDir, 'src/App.tsx'), `import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import type { GeometryProcessor } from '@ifc-lite/geometry';
 import { Renderer } from '@ifc-lite/renderer';
-import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
+import { createGeometryProcessor, createModelLoader } from './model-meshes.js';
 
 type ViewerSession = {
   renderer: Renderer;
@@ -119,15 +119,23 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const processorRef = useRef<GeometryProcessor | null>(null);
-  const viewerRef = useRef<ViewerSession | null>(null);
-  const loadIdRef = useRef(0);
+  const loaderRef = useRef<ReturnType<typeof createModelLoader<ViewerSession>> | null>(null);
   const [status, setStatus] = useState('Initializing WebGPU viewer...');
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    const initId = ++loadIdRef.current;
+    const loader = createModelLoader<ViewerSession>({
+      getProcessor: () => processorRef.current,
+      createViewer: () => {
+        if (!canvasRef.current) throw new Error('Viewer canvas is not available.');
+        return createViewer(canvasRef.current);
+      },
+      onStatus: setStatus,
+      onBusy: setBusy,
+    });
+    loaderRef.current = loader;
 
     const init = async () => {
       if (!canvasRef.current) return;
@@ -140,19 +148,19 @@ export default function App() {
       try {
         const processor = createGeometryProcessor();
         await processor.init();
-        if (cancelled || initId !== loadIdRef.current) {
+        if (cancelled) {
           processor.dispose();
           return;
         }
 
         processorRef.current = processor;
         const viewer = await createViewer(canvasRef.current);
-        if (cancelled || initId !== loadIdRef.current) {
+        if (cancelled) {
           viewer.destroy();
           return;
         }
 
-        viewerRef.current = viewer;
+        loader.setViewer(viewer);
         setReady(true);
         setBusy(false);
         setStatus('Drop an IFC file or choose one to start rendering.');
@@ -167,68 +175,17 @@ export default function App() {
 
     return () => {
       cancelled = true;
-      loadIdRef.current += 1;
-      viewerRef.current?.destroy();
-      viewerRef.current = null;
+      loader.abort();
+      loaderRef.current = null;
       processorRef.current?.dispose();
       processorRef.current = null;
     };
   }, []);
 
   const loadFile = useCallback(async (file: File) => {
-    if (!canvasRef.current || !processorRef.current || !ready || busy) return;
-    const loadId = ++loadIdRef.current;
-
-    setBusy(true);
-    setStatus('Preparing renderer...');
-
-    try {
-      const previousViewer = viewerRef.current;
-      const viewer = await createViewer(canvasRef.current);
-      if (loadId !== loadIdRef.current) {
-        viewer.destroy();
-        return;
-      }
-
-      previousViewer?.destroy();
-      viewerRef.current = viewer;
-      const renderer = viewer.renderer;
-      const processor = processorRef.current;
-      if (!processor) {
-        throw new Error('Geometry processor is no longer available.');
-      }
-
-      const bytes = new Uint8Array(await file.arrayBuffer());
-
-      let loadedMeshes = 0;
-      setStatus('Streaming geometry...');
-
-      for await (const meshes of streamModelMeshes(processor, bytes)) {
-        if (loadId !== loadIdRef.current) return;
-
-        renderer.addMeshes(meshes, true);
-        loadedMeshes += meshes.length;
-        setStatus('Loaded ' + loadedMeshes + ' meshes...');
-      }
-      if (loadId !== loadIdRef.current) return;
-      if (loadedMeshes === 0) {
-        setStatus(file.name + ' has no drawable parts.');
-        return;
-      }
-
-      renderer.fitToView();
-      setStatus(file.name + ' loaded with ' + loadedMeshes + ' meshes.');
-    } catch (error) {
-      console.error(error);
-      if (loadId === loadIdRef.current) {
-        setStatus(error instanceof Error ? error.message : 'Failed to load IFC file.');
-      }
-    } finally {
-      if (loadId === loadIdRef.current) {
-        setBusy(false);
-      }
-    }
-  }, [busy, ready]);
+    if (!ready || !loaderRef.current) return;
+    await loaderRef.current.loadFile(file);
+  }, [ready]);
 
   const onFileChange = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];

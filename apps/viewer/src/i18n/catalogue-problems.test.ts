@@ -316,3 +316,11 @@ it('startup metadata matches every key and placeholder of the site context issue
   }
   assert.equal(lazyMessageParameters('siteContext.issue.unknown'), null);
 });
+
+it('startup metadata matches every lazy cost-estimate key and placeholder', async () => {
+  const { costEstimateEn } = await requiredModule(() => import('./catalogues/cost-estimate.en'), 'the cost estimate catalogue exists');
+  for (const [key, value] of Object.entries(costEstimateEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('costEstimate.unknown'), null);
+});

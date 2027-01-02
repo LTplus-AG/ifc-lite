@@ -19,8 +19,10 @@
 
 import { AlertTriangle, ChevronDown, ChevronRight, Coins, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import type { CostEvaluationData } from '@ifc-lite/sdk';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n/useTranslation';
+import { formatLocaleNumber } from '@/i18n/intlFormat';
 import {
   buildCostTree,
   classifyCostModel,
@@ -42,23 +44,36 @@ function refEquals(a: EntityRefLike | null, b: EntityRefLike): boolean {
   return !!a && a.modelId === b.modelId && a.expressId === b.expressId;
 }
 
+function formatCompactAmount(locale: string, amount: string | undefined, currency: string | undefined): string | null {
+  if (amount === undefined) return null;
+  const num = Number(amount);
+  const formatted = Number.isFinite(num)
+    ? formatLocaleNumber(locale, num, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : amount;
+  return currency ? `${formatted} ${currency}` : formatted;
+}
+
 function ItemRow({
   node,
   depth,
   modelId,
   selectedRef,
   onSelectItem,
+  evaluations,
 }: {
   node: CostTreeItemNode;
   depth: number;
   modelId: string;
   selectedRef: EntityRefLike | null;
   onSelectItem: (modelId: string, ref: EntityRefLike) => void;
+  evaluations: ReadonlyMap<number, CostEvaluationData>;
 }) {
   const [expanded, setExpanded] = useState(true);
   const hasChildren = node.children.length > 0;
   const selected = refEquals(selectedRef, node.ref);
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const evaluation = evaluations.get(node.ref.expressId);
+  const amountLabel = evaluation ? formatCompactAmount(locale, evaluation.Amount, evaluation.Currency) : null;
   return (
     <div>
       <div
@@ -97,9 +112,12 @@ function ItemRow({
         ) : (
           <span className="w-3 shrink-0" />
         )}
-        <span className="truncate">{node.item.Name || t('costPanel.itemFallbackName', { id: node.ref.expressId })}</span>
+        <span className="min-w-0 flex-1 truncate">{node.item.Name || t('costPanel.itemFallbackName', { id: node.ref.expressId })}</span>
         {node.item.Identification && (
           <span className="shrink-0 text-2xs text-muted-foreground">{node.item.Identification}</span>
+        )}
+        {amountLabel && (
+          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">{amountLabel}</span>
         )}
       </div>
       {hasChildren && expanded && node.children.map((child) => (
@@ -110,6 +128,7 @@ function ItemRow({
           modelId={modelId}
           selectedRef={selectedRef}
           onSelectItem={onSelectItem}
+          evaluations={evaluations}
         />
       ))}
     </div>
@@ -162,16 +181,34 @@ function CostGraphTree({
 }) {
   const backend = useCostBackend();
   const tree = useMemo(() => buildCostTree(graph), [graph]);
-  // MIXED_CURRENCY from arithmetic only appears in item evaluations, not in
-  // the extraction diagnostics classifyCostModel reads; evaluate once per graph.
-  const evaluationMixedCurrency = useMemo(() => {
+  // Evaluate each item at most once per graph revision and share the results
+  // across the mixed-currency badge and every visible row.
+  const { evaluations, evaluationMixedCurrency } = useMemo(() => {
+    const map = new Map<number, CostEvaluationData>();
+    const evaluateOnce = (ref: EntityRefLike): CostEvaluationData => {
+      const cached = map.get(ref.expressId);
+      if (cached) return cached;
+      const result = backend.evaluateItem(ref);
+      map.set(ref.expressId, result);
+      return result;
+    };
+    const visit = (nodes: readonly CostTreeItemNode[]) => {
+      for (const n of nodes) {
+        try { evaluateOnce(n.ref); } catch (err) { console.warn('[CostTreeView] cost item evaluation failed', err); }
+        if (n.children.length > 0) visit(n.children);
+      }
+    };
+    for (const s of tree.schedules) visit(s.items);
+    visit(tree.unassignedItems);
+    let mixed = false;
     try {
-      return treeHasMixedCurrencyEvaluation(tree, (ref) => backend.evaluateItem(ref));
+      mixed = treeHasMixedCurrencyEvaluation(tree, evaluateOnce);
     } catch (err) {
       console.warn('[CostTreeView] cost evaluation for the mixed-currency badge failed', err);
-      return false;
     }
-  }, [tree, backend]);
+    return { evaluations: map, evaluationMixedCurrency: mixed };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `graph` changes on every mutationVersion revision
+  }, [tree, backend, graph]);
   const extractionState = classifyCostModel(graph);
   const state = { ...extractionState, mixedCurrency: extractionState.mixedCurrency || evaluationMixedCurrency };
   const { t } = useTranslation();
@@ -194,6 +231,11 @@ function CostGraphTree({
       {tree.schedules.map((schedule) => (
         <div key={`${modelId}:${schedule.ref.expressId}`} className="mb-1">
           <div className="truncate text-2xs font-semibold">{schedule.schedule.Name || t('costPanel.scheduleFallbackName', { id: schedule.ref.expressId })}</div>
+          {schedule.schedule.Description && (
+            <div className="truncate text-2xs text-muted-foreground" title={schedule.schedule.Description}>
+              {schedule.schedule.Description}
+            </div>
+          )}
           {schedule.items.length === 0 ? (
             <div className="pl-4 text-2xs text-muted-foreground">{t('costPanel.noItemsInSchedule')}</div>
           ) : (
@@ -205,6 +247,7 @@ function CostGraphTree({
                 modelId={modelId}
                 selectedRef={selectedRef}
                 onSelectItem={onSelectItem}
+                evaluations={evaluations}
               />
             ))
           )}
@@ -221,6 +264,7 @@ function CostGraphTree({
               modelId={modelId}
               selectedRef={selectedRef}
               onSelectItem={onSelectItem}
+              evaluations={evaluations}
             />
           ))}
         </div>

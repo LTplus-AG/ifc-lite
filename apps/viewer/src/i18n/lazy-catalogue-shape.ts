@@ -15,6 +15,7 @@ import { reasonMessageParameters } from './reason-catalogues-shape';
 import { registryCatalogueShape } from './registry-catalogue-shape';
 import { siteRoadsShape } from './site-roads-catalogue-shape';
 import { structuralDeriveShape, type StructuralDeriveKey } from './structural-derive-catalogue-shape';
+import { costEstimateMessageParameters } from './cost-estimate-catalogue-shape';
 import type { flowReviewEn } from './catalogues/flow-review.en';
 type ReviewKey = keyof typeof flowReviewEn extends `flowReview.${infer Key}` ? Key : never;
 /** Exact lazy keys and parameters validate contributed locales before feature code loads. */
@@ -250,6 +251,9 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
   }
   if (key.startsWith('reviewWorkspace.')) {
     return reviewMessageParameters(key.slice('reviewWorkspace.'.length));
+  }
+  if (key.startsWith('costEstimate.')) {
+    return costEstimateMessageParameters(key.slice('costEstimate.'.length));
   }
   const reason = reasonMessageParameters(key);
   return reason !== undefined ? reason : a2uiMessageParameters(key) ?? renderPanelMessageParameters(key);

@@ -72,6 +72,7 @@ import { pack41De } from './de/pack-41';
 import { pack42De } from './de/pack-42';
 import { viewportLightingDe } from './de/viewport-lighting';
 import { pack43De } from './de/pack-43';
+import { costEstimateDe } from './de/cost-estimate';
 
 export default {
   ...solarReviewDe,
@@ -143,4 +144,5 @@ export default {
   ...fileOpeningDe,
   ...captureValidationRefusalsDe,
   ...paramPanelDe,
+  ...costEstimateDe,
 } satisfies Catalogue;

@@ -78,6 +78,7 @@ import { pack49It } from './it/pack-49';
 import { commandWordsIt } from './it/command-words';
 import { storeyManagerIt } from './it/storey-manager';
 import { lcaPanelIt } from './it/lca-panel';
+import { costEstimateIt } from './it/cost-estimate';
 
 export default {
   ...solarReviewIt,
@@ -155,4 +156,5 @@ export default {
   ...fileOpeningIt,
   ...captureValidationRefusalsIt,
   ...paramPanelIt,
+  ...costEstimateIt,
 } satisfies Catalogue;

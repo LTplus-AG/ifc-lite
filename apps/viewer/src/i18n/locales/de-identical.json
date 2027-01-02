@@ -1,4 +1,8 @@
 {
+  "costEstimate.dialog.colBasis": {
+    "value": "Basis",
+    "reason": "The German quantity-basis column header uses the standard German word Basis, identical to English."
+  },
   "solarAnalysis.acUnit": {
     "value": "kWh AC",
     "reason": "The German solar study retains the international unit notation kWh AC."

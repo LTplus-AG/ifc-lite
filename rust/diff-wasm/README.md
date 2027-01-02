@@ -1,5 +1,7 @@
 # ifc-lite-diff-wasm
 
+> **Internal crate for maintainers (not published to crates.io).** JavaScript/TypeScript callers should use [`@ifc-lite/diff`](../../packages/diff/README.md) rather than calling `@ifc-lite/wasm/diff` directly.
+
 WebAssembly entry points for the [`ifc-lite-diff`](../diff/) engine, built separately
 from the main IFC WASM. This crate is not published to crates.io. `scripts/build-wasm.sh`
 builds it into `packages/wasm/pkg-diff`, which `@ifc-lite/wasm` exports as

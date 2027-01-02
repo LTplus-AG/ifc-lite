@@ -95,6 +95,20 @@ fn root_slots_are_the_ifc4_positions() {
     assert_eq!(RootSlots::UNKNOWN_TYPE_FALLBACK.tag, Some(7));
 }
 
+#[test]
+fn a_class_outside_ifc4_reads_object_type_only_where_its_schema_declares_it() {
+    for (name, slot) in [
+        ("IFCBEARING", Some(4)),
+        ("IFCALIGNMENT", Some(4)),
+        ("IFCBEARINGTYPE", None),
+        ("IfcBearingType", None),
+        ("IFCVENDORTHING", Some(4)),
+    ] {
+        assert_eq!(RootSlots::for_type(name), None, "{name} is not IFC4");
+        assert_eq!(RootSlots::fallback_for(name).object_type, slot, "{name}");
+    }
+}
+
 /// D43: IFC4 positions apply to every file, whatever its schema. An IFC4X3
 /// entity IFC4 does not declare falls back; one both declare is read at the
 /// IFC4 position even if IFC4X3 moved it.

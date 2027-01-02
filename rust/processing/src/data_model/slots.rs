@@ -61,6 +61,23 @@ impl RootSlots {
         })
     }
 
+    /// The slots of a type IFC4 does not declare: the fallback, without an
+    /// ObjectType when another schema declares the type and gives it none
+    /// (`IfcBearingType` slot 4 is ApplicableOccurrence). A class no schema
+    /// knows keeps slot 4, as `getObjectTypeAttributeIndex` does in TS.
+    pub(super) fn fallback_for(type_name: &str) -> Self {
+        let mut slots = Self::UNKNOWN_TYPE_FALLBACK;
+        if let Some(names) = REL_SCHEMAS
+            .iter()
+            .find_map(|schema| schema.attribute_names(type_name))
+        {
+            slots.object_type = names
+                .iter()
+                .position(|n| n.eq_ignore_ascii_case("ObjectType"));
+        }
+        slots
+    }
+
     /// Whether the IFC4 registry lists the type as declaring a GlobalId, i.e.
     /// as an `IfcRoot` subtype. `false` for a type the registry does not know.
     pub(super) fn declares_global_id(type_name: &str) -> bool {

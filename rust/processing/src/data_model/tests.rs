@@ -399,6 +399,25 @@ END-ISO-10303-21;
     assert!(dm.documents.is_empty());
 }
 
+#[test]
+fn an_ifc4x3_only_type_does_not_report_its_applicable_occurrence_as_object_type() {
+    let source = r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0$ScRe4drECQ4DMSqUjd6d',$,'P',$,$,$,$,$,$);
+#10=IFCBEARING('Bearing000000000000001',$,'B1',$,'Pot bearing',$,$,$,$);
+#20=IFCBEARINGTYPE('BearingType00000000001',$,'BT',$,'IfcBearing',$,$,$,$,.POT.);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+    let dm = extract_data_model_checked(source);
+    let object_type = |id: u32| dm.entities.iter().find(|e| e.entity_id == id).unwrap().object_type.as_deref();
+    assert_eq!(object_type(10), Some("Pot bearing"));
+    assert_eq!(object_type(20), None);
+}
+
 /// Root attributes are extracted at the SCHEMA-REGISTRY positions the WASM
 /// path resolves them (issue #1765) — including the traps: IfcSite attr 7 is
 /// LongName (never Tag), IfcWallType attr 4 is ApplicableOccurrence (never

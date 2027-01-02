@@ -143,13 +143,16 @@ function compareRowSets(label, { nativeIds, tsIds, store, parser, typeOf }) {
 }
 
 /** The raw STEP value of `attribute` on `id`: a string, `null` for `$`, or `undefined` when undeclared. */
-function rawAttribute(extractor, parser, store, id, attribute) {
+function rawAttribute(extractor, parser, store, buffer, id, attribute) {
   const ref = store.entityIndex.byId.get(id);
   const names = parser.getAttributeNamesForSchema(ref.type, store.schemaVersion);
   const slot = names.length > 0 ? names.indexOf(attribute) : ['GlobalId', null, 'Name', 'Description', 'ObjectType'].indexOf(attribute);
   if (slot < 0) return undefined;
   const value = extractor.extractEntity(ref).attributes[slot];
   if (value === null || value === undefined) return null;
+  // A bare `*` (derived) reads as no value; the decoded record cannot tell it from a quoted `'*'`.
+  const record = () => Buffer.from(buffer, ref.byteOffset, ref.byteLength).toString('latin1');
+  if (value === '*' && !record().includes("'*'")) return null;
   assert.equal(typeof value, 'string', `#${id} ${attribute} is a string attribute`);
   return value;
 }
@@ -186,9 +189,9 @@ export async function compareModelOracle(label, { sourceBytes, decoded, parser, 
     const where = `${label}: #${id} (${typeOf(id)})`;
     assert.equal(native.getTypeName(id).toUpperCase(), typeOf(id), `${where} type`);
     for (const [attribute, get] of Object.entries(accessor)) {
-      assert.equal(native[get](id), rawAttribute(extractor, parser, store, id, attribute) ?? '', `${where} ${attribute}`);
+      assert.equal(native[get](id), rawAttribute(extractor, parser, store, buffer, id, attribute) ?? '', `${where} ${attribute}`);
     }
-    const name = rawAttribute(extractor, parser, store, id, 'Name');
+    const name = rawAttribute(extractor, parser, store, buffer, id, 'Name');
     assert.equal(native.getNameOrUndefined(id), name ?? undefined, `${where} Name (absent vs empty)`);
     // HAS_GEOMETRY: the row's own Representation (#4666), not its class.
     const ref = store.entityIndex.byId.get(id);

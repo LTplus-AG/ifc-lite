@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { CompactEntityIndexBuilder } from '@ifc-lite/parser';
 import { PayloadPacker } from './opfs-format.js';
-import { packByIdIndex, packEntityIndex } from './opfs-entity-index-codec.js';
+import { packByIdIndex, packEntityIndex, unpackEntityIndex } from './opfs-entity-index-codec.js';
 
 describe('OPFS entity-index codec >65535 type guard', () => {
   it('throws instead of silently dropping or truncating a widened Uint32Array CompactEntityIndex', () => {
@@ -34,5 +34,29 @@ describe('OPFS entity-index codec >65535 type guard', () => {
       () => packEntityIndex(new PayloadPacker(), { byId, byType: new Map() }),
       /more than 65535 unique IFC type names/,
     );
+  });
+
+  it('preserves file-position order in byType CSR when expressIds descend (#16096)', () => {
+    const builder = new CompactEntityIndexBuilder(4);
+    builder.add(1000, 'IFCPROJECT', 100, 40);
+    builder.add(901, 'IFCMAPCONVERSION', 200, 40);
+    builder.add(500, 'IFCPROJECT', 500, 40);
+    builder.add(401, 'IFCMAPCONVERSION', 600, 40);
+    const byId = builder.build();
+
+    const packer = new PayloadPacker();
+    const packed = packEntityIndex(packer, { byId, byType: new Map() });
+    assert.ok(packed);
+    const buf = new ArrayBuffer(packer.totalBytes);
+    const dst = new Uint8Array(buf);
+    let at = 0;
+    for (const chunk of packer.chunks) {
+      dst.set(chunk, at);
+      at += chunk.byteLength;
+    }
+    const unpacked = unpackEntityIndex(buf, 0, packer.totalBytes, packed);
+    assert.ok(unpacked);
+    assert.deepEqual(unpacked.byType.get('IFCPROJECT'), [1000, 500]);
+    assert.deepEqual(unpacked.byType.get('IFCMAPCONVERSION'), [901, 401]);
   });
 });

@@ -151,6 +151,24 @@ export const MAP_CONVERSION_TYPE_NAMES: readonly string[] = [
   'IfcMapConversionScaled',
 ];
 
+/** Map-conversion ids across subtypes in `entities` insertion order when both subtypes exist (#16096). */
+export function orderedMapConversionIds(
+  entities: Map<number, IfcEntity>,
+  entitiesByType: Map<string, number[]>,
+): readonly number[] {
+  const lists = MAP_CONVERSION_TYPE_NAMES.map((typeName) => getEntityIdsByType(entitiesByType, typeName));
+  const nonEmpty = lists.filter((list) => list.length > 0);
+  if (nonEmpty.length <= 1) return nonEmpty[0] ?? [];
+  const wanted = new Set<number>();
+  for (const list of nonEmpty) {
+    for (let i = 0; i < list.length; i++) wanted.add(list[i]);
+  }
+  const ordered: number[] = [];
+  for (const id of entities.keys()) if (wanted.has(id)) ordered.push(id);
+  for (const id of wanted) if (!entities.has(id)) ordered.push(id);
+  return ordered;
+}
+
 /** IFC4 entities, else the ePSet_MapConversion then IfcSite fallbacks (Rust's precedence). */
 export function extractGeoreferencing(entities: Map<number, IfcEntity>, entitiesByType: Map<string, number[]>): GeoreferenceInfo {
   return withGeoreferenceFallbacks(extractIfc4Georeferencing(entities, entitiesByType), entities, entitiesByType);
@@ -186,9 +204,7 @@ export function extractIfc4Georeferencing(entities: Map<number, IfcEntity>, enti
   // omit a field: with no mapConversion there is no `transformMatrix`, so a
   // file georeferenced this way was placed at its local origin instead of its
   // map position.
-  const mapConversionIds = MAP_CONVERSION_TYPE_NAMES.flatMap(
-    (typeName) => getEntityIdsByType(entitiesByType, typeName),
-  );
+  const mapConversionIds = orderedMapConversionIds(entities, entitiesByType);
   if (mapConversionIds.length > 0) {
     const entity = entities.get(mapConversionIds[0]);
     if (entity) {

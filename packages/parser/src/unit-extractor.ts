@@ -13,6 +13,7 @@ import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
+import { firstIdByByteOffset } from './file-order.js';
 import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
 import { conversionFactorScale, enumAt, lengthConversion, namedLengthFactor, referenceAt, unitRecordReader } from './conversion-factor-scale.js';
@@ -165,7 +166,7 @@ export function resolveLengthUnit(
   // Find IFCPROJECT
   // @raw-entity-enumeration-ok source parser selects the file's IfcProject to establish its declared units
   const projectIds = entityIndex.byType.get('IFCPROJECT') || [];
-  const resolvedProjectId = projectId ?? projectIds[0];
+  const resolvedProjectId = projectId ?? firstIdByByteOffset(projectIds, entityIndex.byId);
   const resolved = resolvedProjectId === undefined
     ? defaulted('No IFCPROJECT found')
     : resolveLengthUnitForProjectId(resolvedProjectId, source, entityIndex);

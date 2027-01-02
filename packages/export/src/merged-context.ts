@@ -74,13 +74,10 @@ function parseVector(dataStore: IfcDataStore, directionId: number | null, fallba
   const inner = raw?.replace(/^\(|\)$/g, '');
   const parts = inner === undefined ? null : splitTopLevelStepArguments(inner);
   if (!parts || parts.length < 2) return null;
-  const x = parseCoord(parts[0]);
-  const y = parseCoord(parts[1]);
-  const z = parts.length > 2 ? parseCoord(parts[2]) : 0;
+  const x = parseCoord(parts[0]), y = parseCoord(parts[1]), z = parts.length > 2 ? parseCoord(parts[2]) : 0;
   if (x === null || y === null || z === null) return null;
   const magnitude = Math.hypot(x, y, z);
-  if (magnitude === 0) return null;
-  return [x / magnitude, y / magnitude, z / magnitude];
+  return magnitude === 0 ? null : [x / magnitude, y / magnitude, z / magnitude];
 }
 
 /**
@@ -135,10 +132,13 @@ export function resolveContextWcsMetres(
   return { x: x * scale, y: y * scale, z: z * scale, axis, refDirection };
 }
 
-/** A model's first `IfcGeometricRepresentationContext`, the one the merge unifies. */
+/** A model's first `IfcGeometricRepresentationContext` by file position, the one the merge unifies. */
 function firstContextId(dataStore: IfcDataStore): number | undefined {
   // @raw-entity-enumeration-ok MergeExporter uses a reparsed effective STEP snapshot, so this first source context is the merged input's current context
-  return (dataStore.entityIndex.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [])[0];
+  const { byId, byType } = dataStore.entityIndex;
+  const ids = byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [];
+  return ids.length <= 1 ? ids[0]
+    : ids.reduce((best, id) => ((byId.get(id)?.byteOffset ?? Infinity) < (byId.get(best)?.byteOffset ?? Infinity) ? id : best));
 }
 
 /** `resolveContextWcsMetres` for a model's first `IfcGeometricRepresentationContext`, or null if it has none. */
@@ -207,21 +207,21 @@ function recordValue(dataStore: IfcDataStore, id: number, depth: number, skip: r
 /** The CRS record types a coordinate operation's TargetCRS can be. */
 const CRS_TYPES = new Set(['IFCPROJECTEDCRS', 'IFCGEOGRAPHICCRS']);
 
-/** The first coordinate operation whose SourceCRS is `contextId`, with its TargetCRS, or null when none is. */
+/** The first coordinate operation in file order whose SourceCRS is `contextId`, with its TargetCRS, or null. */
 function contextOperation(dataStore: IfcDataStore, contextId: number): ContextOperation | null {
   // @raw-entity-enumeration-ok MergeExporter uses a reparsed effective STEP snapshot, so these are the merged input's current records
   const { byType, byId } = dataStore.entityIndex;
-  for (const type of COORDINATE_OPERATION_STEP_TYPES) {
-    for (const id of byType.get(type) ?? []) {
-      if (refId(getStepAttr(dataStore, id, 0)) !== contextId) continue;
-      const target = refId(getStepAttr(dataStore, id, 1));
-      const crs = target !== null && CRS_TYPES.has(byId.get(target)?.type?.toUpperCase() ?? '')
-        && !COORDINATE_OPERATION_STEP_TYPES.some(kind => byType.get(kind)?.some(op => refId(getStepAttr(dataStore, op, 0)) === target)) ? target : null;
-      const wkt = crs === null ? [] : (byType.get('IFCWELLKNOWNTEXT') ?? []).filter(text => refId(getStepAttr(dataStore, text, 1)) === crs);
-      const record = JSON.stringify([recordValue(dataStore, id, 4, [0, 1]), crs === null ? null : recordValue(dataStore, crs, 4),
-        wkt.map(text => recordValue(dataStore, text, 0, [1]))]);
-      return { operation: id, crs, wkt, record };
-    }
+  const ops = COORDINATE_OPERATION_STEP_TYPES.flatMap(type => byType.get(type) ?? []);
+  if (ops.length > 1) ops.sort((a, b) => (byId.get(a)?.byteOffset ?? Infinity) - (byId.get(b)?.byteOffset ?? Infinity));
+  for (const id of ops) {
+    if (refId(getStepAttr(dataStore, id, 0)) !== contextId) continue;
+    const target = refId(getStepAttr(dataStore, id, 1));
+    const crs = target !== null && CRS_TYPES.has(byId.get(target)?.type?.toUpperCase() ?? '')
+      && !ops.some(op => refId(getStepAttr(dataStore, op, 0)) === target) ? target : null;
+    const wkt = crs === null ? [] : (byType.get('IFCWELLKNOWNTEXT') ?? []).filter(text => refId(getStepAttr(dataStore, text, 1)) === crs);
+    const record = JSON.stringify([recordValue(dataStore, id, 4, [0, 1]), crs === null ? null : recordValue(dataStore, crs, 4),
+      wkt.map(text => recordValue(dataStore, text, 0, [1]))]);
+    return { operation: id, crs, wkt, record };
   }
   return null;
 }
@@ -272,11 +272,10 @@ const offsetOperation = (operation: ContextOperation | null, offset: number): Co
  */
 function wcsSignaturesCompatible(a: WcsSignature | null, b: WcsSignature | null): boolean {
   if (a === null || b === null) return true;
-  return Math.abs(a.x - b.x) <= WCS_TOLERANCE_M
-    && Math.abs(a.y - b.y) <= WCS_TOLERANCE_M
+  return Math.abs(a.x - b.x) <= WCS_TOLERANCE_M && Math.abs(a.y - b.y) <= WCS_TOLERANCE_M
     && Math.abs(a.z - b.z) <= WCS_TOLERANCE_M
-    && a.axis.every((value, index) => Math.abs(value - b.axis[index]) <= WCS_TOLERANCE_M)
-    && a.refDirection.every((value, index) => Math.abs(value - b.refDirection[index]) <= WCS_TOLERANCE_M);
+    && a.axis.every((v, i) => Math.abs(v - b.axis[i]) <= WCS_TOLERANCE_M)
+    && a.refDirection.every((v, i) => Math.abs(v - b.refDirection[i]) <= WCS_TOLERANCE_M);
 }
 
 /** True when two georeferences agree, or either model declares none (one georeferences the shared frame). */

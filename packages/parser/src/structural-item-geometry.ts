@@ -27,6 +27,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { resolveEntityLengthUnitScale, resolveOwningIfcProjectId } from './unit-extractor.js';
+import { firstIdByByteOffset } from './file-order.js';
 import { asBoolean, asRef, asRefList, readAttr, unwrapTyped } from './structural-step-values.js';
 
 export type Vec3 = readonly [number, number, number];
@@ -129,7 +130,7 @@ export class ItemGeometryReader {
     const { source, entityIndex, relationships } = this.store;
     const owner = resolveOwningIfcProjectId(entityIndex, relationships, productId);
     // @raw-entity-enumeration-ok the first parsed IfcProject is the one whose length unit is the file's
-    if (owner === undefined || owner === entityIndex.byType.get('IFCPROJECT')?.[0]) return this.unitScale;
+    if (owner === undefined || owner === firstIdByByteOffset(entityIndex.byType.get('IFCPROJECT'), entityIndex.byId)) return this.unitScale;
     let known = this.laterScales.get(owner);
     if (known === undefined) this.laterScales.set(owner, known = resolveEntityLengthUnitScale(source, entityIndex, relationships, owner));
     return known;

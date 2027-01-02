@@ -195,10 +195,14 @@ function extractSiteMetadata(store: IfcDataStore | undefined): ExtractedSiteMeta
     }
 
     if (result.northAngle === undefined) {
-      for (const convId of [
+      const convIds = [
         ...(byType.get('IFCMAPCONVERSION') ?? []),
         ...(byType.get('IFCMAPCONVERSIONSCALED') ?? []),
-      ]) {
+      ];
+      if (convIds.length > 1) {
+        convIds.sort((a, b) => (byId.get(a)?.byteOffset ?? Infinity) - (byId.get(b)?.byteOffset ?? Infinity));
+      }
+      for (const convId of convIds) {
         const conv = lookupEntity(convId);
         const absc = conv?.attributes ? unwrapStepNumber(conv.attributes[5]) : undefined;
         const ordi = conv?.attributes ? unwrapStepNumber(conv.attributes[6]) : undefined;

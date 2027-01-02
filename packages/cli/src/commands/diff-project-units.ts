@@ -15,14 +15,27 @@ import { extractProjectUnits, resolveOwningIfcProjectId, type IfcDataStore, type
  * `packages/mcp/src/tools/diff-project-units.ts` is the same function, for the
  * reason given in `diff-fingerprints.ts` there. Its test compares the two.
  */
+/** The first `IfcProject` by file position (`byteOffset`), matching Rust core (#16096). */
+function firstProjectId(store: IfcDataStore): number | undefined {
+  // @raw-entity-enumeration-ok the first parsed IfcProject is the one whose units are the file's
+  const ids = store.entityIndex.byType.get('IFCPROJECT') ?? [];
+  if (ids.length <= 1) return ids[0];
+  let best = ids[0], bestOff = store.entityIndex.byId.get(best)?.byteOffset ?? Infinity;
+  for (let i = 1; i < ids.length; i++) {
+    const off = store.entityIndex.byId.get(ids[i])?.byteOffset ?? Infinity;
+    if (off < bestOff) { bestOff = off; best = ids[i]; }
+  }
+  return best;
+}
+
 export function projectUnitsByEntity(store: IfcDataStore): (expressId: number) => ProjectUnits {
   const file = extractProjectUnits(store.source, store.entityIndex);
+  const first = firstProjectId(store);
   const byProject = new Map<number, ProjectUnits>();
   return (expressId) => {
     // Answers without a walk for a file with one project.
     const owner = resolveOwningIfcProjectId(store.entityIndex, store.relationships, expressId);
-    // @raw-entity-enumeration-ok the first parsed IfcProject is the one whose units are the file's
-    if (owner === undefined || owner === store.entityIndex.byType.get('IFCPROJECT')?.[0]) return file;
+    if (owner === undefined || owner === first) return file;
     let units = byProject.get(owner);
     if (!units) {
       units = extractProjectUnits(store.source, store.entityIndex, owner).withFileUnits(file);

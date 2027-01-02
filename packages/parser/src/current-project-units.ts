@@ -9,6 +9,7 @@ import { declaredProjectUnits } from './project-unit-set.js';
 import { getReference } from './attribute-helpers.js';
 import { extractProjectUnits, ProjectUnits, ProjectUnitReadError, type UnitEntityReader } from './project-units.js';
 import { isOtherUnit } from './unit-record-type.js';
+import { orderIdsByByteOffset } from './file-order.js';
 
 export const MAX_PROJECTS = 256;
 
@@ -19,7 +20,7 @@ export function liveProjectIds(store: IfcDataStore, view?: MetadataReadView, lim
         ids.push(row.expressId);
         if (ids.length > limit) break;
     }
-    return ids;
+    return ids.length > 1 ? orderIdsByByteOffset(ids, store.entityIndex?.byId) : ids;
 }
 
 /** Whether the view takes away a project the store holds or its unit assignment, or puts another assignment in its place. */

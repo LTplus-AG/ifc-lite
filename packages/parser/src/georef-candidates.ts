@@ -22,7 +22,7 @@ import { getEntityIdsByType, isEntityType } from './entity-type-lookup.js';
 import {
   extractIfc4Georeferencing,
   extractLegacySiteGeoreference,
-  MAP_CONVERSION_TYPE_NAMES,
+  orderedMapConversionIds,
   type GeoreferenceInfo,
   type MapConversion,
   type ProjectedCRS,
@@ -78,7 +78,7 @@ export function extractGeoreferenceCandidates(
   const ePSet = extractEPSetMapConversion(entities, entitiesByType);
   const site = extractLegacySiteGeoreference(entities, entitiesByType);
 
-  const mapConversionIds = MAP_CONVERSION_TYPE_NAMES.flatMap((typeName) => getEntityIdsByType(entitiesByType, typeName));
+  const mapConversionIds = orderedMapConversionIds(entities, entitiesByType);
   const resolve = (id: number) => entities.get(id);
   const mapConversions: GeoreferenceCandidates['mapConversions'] = [];
   for (const id of mapConversionIds) {

@@ -10,6 +10,7 @@
 
 import { escapeStepString, formatStepReal } from '@ifc-lite/data';
 import type { CostEntityReader } from './cost-reader.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { parseIso8601Duration, secondsToIso8601Duration } from './iso8601-duration.js';
 import { asEnum, asRef, durationTypeFromString, type ScheduleSequenceInfo } from './schedule-types.js';
 
@@ -34,8 +35,8 @@ export function extractSequenceLag(reader: CostEntityReader, timeLag: unknown): 
   const lagValue = attributes[LAG_TIME_ATTR.LagValue];
   // A typed value such as ['IFCDURATION', 'P1D'], or a bare text. A bare number
   // is no ratio: a reference to another record arrives as one too.
-  const [typeName, value] = Array.isArray(lagValue) && lagValue.length === 2
-    ? [String(lagValue[0]).toUpperCase(), lagValue[1]]
+  const [typeName, value] = isDecodedTyped(lagValue)
+    ? [lagValue[0].toUpperCase(), lagValue[1]]
     : [typeof lagValue === 'string' ? 'IFCDURATION' : undefined, lagValue];
   const durationType = durationTypeFromString(asEnum(attributes[LAG_TIME_ATTR.DurationType]));
   const typed = durationType !== undefined ? { timeLagDurationType: durationType } : {};

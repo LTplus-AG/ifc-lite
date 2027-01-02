@@ -11,6 +11,7 @@ import { inferMapUnitScaleFromLabel } from './map-unit-label.js';
 import type { IfcEntity } from './entity-extractor.js';
 import type { ProjectedCRS } from './georef-extractor.js';
 import { getString, getReference } from './attribute-helpers.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { CONVERSION_BASED_UNIT_FACTORS, SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
 
 /**
@@ -33,7 +34,7 @@ function resolveMeasureWithUnit(
   let value: number | undefined;
   if (typeof valueAttr === 'number') {
     value = valueAttr;
-  } else if (Array.isArray(valueAttr) && valueAttr.length === 2 && typeof valueAttr[1] === 'number') {
+  } else if (isDecodedTyped(valueAttr) && typeof valueAttr[1] === 'number') {
     // Typed value, e.g. ['IFCLENGTHMEASURE', 0.3048]
     value = valueAttr[1];
   }

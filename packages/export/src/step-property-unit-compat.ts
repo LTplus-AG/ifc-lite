@@ -59,7 +59,7 @@ function valueTypeFamily(type: PropertyValueType | undefined): string | undefine
 }
 
 function typedPair(attr: unknown): readonly [string, unknown] | undefined {
-  if (Array.isArray(attr) && attr.length === 2 && typeof attr[0] === 'string') return [attr[0].toUpperCase(), attr[1]];
+  if (Array.isArray(attr) && attr.length === 2 && typeof attr[0] === 'string' && /^IFC[A-Z0-9_]+$/i.test(attr[0])) return [attr[0].toUpperCase(), attr[1]];
   if (attr && typeof attr === 'object' && !Array.isArray(attr) && 'typed' in attr) {
     const typed = (attr as { typed?: { type?: unknown; value?: unknown } }).typed;
     if (typed && typeof typed.type === 'string') return [typed.type.toUpperCase(), typed.value];

@@ -61,7 +61,7 @@ function unitScale(readAny: ReadEntity, declared: unknown): number {
     const factor = read(factorId);
     if (factor?.type.toUpperCase() !== 'IFCMEASUREWITHUNIT') return NaN;
     const typed = factor.attributes[0];
-    const value = Array.isArray(typed) && typed.length === 2 ? typed[1] : typed;
+    const value = Array.isArray(typed) && typed.length === 2 && typeof typed[0] === 'string' && /^IFC[A-Z0-9_]+$/i.test(typed[0]) ? typed[1] : typed;
     return typeof value === 'number' ? usable(value) * scaleOf(factor.attributes[1]) : NaN;
   };
   const derivedScale = ([elements]: readonly unknown[]): number => {

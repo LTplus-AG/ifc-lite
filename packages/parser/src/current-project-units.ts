@@ -20,6 +20,7 @@ export function liveProjectIds(store: IfcDataStore, view?: MetadataReadView, lim
         ids.push(row.expressId);
         if (ids.length > limit) break;
     }
+    // @raw-entity-enumeration-ok live IfcProject ids already came from iterateEffectiveEntities; byId only supplies immutable source byteOffset
     return ids.length > 1 ? orderIdsByByteOffset(ids, store.entityIndex?.byId) : ids;
 }
 

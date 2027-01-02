@@ -20,8 +20,10 @@ function firstProjectId(store: IfcDataStore): number | undefined {
   // @raw-entity-enumeration-ok the first parsed IfcProject is the one whose units are the file's
   const ids = store.entityIndex.byType.get('IFCPROJECT') ?? [];
   if (ids.length <= 1) return ids[0];
+  // @raw-entity-enumeration-ok immutable source byteOffset of a parsed IfcProject; file position is not a live-session mutation
   let best = ids[0], bestOff = store.entityIndex.byId.get(best)?.byteOffset ?? Infinity;
   for (let i = 1; i < ids.length; i++) {
+    // @raw-entity-enumeration-ok immutable source byteOffset while choosing the earliest IfcProject in the file
     const off = store.entityIndex.byId.get(ids[i])?.byteOffset ?? Infinity;
     if (off < bestOff) { bestOff = off; best = ids[i]; }
   }

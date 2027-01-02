@@ -166,6 +166,7 @@ export function resolveLengthUnit(
   // Find IFCPROJECT
   // @raw-entity-enumeration-ok source parser selects the file's IfcProject to establish its declared units
   const projectIds = entityIndex.byType.get('IFCPROJECT') || [];
+  // @raw-entity-enumeration-ok source parser picks the IfcProject with the earliest file byteOffset
   const resolvedProjectId = projectId ?? firstIdByByteOffset(projectIds, entityIndex.byId);
   const resolved = resolvedProjectId === undefined
     ? defaulted('No IFCPROJECT found')

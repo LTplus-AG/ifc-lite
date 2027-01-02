@@ -151,6 +151,7 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     const cached = cache.units.get(project);
     if (cached) return cached;
     let result = readMaterialUnits(store, project, view);
+    // @raw-entity-enumeration-ok source byteOffset of IfcProject ids already selected for this volume read; overlay membership is not inferred here
     const own = project ?? firstIdByByteOffset(index.byType.get('IFCPROJECT'), store.entityIndex.byId);
     // @raw-entity-enumeration-ok the first project of the file as loaded; when it is deleted now, its units are refused
     const first = firstIdByByteOffset(store.entityIndex.byType.get('IFCPROJECT'), store.entityIndex.byId) ?? own;

@@ -81,6 +81,7 @@ export function resolveOwningIfcProjectId(
   const rawProjectIds = entityIndex.byType.get('IFCPROJECT') || [];
   if (rawProjectIds.length <= 1) return undefined;
   if (!relationships) return undefined;
+  // @raw-entity-enumeration-ok byId supplies immutable source byteOffset so source IfcProject ids are ordered by file position
   const projectIds = orderIdsByByteOffset(rawProjectIds, entityIndex.byId);
 
   // Terminates on any input: an id joins `climbed` once, and `hop` only grows.

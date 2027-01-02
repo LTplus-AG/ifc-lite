@@ -531,7 +531,7 @@ for (const hasMesh of [true, false]) {
       assertPlaced(SITE, NEIGHBOUR);
       assert.deepEqual(shardAt.get(ADDED), [499.5, -300.5, 10]);
     } else {
-      assert.equal(state().models.get(PRIMARY)?.loadState, 'error');
+      assert.equal(state().models.has(PRIMARY), false, 'the failed primary leaves no empty row');
       assert.deepEqual(shardAt.get(ADDED), [0, 0, 0]);
     }
   });

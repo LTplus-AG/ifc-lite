@@ -4,10 +4,11 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import * as packed from './consumer/packed-packages.mjs';
 
 function withCommandFixture(action) {
@@ -82,12 +83,154 @@ packClosure(process.cwd(), ${JSON.stringify(join(root, 'tarballs'))}, [${JSON.st
 
 // Node guards already runs the full pnpm test:packed command, including
 // the installed SDK checks. Do not launch Chromium again in scripts-tests.
+// Exercise the real check-packed-workflows.mjs CLI entry point (present on main)
+// with stubbed pack/install commands so the revert oracle observes receipt
+// validation without importing helpers absent on main.
 test('#16104 the packed command rejects a bundle-only, partial or failed browser run', () => {
-  assert.throws(() => packed.verifyBrowserReceipt({ files: ['geometry.worker.js', 'geometry.wasm'] }), /Missing Chromium/);
-  const browser = { chromium: 'test', controls: { packed: 1 }, cases: [] };
-  assert.throws(() => packed.verifyBrowserReceipt(browser), /Incomplete published example/);
-  browser.cases.push({ example: 'readme', model: 'doors', passed: false });
-  assert.throws(() => packed.verifyBrowserReceipt(browser), /readme\/doors failed/);
+  withCommandFixture(root => {
+    mkdirSync(join(root, 'apps/viewer/public/samples'), { recursive: true });
+    writeFileSync(join(root, 'apps/viewer/public/samples/hello-wall.ifc'), 'present');
+    mkdirSync(join(root, 'tests/models/ara3d'), { recursive: true });
+    writeFileSync(join(root, 'tests/models/ara3d/AC20-FZK-Haus.ifc'), 'present');
+    writeFileSync(join(root, 'package.json'), JSON.stringify({
+      devDependencies: { typescript: '5.0.0', '@types/node': '22.0.0' },
+      pnpm: { overrides: { vite: '8.0.0' } },
+    }));
+    for (const [dir, name, deps] of [
+      ['sdk', '@ifc-lite/sdk', { '@ifc-lite/wasm': 'workspace:^' }],
+      ['parser', '@ifc-lite/parser', {}],
+      ['geometry', '@ifc-lite/geometry', { '@ifc-lite/wasm': 'workspace:^' }],
+      ['renderer', '@ifc-lite/renderer', {}],
+      ['drawing-2d', '@ifc-lite/drawing-2d', {}],
+      ['ids', '@ifc-lite/ids', {}],
+      ['wasm', '@ifc-lite/wasm', {}],
+    ]) {
+      const pkg = join(root, 'packages', dir);
+      mkdirSync(join(pkg, 'dist'), { recursive: true });
+      writeFileSync(join(pkg, 'dist/index.js'), 'export {};\n');
+      writeFileSync(join(pkg, 'dist/index.d.ts'), 'export {};\n');
+      writeFileSync(join(pkg, 'package.json'), JSON.stringify({
+        name, version: '1.0.0', type: 'module', main: './dist/index.js', types: './dist/index.d.ts', dependencies: deps,
+      }));
+    }
+    writeFileSync(join(root, 'scripts/consumer/packed-workflow.mjs'),
+      "process.stdout.write(JSON.stringify({ type: process.argv[3], count: Number(process.argv[4]), meshes: 1 }) + '\\n');\n");
+    writeFileSync(join(root, 'scripts/consumer/packed-types.mts'), 'export {};\n');
+    writeFileSync(join(root, 'scripts/consumer/packed-renderer-types.mts'), 'export {};\n');
+    writeFileSync(join(root, 'scripts/consumer/packed-browser.mjs'),
+      "process.stdout.write(process.env.TEST_BROWSER_RECEIPT + '\\n');\n");
+    mkdirSync(join(root, 'scripts/bundlers'), { recursive: true });
+    writeFileSync(join(root, 'scripts/bundlers/check.mjs'),
+      "import { appendFileSync } from 'node:fs';\nif (process.env.TEST_TRACE_LOG) appendFileSync(process.env.TEST_TRACE_LOG, JSON.stringify({ kind: 'bundlers', consumer: process.argv[2] }) + '\\n');\n");
+    writeFileSync(join(root, 'fake-pnpm.cjs'), '');
+    const preload = join(root, 'stub-pack-install.mjs');
+    writeFileSync(preload, `import childProcess from 'node:child_process';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+
+const originalSpawnSync = childProcess.spawnSync;
+childProcess.spawnSync = function patchedSpawnSync(command, args = [], options = {}) {
+  const list = Array.isArray(args) ? args : [];
+  const outIndex = list.indexOf('--out');
+  if (list.includes('pack') && outIndex !== -1 && list[outIndex + 1]) {
+    writeFileSync(list[outIndex + 1], '');
+    return { status: 0, stdout: '', stderr: '' };
+  }
+  if (list.includes('install') && list.includes('--ignore-scripts')) {
+    const manifest = JSON.parse(readFileSync(join(options.cwd, 'package.json'), 'utf8'));
+    if (process.env.TEST_TRACE_LOG) {
+      appendFileSync(process.env.TEST_TRACE_LOG, JSON.stringify({ kind: 'install', devDependencies: manifest.devDependencies }) + '\\n');
+    }
+    for (const name of Object.keys(manifest.dependencies ?? {})) {
+      const dir = join(options.cwd, 'node_modules', ...name.split('/'));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
+    }
+    for (const compiler of ['typescript', 'typescript-5']) {
+      const tscDir = join(options.cwd, 'node_modules', compiler, 'bin');
+      mkdirSync(tscDir, { recursive: true });
+      writeFileSync(join(tscDir, 'tsc'), \`import { appendFileSync, readFileSync } from 'node:fs';
+if (process.env.TEST_TRACE_LOG) {
+  const project = process.argv[process.argv.indexOf('--project') + 1];
+  appendFileSync(process.env.TEST_TRACE_LOG, JSON.stringify({
+    kind: 'tsc', compiler: \${JSON.stringify(compiler)}, project, tsconfig: JSON.parse(readFileSync(project, 'utf8')),
+  }) + '\\\\n');
+}
+\`);
+    }
+    return { status: 0, stdout: '', stderr: '' };
+  }
+  return originalSpawnSync.call(this, command, args, options);
+};
+syncBuiltinESMExports();
+`);
+    const runWithReceipt = (receipt, traceLog) => spawnSync(
+      process.execPath,
+      ['--import', pathToFileURL(preload).href, join(root, 'scripts/check-packed-workflows.mjs')],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          npm_execpath: join(root, 'fake-pnpm.cjs'),
+          TEST_BROWSER_RECEIPT: JSON.stringify(receipt),
+          ...(traceLog ? { TEST_TRACE_LOG: traceLog } : {}),
+        },
+        encoding: 'utf8',
+        timeout: 15000,
+      },
+    );
+
+    const bundleOnly = runWithReceipt({ files: ['geometry.worker.js', 'geometry.wasm'] });
+    assert.notEqual(bundleOnly.status, 0, 'bundle-only browser receipt must fail');
+    assert.match(bundleOnly.stderr, /Missing Chromium/);
+
+    const partial = runWithReceipt({ chromium: 'test', controls: { packed: 1 }, cases: [] });
+    assert.notEqual(partial.status, 0, 'incomplete browser receipt must fail');
+    assert.match(partial.stderr, /Incomplete published example/);
+
+    const failed = runWithReceipt({
+      chromium: 'test',
+      controls: { packed: 1 },
+      cases: [{ example: 'readme', model: 'doors', passed: false }],
+    });
+    assert.notEqual(failed.status, 0, 'failed browser case must fail');
+    assert.match(failed.stderr, /readme\/doors failed/);
+
+    const traceLog = join(root, 'complete-trace.jsonl');
+    const complete = runWithReceipt({
+      chromium: 'test',
+      controls: { packed: 1 },
+      cases: ['readme', 'index', 'quickstart', 'rendering', 'renderer', 'streaming', 'streamGuide']
+        .flatMap(example => ['doors', 'tiny', 'catalogue'].map(model => ({ example, model, passed: true }))),
+    }, traceLog);
+    assert.equal(complete.status, 0, complete.stderr);
+    const report = JSON.parse(complete.stdout);
+    assert.ok(report.packageVersions['@ifc-lite/sdk']);
+    assert.ok(report.packageVersions['@ifc-lite/wasm']);
+    assert.ok(report.packageVersions['@ifc-lite/renderer']);
+    assert.ok(report.packageVersions['@ifc-lite/drawing-2d']);
+    assert.equal(report.declarationsChecked, true);
+    assert.deepEqual(report.rendererDeclarationsChecked, { ts6: true, ts5: true });
+    assert.equal(report.receipts.find(receipt => receipt.type === 'IfcWall')?.count, 1);
+    assert.equal(report.receipts.find(receipt => receipt.type === 'IfcDoor')?.count, 5);
+    const events = readFileSync(traceLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const installEvent = events.find(event => event.kind === 'install');
+    assert.equal(installEvent?.devDependencies?.['typescript-5'], 'npm:typescript@^5.9.0');
+    assert.equal(installEvent?.devDependencies?.vite7, 'npm:vite@7.3.8');
+    const tscRuns = events.filter(event => event.kind === 'tsc');
+    assert.deepEqual(
+      tscRuns.map(({ compiler, project }) => [compiler, project]),
+      [['typescript', 'tsconfig.json'], ['typescript', 'tsconfig.renderer.json'], ['typescript-5', 'tsconfig.renderer.json']],
+    );
+    for (const rendererRun of tscRuns.slice(1)) {
+      assert.deepEqual(rendererRun.tsconfig.files, ['packed-renderer-types.mts']);
+      assert.equal(rendererRun.tsconfig.compilerOptions.strict, true);
+      assert.equal(rendererRun.tsconfig.compilerOptions.skipLibCheck, false);
+      assert.deepEqual(rendererRun.tsconfig.compilerOptions.types, []);
+    }
+    assert.equal(events.some(event => event.kind === 'bundlers'), true);
+  });
 });
 
 test('#16104 a stuck child fails with its last diagnostic', () => {

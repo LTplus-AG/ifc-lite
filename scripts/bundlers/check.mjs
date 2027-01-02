@@ -77,7 +77,7 @@ async function check(browser, name, config = {}, failure) {
       }
     } else {
       assert.ifError(receipt.error);
-      if (name === 'vite7') {
+      if (name === 'vite7' && config.optimizeDeps?.exclude?.includes('@ifc-lite/wasm')) {
         for (const mode of ['url', 'bytes']) assert.ifError((await load(browser, url, mode)).error);
       }
     }
@@ -98,6 +98,7 @@ try {
     message: 'The geometry worker script failed to load from Vite’s dependency cache.',
     cause: /worker script failed to load/,
   });
+  await check(browser, 'vite7', { optimizeDeps: { exclude: ['@ifc-lite/geometry'] }, worker: { format: 'es' } });
   await check(browser, 'vite7', { optimizeDeps: { exclude }, worker: { format: 'es' } });
   await check(browser, 'vite');
 } finally {

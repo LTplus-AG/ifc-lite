@@ -1,10 +1,14 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compileSharedWasmModule } from './wasm-shared-module.js';
 import * as sharedModules from './wasm-shared-module.js';
 import { IfcLiteBridge } from './ifc-lite-bridge.js';
+import type { GeometryProcessor as GeometryProcessorType } from './index.js';
 import init from '@ifc-lite/wasm';
 
 const binding = vi.hoisted(() => ({ actions: [] as string[], instance: undefined as WebAssembly.Instance | undefined, loaderUrl: 'https://viewer.test/fallback.wasm' }));
@@ -448,44 +452,236 @@ describe('bundled main-init-first shared module ownership #6537', () => {
   });
 });
 
-// #16104. The browser test covers real optimizer output. Also exercise the
-// deployment and corrupt-binary cases that must retain their original errors.
+// #16104. The browser test covers real optimizer output. Exercise the public
+// GeometryProcessor entry point under rewritten module URLs so both the dev
+// diagnostic and deployment/corrupt-binary pass-throughs are observed without
+// referencing internal helpers absent on main.
 describe('Vite asset diagnostics', () => {
   const optimized = 'https://app.test/base/node_modules/.vite/deps/geometry.js?v=123';
   const deployed = 'https://app.test/assets/index-abc.js';
-  const worker = new Error('Geometry worker failed: worker script failed to load (possibly a stale deployment)');
-  const raw = (url: string) => new URL('../../wasm/pkg/ifc-lite_bg.wasm', url);
-  function diagnose(error: Error, asset: 'wasm' | 'worker', url = optimized, resolved = raw(url)) {
-    return sharedModules.viteAssetError(error, asset, url, resolved);
+  const rewrittenWasm = 'https://app.test/base/node_modules/@ifc-lite/wasm/pkg/ifc-lite_bg.wasm';
+  const srcDir = dirname(fileURLToPath(import.meta.url));
+  const localRequire = createRequire(fileURLToPath(import.meta.url));
+  const viteEntryUrl = pathToFileURL(createRequire(localRequire.resolve('vitest')).resolve('vite')).href;
+  const virtualWasmId = '\0virtual:ifc-lite-wasm-public-loader';
+  const virtualWasmSource = `
+export const ENGINE_BINARY_URL = null;
+export default async function init(arg) {
+  if (arg && arg.module_or_path) return WebAssembly.instantiate(await arg.module_or_path);
+  const url = new URL('ifc-lite_bg.wasm', import.meta.url);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(\`failed to fetch Wasm: \${res.status} \${res.statusText} fetching '\${url}'\`);
+  try {
+    return await WebAssembly.instantiateStreaming(res);
+  } catch (error) {
+    if (!['basic', 'cors', 'default'].includes(res.type) || res.headers.get('Content-Type') === 'application/wasm') throw error;
+    return WebAssembly.instantiate(await res.arrayBuffer());
+  }
+}
+export class IfcAPI { free() {} }
+`;
+
+  interface ViteSsrServer {
+    ssrLoadModule(url: string): Promise<Record<string, unknown>>;
+    close(): Promise<void>;
+  }
+  interface GeometryProcessorCtor {
+    new (options?: { enableInstancing?: boolean; deferMainThreadInit?: boolean }): GeometryProcessorType;
   }
 
-  it('explains an HTML response and a missing optimized worker, preserving the cause', async () => {
-    const html = await WebAssembly.compile(new TextEncoder().encode('<!-- index.html -->')).catch((error: unknown) => error);
-    expect(html).toBeInstanceOf(WebAssembly.CompileError);
-    if (!(html instanceof Error)) throw new Error('Expected an invalid WASM module');
-    // Mozilla js/src/wasm/WasmValidate.cpp and WebKit WasmStreamingParser.cpp.
-    const firefox = new WebAssembly.CompileError('at offset 0: failed to match magic number');
-    const safari = new WebAssembly.CompileError("WebAssembly.Module doesn't parse at byte 0: module doesn't start with '\\0asm'");
-    const tag = new WebAssembly.CompileError('expected magic word 00 61 73 6d, found 3c 68 74 6d');
-    for (const [cause, asset] of [[html, 'wasm'], [tag, 'wasm'], [firefox, 'wasm'], [safari, 'wasm'], [worker, 'worker']] as const) {
-      const result = diagnose(cause, asset);
-      expect(result).toBeInstanceOf(Error);
-      if (!(result instanceof Error)) throw new Error('Expected an asset error');
-      expect(result.cause).toBe(cause);
-      expect(result.message).toContain('vite.config.ts');
-      expect(result.message).toContain("optimizeDeps: { exclude: ['@ifc-lite/geometry', '@ifc-lite/wasm'] }");
-      expect(result.message).toContain("worker: { format: 'es' }");
+  async function loadViteCreateServer(): Promise<(config: Record<string, unknown>) => Promise<ViteSsrServer>> {
+    const mod: unknown = await import(viteEntryUrl);
+    if (typeof mod !== 'object' || mod === null || !('createServer' in mod) || typeof mod.createServer !== 'function') {
+      throw new Error('Expected Vite createServer export');
     }
-  });
+    return mod.createServer as (config: Record<string, unknown>) => Promise<ViteSsrServer>;
+  }
 
-  it('leaves production worker failures, rewritten assets, ordinary 404s and corrupt modules alone', () => {
-    expect(diagnose(worker, 'worker', deployed)).toBe(worker);
-    expect(diagnose(worker, 'worker', optimized, new URL('https://app.test/base/node_modules/@ifc-lite/wasm/pkg/ifc-lite_bg.wasm'))).toBe(worker);
-    const missing = new Error('failed to fetch Wasm: 404 Not Found fetching /assets/engine.wasm');
-    const corrupt = new WebAssembly.CompileError('expected magic word 00 61 73 6d, found 01 02 03 04');
-    const crash = new Error('Geometry worker failed: worker terminated unexpectedly');
-    expect(diagnose(missing, 'wasm')).toBe(missing);
-    expect(diagnose(corrupt, 'wasm')).toBe(corrupt);
-    expect(diagnose(crash, 'worker')).toBe(crash);
+  async function withProcessorModule(
+    moduleUrl: string,
+    run: (GeometryProcessor: GeometryProcessorCtor) => Promise<void>,
+    rewrittenAssetUrl?: string,
+  ): Promise<void> {
+    const createServer = await loadViteCreateServer();
+    const server = await createServer({
+      root: srcDir,
+      configFile: false,
+      appType: 'custom',
+      logLevel: 'error',
+      server: { middlewareMode: true, fs: { allow: [resolve(srcDir, '../../..')] } },
+      plugins: [{
+        name: 'vite-deps-asset-simulation',
+        enforce: 'pre',
+        resolveId(id: string) {
+          if (id === '@ifc-lite/wasm') return virtualWasmId;
+          return undefined;
+        },
+        load(id: string) {
+          if (id === virtualWasmId) return virtualWasmSource;
+          return undefined;
+        },
+        transform(code: string, id: string) {
+          if (id !== virtualWasmId && !id.includes('/packages/geometry/src/')) return undefined;
+          let next = code;
+          if (rewrittenAssetUrl && next.includes('../../wasm/pkg/ifc-lite_bg.wasm')) {
+            next = next.replaceAll("new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url)", `new URL(${JSON.stringify(rewrittenAssetUrl)})`);
+          }
+          if (!next.includes('import.meta.url')) return next === code ? undefined : next;
+          return next.replaceAll('import.meta.url', JSON.stringify(moduleUrl));
+        },
+      }],
+    });
+    try {
+      const mod = await server.ssrLoadModule('/index.ts');
+      if (typeof mod.GeometryProcessor !== 'function') throw new Error('Expected GeometryProcessor export');
+      await run(mod.GeometryProcessor as GeometryProcessorCtor);
+    } finally {
+      await server.close();
+    }
+  }
+
+  async function captureInitError(GeometryProcessor: GeometryProcessorCtor): Promise<Error> {
+    const processor = new GeometryProcessor({ enableInstancing: false });
+    try {
+      const failure = await processor.init().then(() => null, (error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      if (!(failure instanceof Error)) throw new Error('Expected init to reject with an Error');
+      return failure;
+    } finally {
+      processor.dispose();
+    }
+  }
+
+  async function captureWorkerError(
+    GeometryProcessor: GeometryProcessorCtor,
+    workerErrorMessage?: string,
+  ): Promise<{ error: Error; unavailableEvents: number }> {
+    const dispatched: Event[] = [];
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+    vi.stubGlobal('dispatchEvent', (event: Event) => {
+      dispatched.push(event);
+      return true;
+    });
+    vi.stubGlobal('fetch', async () => new Response('Not Found', { status: 404, statusText: 'Not Found' }));
+    vi.stubGlobal('Worker', class extends EventTarget {
+      onerror: ((event: Event) => void) | null = null;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      constructor() {
+        super();
+        this.addEventListener('error', (event) => this.onerror?.(event));
+        queueMicrotask(() => {
+          const event = workerErrorMessage === undefined
+            ? new Event('error')
+            : Object.assign(new Event('error'), { message: workerErrorMessage });
+          this.dispatchEvent(event);
+        });
+      }
+      postMessage() {}
+      terminate() {}
+    });
+    const processor = new GeometryProcessor({ enableInstancing: false, deferMainThreadInit: true });
+    const stream = processor.processAdaptive(new Uint8Array(2 * 1024 * 1024), { sizeThreshold: 1 });
+    let failure: unknown = null;
+    try {
+      for (;;) {
+        const step = await stream.next();
+        if (step.done) break;
+      }
+    } catch (error) {
+      failure = error;
+    } finally {
+      await stream.return?.(undefined);
+      processor.dispose();
+    }
+    expect(failure).toBeInstanceOf(Error);
+    if (!(failure instanceof Error)) throw new Error('Expected worker pool to reject with an Error');
+    return {
+      error: failure,
+      unavailableEvents: dispatched.filter((event) => event.type === 'ifclite:wasm-asset-unavailable').length,
+    };
+  }
+
+  function expectViteAdvice(error: Error): void {
+    expect(error.message).toContain('vite.config.ts');
+    expect(error.message).toContain("optimizeDeps: { exclude: ['@ifc-lite/geometry', '@ifc-lite/wasm'] }");
+    expect(error.message).toContain("worker: { format: 'es' }");
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('explains an HTML response and a missing optimized worker, preserving the cause', async () => {
+    await withProcessorModule(optimized, async (GeometryProcessor) => {
+      vi.stubGlobal('window', {});
+      for (const body of ['<!-- index.html -->', '<html><body>spa</body></html>']) {
+        vi.stubGlobal('fetch', async () => new Response(body, { status: 200, headers: { 'Content-Type': 'text/html' } }));
+        const result = await captureInitError(GeometryProcessor);
+        expectViteAdvice(result);
+        expect(result.cause).toBeInstanceOf(WebAssembly.CompileError);
+      }
+      // Mozilla js/src/wasm/WasmValidate.cpp and WebKit WasmStreamingParser.cpp.
+      const firefox = new WebAssembly.CompileError('at offset 0: failed to match magic number');
+      const safari = new WebAssembly.CompileError("WebAssembly.Module doesn't parse at byte 0: module doesn't start with '\\0asm'");
+      for (const browserError of [firefox, safari]) {
+        vi.stubGlobal('fetch', async () => new Response('<html>', { status: 200, headers: { 'Content-Type': 'text/html' } }));
+        const spy = vi.spyOn(WebAssembly, 'instantiate').mockRejectedValueOnce(browserError);
+        try {
+          const result = await captureInitError(GeometryProcessor);
+          expectViteAdvice(result);
+          expect(result.cause).toBe(browserError);
+        } finally {
+          spy.mockRestore();
+        }
+      }
+      const workerResult = await captureWorkerError(GeometryProcessor);
+      expectViteAdvice(workerResult.error);
+      expect(workerResult.error.cause).toBeInstanceOf(Error);
+      if (workerResult.error.cause instanceof Error) {
+        expect(workerResult.error.cause.message).toContain('worker script failed to load');
+      }
+      expect(workerResult.unavailableEvents).toBe(0);
+    });
+  }, 30000);
+
+  it('leaves production worker failures, rewritten assets, ordinary 404s and corrupt modules alone', async () => {
+    await withProcessorModule(deployed, async (GeometryProcessor) => {
+      vi.stubGlobal('window', {});
+      vi.stubGlobal('fetch', async () => new Response('<!-- index.html -->', { status: 200, headers: { 'Content-Type': 'text/html' } }));
+      const htmlResult = await captureInitError(GeometryProcessor);
+      expect(htmlResult).toBeInstanceOf(WebAssembly.CompileError);
+      expect(htmlResult.message).not.toContain('vite.config.ts');
+
+      const workerResult = await captureWorkerError(GeometryProcessor);
+      expect(workerResult.error.message).toContain('worker script failed to load');
+      expect(workerResult.error.message).not.toContain('vite.config.ts');
+      expect(workerResult.unavailableEvents).toBeGreaterThan(0);
+    });
+
+    await withProcessorModule(optimized, async (GeometryProcessor) => {
+      const workerResult = await captureWorkerError(GeometryProcessor);
+      expect(workerResult.error.message).toContain('worker script failed to load');
+      expect(workerResult.error.message).not.toContain('vite.config.ts');
+    }, rewrittenWasm);
+
+    await withProcessorModule(optimized, async (GeometryProcessor) => {
+      vi.stubGlobal('window', {});
+      vi.stubGlobal('fetch', async () => new Response('Not Found', { status: 404, statusText: 'Not Found', headers: { 'Content-Type': 'text/plain' } }));
+      const missingResult = await captureInitError(GeometryProcessor);
+      expect(missingResult.message).toMatch(/failed to fetch Wasm: 404 Not Found/);
+      expect(missingResult.message).not.toContain('vite.config.ts');
+
+      vi.stubGlobal('fetch', async () => new Response(Uint8Array.from([1, 2, 3, 4]), { status: 200, headers: { 'Content-Type': 'application/wasm' } }));
+      const corruptResult = await captureInitError(GeometryProcessor);
+      expect(corruptResult).toBeInstanceOf(WebAssembly.CompileError);
+      expect(corruptResult.message).not.toContain('vite.config.ts');
+
+      const crashResult = await captureWorkerError(GeometryProcessor, 'worker terminated unexpectedly');
+      expect(crashResult.error.message).toContain('worker terminated unexpectedly');
+      expect(crashResult.error.message).not.toContain('vite.config.ts');
+    });
+  }, 30000);
 });

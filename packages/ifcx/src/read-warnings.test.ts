@@ -124,11 +124,22 @@ it('names the active layers when the layer containing the target is switched off
 it('counts a missing child once at its template, however many occurrences inherit it (#16137)', async t => {
   const warnings = capture(t);
   const template: IfcxNode = { path: 'template', children: { a: 'missing-a', b: 'missing-b' } };
-  const occurrences = ['wall-1', 'wall-2', 'wall-3'].map((path): IfcxNode => (
+  const occurrences: IfcxNode[] = ['wall-1', 'wall-2', 'wall-3'].map(path => (
     { path, attributes: wall, inherits: { base: 'template' } }
   ));
-  const result = await parseIfcx(file([template, ...occurrences]));
-  assert.ok(result.pathToId.has('wall-3'));
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /\b2 reference\(s\) in children.*template.*missing-a/);
+  // One occurrence takes a child away, another adds a missing one of its own.
+  occurrences[1].children = { a: null };
+  occurrences[2].children = { c: 'missing-c' };
+  const layer = (name: string, data: IfcxNode[]) => ({ name, buffer: file(data) });
+  for (const read of [
+    () => parseIfcx(file([template, ...occurrences])),
+    () => parseFederatedIfcx([layer('types.ifcx', [template]), layer('walls.ifcx', occurrences)]),
+    () => parseFederatedIfcx([layer('walls.ifcx', occurrences), layer('types.ifcx', [template])]),
+  ]) {
+    warnings.length = 0;
+    const result = await read();
+    assert.ok(result.pathToId.has('wall-3'));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /\b3 reference\(s\) in children/);
+  }
 });

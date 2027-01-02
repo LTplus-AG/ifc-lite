@@ -189,6 +189,9 @@ export function warnMissingReferences(nodes: ReadonlyMap<string, ChildSource>, c
         if (!Object.hasOwn(links, name)) continue;
         const target = links[name];
         if (target === null || nodes.has(target)) continue;
+        // Layered composition has copied a template's children into every
+        // occurrence by now. Count such a link once, at the template.
+        if (field === 'children' && Object.values(node.inherits).some(parent => parent !== null && nodes.get(parent)?.children[name] === target)) continue;
         if (missing++ === 0) example = `“${path}” refers to “${target}” through “${name}”`;
       }
     }

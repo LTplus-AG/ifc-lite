@@ -72,7 +72,7 @@ export function editedTypeQuantity(
     edit: QuantityUnitEdit | undefined, tracked: boolean, readUnit: NamedUnitReader,
 ): CollectedQuantity {
     const keepMissing = isMissingQuantity(row)
-        || (original !== undefined && isMissingQuantity(original) && tracked && !edit
+        || (original !== undefined && isMissingQuantity(original) && (!tracked || !edit)
             && row.value === original.value && row.type === original.type && row.unit === original.explicitUnit);
     const finish = (result: CollectedQuantity): CollectedQuantity => (keepMissing ? markMissingQuantity(result) : result);
     const quantity = { name: row.name, type: row.type, value: row.value };

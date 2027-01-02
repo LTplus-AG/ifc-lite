@@ -31,6 +31,15 @@ export function replayQuantityMutation(
   if (!psetName || !propName) return;
   const replay = (write: (known?: boolean) => void, forceRecord = false) => (skipHistory || forceRecord) && target.replayRecord
     ? target.replayRecord(mutation, direction, write) : write(false);
+  // Restoring an omitted (`$`) file quantity removes the overlay write so the file's
+  // missing-measurement placeholder shows again instead of writing a fabricated 0.
+  if (undo && mutation.oldFromFile && value === null) {
+    if (!target.removeQuantityMutation) return;
+    replay(() => {
+      target.removeQuantityMutation?.(entityId, psetName, propName);
+    }, true);
+    return;
+  }
   // There was no quantity before: it was new, or deleted in the session. Earlier
   // versions recorded the second case as an update without an old value (#14666).
   if (undo && (mutation.type === 'CREATE_QUANTITY' || value === null)) {

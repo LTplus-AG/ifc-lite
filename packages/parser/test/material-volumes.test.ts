@@ -4469,14 +4469,20 @@ ${quantities('#22')}`);
         });
     });
 
-    it('#13363 X1 refuses a valueless type NetVolume', async () => {
+    it('#13363 X1 keeps a valueless type NetVolume editable without measuring it as zero and still refuses invalid values', async () => {
         const store = await valueless(model);
         expect(extractTypeEntityOwnQuantities(store, 31)).toMatchObject([{ globalId: 'qt', quantities: [{ name: 'NetVolume', value: 0 }] }]);
         const view = viewWithQuantities(store, [31]);
         expect(extractMaterialVolumes(store, 10).elementVolume).toBeNull();
         view.setQuantity(31, 'Qto_WallBaseQuantities', 'Height', 200, QuantityType.Length);
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeNull();
-        expect(readCurrentTypeQuantities(store, 10, view).reason).toBe('Native type quantity value is unavailable');
+        expect(readCurrentTypeQuantities(store, 10, view).status).toBe('available');
+        view.setQuantity(31, 'Qto_WallBaseQuantities', 'NetVolume', 0, QuantityType.Volume);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(0);
+
+        const invalidStore = await parse(model.replace('#33,#60,#61', '#33').replace('#4,8.', "#4,'bad'"));
+        const invalidView = viewWithQuantities(invalidStore, [31]);
+        expect(readCurrentTypeQuantities(invalidStore, 10, invalidView).reason).toBe('Native type quantity value is unavailable');
     });
 
     it('#13363 X2 recovers units from one deleted instance only for explicit members', async () => {

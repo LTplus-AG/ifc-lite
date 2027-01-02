@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { flattenQtys, matchQuantityRule } from './filter-match.js';
+import type { QuantityRule } from './filter-rules.js';
 
 const MODEL = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
@@ -31,12 +32,11 @@ describe('rules filter-match skips omitted ($) quantities while matching explici
     expect(missingRows).toEqual([]);
     expect(zeroRows).toEqual([{ setName: 'Qto_WallBaseQuantities', quantityName: 'Length', value: 0 }]);
 
-    const eqZeroRule = {
-      id: 'r1',
-      kind: 'quantity' as const,
+    const eqZeroRule: QuantityRule = {
+      kind: 'quantity',
       setName: 'Qto_WallBaseQuantities',
       quantityName: 'Length',
-      op: 'eq' as const,
+      op: 'eq',
       value: 0,
     };
     expect(matchQuantityRule(eqZeroRule, missingRows)).toBe(false);

@@ -10,7 +10,7 @@ import { readCurrentTypeQuantities } from './current-type-quantities.js';
 import { effectiveMetadataRecord, entityTypeMutation, hasViewAttributeValue, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { strictRef } from './attribute-helpers.js';
-import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader } from './quantity-collect.js';
+import { missingMeasurements, sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
@@ -20,6 +20,8 @@ import { positionalMetadataValue } from './metadata-edit-value.js';
 import { isDecodedTyped } from './decoded-step-kind.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
+
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
 
 /**
  * Extract quantity sets (IfcElementQuantity) from a list of set IDs using the
@@ -269,13 +271,20 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
                 const unit = quantity.attributes[2];
                 const unitType = typeof unit === 'number' ? resolveUnit(unit)?.unitType : undefined;
                 if (typeof quantity.attributes[0] === 'string' && unitType) unitTypes.set(quantity.attributes[0], unitType);
-                if (typeof quantity.attributes[3] !== 'number' || !Number.isFinite(quantity.attributes[3])) throw new Error('Current type quantity measure is unreadable');
+                const measure = quantity.attributes[3];
+                if (measure !== null && (typeof measure !== 'number' || !Number.isFinite(measure))) throw new Error('Current type quantity measure is unreadable');
             }
         }
         const decoded = readQuantitySetRecord(store, extractor, set, read, resolveUnit);
         if (decoded) result.push(Object.defineProperty({ ...decoded, quantities: decoded.quantities.map(quantity => {
             const explicitUnitType = unitTypes.get(quantity.name);
-            return explicitUnitType ? { ...quantity, explicitUnitType } : quantity;
+            if (!explicitUnitType) return quantity;
+            const withUnitType = { ...quantity, explicitUnitType };
+            if (missingMeasurements.has(quantity) || Reflect.get(quantity, MISSING_MEASUREMENT_SYMBOL) === true) {
+                missingMeasurements.add(withUnitType);
+                Object.defineProperty(withUnitType, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
+            }
+            return withUnitType;
         }) }, 'expressId', { value: id }));
         else if (onlyComplexMembers) {
             // Preserve the native definition identity for the first scalar edit.

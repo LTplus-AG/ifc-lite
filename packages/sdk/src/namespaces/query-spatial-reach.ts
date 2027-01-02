@@ -25,10 +25,14 @@ const QUERY_REVISION_SYMBOL = Symbol.for('ifc-lite.query.mutationRevision');
 
 interface ReachState {
   reachesProject: boolean;
-  /** Hops to the terminal root along canonical parents, or `-1` on a cycle. */
+  /** Hops up to `root` (0 for a tree root or any node on a directed cycle). */
   depth: number;
   /** Terminal sink key or cycle identifier for O(1) disjoint-component checks. */
   component: string;
+  /** Tree root key, or cycle entry vertex key for a tree feeding into a cycle. */
+  root: string;
+  /** True iff this vertex lies on the directed cycle of its component. */
+  onCycle: boolean;
 }
 
 interface SpatialReachCache {
@@ -40,6 +44,7 @@ interface SpatialReachCache {
   decompOpen: string[];
   canonicalParent: Map<string, EntityRef | null>;
   reach: Map<string, ReachState>;
+  lift: Map<string, string[]>;
   containedIn: Map<string, EntityRef | null>;
   decomposedBy: Map<string, EntityRef | null>;
 }
@@ -58,6 +63,7 @@ function createCache(revision: number): SpatialReachCache {
     decompOpen: [],
     canonicalParent: new Map(),
     reach: new Map(),
+    lift: new Map(),
     containedIn: new Map(),
     decomposedBy: new Map(),
   };
@@ -212,7 +218,7 @@ export class SpatialReachResolver {
         break;
       }
       if (this.isRootProject(cur, key, rootKey)) {
-        const rootState: ReachState = { reachesProject: true, depth: 0, component: key };
+        const rootState: ReachState = { reachesProject: true, depth: 0, component: key, root: key, onCycle: false };
         cache.reach.set(key, rootState);
         terminal = rootState;
         break;
@@ -224,24 +230,68 @@ export class SpatialReachResolver {
     }
 
     if (cycleStart >= 0) {
-      const cycleId = `cycle:${trail[cycleStart]!}`;
-      for (let i = trail.length - 1; i >= 0; i--) {
-        cache.reach.set(trail[i]!, { reachesProject: false, depth: -1, component: cycleId });
+      const entryKey = trail[cycleStart]!;
+      const cycleId = `cycle:${entryKey}`;
+      for (let i = cycleStart; i < trail.length; i++) {
+        const cycleNode = trail[i]!;
+        cache.reach.set(cycleNode, { reachesProject: false, depth: 0, component: cycleId, root: cycleNode, onCycle: true });
+      }
+      for (let i = cycleStart - 1; i >= 0; i--) {
+        cache.reach.set(trail[i]!, { reachesProject: false, depth: cycleStart - i, component: cycleId, root: entryKey, onCycle: false });
       }
     } else if (terminal !== null) {
       let d = terminal.depth;
       for (let i = trail.length - 1; i >= 0; i--) {
-        d = d >= 0 ? d + 1 : -1;
-        cache.reach.set(trail[i]!, { reachesProject: terminal.reachesProject, depth: d, component: terminal.component });
+        cache.reach.set(trail[i]!, { reachesProject: terminal.reachesProject, depth: ++d, component: terminal.component, root: terminal.root, onCycle: false });
       }
     } else {
       const sinkKey = trail[trail.length - 1]!;
       for (let i = trail.length - 1; i >= 0; i--) {
-        cache.reach.set(trail[i]!, { reachesProject: false, depth: trail.length - 1 - i, component: sinkKey });
+        cache.reach.set(trail[i]!, { reachesProject: false, depth: trail.length - 1 - i, component: sinkKey, root: sinkKey, onCycle: false });
       }
     }
 
     return cache.reach.get(startKey)!;
+  }
+
+  /** Iterative lazy binary-lifting table lookup for tree ancestor queries. */
+  private jumpAncestor(startKey: string, bit: number, cache: SpatialReachCache): string | null {
+    const stack: Array<{ key: string; level: number }> = [{ key: startKey, level: bit }];
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1]!;
+      let row = cache.lift.get(top.key);
+      if (row && top.level < row.length) { stack.pop(); continue; }
+      if (!row) {
+        const state = cache.reach.get(top.key);
+        const parent = state && !state.onCycle && state.depth > 0 ? cache.canonicalParent.get(top.key) : null;
+        row = parent ? [refKey(parent)] : [];
+        cache.lift.set(top.key, row);
+        if (top.level === 0 || row.length === 0) { stack.pop(); continue; }
+      }
+      const nextLevel = row.length;
+      const prev = row[nextLevel - 1];
+      if (!prev) { stack.pop(); continue; }
+      const prevRow = cache.lift.get(prev);
+      if (!prevRow || nextLevel - 1 >= prevRow.length) {
+        const prevState = cache.reach.get(prev);
+        if (!prevState || prevState.onCycle || prevState.depth < (1 << (nextLevel - 1))) { stack.pop(); continue; }
+        stack.push({ key: prev, level: nextLevel - 1 });
+        continue;
+      }
+      const jumped = prevRow[nextLevel - 1];
+      if (!jumped) { stack.pop(); continue; }
+      row.push(jumped);
+      if (top.level < row.length) stack.pop();
+    }
+    return cache.lift.get(startKey)?.[bit] ?? null;
+  }
+
+  private liftAncestor(startKey: string, steps: number, cache: SpatialReachCache): string | null {
+    let cur: string | null = startKey;
+    for (let rem = steps, bit = 0; rem > 0 && cur !== null; rem >>>= 1, bit++) {
+      if ((rem & 1) !== 0) cur = this.jumpAncestor(cur, bit, cache);
+    }
+    return cur;
   }
 
   private closesCycle(
@@ -261,18 +311,12 @@ export class SpatialReachResolver {
     const candState = this.reachStateOf(candidate, cache);
     const originState = this.reachStateOf(origin, cache);
     if (candState.component !== originState.component) return false;
-    if (candState.depth >= 0 && originState.depth >= 0 && candState.depth <= originState.depth) return false;
+    if (originState.onCycle) return true;
+    if (candState.onCycle || candState.root !== originState.root) return false;
+    if (candState.depth <= originState.depth) return false;
+    if (originState.depth === 0) return true;
 
-    let cur: EntityRef | null = candidate;
-    const visited = new Set<string>();
-    while (cur !== null) {
-      const key = refKey(cur);
-      if (key === originKey) return true;
-      if (visited.has(key)) break;
-      visited.add(key);
-      cur = this.canonicalParentOf(cur, cache);
-    }
-    return false;
+    return this.liftAncestor(candidateKey, candState.depth - originState.depth, cache) === originKey;
   }
 
   /**

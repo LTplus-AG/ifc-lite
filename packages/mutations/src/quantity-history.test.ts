@@ -185,3 +185,51 @@ describe('undo of a quantity that was not there before (#14666)', () => {
     expect(fresh.getQuantitiesForEntity(7).flatMap(set => set.quantities)).toEqual([]);
   });
 });
+
+describe('undo/redo of omitted ($) quantity edits (#16209)', () => {
+  const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+  function missingSourceView(unit?: string) {
+    const view = new MutablePropertyView(null, 'model');
+    view.setQuantityExtractor(() => {
+      const q = { name: 'Length', type: QuantityType.Length, value: 0, ...(unit ? { unit, explicitUnit: unit } : {}) };
+      Object.defineProperty(q, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
+      return [{ name: 'Qto_Source', quantities: [q] }];
+    });
+    return view;
+  }
+
+  it.each([undefined, 'mm'])('restores omitted ($) state on undo of "$" -> "0." and restores explicit "0." on redo (unit=%s)', (unit) => {
+    const view = missingSourceView(unit);
+    const first = view.setQuantity(7, 'Qto_Source', 'Length', 0, QuantityType.Length);
+    expect(first).toMatchObject({ type: 'UPDATE_QUANTITY', oldValue: null, oldFromFile: true, newValue: 0 });
+    expect(Reflect.get(view.getQuantitiesForEntity(7)[0].quantities[0], MISSING_MEASUREMENT_SYMBOL)).toBeUndefined();
+    expect(view.getEffectiveChanges(7)).toMatchObject([
+      { entityId: 7, kind: 'quantity', setName: 'Qto_Source', name: 'Length', newValue: '0' },
+    ]);
+
+    const second = view.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    expect(second).toMatchObject({ type: 'UPDATE_QUANTITY', oldValue: 0, newValue: 5 });
+    expect(second.oldFromFile).toBeUndefined();
+
+    // Undoing 0 -> 5 restores measured 0 (not $).
+    replayQuantityMutation(view, JSON.parse(JSON.stringify(second)), 'undo', true);
+    expect(view.getQuantitiesForEntity(7)[0].quantities[0].value).toBe(0);
+    expect(Reflect.get(view.getQuantitiesForEntity(7)[0].quantities[0], MISSING_MEASUREMENT_SYMBOL)).toBeUndefined();
+
+    // Undoing $ -> 0 restores missing ($) state (and clears pending changes).
+    replayQuantityMutation(view, JSON.parse(JSON.stringify(first)), 'undo', true);
+    const restored = view.getQuantitiesForEntity(7)[0].quantities[0];
+    expect(Reflect.get(restored, MISSING_MEASUREMENT_SYMBOL)).toBe(true);
+    expect(restored.unit).toBe(unit);
+    expect(view.getEffectiveChanges(7)).toEqual([]);
+    expect(JSON.parse(view.exportMutations()).mutations).toEqual([]);
+
+    // Redoing $ -> 0 restores measured 0 (no missing marker).
+    replayQuantityMutation(view, JSON.parse(JSON.stringify(first)), 'redo', true);
+    const redone = view.getQuantitiesForEntity(7)[0].quantities[0];
+    expect(redone.value).toBe(0);
+    expect(Reflect.get(redone, MISSING_MEASUREMENT_SYMBOL)).toBeUndefined();
+    expect(redone.unit).toBe(unit);
+  });
+});

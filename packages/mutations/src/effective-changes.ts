@@ -291,7 +291,7 @@ function collectQuantityChanges(
           kind: 'quantity',
           setName: qset.name,
           name: q.name,
-          previousValue: stringifyEffectiveValue(q.value),
+          previousValue: Reflect.get(q, Symbol.for('ifc-lite.quantity.missingMeasurement')) === true ? undefined : stringifyEffectiveValue(q.value),
           newValue: mutation.operation === 'DELETE' ? undefined : stringifyEffectiveValue(mutation.value),
           deleted: mutation.operation === 'DELETE' ? true : undefined,
         });

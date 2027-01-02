@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { IfcTypeEnum, IfcTypeEnumFromString, isSpatialStructureType } from '@ifc-lite/data';
 import { selectorToQueryDescriptor } from '@ifc-lite/query';
 import { SpatialReachResolver } from './query-spatial-reach.js';
 import type {
@@ -20,6 +21,8 @@ import type {
   QueryFilter,
   ComparisonOp,
 } from '../types.js';
+
+const QUERY_DECOMPOSITION_SYMBOL = Symbol.for('ifc-lite.query.decompositionRelated');
 
 /**
  * Chainable query builder — collects filters, executes on terminal call.
@@ -217,15 +220,44 @@ export class QueryReader {
   }
 
   private decompositionRefs(ref: EntityRef, direction: 'forward' | 'inverse'): EntityRef[] {
+    const combined: unknown = Reflect.get(this.backend.query, QUERY_DECOMPOSITION_SYMBOL);
+    if (typeof combined === 'function') {
+      return combined(ref, direction) as EntityRef[];
+    }
+    const agg = this.backend.query.related(ref, 'IfcRelAggregates', direction);
+    const nests = this.backend.query.related(ref, 'IfcRelNests', direction);
+    if (agg.length > 0 && nests.length > 0 && typeof this.backend.query.relationships === 'function') {
+      const relations = this.backend.query.relationships(ref).relations;
+      if (relations && relations.length > 0) {
+        const byKey = new Map<string, EntityRef>();
+        for (const item of [...agg, ...nests]) {
+          const key = `${item.modelId}:${item.expressId}`;
+          if (!byKey.has(key)) byKey.set(key, item);
+        }
+        const ordered: EntityRef[] = [];
+        const seen = new Set<string>();
+        for (const edge of relations) {
+          if (edge.direction !== direction) continue;
+          if (edge.relationshipType !== 'IfcRelAggregates' && edge.relationshipType !== 'IfcRelNests') continue;
+          const key = `${ref.modelId}:${edge.entity.id}`;
+          const matched = byKey.get(key);
+          if (!matched || seen.has(key)) continue;
+          seen.add(key);
+          ordered.push(matched);
+        }
+        for (const [key, item] of byKey) {
+          if (!seen.has(key)) ordered.push(item);
+        }
+        return ordered;
+      }
+    }
     const result: EntityRef[] = [];
     const seen = new Set<string>();
-    for (const relType of ['IfcRelAggregates', 'IfcRelNests']) {
-      for (const related of this.backend.query.related(ref, relType, direction)) {
-        const key = `${related.modelId}:${related.expressId}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        result.push(related);
-      }
+    for (const related of [...agg, ...nests]) {
+      const key = `${related.modelId}:${related.expressId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(related);
     }
     return result;
   }
@@ -257,6 +289,16 @@ export class QueryReader {
     return result;
   }
 
+  /** Canonical upward parent: spatial structures follow decomposition before containment (`spatial-hierarchy-canonical-parent.ts`); `IfcProject` is terminal. */
+  private parentOf(entity: EntityData): EntityData | null {
+    const typeEnum = IfcTypeEnumFromString(entity.type);
+    if (typeEnum === IfcTypeEnum.IfcProject) return null;
+    if (isSpatialStructureType(typeEnum)) {
+      return this.decomposedBy(entity.ref) ?? this.containedIn(entity.ref);
+    }
+    return this.containedIn(entity.ref) ?? this.decomposedBy(entity.ref);
+  }
+
   /** Navigate up to the building storey */
   storey(ref: EntityRef): EntityData | null {
     let current = this.entity(ref);
@@ -266,7 +308,7 @@ export class QueryReader {
       if (visited.has(key)) break;
       visited.add(key);
       if (current.type === 'IfcBuildingStorey') return current;
-      current = this.containedIn(current.ref) ?? this.decomposedBy(current.ref);
+      current = this.parentOf(current);
     }
     return null;
   }
@@ -281,7 +323,7 @@ export class QueryReader {
       if (visited.has(key)) break;
       visited.add(key);
       result.push(current);
-      current = this.containedIn(current.ref) ?? this.decomposedBy(current.ref);
+      current = this.parentOf(current);
     }
     return result.reverse();
   }

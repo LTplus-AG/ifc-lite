@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RelationshipType } from '@ifc-lite/data';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EntityData, EntityRef, EntityRelationshipsData } from '../index.js';
 import type { PendingOverlay } from './overlay.js';
 
@@ -55,4 +57,43 @@ export function foldRelationshipRows(
       .filter((entity, index, all) => entity.id !== ref.expressId && all.findIndex(other => other.id === entity.id) === index),
     relations,
   };
+}
+
+/**
+ * Return `IfcRelAggregates` and `IfcRelNests` opposite-end refs in exact
+ * declaration order (file scan order followed by overlay creation order),
+ * matching `computeCanonicalParent` in `@ifc-lite/parser`.
+ */
+export function relatedDecompositionRefs(
+  store: IfcDataStore,
+  pending: PendingOverlay | null,
+  ref: EntityRef,
+  direction: 'forward' | 'inverse',
+): EntityRef[] {
+  if (pending?.deleted.has(ref.expressId)) return [];
+  const out: number[] = [];
+  const seen = new Set<number>();
+  const take = (expressId: number): void => {
+    if (pending?.deleted.has(expressId) || seen.has(expressId)) return;
+    seen.add(expressId);
+    out.push(expressId);
+  };
+  const isDeleted = pending
+    ? (id: number) => pending.deleted.has(id) || pending.supersededRelationshipIds.has(id)
+    : () => false;
+  const graph = direction === 'forward' ? store.relationships?.forward : store.relationships?.inverse;
+  if (graph) {
+    for (const edge of graph.getEdges(ref.expressId)) {
+      if (edge.type !== RelationshipType.Aggregates && edge.type !== RelationshipType.Nests) continue;
+      const alive = !isDeleted(edge.relationshipId)
+        || (edge.shadowedRelationshipIds?.some((id) => !isDeleted(id)) ?? false);
+      if (alive) take(edge.target);
+    }
+  }
+  for (const edge of pending?.relationshipEdges(ref.expressId) ?? []) {
+    if (edge.direction === direction && (edge.relationshipType === 'IfcRelAggregates' || edge.relationshipType === 'IfcRelNests')) {
+      take(edge.targetId);
+    }
+  }
+  return out.map((expressId) => ({ modelId: ref.modelId, expressId }));
 }

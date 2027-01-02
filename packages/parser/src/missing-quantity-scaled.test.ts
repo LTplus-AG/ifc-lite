@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { QuantityType, type QuantitySet } from '@ifc-lite/data';
-import { IfcParser, quantitySetsUnchanged } from './index.js';
+import { IfcParser, extractTypeEntityOwnQuantities, quantitySetsUnchanged } from './index.js';
 import { extractProjectUnits } from './project-units.js';
 import { extractQuantitiesOnDemand } from './columnar-parser.js';
 import { readCurrentTypeQuantities } from './current-type-quantities.js';
@@ -30,17 +30,18 @@ END-ISO-10303-21;
 `;
 }
 
-function makeTypeOwnedIfc(lengthValue: string): string {
+function makeTypeOwnedIfc(lengthValue: string, unitRef = '$'): string {
   return `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t-type','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
 #1=IFCPROJECT('0Proj000000000000000001',$,'P',$,$,$,$,$,#30);
 #30=IFCUNITASSIGNMENT((#31));
 #31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#32=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
 #10=IFCWALLTYPE('0Type000000000000000010',$,'Wall Type',$,$,(#22),$,$,$,.STANDARD.);
 #11=IFCWALL('0Wall000000000000000011',$,'Wall 1',$,$,$,$,$,$);
 #12=IFCRELDEFINESBYTYPE('0RelT000000000000000012',$,$,$,(#11),#10);
-#20=IFCQUANTITYLENGTH('Length',$,$,${lengthValue},$);
+#20=IFCQUANTITYLENGTH('Length',$,${unitRef},${lengthValue},$);
 #21=IFCQUANTITYLENGTH('Width',$,$,0.2,$);
 #22=IFCELEMENTQUANTITY('0Qset000000000000000022',$,'Qto_WallBaseQuantities',$,$,(#20,#21));
 ENDSEC;
@@ -56,6 +57,10 @@ function makeTypeJournalView(
   return {
     getMutationRevision: () => 1,
     isDeleted: () => false,
+    getNewEntities: () => [],
+    getNewEntity: () => null,
+    getPositionalMutationsForEntity: () => null,
+    getAttributeMutationsForEntity: () => [],
     getMutationsForEntity: (id) => (id === typeId
       ? [{ type: 'UPDATE_QUANTITY', entityId: typeId, psetName: 'Qto_WallBaseQuantities', propName: editedName, newValue: editedValue }]
       : []),
@@ -125,5 +130,19 @@ describe('scaledQuantityValue distinguishes missing ($) from explicit 0. (#16209
     expect(missingMeasurements.has(lengthAfterZero)).toBe(false);
     expect(Reflect.get(lengthAfterZero, MISSING_MEASUREMENT_SYMBOL)).toBeUndefined();
     expect(scaledQuantityValue(lengthAfterZero, units)).toBe(0);
+  });
+
+  it('preserves missing markers in strict extractTypeEntityOwnQuantities with explicit unit and still rejects invalid values', async () => {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(makeTypeOwnedIfc('$', '#32')).buffer as ArrayBuffer);
+    const view = makeTypeJournalView(10, 'Width', 0.25);
+    const own = extractTypeEntityOwnQuantities(store, 10, view);
+    const length = own[0].quantities.find((q) => q.name === 'Length')!;
+    expect(length.explicitUnitType).toBe('LENGTHUNIT');
+    expect(missingMeasurements.has(length)).toBe(true);
+    expect(Reflect.get(length, MISSING_MEASUREMENT_SYMBOL)).toBe(true);
+
+    const invalidStore = await new IfcParser().parseColumnar(new TextEncoder().encode(makeTypeOwnedIfc("'bad'", '#32')).buffer as ArrayBuffer);
+    expect(() => extractTypeEntityOwnQuantities(invalidStore, 10, view)).toThrow('Current type quantity measure is unreadable');
+    expect(readCurrentTypeQuantities(invalidStore, 11, view).reason).toBe('Native type quantity value is unavailable');
   });
 });

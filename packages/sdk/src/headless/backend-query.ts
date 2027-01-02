@@ -35,7 +35,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 
 import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
-import { foldRelationshipRows } from './backend-query-relationships.js';
+import { foldRelationshipRows, relatedDecompositionRefs } from './backend-query-relationships.js';
 import { createTypePropertiesReader } from './backend-query-type-properties.js';
 import { iterateQueryCandidates, validatePagination } from './backend-query-fast.js';
 import { filterQueryCandidates } from './backend-query-filter.js';
@@ -46,6 +46,7 @@ import { createEntityUnitsResolver, createStoreQuantityMapper } from './quantity
 export { expandTypes };
 
 const QUERY_REVISION_SYMBOL = Symbol.for('ifc-lite.query.mutationRevision');
+const QUERY_DECOMPOSITION_SYMBOL = Symbol.for('ifc-lite.query.decompositionRelated');
 
 /** Shared predicate for unfiltered headless object queries. */
 export const isProductType = isQueryableObjectType;
@@ -377,6 +378,12 @@ export function createQueryAdapter(
   };
   Object.defineProperty(adapter, QUERY_REVISION_SYMBOL, {
     value: () => mutationView()?.getMutationRevision?.() ?? -1,
+    enumerable: false,
+    configurable: true,
+  });
+  Object.defineProperty(adapter, QUERY_DECOMPOSITION_SYMBOL, {
+    value: (ref: EntityRef, direction: 'forward' | 'inverse') =>
+      relatedDecompositionRefs(store, overlay(), ref, direction),
     enumerable: false,
     configurable: true,
   });

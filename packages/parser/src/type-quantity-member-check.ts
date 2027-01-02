@@ -33,7 +33,7 @@ export function typeQuantityMemberRefusal(
         return 'Native type quantity name is unavailable';
     }
     const value = attrs[3];
-    if (typeof value !== 'number' || !Number.isFinite(value) || (value < 0 && kind !== QuantityType.Number)) {
+    if (value !== null && (typeof value !== 'number' || !Number.isFinite(value) || (value < 0 && kind !== QuantityType.Number))) {
         return 'Native type quantity value is unavailable';
     }
     return null;

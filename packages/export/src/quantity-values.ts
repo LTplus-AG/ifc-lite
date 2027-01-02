@@ -4,6 +4,15 @@ import type { MutablePropertyView, QuantityMutation } from '@ifc-lite/mutations'
 import type { QuantityUnitEdit } from '@ifc-lite/parser';
 import { copySetIdentity, setRecordId } from './step-overlay-property-base.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+function copyMissingMeasurement<T extends object>(source: object, target: T): T {
+  if (Reflect.get(source, MISSING_MEASUREMENT_SYMBOL) === true) {
+    Object.defineProperty(target, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
+  }
+  return target;
+}
+
 export type QuantityRefusal = (entityId: number, setName: string, quantityName: string, warning: string) => void;
 
 function negative(value: number, type: QuantityType | undefined): boolean {
@@ -141,7 +150,7 @@ export function writableQuantitySets(
       const kind = QuantityType[q.type] ?? 'Count';
       report?.(entityId, set.name, q.name, `Element #${entityId}, set '${set.name}': Quantity '${q.name}': ${q.value} is negative, and IfcQuantity${kind} must be at least 0`);
       rejected.add(set.name);
-      if (old) quantities.push(old.name === q.name ? old : { ...old, name: q.name });
+      if (old) quantities.push(old.name === q.name ? old : copyMissingMeasurement(old, { ...old, name: q.name }));
     }
     // The rows left over are members the session deleted.
     if (!same || [...before.values()].some(rows => rows.length > 0)) changed.add(set.name);

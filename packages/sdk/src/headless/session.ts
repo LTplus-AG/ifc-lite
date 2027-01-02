@@ -64,6 +64,16 @@ function guardedBackend(backend: HeadlessBackend, modelId: string, assertOpen: (
     const proxy = new Proxy(value, {
       get(target, key, receiver) {
         let member: unknown = Reflect.get(target, key, receiver);
+        if (typeof key === 'symbol') {
+          if (typeof member === 'function') {
+            return (...args: unknown[]) => {
+              assertOpen();
+              checkArgs(args);
+              return Reflect.apply(member, target, args);
+            };
+          }
+          return member;
+        }
         if (member === undefined) {
           if (!prefix && key === 'spaces') return guard(optionalSpaces, 'spaces');
           if (prefix === 'export' && Object.hasOwn(optionalExports, key))

@@ -8,6 +8,8 @@ import { findQuantityInBaseSets } from './base-qset-lookup.js';
 import { inheritedFileUnit } from './quantity-explicit-unit.js';
 import { ownUnitSize } from './quantity-unit-size.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 /** Capture metadata before replacing an authored row, as well as its old value. */
 export function quantityHistoryBefore(
   existingMutation: QuantityMutation | undefined,
@@ -17,7 +19,7 @@ export function quantityHistoryBefore(
   quantName: string,
   /** The quantity as the file states it; none when its set was deleted. */
   own: Quantity | undefined,
-): { oldValue: number | null; isUpdate: boolean; deleted: boolean; oldQuantityType?: number; oldUnit: string | null; oldUnitFromFile?: Mutation['oldUnitFromFile']; oldUnitSiScale?: number; oldUnitRemoved?: true; namedUnit?: string } {
+): { oldValue: number | null; oldFromFile?: true; isUpdate: boolean; deleted: boolean; oldQuantityType?: number; oldUnit: string | null; oldUnitFromFile?: Mutation['oldUnitFromFile']; oldUnitSiScale?: number; oldUnitRemoved?: true; namedUnit?: string } {
   // Get old value for undo and to determine CREATE vs UPDATE. An overlay
   // mutation (a prior edit this session) wins; otherwise fall back to the
   // base quantity's own value — `qsetExistsInBase` alone is not enough,
@@ -46,8 +48,11 @@ export function quantityHistoryBefore(
     ?? (oldUnit !== null && oldUnit === pending?.symbol ? pending.siScale
       : oldUnit !== null && oldUnit === existingMutation?.unit ? existingMutation.unitSiScale : undefined);
   const oldUnitRemoved = existingMutation?.unitRemoved === true && !pendingFromFile;
+  const missingMeasurement = !existingMutation && !authoredQuantity
+    && quantity !== undefined && Reflect.get(quantity, MISSING_MEASUREMENT_SYMBOL) === true;
   return {
-    oldValue: existingMutation ? existingMutation.value ?? null : quantity?.value ?? null,
+    oldValue: existingMutation ? existingMutation.value ?? null : missingMeasurement ? null : quantity?.value ?? null,
+    ...(missingMeasurement ? { oldFromFile: true as const } : {}),
     isUpdate: !deleted && (existingMutation !== undefined || quantity !== undefined),
     deleted,
     oldQuantityType,

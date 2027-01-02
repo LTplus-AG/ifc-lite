@@ -36,7 +36,8 @@ describe('sandbox query bridge maps missing ($) quantities to null and keeps exp
       const missingRef = { ref: { modelId: 'm', expressId: 20 } };
       const zeroRef = { ref: { modelId: 'm', expressId: 21 } };
 
-      const missingQsets = quantitiesMethod.call(session.bim, [missingRef]) as Array<{
+      const callContext = { sandboxSessionId: 'test' };
+      const missingQsets = quantitiesMethod.call(session.bim, [missingRef], callContext) as Array<{
         quantities: Array<{ name: string; value: unknown; Value: unknown; NominalValue: unknown }>;
       }>;
       expect(missingQsets[0].quantities[0]).toMatchObject({
@@ -45,9 +46,9 @@ describe('sandbox query bridge maps missing ($) quantities to null and keeps exp
         Value: null,
         NominalValue: null,
       });
-      expect(quantityMethod.call(session.bim, [missingRef, 'Qto_WallBaseQuantities', 'Length'])).toBeNull();
+      expect(quantityMethod.call(session.bim, [missingRef, 'Qto_WallBaseQuantities', 'Length'], callContext)).toBeNull();
 
-      const zeroQsets = quantitiesMethod.call(session.bim, [zeroRef]) as Array<{
+      const zeroQsets = quantitiesMethod.call(session.bim, [zeroRef], callContext) as Array<{
         quantities: Array<{ name: string; value: unknown; Value: unknown; NominalValue: unknown }>;
       }>;
       expect(zeroQsets[0].quantities[0]).toMatchObject({
@@ -56,7 +57,7 @@ describe('sandbox query bridge maps missing ($) quantities to null and keeps exp
         Value: 0,
         NominalValue: 0,
       });
-      expect(quantityMethod.call(session.bim, [zeroRef, 'Qto_WallBaseQuantities', 'Length'])).toBe(0);
+      expect(quantityMethod.call(session.bim, [zeroRef, 'Qto_WallBaseQuantities', 'Length'], callContext)).toBe(0);
     } finally {
       session.close();
     }

@@ -113,6 +113,83 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+const NESTING_BEFORE_AGGREGATION_MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('nesting-before-agg.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#20=IFCBUILDING('${guid(20)}',$,'Building Connected',$,$,$,$,$,.ELEMENT.,$,$,$);
+#21=IFCBUILDING('${guid(21)}',$,'Building Disconnected',$,$,$,$,$,.ELEMENT.,$,$,$);
+#31=IFCBUILDINGSTOREY('${guid(31)}',$,'Storey A',$,$,$,$,$,.ELEMENT.,0.);
+#32=IFCBUILDINGSTOREY('${guid(32)}',$,'Storey B',$,$,$,$,$,.ELEMENT.,3.);
+#40=IFCWALL('${guid(40)}',$,'Wall 1',$,$,$,$,'W1',$);
+#12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#1,(#20));
+#13=IFCRELAGGREGATES('${guid(13)}',$,$,$,#20,(#32));
+#14=IFCRELNESTS('${guid(14)}',$,$,$,#21,(#31));
+#15=IFCRELAGGREGATES('${guid(15)}',$,$,$,#20,(#31));
+#50=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(50)}',$,$,$,(#40),#31);
+#51=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(51)}',$,$,$,(#40),#32);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+const SPATIAL_NODE_STRAY_CONTAINMENT_MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('spatial-stray-contain.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#20=IFCBUILDING('${guid(20)}',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#31=IFCBUILDINGSTOREY('${guid(31)}',$,'Storey Canonical',$,$,$,$,$,.ELEMENT.,0.);
+#32=IFCBUILDINGSTOREY('${guid(32)}',$,'Storey Stray',$,$,$,$,$,.ELEMENT.,3.);
+#35=IFCSPACE('${guid(35)}',$,'Room 1',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
+#12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#1,(#20));
+#13=IFCRELAGGREGATES('${guid(13)}',$,$,$,#20,(#31,#32));
+#14=IFCRELAGGREGATES('${guid(14)}',$,$,$,#31,(#35));
+#15=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(15)}',$,$,$,(#35),#32);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+function buildContainmentRingModel(size: number): string {
+  const lines: string[] = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('containment-ring.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    `#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);`,
+    `#2=IFCBUILDING('${guid(2)}',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);`,
+    `#3=IFCBUILDINGSTOREY('${guid(3)}',$,'Connected',$,$,$,$,$,.ELEMENT.,0.);`,
+    `#4=IFCRELAGGREGATES('${guid(4)}',$,$,$,#1,(#2));`,
+    `#5=IFCRELAGGREGATES('${guid(5)}',$,$,$,#2,(#3));`,
+  ];
+  const baseId = 100;
+  for (let i = 0; i < size; i++) {
+    const id = baseId + i;
+    lines.push(`#${id}=IFCSPACE('${guid(id)}',$,'Ring ${i}',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);`);
+  }
+  let relId = baseId + size + 10;
+  for (let i = 0; i < size; i++) {
+    const cur = baseId + i;
+    const next = baseId + ((i + 1) % size);
+    // First-declared containment forms an N-cycle; second containment connects to Storey #3.
+    lines.push(`#${relId}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(relId)}',$,$,$,(#${cur}),#${next});`);
+    relId++;
+    lines.push(`#${relId}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(relId)}',$,$,$,(#${cur}),#3);`);
+    relId++;
+  }
+  lines.push('ENDSEC;', 'END-ISO-10303-21;', '');
+  return lines.join('\n');
+}
+
 function buildLongChainModel(depth: number): string {
   const lines: string[] = [
     'ISO-10303-21;',
@@ -314,6 +391,58 @@ describe('SDK containment lookup prefers first-project reachable non-cyclic pare
       for (const wall of walls) {
         const index = Number(wall.name.replace('Wall ', ''));
         expect(session.bim.storey(wall.ref)?.name).toBe(`Conn ${index}`);
+      }
+    } finally {
+      session.close();
+    }
+  });
+
+  it('preserves declaration order across IfcRelNests and IfcRelAggregates matching parser canonical parents', async () => {
+    const session = await openModel(new TextEncoder().encode(NESTING_BEFORE_AGGREGATION_MODEL), {
+      modelId: 'm',
+      disableWorkerScan: true,
+    });
+    try {
+      const wallRef = { modelId: 'm', expressId: 40 };
+      // Storey A (#31) has disconnected nesting parent #21 declared BEFORE connected aggregation parent #20.
+      // Parser canonical parent of #31 is #21 (disconnected), so genuinely reachable Storey B (#32) wins.
+      expect(session.store.spatialHierarchy?.elementToStorey.get(40)).toBe(32);
+      expect(session.bim.containedIn(wallRef)?.ref.expressId).toBe(32);
+      expect(session.bim.storey(wallRef)?.ref.expressId).toBe(32);
+      expect(session.bim.path(wallRef).map((e) => e.ref.expressId)).toEqual([1, 20, 32, 40]);
+    } finally {
+      session.close();
+    }
+  });
+
+  it('walks canonical aggregation parent before stray containment on spatial nodes in storey() and path()', async () => {
+    const session = await openModel(new TextEncoder().encode(SPATIAL_NODE_STRAY_CONTAINMENT_MODEL), {
+      modelId: 'm',
+      disableWorkerScan: true,
+    });
+    try {
+      const spaceRef = { modelId: 'm', expressId: 35 };
+      // Space #35 is canonically aggregated under Storey Canonical (#31) and stray-contained by Storey Stray (#32).
+      expect(session.bim.storey(spaceRef)?.ref.expressId).toBe(31);
+      expect(session.bim.storey(spaceRef)?.name).toBe('Storey Canonical');
+      expect(session.bim.path(spaceRef).map((e) => e.ref.expressId)).toEqual([1, 20, 31, 35]);
+    } finally {
+      session.close();
+    }
+  });
+
+  it('resolves multi-parent containment rings in linear time through openModel() without throwing capability errors', async () => {
+    const ringSize = 400;
+    const session = await openModel(new TextEncoder().encode(buildContainmentRingModel(ringSize)), {
+      modelId: 'm',
+      disableWorkerScan: true,
+    });
+    try {
+      for (let i = 0; i < ringSize; i++) {
+        const ref = { modelId: 'm', expressId: 100 + i };
+        // Every ring node's first containment candidate closes the N-node ring; the second connects to #3.
+        expect(session.bim.containedIn(ref)?.ref.expressId).toBe(3);
+        expect(session.bim.storey(ref)?.ref.expressId).toBe(3);
       }
     } finally {
       session.close();

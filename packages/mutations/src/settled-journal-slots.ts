@@ -166,7 +166,8 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
   const rows = record.rows, taken = (removed: boolean | undefined) => unitTaken(overlay, entityId, psetName, propName, removed);
   return [{
     slot: memberSlot(overlay, kind, entityId, psetName, propName),
-    before: type.startsWith('CREATE') || (kind === 'quantity' && oldValue === null) ? ABSENT // only a deleted quantity has no old value
+    before: type.startsWith('CREATE') || (kind === 'quantity' && oldValue === null && !record.oldFromFile) ? ABSENT // only a deleted quantity has no old value
+      : kind === 'quantity' && oldValue === null && record.oldFromFile ? NONE
       : deleted ? set(oldValue ?? null, record.valueType, record.oldUnit === null ? undefined : record.unit, record.dataType)
       : record.oldValueType !== undefined ? set(oldValue ?? null, record.oldValueType, record.oldUnit ?? undefined, record.oldDataType)
         : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnitFromFile ? undefined : record.oldUnit ?? undefined, taken(record.oldUnitRemoved)),

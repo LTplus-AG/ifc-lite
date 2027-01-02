@@ -337,6 +337,7 @@ export function writeQuantityOverlay(
     psetName: qsetName,
     propName: quantName,
     oldValue: before.oldValue,
+    ...(before.oldFromFile ? { oldFromFile: true as const } : {}),
     oldQuantityType: before.oldQuantityType,
     oldUnit: before.oldUnit,
     ...(before.oldUnitFromFile ? { oldUnitFromFile: before.oldUnitFromFile } : {}),

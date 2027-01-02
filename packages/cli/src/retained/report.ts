@@ -32,7 +32,8 @@ export function retainedReport(engine: RetainedEngine, instanceMinOccurrences: n
       ...(part.faces ? { faces: faceReport(part) } : {}),
       ...(part.palette ? { palette: { mapId: part.palette.mapId, colors: Array.from(part.palette.colors), triangles: Array.from(part.palette.triangles) } } : {}),
       ...(part.texture ? { texture: { textureId: part.texture.textureId, uvs: Array.from(part.texture.uvs, v => v + 0), textured: Array.from(part.texture.textured) } } : {}) }));
-    return { ...common, cuts: p.cuts, consumedParts: p.consumedParts, parts, volumeM3: productVolume(p.parts),
+    const volumeM3 = productVolumeFromParts(p.parts, parts);
+    return { ...common, cuts: p.cuts, consumedParts: p.consumedParts, parts, volumeM3,
       obligationsUnmet: p.obligationsUnmet, marker: p.marker,
       ...(p.instanceKey && (groups.get(p.instanceKey)?.count ?? 0) >= instanceMinOccurrences
         ? { instanceGroup: { templateProductId: groups.get(p.instanceKey)!.templateProductId, key: p.instanceKey } }
@@ -93,4 +94,30 @@ function faceReport(part: import('../../../wasm/pkg-retained/ifc-lite.js').Retai
     row.areaM2 += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
   }
   return rows;
+}
+
+function productVolumeFromParts(
+  rawParts: ReadonlyArray<import('../../../wasm/pkg-retained/ifc-lite.js').RetainedShapePart>,
+  parts: ReadonlyArray<{ volumeM3: number | null }>,
+): number | null {
+  if (!rawParts.length) return null;
+  const layered: import('../../../wasm/pkg-retained/ifc-lite.js').RetainedShapePart[] = [];
+  let plainTotal = 0;
+  for (let i = 0; i < rawParts.length; i++) {
+    if (rawParts[i].layer) {
+      layered.push(rawParts[i]);
+    } else {
+      const volume = parts[i].volumeM3;
+      if (volume === null) return null;
+      plainTotal += volume;
+    }
+  }
+  let total = plainTotal;
+  if (layered.length) {
+    const layeredVolume = productVolume(layered);
+    if (layeredVolume === null) return null;
+    total += layeredVolume;
+  }
+  if (!Number.isFinite(total)) throw new Error('Nonfinite retained volume');
+  return total;
 }

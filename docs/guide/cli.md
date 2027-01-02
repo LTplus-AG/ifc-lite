@@ -2576,7 +2576,11 @@ bands whose combined outer skin is closed. OBJ identifies each band with
 `# layer <index> material #<id>` before its faces. Report parts include optional
 `layer: { index, materialId }` metadata; their `volumeM3` is measured before the
 internal interface caps are removed. The product's `volumeM3` measures the published
-assembled outer skin after seam conformity. The report includes `layeredProducts` and
+assembled outer skin after seam conformity. For other parts, `volumeM3` is only
+reported for a closed body whose faces point outwards, with enclosed hollows
+subtracted. Open, inverted, or doubled bodies report `volumeM3: null`, and any
+product containing such a part also reports `volumeM3: null` while its shape is
+still exported to OBJ. The report includes `layeredProducts` and
 `bands` counts. Failed cap matching or seam validation refuses the whole product
 with `layer_caps_unresolved`.
 

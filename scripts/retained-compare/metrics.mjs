@@ -48,11 +48,39 @@ export function compare(native, actual, blessed, tolerance, clippedCurvedToleran
     }
     if (a.code === 'contract_breach') violations.push(`${id}: contract_breach`);
     if (a.status === 'published') {
-      const nv = Number(n.volume_m3), av = a.volumeM3;
+      const av = a.volumeM3;
+      if (typeof n.volume_m3 !== 'string') {
+        violations.push(`${id}: native volume_m3 field missing`);
+        continue;
+      }
+      const trimmed = n.volume_m3.trim();
+      const hasNative = trimmed !== '';
+      const nativeOpen = n.closed === 'false';
+      if (n.closed === 'true' && !hasNative) {
+        violations.push(`${id}: closed native row missing volume_m3`);
+        continue;
+      }
+      const nv = hasNative ? Number(trimmed) : NaN;
+      if (hasNative && !Number.isFinite(nv)) {
+        violations.push(`${id}: native volume nonfinite ${n.volume_m3}`);
+        continue;
+      }
+      if (av === null) {
+        if (hasNative && !nativeOpen) violations.push(`${id}: volume null (native ${n.volume_m3})`);
+        continue;
+      }
+      if (typeof av !== 'number' || !Number.isFinite(av)) {
+        violations.push(`${id}: volume nonfinite ${av}`);
+        continue;
+      }
+      if (!hasNative || nativeOpen) {
+        violations.push(`${id}: volume ${av} (${nativeOpen ? 'native unclosed' : 'native empty'})`);
+        continue;
+      }
       const relative = nv === 0 ? (av === 0 ? 0 : Infinity) : Math.abs(av - nv) / Math.abs(nv);
       const limit = volumeTolerance(n, tolerance, clippedCurvedTolerance);
       if (limit !== tolerance) scopedVolumeRows.push({ product: id, limit, relative });
-      if (!Number.isFinite(nv) || !Number.isFinite(av) || !Number.isFinite(relative) || relative > limit) violations.push(`${id}: volume relative ${relative}`);
+      if (!Number.isFinite(relative) || relative > limit) violations.push(`${id}: volume relative ${relative}`);
       maxVolumeRelative = Math.max(maxVolumeRelative, relative);
     }
   }

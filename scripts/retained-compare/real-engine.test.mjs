@@ -44,6 +44,7 @@ test('#7955 M4 CLI band tags and capped volumes match native at 1e-9', {
           assert.deepEqual(part.layer, { index: band.index, materialId: band.materialId });
           assert.equal(part.materialId, band.materialId, 'appearance belongs to the layer material');
           assert.ok(Array.isArray(part.color) && part.color.length === 4 && part.color.every(Number.isFinite));
+          assert.equal(typeof part.volumeM3, 'number', `#${expected.id} band ${band.index}: expected numeric volumeM3, got ${part.volumeM3}`);
           const relative = Math.abs(part.volumeM3 - band.volume) / Math.abs(band.volume);
           assert.ok(Number.isFinite(relative) && relative <= 1e-9,
             `#${expected.id} band ${band.index}: native ${band.volume}, Node/wasm ${part.volumeM3}`);
@@ -93,6 +94,7 @@ test('#7955 M3 unreviewed synthetic cases, including the baked scaled cutter, ma
         assert.equal(actual.code ?? actual.status, expected.code, `#${expected.id}`);
         assert.notEqual(actual.code, 'contract_breach');
         if (expected.code === 'published') {
+          assert.equal(typeof actual.volumeM3, 'number', `#${expected.id}: expected numeric volumeM3, got ${actual.volumeM3}`);
           const relative = Math.abs(actual.volumeM3 - expected.volume) / Math.abs(expected.volume);
           assert.ok(Number.isFinite(relative) && relative <= tolerances.nativeWasmVolumeRelative,
             `#${expected.id}: native ${expected.volume}, Node/wasm ${actual.volumeM3}`);

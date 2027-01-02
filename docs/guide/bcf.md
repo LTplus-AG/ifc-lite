@@ -494,6 +494,26 @@ The viewer drafts BCF topics from reviewed clash work and publishes them through
 
 The connected client refreshes the access token once when the server answers 401 and repeats that request; a 401 is a refusal before anything is applied, so the repeat cannot duplicate a write. Flow `bcf.createTopic` / `bcf.addComment` runs in the viewer use the same outbox (see [Flow](flow.md)).
 
+### Write error redaction and receipts
+
+Direct BCF create errors expose a safe failure class and valid HTTP status
+instead of remote response bodies, detail URLs or causes. Local preflight
+diagnostics and publication gateway refusal/recovery text are retained after
+actual bearer redaction. An actual non-2xx redirect response remains uncertain
+even when the HTTP client reports it as an API error; it never authorizes an
+automatic retry.
+
+BCF write receipts keep the validated primary `guid` and optional comment
+`topic_guid`, `viewpoint_guid` and `reply_to_comment_guid` values and their
+fixed protocol keys unchanged, including null optional relationships. If the
+server returns an identifier containing the actual bearer, the write reports an
+unknown outcome before owned receipt settlement or output; there is no
+automatic retry. DTO data and dynamic keys remain redacted. A short bearer
+matching part of the fixed protocol field name does not rename that key. The
+browser journal validates closed intent/payload schemas and inspects known
+credential values and dynamic keys; fixed names such as `topicGuid` are
+protocol names. Unknown fields and credential values or syntax remain refused.
+
 ## Key Types
 
 | Type | Description |

@@ -41,11 +41,8 @@
  * all is the better answer, and the reason is returned rather than swallowed so
  * the readout can say it.
  *
- * **Two materials disagreeing about density is not an average.** A layered
- * wall's mass is the sum of each layer's volume times its own density, and
- * nothing here knows the layer volumes. Picking one of the densities, or the
- * mean of them, would answer a question we cannot answer — so
- * {@link pickIfcDensity} reports the conflict instead (`density-ambiguous`).
+ * Different densities need known volume fractions or layer thicknesses.
+ * A common density needs complete membership but no proportions (#16154).
  */
 
 /** Where a weight came from, in descending order of what the file vouches for. */
@@ -74,10 +71,13 @@ export interface DensityPick {
   provenance: string;
 }
 
-/** Why a density could not be settled on. Both are things the readout can say. */
+/** Why a density could not be settled on. All are things the readout can say. */
 export type NoDensityReason =
   /** Nothing offered a density for this element at all. */
   | 'no-density'
+  /** Some of its materials have a density and others have none. */
+  | 'density-incomplete'
+  | 'density-unit-unreadable'
   /** Its materials declared densities that disagree, with no way to apportion. */
   | 'density-ambiguous';
 
@@ -224,6 +224,8 @@ export function rollupWeights(perElement: ReadonlyArray<WeightOutcome>): WeightS
     'no-volume': 0,
     'volume-untrusted': 0,
     'no-density': 0,
+    'density-incomplete': 0,
+    'density-unit-unreadable': 0,
     'density-ambiguous': 0,
     'weight-unit-is-force': 0,
   };
@@ -277,78 +279,4 @@ export function classifyWeightUnitKind(massUnitSymbol: string | undefined): Weig
   return 'mass';
 }
 
-/** The minimal shape this module needs from `extractMaterialPropertiesOnDemand`. */
-export interface MaterialPsetGroupLike {
-  materialName: string;
-  psets: ReadonlyArray<{
-    name: string;
-    properties: ReadonlyArray<{ name: string; value: unknown }>;
-  }>;
-}
-
-/** The pset and property IFC standardises a material's density under. */
-const DENSITY_PSET = 'pset_materialcommon';
-const DENSITY_PROPERTY = 'massdensity';
-
-/**
- * Relative tolerance for calling two materials' densities "the same number".
- *
- * Two materials CAN legitimately carry the same density written slightly
- * differently (2400 vs 2400.0000001 after a unit round trip). Anything wider
- * than a float-noise band would start averaging genuinely different materials,
- * which is the thing {@link pickIfcDensity} exists to refuse.
- */
-const DENSITY_AGREEMENT_TOLERANCE = 1e-9;
-
-/**
- * Read one SI density off an element's material property sets.
- *
- * `toSi` converts the file's declared `MASSDENSITYUNIT` into kg/m³ and is the
- * caller's job for the same reason it is in `pickElementQuantities`: the file
- * unit is only knowable next to the `ProjectUnits` that declared it.
- *
- * Returns `density-ambiguous` — NOT a density — when the element's materials
- * declare more than one distinct value. Deriving a mass then would need each
- * material's share of the volume, which this panel does not have; a layered
- * wall is not its heaviest layer and is not the average of its layers either.
- */
-export function pickIfcDensity(
-  groups: ReadonlyArray<MaterialPsetGroupLike>,
-  toSi: (value: number) => number = (v) => v,
-): DensityResult {
-  let chosen: { density: number; provenance: string } | undefined;
-
-  for (const group of groups) {
-    for (const pset of group.psets) {
-      if (pset.name.trim().toLowerCase() !== DENSITY_PSET) continue;
-      for (const property of pset.properties) {
-        if (property.name.trim().toLowerCase() !== DENSITY_PROPERTY) continue;
-        // Only an actual number counts. A string "2400" is a value some
-        // exporter did not type, and coercing it would make the tool's
-        // confidence depend on a `Number()` call rather than on the schema.
-        if (typeof property.value !== 'number' || !Number.isFinite(property.value)) continue;
-
-        const density = toSi(property.value);
-        // A converter that returned garbage must not become a mass either —
-        // the check above was on the RAW value, which says nothing about this.
-        if (!Number.isFinite(density) || density <= 0) continue;
-
-        const provenance = `${group.materialName} · ${pset.name}.${property.name}`;
-        if (!chosen) {
-          chosen = { density, provenance };
-          continue;
-        }
-        const spread = Math.abs(density - chosen.density);
-        if (spread > DENSITY_AGREEMENT_TOLERANCE * Math.max(density, chosen.density)) {
-          return { kind: 'none', reason: 'density-ambiguous' };
-        }
-      }
-    }
-  }
-
-  if (!chosen) return { kind: 'none', reason: 'no-density' };
-  return {
-    kind: 'density',
-    pick: { density: chosen.density, basis: 'derived-ifc-density', provenance: chosen.provenance },
-  };
-}
+export { pickIfcDensity, type MaterialPsetGroupLike, type ElementMaterials } from './material-density';

@@ -129,6 +129,29 @@ it('adds a plane from the empty bar and disables the menu at the plane limit (#1
   assert.ok(useViewerStore.getState().sectionPlane.enabled);
 });
 
+it('starts a plan cut 1.2 m above the floor of the storey with the most doors', () => {
+  const storeys = new Map([[10, 0], [20, 3], [30, 6]]);
+  const ifcDataStore = {
+    entityIndex: { byType: new Map([['IFCDOOR', [1, 2, 3]], ['IFCMEMBER', [5, 6, 7, 8, 9]]]) },
+    entities: { getName: (id: number) => `Level ${id}` },
+    spatialHierarchy: {
+      storeyElevations: storeys, byStorey: new Map([[10, [1]], [20, [2, 3, 4]], [30, [5, 6, 7, 8, 9]]]),
+      elementToStorey: new Map([[1, 10], [2, 20], [3, 20], [4, 20], [5, 30]]),
+      project: { children: [] },
+    },
+  };
+  const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 9, z: 10 } };
+  useViewerStore.setState({
+    ifcDataStore: ifcDataStore as never,
+    geometryResult: { meshes: [], coordinateInfo: { shiftedBounds: box, originalBounds: box, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false } } as never,
+  });
+  const ui = render(<SectionEmptyAdd />);
+  click(ui.querySelector('[data-testid="section-empty-add"] button')!);
+  const { axis, position } = useViewerStore.getState().sectionPlane;
+  assert.equal(axis, 'down');
+  assert.ok(Math.abs(position / 100 * 9 - 4.2) < 1e-6, `cut at ${position / 100 * 9} m`);
+});
+
 it('nudges the active cut in both directions (#13381)', () => {
   initial.installSectionPlanes([plane], 0);
   const ui = render(<HudPopover><SectionActivePlaneRow /></HudPopover>);

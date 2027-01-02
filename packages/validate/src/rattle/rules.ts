@@ -21,6 +21,8 @@ export interface WhereRules {
   rules: WhereRule[];
   /** Entity WHERE rules in the schema, compiled or not. */
   total: number;
+  /** The names of those without a compiled program. */
+  missing: string[];
 }
 
 /** Reads `<schema>.where.json`. Every rule must exist in the generated tables under the same owner. */
@@ -40,15 +42,14 @@ export function readWhereRules(json: string, schema: SchemaRuntime): WhereRules 
   for (const entity of schema.entities.values()) {
     for (const rule of entity.rules) declared.set(`${rule.declaredBy}.${rule.rule.label}`.toUpperCase(), rule);
   }
-  return {
-    total,
-    rules: rules.map((entry: { id?: unknown; name?: unknown; ownerClass?: unknown } | null, id) => {
-      const rule = declared.get(String(entry?.name).toUpperCase());
-      const owner = rule?.declaredBy.toUpperCase();
-      if (!rule || !owner || entry?.id !== id || classes[Number(entry.ownerClass) - 1] !== owner) return bad(`rule ${id} is ${String(entry?.name)}`);
-      return { name: `${rule.declaredBy}.${rule.rule.label}`, owner, source: rule.rule.source };
-    }),
-  };
+  const compiledRules = rules.map((entry: { id?: unknown; name?: unknown; ownerClass?: unknown } | null, id) => {
+    const rule = declared.get(String(entry?.name).toUpperCase());
+    const owner = rule?.declaredBy.toUpperCase();
+    if (!rule || !owner || entry?.id !== id || classes[Number(entry.ownerClass) - 1] !== owner) return bad(`rule ${id} is ${String(entry?.name)}`);
+    return { name: `${rule.declaredBy}.${rule.rule.label}`, owner, source: rule.rule.source };
+  });
+  for (const { name: ruleName } of compiledRules) declared.delete(ruleName.toUpperCase());
+  return { total, rules: compiledRules, missing: [...declared.values()].map(({ declaredBy, rule }) => `${declaredBy}.${rule.label}`) };
 }
 
 export interface WhereCounts {

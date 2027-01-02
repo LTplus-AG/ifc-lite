@@ -120,6 +120,7 @@ export const pack25De = {
   'lists.resultsTable.exportAriaLabel': 'Exportieren',
   'lists.resultsTable.exportEllipsis': 'Exportieren …',
   'lists.resultsTable.exportFailed': 'Export fehlgeschlagen: {message}',
+  'lists.resultsTable.saved': 'Gespeichert: {file}',
   'lists.resultsTable.groupedAriaLabel': 'gruppiert',
   'lists.resultsTable.groupingLevelAriaLabel': 'Gruppierungsebene {level}',
   'lists.resultsTable.expandGroupAriaLabel': '{name} aufklappen',

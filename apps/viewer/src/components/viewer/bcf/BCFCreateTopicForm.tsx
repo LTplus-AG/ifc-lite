@@ -52,9 +52,9 @@ export interface BCFCreateTopicFormProps {
    * and `submitLabel` to relabel the form for editing.
    */
   initialTopic?: BCFTopic | null;
-  /** Heading shown at the top of the form (default "New Topic"). */
+  /** Heading shown at the top of the form (default "New issue"). */
   heading?: string;
-  /** Submit button label (default "Create Topic"). */
+  /** Submit button label (default "Create issue"). */
   submitLabel?: string;
   /**
    * Snapshot preview as a data URL. When this OR `onCaptureSnapshot` is provided
@@ -299,7 +299,8 @@ export function BCFCreateTopicForm({
         />
       </div>
 
-      <div className="flex gap-2 justify-end pt-2">
+      {/* The form is longer than the panel; its actions stay in sight while the fields scroll. */}
+      <div className="sticky bottom-0 -mx-3 -mb-3 flex justify-end gap-2 border-t border-border bg-background px-3 py-2.5">
         <Button variant="outline" type="button" onClick={onCancel}>
           {t('common.cancel')}
         </Button>

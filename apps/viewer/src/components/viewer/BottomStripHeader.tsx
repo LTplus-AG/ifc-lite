@@ -23,6 +23,7 @@ import { usePanelDetachDrag } from '@/hooks/usePanelDetachDrag';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PlainButton } from '@/components/ui/plain-button';
 import { IconButton } from '@/components/ui/icon-button';
+import { panelIcon } from './house-icons';
 
 const ICON_BUTTON_CLASS =
   'flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-muted hover:text-foreground';
@@ -77,6 +78,10 @@ export function BottomStripHeader({
   slotRef,
 }: BottomStripHeaderProps) {
   const { t } = useTranslation();
+  const titleOf = (id: BottomPanelId): string => {
+    const def = getPanelDef(id);
+    return def ? t(def.titleKey) : id;
+  };
   return (
     <Tabs value={activePanel} onValueChange={(value) => onSelectTab(value as BottomPanelId)} className="flex shrink-0 items-stretch border-b bg-muted/10">
       <TabsList
@@ -84,9 +89,8 @@ export function BottomStripHeader({
         className="properties-tabs-list min-w-0 h-auto flex-initial justify-start overflow-x-auto rounded-none bg-transparent p-0"
       >
         {tabs.map((id) => {
-          const def = getPanelDef(id);
-          const Icon = def?.Icon;
-          const label = def ? t(def.titleKey) : id;
+          const Icon = panelIcon(id);
+          const label = titleOf(id);
           return (
             <div
               key={id}
@@ -101,16 +105,19 @@ export function BottomStripHeader({
                 {Icon && <Icon className="panel-compact-icon h-3 w-3 shrink-0" />}
                 <span className="panel-compact-text whitespace-nowrap">{label}</span>
               </TabsTrigger>
-              <PlainButton
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCloseTab(id);
-                }}
-                aria-label={t('bottomStrip.closeTabAriaLabel', { name: label })}
-                className="shrink-0 rounded p-0.5 opacity-60 hover:bg-accent hover:opacity-100"
-              >
-                <X className="h-3 w-3" />
-              </PlainButton>
+              {/* The panel on show is closed by the strip's own Close, at the end of this row. */}
+              {id !== activePanel && (
+                <PlainButton
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseTab(id);
+                  }}
+                  aria-label={t('bottomStrip.closeTabAriaLabel', { name: label })}
+                  className="shrink-0 rounded p-0.5 opacity-60 hover:bg-accent hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </PlainButton>
+              )}
             </div>
           );
         })}
@@ -138,7 +145,7 @@ export function BottomStripHeader({
         </IconButton>
         <IconButton size="icon-2xs"
           onClick={() => onCloseTab(activePanel)}
-          label={t('common.close')}
+          label={t('bottomStrip.closeTabAriaLabel', { name: titleOf(activePanel) })}
           className="text-muted-foreground/60"
           data-panel-close=""
         >

@@ -70,7 +70,6 @@ export const pack32It = {
   'modelInspector.unavailable': 'Elemento non disponibile',
   'modelInspector.multiple': '{count} elementi selezionati',
   "modelInspector.panel.title": "Ispettore del modello",
-  "modelInspector.close": "Chiudi l'ispettore del modello",
   "modelInspector.empty.noSession": "Entra nello spazio Modello per modificare",
   "modelInspector.empty.noModel": "Carica o avvia prima un modello",
   "modelInspector.empty.idle": "Scegli uno strumento nella barra laterale o seleziona un elemento",

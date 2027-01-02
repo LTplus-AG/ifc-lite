@@ -75,7 +75,7 @@ export function retryUnauthorized(fetchFn: typeof fetch, refresh: () => Promise<
 
 export class BimcollabNotConnectedError extends Error {
   constructor() {
-    super('Connect your BIMcollab space first: open BCF Topics, choose BCF server, pick BIMcollab and sign in. Then return here.');
+    super('Connect your BIMcollab space first: open Issues, choose BCF server, pick BIMcollab and sign in. Then return here.');
     this.name = 'BimcollabNotConnectedError';
   }
 }

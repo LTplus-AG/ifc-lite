@@ -18,7 +18,8 @@ import { resolveEntityRef, useViewerStore, type FederatedModel, type HierarchyMo
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { EntityRef } from '@/store/types';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
-import { hierarchyRowActions, type HierarchyRowAction } from './HierarchyRowActions';
+import { hierarchyRowActions, isStoreyNode, type HierarchyRowAction } from './HierarchyRowActions';
+import { showOnlyChoices, showOnlyOnStorey } from './storeyShowOnly';
 import {
   hierarchyNodeVisibility,
   hierarchyToggleTargets,
@@ -50,6 +51,24 @@ interface UseHierarchyActionsParams {
 const SELECTED_FLOORS: readonly HierarchyRowAction[] = ['soloSelected', 'solo', 'filter'];
 const ADD_FLOOR: readonly HierarchyRowAction[] = ['addToSolo', 'solo', 'filter'];
 const REMOVE_FLOOR: readonly HierarchyRowAction[] = ['removeFromSolo', 'solo', 'filter'];
+
+/** The storeys a row stands for: one per model it unifies. */
+function storeyRefsOf(node: TreeNode): EntityRef[] {
+  return node.expressIds.map((expressId, index) => ({ modelId: node.modelIds[index] ?? 'legacy', expressId }));
+}
+
+/** With one floor in Solo, choosing another floor shows that one. A set of floors put together by hand stays. */
+function followSolo(node: TreeNode, unifiedStoreys: readonly UnifiedStorey[]): void {
+  const { levelDisplayMode, selectedStoreys, models } = useViewerStore.getState();
+  if (levelDisplayMode !== 'solo' || !isStoreyNode(node) || node.globalIds.some((id) => selectedStoreys.has(id))) return;
+  // One floor of several models is one row, and several ids.
+  if (selectedStoreys.size > 1 && !unifiedStoreys.some(({ storeys }) => {
+    const floor = new Set(storeys.map(({ modelId, storeyId }) => toGlobalIdFromModels(models, modelId, storeyId)));
+    // Some of its models only is a choice made by hand too.
+    return floor.size === selectedStoreys.size && [...selectedStoreys].every((id) => floor.has(id));
+  })) return;
+  applyLevelDisplayMode('solo', storeyRefsOf(node));
+}
 
 export function useHierarchyActions({
   models,
@@ -173,6 +192,7 @@ export function useHierarchyActions({
 
   // #5885: activation only selects. Every visibility or filter transition has
   // its own row action, so Enter, click and modifier selection agree.
+  // Except while Solo shows one floor: then another floor means "this one instead".
   const handleNodeClick = useCallback((
     node: TreeNode,
     event: NodeActivationModifiers,
@@ -216,10 +236,11 @@ export function useHierarchyActions({
       if (singleOwner && firstModelId !== 'legacy') {
         setActiveModel(firstModelId);
       }
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey) followSolo(node, unifiedStoreys);
     } finally {
       markFromTreeClick();
     }
-  }, [sectionNodes, getRowSelection, groupingMode, selectGroupFromSource, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick]);
+  }, [sectionNodes, getRowSelection, groupingMode, selectGroupFromSource, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick, unifiedStoreys]);
 
   // Use the full inventory so collapsing or filtering a branch doesn't lose
   // a chosen floor. Names, displayed elevations and local ids can all repeat.
@@ -238,11 +259,14 @@ export function useHierarchyActions({
     return refs;
   }, [models, selectedIds, unifiedStoreys]);
 
+  const handleShowOnlyChoices = useCallback((node: TreeNode) => showOnlyChoices(getNodeElements(node)), [getNodeElements]);
+  const handleShowOnly = useCallback((node: TreeNode, family: string | null, label: string) => {
+    showOnlyOnStorey(storeyRefsOf(node), getNodeElements(node), family, label);
+  }, [getNodeElements]);
+
   const handleRowAction = useCallback((node: TreeNode, action: HierarchyRowAction) => {
-    const isStorey = node.type === 'unified-storey' || node.type === 'IfcBuildingStorey';
-    const storeyRefs = isStorey
-      ? node.expressIds.map((expressId, index) => ({ modelId: node.modelIds[index] ?? 'legacy', expressId }))
-      : [];
+    const isStorey = isStoreyNode(node);
+    const storeyRefs = isStorey ? storeyRefsOf(node) : [];
     if (action === 'soloSelected') {
       if (selectedFloors.size > 1) applyLevelDisplayMode('solo', [...selectedFloors.values()]);
       return;
@@ -301,6 +325,8 @@ export function useHierarchyActions({
     handleModelHeaderClick,
     handleNodeClick,
     handleRowAction,
+    handleShowOnlyChoices,
+    handleShowOnly,
     rowActions,
   };
 }

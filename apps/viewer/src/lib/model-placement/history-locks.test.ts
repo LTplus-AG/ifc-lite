@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, test } from 'node:test';
 import { act, createElement } from 'react';
 import { ChangesPanel } from '@/components/viewer/ChangesPanel';
-import { AuthorTab } from '@/components/viewer/ribbon/tabs/AuthorTab';
+import { TitleActions } from '@/components/viewer/ribbon/TitleActions';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { cleanup, click, render, settle } from '@/test/render';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -67,7 +67,7 @@ for (const [lock, whileLocked, message] of [
     await settle();
     const state = useViewerStore.getState;
     const value = () => state().getMutationView('A')?.getPropertyValue(wall, 'Pset_Test', 'Status');
-    const ribbon = render(createElement(AuthorTab));
+    const ribbon = render(createElement(TitleActions, { canShare: false, openShareDialog: () => {} }));
     const changes = render(createElement(ChangesPanel));
     act(() => {
       assert.ok(state().setProperty('A', wall, 'Pset_Test', 'Status', 'draft', PropertyValueType.Label));

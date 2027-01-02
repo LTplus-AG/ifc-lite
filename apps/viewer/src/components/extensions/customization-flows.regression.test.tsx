@@ -30,7 +30,6 @@ import { IdbFlavorStorage } from '@/services/extensions/idb-flavor-storage.js';
 import { IdbLogStorage } from '@/services/extensions/idb-log-storage.js';
 import { IdbExtensionStorage } from '@/services/extensions/idb-storage.js';
 import { SLOT_PLACEMENTS } from '@/lib/extensions/slot-placements.js';
-import { BrowsePanels } from '@/icons';
 import { RibbonCommandLargeButton } from '@/components/viewer/ribbon/command-button.js';
 import { AUTHOR_GROUPS } from '@/components/viewer/ribbon/ribbon-tabs.js';
 import { anyRibbonCommandAvailable, isSurfaceCommandAvailable } from '@/components/viewer/surface-command-features.js';
@@ -275,14 +274,14 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
 
   it('disables extensions:flavors across ribbon, command availability, and run handler when automate.extensions is off', () => {
     const cmd = surfaceCommand('extensions:flavors', 'ribbon'); assert.equal(isSurfaceCommandAvailable(cmd), true);
-    const enabledBtn = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={BrowsePanels} />);
+    const enabledBtn = render(<RibbonCommandLargeButton commandId="extensions:flavors" />);
     assert.ok(enabledBtn.querySelector('[data-command-id="extensions:flavors"]'));
     useViewerStore.setState({ flavorDialogRequested: false }); cmd.run({ surface: 'ribbon' });
     assert.equal(useViewerStore.getState().flavorDialogRequested, true, 'positive control: enabled run sets flavorDialogRequested');
     cleanup();
     resetFeaturesForTest({ default: 'all', disable: ['automate.extensions'] });
     assert.equal(isSurfaceCommandAvailable(cmd), false); assert.equal(anyRibbonCommandAvailable(AUTHOR_GROUPS.customize), false);
-    const btnUi = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={BrowsePanels} />);
+    const btnUi = render(<RibbonCommandLargeButton commandId="extensions:flavors" />);
     assert.equal(btnUi.querySelector('[data-command-id="extensions:flavors"]'), null);
     useViewerStore.setState({ flavorDialogRequested: false }); cmd.run({ surface: 'ribbon' });
     assert.equal(useViewerStore.getState().flavorDialogRequested, false, 'run refuses to request FlavorDialog when automate.extensions is disabled');

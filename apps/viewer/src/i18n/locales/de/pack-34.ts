@@ -18,6 +18,8 @@ export const pack34De = {
   "schedule.toolbar.playbackPosition": "Wiedergabeposition",
   "schedule.toolbar.allTasks": "Alle Aufgaben",
   "schedule.toolbar.simulationSpeed": "Simulationsgeschwindigkeit",
+  "schedule.toolbar.workSchedule": "Terminplan",
+  "schedule.toolbar.timeScale": "Zeitmaßstab",
   "schedule.toolbar.speedDaysPerSecond": "{value} T/s",
   "schedule.toolbar.speedWeeksPerSecond": "{value} W/s",
   "schedule.toolbar.speedMonthsPerSecond": "{value} Mon/s",

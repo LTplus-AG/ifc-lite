@@ -6,6 +6,8 @@
 import { extractQuantitiesOnDemand, extractTypeQuantitiesOnDemand, ProjectUnits, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
 import { RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { effectiveDensityInputs } from '../../properties/effectiveMaterials';
+import { pickIfcDensity } from './weight';
 import { effectiveQuantitySets } from '../../properties/effectiveSets';
 import { knownProjectUnit, QUANTITY_TYPE_UNIT } from '@/lib/units/display';
 import { resolveFromUnit, convertValue } from '@/lib/units/convert';
@@ -37,11 +39,8 @@ export function siConverterFor(units: ProjectUnits): ToSiConverter {
 /**
  * Build the file-unit -> kg/m³ converter for a material's declared density.
  *
- * Routed through `unitForMeasure('IFCMASSDENSITYMEASURE')` — the same
- * `project_units` resolver the property cards already use for this measure —
- * rather than assuming kg/m³. A project declaring grams and millimetres writes
- * its `MassDensity` in g/mm³, and taking that number as kilograms per cubic
- * metre is wrong by a factor of a million.
+ * Use the declared density unit. Length and mass units alone do not
+ * establish the density unit.
  *
  * `unitForMeasure` already falls back to the measure's SI default, so the
  * common file that declares no `MASSDENSITYUNIT` converts by 1.
@@ -53,6 +52,13 @@ export function densitySiConverterFor(units: ProjectUnits) {
   const fileUnit = declared ?? { symbol: 'kg/m³', siScale: 1.0 };
   const from = resolveFromUnit('MASSDENSITYUNIT', fileUnit);
   return (value: number): number => convertValue(value, from, { scale: 1 });
+}
+
+/** Membership and property units must come from the same edit revision (#16154). */
+export function elementDensity(store: IfcDataStore, expressId: number, view: MutablePropertyView | undefined,
+  revision: number, toSi: (value: number) => number) {
+  const inputs = effectiveDensityInputs(store, expressId, view, revision);
+  return pickIfcDensity(inputs.groups, toSi, inputs);
 }
 
 /**

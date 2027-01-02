@@ -20,6 +20,8 @@ import { PlainButton } from '@/components/ui/plain-button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { cn } from '@/lib/utils';
+import { useEditMarks } from './EditMarks';
 import { globalIdProblem, modelGlobalIdOwner } from './global-id-check';
 
 export type AttributeEditVerdict =
@@ -57,6 +59,7 @@ export function judgeAttributeEdit(
 export function AttributeEditorField({ modelId, entityId, attrName, currentValue }: { modelId: string; entityId: number; attrName: string; currentValue: string }) {
   const { t } = useTranslation();
   const setAttribute = useViewerStore((s) => s.setAttribute);
+  const marks = useEditMarks();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(currentValue);
   const [error, setError] = useState<TranslationKey | null>(null);
@@ -136,9 +139,9 @@ export function AttributeEditorField({ modelId, entityId, attrName, currentValue
   }
 
   return (
-    <div className="flex flex-1 items-center gap-1 min-w-0 group/attr">
+    <div className="flex flex-1 items-center gap-1 min-w-0 group/edit">
       <PlainButton
-        className="font-medium whitespace-nowrap truncate flex-1 min-w-0 cursor-text text-left"
+        className={cn('font-medium whitespace-nowrap truncate flex-1 min-w-0 cursor-text text-left', marks.value)}
         title={currentValue}
         onClick={begin}
       >
@@ -147,7 +150,7 @@ export function AttributeEditorField({ modelId, entityId, attrName, currentValue
       <IconButton
         label={t('properties.panel.attributeEditor.editTooltip')}
         tooltipSide="left"
-        className="h-5 w-5 p-0 shrink-0 opacity-0 group-hover/attr:opacity-100 focus-visible:opacity-100 text-ink-3 hover:bg-accent hover:text-foreground focus-visible:text-foreground group-hover/attr:text-foreground transition-opacity"
+        className={cn('h-5 w-5 p-0 shrink-0 hover:bg-accent hover:text-foreground', marks.pencil)}
         onClick={begin}
       >
         <PenLine className="h-3 w-3" />

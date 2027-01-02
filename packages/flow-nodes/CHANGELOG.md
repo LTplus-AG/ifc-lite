@@ -1,5 +1,20 @@
 # @ifc-lite/flow-nodes
 
+## 0.17.4
+
+### Patch Changes
+
+- Updated dependencies [[`61d92e4`](https://github.com/LTplus-AG/ifc-lite/commit/61d92e4192870b22de658c17cccfa8f0df4faa88), [`ed0a93f`](https://github.com/LTplus-AG/ifc-lite/commit/ed0a93f3c66a5a07df3071337a1adbeb5db3ec09), [`31189e7`](https://github.com/LTplus-AG/ifc-lite/commit/31189e713cddb08f074b8486e9868da3f17c761b), [`4e66832`](https://github.com/LTplus-AG/ifc-lite/commit/4e66832f9e68fc57843e3bbb94977b1887a69c87), [`aed9b8a`](https://github.com/LTplus-AG/ifc-lite/commit/aed9b8a3cf0bf7aae3d95cdcfc5270fac4f302d9), [`c071f02`](https://github.com/LTplus-AG/ifc-lite/commit/c071f020384cb04e8e9fdcd35f1425c09bb0d58a), [`37f1b7e`](https://github.com/LTplus-AG/ifc-lite/commit/37f1b7e72da511a3d2342b0c695031618b4cf5e5), [`2c9236a`](https://github.com/LTplus-AG/ifc-lite/commit/2c9236a9a81a3866e8e0a0634fc73dc5d718544a), [`031d74d`](https://github.com/LTplus-AG/ifc-lite/commit/031d74d893a945aae34bce88ee2cb49633d906cf), [`72412d3`](https://github.com/LTplus-AG/ifc-lite/commit/72412d36a2323ca228670010aa561a2c55b419dd)]:
+  - @ifc-lite/bcf-api@0.5.2
+  - @ifc-lite/ids@5.1.4
+  - @ifc-lite/export@13.0.0
+  - @ifc-lite/sdk@16.0.0
+  - @ifc-lite/data@7.6.1
+  - @ifc-lite/ids-authoring@0.4.10
+  - @ifc-lite/ai@0.2.10
+  - @ifc-lite/sandbox@4.5.2
+  - @ifc-lite/flow@0.11.2
+
 ## 0.17.3
 
 ### Patch Changes

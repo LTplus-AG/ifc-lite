@@ -16,7 +16,8 @@ import { useSourceDownloadBatch } from './useSourceDownloadBatch';
 import type { SourceFavourite } from '@/lib/sources/favourites';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
-import { AlertCircle, Cloud, X } from 'lucide-react';
+import { AlertCircle, Cloud } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
@@ -29,8 +30,7 @@ import { useRegistryEnabled } from '@/lib/features/registry';
 import {
   claimRevisionWatchSlot,
   watchSourceRevisions,
-  type SourceRevisionUpdate,
-} from '@/lib/sources/revisionWatch';
+  type SourceRevisionUpdate } from '@/lib/sources/revisionWatch';
 
 import { RegistrySources } from './RegistrySources';
 
@@ -278,18 +278,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b px-3 py-2">
-        <span className="text-sm font-medium">{t('sources.sourcesPanel.title')}</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 w-7 p-0 rounded-sm"
-          aria-label={t('common.close')}
-          onClick={onClose}
-        >
-          <X className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
+      <PanelHeader title={t('sources.sourcesPanel.title')} onClose={onClose} />
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         <SourceWriteBackModels />

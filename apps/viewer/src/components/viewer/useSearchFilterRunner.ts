@@ -11,12 +11,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { totalRuleCount } from '@ifc-lite/rules';
-import { executeFilterEvaluation } from './search-filter-evaluation';
+import { executeFilterEvaluation, isOutdatedResult, type EvaluatedFilter } from './search-filter-evaluation';
 
 type StoreState = ReturnType<typeof useViewerStore.getState>;
 
 export interface UseSearchFilterRunnerParams {
   searchFilter: StoreState['searchFilter'];
+  searchFilterResult: StoreState['searchFilterResult'];
   searchFilterRunning: boolean;
   searchQuery: string;
   filterRuleCount: number;
@@ -29,6 +30,7 @@ export interface UseSearchFilterRunnerParams {
 
 export function useSearchFilterRunner({
   searchFilter,
+  searchFilterResult,
   searchFilterRunning,
   searchQuery,
   filterRuleCount,
@@ -58,11 +60,11 @@ export function useSearchFilterRunner({
     }
   }, []);
 
-  const runFilter = useCallback(async () => {
-    if (searchFilterRunning) return;
+  const runFilter = useCallback(async (): Promise<EvaluatedFilter | null> => {
+    if (searchFilterRunning) return null;
     if (totalRuleCount(searchFilter.groups) === 0) {
       setSearchFilterError(noRulesErrorMessage);
-      return;
+      return null;
     }
 
     runController.current?.abort();
@@ -72,7 +74,7 @@ export function useSearchFilterRunner({
     setLimitHit(null);
     setProgress({ scanned: 0, total: 0 });
 
-    await executeFilterEvaluation(controller, searchFilter, searchQuery, {
+    return executeFilterEvaluation(controller, searchFilter, searchQuery, {
       onProgress: (scanned, total) => setProgress({ scanned, total }),
       onLimitHit: (limit) => setLimitHit(limit),
       onSettled: handleFilterSettled,
@@ -85,6 +87,17 @@ export function useSearchFilterRunner({
     searchQuery,
     setSearchFilterError,
   ]);
+
+  const outdated = isOutdatedResult(searchFilterResult, searchFilter, searchQuery);
+
+  /** Hand `act` the rows of the rules as they stand, running the filter first when they have no rows yet. */
+  const withCurrentResult = useCallback((act: (evaluated: EvaluatedFilter) => void) => {
+    if (searchFilterResult && !outdated) {
+      act({ result: searchFilterResult, limitHit });
+      return;
+    }
+    void runFilter().then((evaluated) => { if (evaluated) act(evaluated); });
+  }, [limitHit, outdated, runFilter, searchFilterResult]);
 
   const cancelFilter = useCallback(() => {
     runController.current?.abort();
@@ -122,5 +135,5 @@ export function useSearchFilterRunner({
     runController.current?.abort();
   }, []);
 
-  return { progress, limitHit, runFilter, cancelFilter };
+  return { progress, limitHit, outdated, runFilter, withCurrentResult, cancelFilter };
 }

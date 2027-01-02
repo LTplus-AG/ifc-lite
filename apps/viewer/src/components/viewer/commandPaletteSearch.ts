@@ -25,6 +25,22 @@ export type Category =
   | 'Extensions'
   | 'Learn';
 
+/** Category header text, browse mode (#4918 slice 3). Exhaustive by type: a
+ *  new `Category` value doesn't compile until it has a translation key. */
+export const CATEGORY_LABEL_KEY: Record<Category, TranslationKey> = {
+  Recent: 'commandPalette.category.recent',
+  File: 'commandPalette.category.file',
+  View: 'commandPalette.category.view',
+  Tools: 'commandPalette.category.tools',
+  Visibility: 'commandPalette.category.visibility',
+  Panels: 'commandPalette.category.panels',
+  Export: 'commandPalette.category.export',
+  Automation: 'commandPalette.category.automation',
+  Preferences: 'commandPalette.category.preferences',
+  Extensions: 'commandPalette.category.extensions',
+  Learn: 'commandPalette.category.learn',
+};
+
 interface CommandBase {
   id: string;
   /**
@@ -38,6 +54,9 @@ interface CommandBase {
    *  rows built from runtime content (recent files, tour titles, extension
    *  contributions, script templates) have none and render `label` as-is. */
   keywords: string;           // extra search tokens (no UI display)
+  /** Comma-separated words people type for this command, in the active language
+   *  (`i18n/catalogues/command-words.en.ts`). A whole one counts as much as a name. */
+  words?: string;
   category: Exclude<Category, 'Recent'>;
   icon: React.ElementType;
   /** Keyboard command whose keys the row shows (`lib/commands`). */
@@ -131,10 +150,13 @@ export function browseCommands(commands: readonly Command[], recentIds: readonly
 
 // ── Search scoring ─────────────────────────────────────────────────────
 
+/** Lower case without accents: "wand" finds "Wände", "eclate" finds "Éclaté". */
+const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+
 /** Semantic tiers leave recency to break ties, never to outrank a better match. */
 export function score(query: string, text: string): number {
-  const q = query.trim().toLowerCase();
-  const t = text.toLowerCase();
+  const q = fold(query.trim());
+  const t = fold(text);
   if (!q) return 0;
   if (t === q) return 800;
   if (t.startsWith(q)) return 700;
@@ -164,6 +186,49 @@ export function score(query: string, text: string): number {
   return avgGap > 5 ? 0 : Math.max(1, 25 - Math.round(avgGap * 3));
 }
 
+const wordsOf = (text: string) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** A whole phrase from the command's own word list beats every label but a leading one; part of one beats metadata. */
+function scoreWords(query: string, words: string | undefined): number {
+  const q = fold(query.trim());
+  if (!words || !q) return 0;
+  const phrases = fold(words).split(',').map(phrase => phrase.trim());
+  if (phrases.includes(q)) return 650;
+  if (q.length < 3) return 0;
+  return phrases.some(phrase => phrase.startsWith(q) || wordsOf(phrase).some(word => word.startsWith(q))) ? 450 : 0;
+}
+
+/** "overlaps" knows "overlap", "Raumfläche" knows "Fläche": inflected and compound words share a long start or end. */
+function sameWord(asked: string, known: string): boolean {
+  if (known.startsWith(asked)) return true;
+  if (known.length >= 5 && (asked.startsWith(known) || asked.endsWith(known))) return true;
+  let same = 0;
+  while (same < asked.length && asked[same] === known[same]) same++;
+  return same >= 5 && same >= Math.max(asked.length, known.length) - 2;
+}
+
+/**
+ * Ranks for a query by its single words, in any order ("cut through building"),
+ * below every direct match. A word few commands know says more than "model" or
+ * "save"; a command needs half of what the query says.
+ */
+function rankByWords(query: string, texts: readonly string[]): number[] {
+  const asked = [...new Set(wordsOf(query))].filter(word => word.length >= 3);
+  const found = texts.map(text => {
+    const known = wordsOf(text);
+    return asked.map(word => known.some(other => sameWord(word, other)));
+  });
+  const weights = asked.map((_, index) => {
+    const commands = found.filter(hits => hits[index]).length;
+    return commands > 0 ? 1 / Math.sqrt(commands) : 0;
+  });
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  return found.map(hits => {
+    const share = total > 0 ? weights.reduce((sum, weight, index) => sum + (hits[index] ? weight : 0), 0) / total : 0;
+    return share >= 0.5 ? 200 + Math.round(90 * share) : 0;
+  });
+}
+
 /** Localized and English labels share tiers. Metadata cannot outrank a label. */
 export function rankCommand(cmd: Command, query: string, displayLabel?: string, displayCategory?: string): number {
   const label = Math.max(score(query, cmd.label), score(query, displayLabel ?? ''));
@@ -173,7 +238,20 @@ export function rankCommand(cmd: Command, query: string, displayLabel?: string, 
   // ("secton" → Section, ahead of Down's "section" keyword, #8947).
   return Math.max(label >= 400 ? label : label > 0 ? 100 + label : 0,
     keywords >= 400 ? 300 : keywords > 0 ? 50 + keywords : 0,
-    category >= 400 ? 200 : category);
+    category >= 400 ? 200 : category,
+    scoreWords(query, cmd.words));
+}
+
+interface RankedCommand { cmd: Command; index: number; rank: number }
+
+function rankAll(
+  commands: readonly Command[], query: string,
+  displayLabel: (command: Command) => string, displayCategory: (command: Command) => string,
+): RankedCommand[] {
+  const byWords = rankByWords(query, commands.map(cmd => `${cmd.label} ${displayLabel(cmd)} ${cmd.words ?? ''} ${cmd.keywords}`));
+  return commands.map((cmd, index) => ({
+    cmd, index, rank: Math.max(rankCommand(cmd, query, displayLabel(cmd), displayCategory(cmd)), byWords[index]),
+  }));
 }
 
 /** Equal matches use most-recent usage, then the original registry order. */
@@ -183,9 +261,7 @@ export function searchCommands(
   displayCategory: (command: Command) => string = command => command.category,
 ): Command[] {
   const recent = new Map(recentIds.map((id, index) => [id, index]));
-  const ranked = commands.map((cmd, index) => ({
-    cmd, index, rank: rankCommand(cmd, query, displayLabel(cmd), displayCategory(cmd)),
-  }));
+  const ranked = rankAll(commands, query, displayLabel, displayCategory);
   // Direct label/metadata hits answer the query; loose subsequences only help
   // recover a typo when there are no direct hits (#8946). Category hits start at 200.
   const minimumRank = ranked.some(item => item.rank >= 200) ? 200 : 1;
@@ -194,6 +270,14 @@ export function searchCommands(
     || (recent.get(a.cmd.id) ?? Infinity) - (recent.get(b.cmd.id) ?? Infinity)
     || a.index - b.index,
   ).map(item => item.cmd);
+}
+
+/** The commands a query names outright: no typo guesses and no whole categories. `loose` also takes single words of a longer query. */
+export function namedCommands(
+  commands: readonly Command[], query: string, loose: boolean, displayLabel: (command: Command) => string,
+): Command[] {
+  return rankAll(commands, query, displayLabel, () => '').filter(item => item.rank >= (loose ? 201 : 300))
+    .sort((a, b) => b.rank - a.rank || a.index - b.index).map(item => item.cmd);
 }
 
 // ── Recent usage ───────────────────────────────────────────────────────

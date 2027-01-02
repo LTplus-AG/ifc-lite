@@ -333,7 +333,6 @@ export const pack45It = {
   'tours.learnTab.replay': 'Ripeti',
   'tours.learnTab.start': 'Avvia',
   'tours.learnTab.minutes': '{count} min',
-  'tours.panelTourButton.startAriaLabel': 'Avvia la guida: {title}',
   'tours.panelTourButton.tooltip': '{title} (guida di {count} min)',
   'tours.tourHost.prereqAriaLabel': '{title}: prerequisiti',
   'tours.tourHost.prereqLayerStack': 'Questa guida richiede uno stack di layer composto. Carica lo stack dimostrativo (tre piccoli layer) per seguirla.',

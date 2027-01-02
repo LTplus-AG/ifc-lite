@@ -16,12 +16,10 @@
 import { Suspense } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
-import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Progress } from '@/components/ui/progress';
 import { selectActiveLoadProgress } from '@/store/slices/loadingSlice';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useViewerStore, type RibbonTabId } from '@/store';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { cn } from '@/lib/utils';
@@ -35,12 +33,12 @@ import { ExportChangesButtonHost } from '../ExportChangesButtonHost';
 import { DeferredExtensionToolbarSlot } from '@/components/extensions/DeferredExtensionSlots';
 import { useFileCommands } from '../toolbar/useFileCommands';
 import { HomeTab } from './tabs/HomeTab';
+import { HelpMenu } from './HelpMenu';
+import { TitleActions } from './TitleActions';
 import { RibbonBand } from './RibbonBand';
 import { RibbonSwitchNotice } from './RibbonSwitchNotice';
 import { useRibbonContextualTab } from './useRibbonContextualTab';
 import { RibbonCommandSmallButton } from './command-button';
-import { CommandPaletteIcon, EditElement, Settings } from '@/icons';
-import { emitOpenCommandPalette } from '@/lib/tours/events';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { shownPhase } from '@/lib/file-opening-text';
@@ -51,11 +49,7 @@ const ElementsTab = lazyChunk(() => import('./tabs/ElementsTab').then(({ Element
 const AnalyzeTab = lazyChunk(() => import('./tabs/AnalyzeTab').then(({ AnalyzeTab }) => ({ default: AnalyzeTab })));
 const AuthorTab = lazyChunk(() => import('./tabs/AuthorTab').then(({ AuthorTab }) => ({ default: AuthorTab })));
 
-interface RibbonToolbarProps {
-  onShowShortcuts?: () => void;
-}
-
-export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as RibbonToolbarProps) {
+export function RibbonToolbar() {
   // The active tab lives in the store so the contextual driver and the
   // walkthrough can open one; it starts on Home and is never persisted.
   const { t } = useTranslation();
@@ -163,6 +157,8 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           <SearchInline compact />
         </div>
 
+        <TitleActions canShare={fileCommands.hasModelsLoaded} openShareDialog={fileCommands.openShareDialog} />
+
         {/* Extension toolbar contributions, right-aligned beside search. */}
         <DeferredExtensionToolbarSlot slot="toolbar.right" />
 
@@ -172,31 +168,15 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
 
         <div className="ml-1 flex shrink-0 items-center gap-1 border-l border-divider pl-2">
           <RibbonCommandSmallButton commandId="tool:edit-mode"
-            icon={EditElement}
             active={inModel} aria-pressed={inModel} aria-disabled={!canEdit || undefined}
             tooltip={unboundedStreaming ? t('mutationPermission.unboundedReadOnly') : canEdit ? undefined : t('ribbon.author.editLockedTooltip')}
             className="h-7 w-auto shrink-0 whitespace-nowrap border border-divider px-2 text-xs" />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`${t('ribbon.commands')} ${t('ribbon.commandsShortcut')}`}
-                className="h-7 gap-1 whitespace-nowrap border border-divider px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-                onClick={emitOpenCommandPalette}
-              >
-                <CommandPaletteIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <kbd className="font-mono text-2xs">{t('ribbon.commandsShortcut')}</kbd>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('ribbon.commands')} ({t('ribbon.commandsShortcut')})</TooltipContent>
-          </Tooltip>
           <RibbonCommandSmallButton
             commandId="pref:settings"
-            icon={Settings}
             iconOnly
             className="h-7 w-7 shrink-0 justify-center px-0"
           />
+          <HelpMenu />
           <IconButton
             size="icon-xs"
             label={ribbonCollapsed ? t('ribbon.expand') : t('ribbon.collapse')}
@@ -216,7 +196,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           {activeTab === 'file' && (
             <ChunkErrorBoundary label="File tab" layout="inline">
               <Suspense fallback={<Spinner className="ml-3 self-center" />}>
-                <FileTab fileCommands={fileCommands} onShowShortcuts={onShowShortcuts} />
+                <FileTab fileCommands={fileCommands} />
               </Suspense>
             </ChunkErrorBoundary>
           )}

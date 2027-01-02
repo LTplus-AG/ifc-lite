@@ -24,7 +24,7 @@ import { effectiveEntityCount, effectiveMaxExpressId } from '@/lib/effective-ent
 import { sharedEffectivePhysicalEntityIds } from '@/lib/physical-objects';
 import { useTranslation } from '@/i18n';
 import { ACTION_NAME_KEYS } from '@/lib/commands/action-names';
-import { formatLocaleDate, formatLocaleNumber } from '@/i18n/intlFormat';
+import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { InspectorHeading, InspectorRow } from './inspector-ui';
 import { EXPRESS_DESCRIPTION_ATTRIBUTE, EXPRESS_GLOBAL_ID_ATTRIBUTE, EXPRESS_NAME_ATTRIBUTE } from './express-labels';
 import { LandXmlModelSourceNavigation } from './LandXmlModelSourceNavigation';
@@ -38,6 +38,7 @@ import { useStreamingThrottled } from '@/hooks/useStreamingThrottled';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { isModelStreaming } from '@/lib/streaming-refresh';
 import { TriangleCountRow } from './TriangleCountRow';
+import { ModelTechnicalDetails } from './ModelTechnicalDetails';
 import { GaussianCaptureMetadataPanel } from './GaussianCaptureMetadataPanel';
 import { modelKindLabelKey, modelSource, modelSourceTag } from '@/lib/model-source-format';
 
@@ -75,11 +76,6 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     if (bytes < 1024) return `${formatLocaleNumber(locale, bytes)} B`;
     if (bytes < 1024 * 1024) return `${formatLocaleNumber(locale, bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} KB`;
     return `${formatLocaleNumber(locale, bytes / (1024 * 1024), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MB`;
-  };
-
-  // Format date
-  const formatDate = (timestamp: number): string => {
-    return formatLocaleDate(locale, new Date(timestamp), { dateStyle: 'short', timeStyle: 'medium' });
   };
 
   // A streamed model gets its tree when the scan ends, on the same data store.
@@ -267,10 +263,6 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         <section className="border-b border-border pb-1">
           <InspectorHeading>{t('properties.modelMetadata.fileInformationHeading')}</InspectorHeading>
           <InspectorRow label={t(mutationView?.hasPendingChanges() ? 'properties.modelMetadata.fileSizeAsLoaded' : 'properties.modelMetadata.fileSize')} value={model.processedModel && model.fileSize === 0 ? t('properties.modelMetadata.notAvailable') : formatFileSize(model.fileSize)} copy={false} />
-          <InspectorRow label={t('properties.modelMetadata.loadedAt')} value={formatDate(model.loadedAt)} mono copy={false} />
-          {dataStore && dataStore.parseTime != null && (
-            <InspectorRow label={t('properties.modelMetadata.parseTime')} value={t('properties.modelMetadata.parseTimeValue', { ms: formatLocaleNumber(locale, dataStore.parseTime, { maximumFractionDigits: 0 }) })} copy={false} />
-          )}
           {unitInfo && (
             <InspectorRow
               label={t('properties.modelMetadata.lengthUnitHeading')}
@@ -332,9 +324,13 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
               <InspectorRow label={t('properties.modelMetadata.elementsWithGeometry')} value={stats ? formatLocaleNumber(locale, stats.elementsWithGeometry) : STAT_PENDING} copy={false} />
           </>}
           <TriangleCountRow modelId={model.id} />
-          {ifc && <InspectorRow label={t('properties.modelMetadata.maxExpressId')} value={!streaming ? formatLocaleNumber(locale, maxExpressId)
-            : indexed ? formatLocaleNumber(locale, indexed.maxExpressId) : notIndexed} copy={false} />}
         </section>
+        <ModelTechnicalDetails
+          loadedAt={model.loadedAt}
+          parseTime={dataStore?.parseTime}
+          maxExpressId={!ifc ? undefined : !streaming ? formatLocaleNumber(locale, maxExpressId)
+            : indexed ? formatLocaleNumber(locale, indexed.maxExpressId) : notIndexed}
+        />
 
         {model.sourceSchema && model.landXmlDocument && <TerrainImageryCard model={model} />}
         <SiteContextCard model={model} />

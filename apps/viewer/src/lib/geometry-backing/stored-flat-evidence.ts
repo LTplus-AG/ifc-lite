@@ -11,7 +11,7 @@
  */
 
 import type { EntityWorldAabb } from '@ifc-lite/geometry';
-import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
+import { worldBoxToRenderFrame } from '@/lib/render-frame/world-box';
 import { getOpfsAnalysisBacking, getOpfsFlatBounds } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 
@@ -25,15 +25,10 @@ export function storedFlatWorldBox(state: State, modelId: string, globalId: numb
   return state.getMutationView(modelId)?.isDeleted(local) ? undefined : getOpfsFlatBounds(store, local);
 }
 
-function toRenderFrame(box: EntityWorldAabb, model: FederatedModel): EntityWorldAabb {
-  const { x, y, z } = totalYupOffset(model.geometryResult?.coordinateInfo);
-  return { min: [box.min[0] - x, box.min[1] - y, box.min[2] - z], max: [box.max[0] - x, box.max[1] - y, box.max[2] - z] };
-}
-
 /** The same box in the frame of the model's mesh positions, before its workspace placement. */
 export function storedFlatRenderBox(state: State, modelId: string, globalId: number): EntityWorldAabb | undefined {
   const model = state.models.get(modelId), box = storedFlatWorldBox(state, modelId, globalId);
-  return model && box ? toRenderFrame(box, model) : undefined;
+  return model && box ? worldBoxToRenderFrame(box, model.geometryResult) : undefined;
 }
 
 export interface StoredFlatElement {
@@ -62,6 +57,6 @@ export function* storedFlatElements(state: State, model: FederatedModel, mode: '
       continue;
     }
     const worldBox = placementAabb ?? geometryAabb;
-    yield { globalId, worldBox, renderBox: worldBox && toRenderFrame(worldBox, model), volume: geometryVolume };
+    yield { globalId, worldBox, renderBox: worldBox && worldBoxToRenderFrame(worldBox, model.geometryResult), volume: geometryVolume };
   }
 }

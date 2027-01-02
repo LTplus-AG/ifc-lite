@@ -258,7 +258,9 @@ To use a custom worker script, pass `new WorkerParser({ workerUrl })`, or
 For large files, stream geometry progressively using `GeometryProcessor.processStreaming()`:
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { IfcParser } from '@ifc-lite/parser';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 const parser = new IfcParser();
 const geometry = new GeometryProcessor();
@@ -266,6 +268,12 @@ await geometry.init();
 
 // Parse first (fast, metadata only)
 const store = await parser.parseColumnar(buffer);
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
 // Stream geometry progressively
 for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
@@ -275,7 +283,7 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
       break;
     case 'batch':
       // Add meshes to renderer as they arrive
-      renderer.addMeshes(event.meshes, true);  // isStreaming = true
+      renderer.addMeshes(event.meshes.filter(isBuilt), true);  // isStreaming = true
       progressBar.value = event.totalSoFar;  // cumulative mesh count (no percentage on batch events)
       break;
     case 'complete':
@@ -1404,6 +1412,8 @@ The classification readers accept an optional native mutation view: `extractClas
 `extractAllMaterialsOnDemand(store, entityId, view)` returns every occurrence assignment, falling back to the entity's type only when the occurrence has none. The optional native mutation view applies current relationship retargeting, deletions, aliases, material edits and newly authored assignment shapes through the same effective readers used for STEP export.
 
 `extractMaterialPropertiesOnDemand(store, entityId, view, revision)` uses the same current assignments for generic material property groups. The newest edit wins across named and positional spellings for the same slot, matching exported records. An unset layer `IsVentilated` remains undefined rather than becoming an explicit false value.
+
+Measure can use a common density across all materials without knowing their proportions. Different densities require a complete set of volume fractions or layer thicknesses. An explicitly declared density unit must identify mass per volume.
 
 `materialAssignmentsAvailable(store, entityId, view)` reports whether the supplied graph and current edits can prove the complete selected material membership. Source-empty transport without membership data, or with relevant edits to unavailable source relationship records, yields `false`; retained source markers and authored records do not establish a complete count. The Assistant reports null totals and unverified source markers in those cases.
 

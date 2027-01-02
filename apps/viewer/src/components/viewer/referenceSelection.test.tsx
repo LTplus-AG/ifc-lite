@@ -157,7 +157,7 @@ for (const stage of ['picking', 'open', 'replaced', 'drag'] as const) {
     });
     assert.equal(f.calls.ifc, 1, 'the hold frame started a menu pick');
     if (stage !== 'picking') {
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve)); // the pick has answered
       assert.equal(useViewerStore.getState().contextMenu.entityId, 19);
       if (stage === 'replaced') useViewerStore.getState().openContextMenu(42, 40, 30);
     }

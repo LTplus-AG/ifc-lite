@@ -23,7 +23,7 @@
  *                           inside other editable surfaces)
  */
 
-import { Suspense, useRef } from 'react';
+import { Suspense, useRef, type KeyboardEvent } from 'react';
 import { Search, X, SlidersHorizontal } from 'lucide-react';
 import { PlainButton } from '@/components/ui/plain-button';
 import { Input } from '@/components/ui/input';
@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { useTranslation } from '@/i18n';
-import { VimCycleHint, RecentsPopoverBody } from './SearchInlineHints';
+import { VimCycleHint, RecentsPopoverBody, FunctionSearchRow } from './SearchInlineHints';
 import { useInlineSearchController } from './useInlineSearchController';
 
 const SearchPopoverBody = lazyChunk(() =>
@@ -43,6 +43,7 @@ const SearchPopoverBody = lazyChunk(() =>
 export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const {
     searchQuery,
@@ -56,6 +57,7 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
     results,
     recents,
     showPopover,
+    showResults,
     showRecents,
     setSearchQuery,
     setSearchOpen,
@@ -66,9 +68,35 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
     handleInputKeyDown,
     openAdvancedFilter,
     openAdvancedSearch,
+    openFunctionSearch,
     handleClearRecents,
     handlePickRecent,
   } = useInlineSearchController(inputRef);
+
+  // Arrow past the parts to reach a specific function. Plain Enter in the
+  // field keeps its existing meaning, including while the results debounce.
+  function navigatePicks(event: KeyboardEvent<HTMLElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const down = event.key === 'ArrowDown';
+    const picks = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[data-inline-command]') ?? []);
+    if (!picks.length) return;
+    if (event.target === inputRef.current) {
+      if (results.length && searchHighlightIndex !== (down ? results.length - 1 : 0)) return;
+      event.preventDefault();
+      picks[down ? 0 : picks.length - 1].focus();
+    } else {
+      const index = picks.findIndex(pick => pick === event.target);
+      if (index < 0) return;
+      event.preventDefault();
+      const next = picks[index + (down ? 1 : -1)];
+      if (next) next.focus();
+      else {
+        setSearchHighlightIndex(down ? 0 : Math.max(0, results.length - 1));
+        inputRef.current?.focus();
+      }
+    }
+  }
 
   return (
     <Popover
@@ -93,7 +121,10 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
               if (!searchOpen) setSearchOpen(true);
             }}
             onFocus={() => setSearchOpen(true)}
-            onKeyDown={handleInputKeyDown}
+            onKeyDown={event => {
+              navigatePicks(event);
+              if (!event.defaultPrevented) handleInputKeyDown(event);
+            }}
             className={cn(hasFilters ? 'pr-18' : 'pr-9', compact && 'h-7 bg-raised text-xs shadow-none')}
             // Input renders a native input; the combobox role permits its expanded state.
             // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
@@ -143,9 +174,8 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
           )}
         </div>
       </PopoverAnchor>
-      {/* This is a combobox listbox, not a dialog: focus stays on the
-          input the whole time (arrow keys / Enter are handled by
-          `handleInputKeyDown` above), so autofocus into — and back out
+      {/* Focus stays in the field while browsing parts. Only explicit arrow
+          navigation to a command moves it, so autofocus into — and back out
           of — the content is suppressed on both ends. Radix still owns
           Esc and outside-click dismissal (`onOpenChange` above) and the
           `PointerEvent`s a pointer row pick needs pass through
@@ -163,15 +193,25 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
           the popover. Real outside clicks still close it via `onOpenChange`. */}
       <PopoverContent
         id="search-inline-popover"
+        ref={listRef}
+        onKeyDown={navigatePicks}
+        onClickCapture={event => {
+          // Keyboard activation removes the focused option. Preserve the field
+          // as launcher before a command opens its own dialog or panel.
+          if (event.target instanceof HTMLElement && event.target.closest('[data-inline-command]')) {
+            inputRef.current?.focus();
+          }
+        }}
         // Search results contain actions and rich previews that a native select cannot render.
         // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
         role="listbox"
-        align="start"
+        align="end"
         sideOffset={4}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
         onEscapeKeyDown={(event) => {
           if (event.isComposing || event.keyCode === 229) event.preventDefault();
+          else if (listRef.current?.contains(document.activeElement)) inputRef.current?.focus();
         }}
         onFocusOutside={(e) => {
           const target = e.detail.originalEvent.target as Node | null;
@@ -181,16 +221,18 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
           const target = e.detail.originalEvent.target as Node | null;
           if (target && containerRef.current?.contains(target)) e.preventDefault();
         }}
-        style={{ width: 'var(--radix-popper-anchor-width)' }}
-        className="w-72 rounded-md border border-border bg-popover p-0 shadow-lg"
+        // Wider than the field: the part's name has room beside its class and id.
+        style={{ width: 'max(var(--radix-popper-anchor-width), 26rem)' }}
+        className="max-h-(--radix-popper-available-height) max-w-(--radix-popper-available-width) overflow-y-auto rounded-md border border-border bg-popover p-0 shadow-lg"
       >
-        {showRecents ? (
+        {showRecents && (
           <RecentsPopoverBody
             recents={recents}
             onPick={handlePickRecent}
             onClear={handleClearRecents}
           />
-        ) : showPopover ? (
+        )}
+        {showResults && (
           <Suspense fallback={null}>
             <SearchPopoverBody
               results={results}
@@ -203,7 +245,12 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
               onOpenAdvanced={openAdvancedSearch}
             />
           </Suspense>
-        ) : null}
+        )}
+        <FunctionSearchRow
+          query={searchQuery}
+          highlighted={showResults && results.length === 0}
+          onOpen={openFunctionSearch}
+        />
       </PopoverContent>
     </Popover>
   );

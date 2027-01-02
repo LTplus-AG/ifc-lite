@@ -4,11 +4,14 @@
 
 /**
  * The LCA panel (#13356, `components/viewer/lca/`): impacts of the loaded
- * models' materials from a KBOB edition, what-if overrides, colour by impact.
+ * models' materials from KBOB or ÖKOBAUDAT, what-if overrides, colour by impact.
  * Indicator units stay literal (kg CO2-eq, UBP, kWh oil-eq).
  */
 export const lcaPanelEn = {
   'lcaPanel.title': 'Life cycle assessment',
+  'lcaPanel.source.label': 'Data source',
+  'lcaPanel.source.kbob': 'KBOB',
+  'lcaPanel.source.oekobaudat': 'ÖKOBAUDAT',
   'lcaPanel.edition': 'Dataset: {source} {version}',
   'lcaPanel.loading': 'Matching materials…',
   'lcaPanel.error': 'The assessment failed: {message}',
@@ -24,20 +27,29 @@ export const lcaPanelEn = {
   'lcaPanel.redo': 'Redo what-if',
   'lcaPanel.clearOverrides': 'Remove all what-ifs',
   'lcaPanel.total': 'Total',
+  'lcaPanel.totalEn15804': 'Total (A1–A3 + C3 + C4)',
+  'lcaPanel.coverage': 'Coverage: {assessedElements}/{totalElements} elements · {assessedVolume}/{totalVolume} m³ ({percent}%)',
+  'lcaPanel.coverageElementsOnly': 'Coverage: {assessedElements}/{totalElements} elements',
+  'lcaPanel.reinforcementNotIncluded': 'Reinforcement not included',
+  'lcaPanel.notAvailable': 'Not available',
+  'lcaPanel.modules.title': 'EN 15804 modules',
+  'lcaPanel.modules.dSeparate': 'Module D (separate, not in total)',
+  'lcaPanel.modules.unavailableIndicators': 'UBP and KBOB primary energy are not available in EN 15804 datasets.',
+  'lcaPanel.biogenicCarbon': 'Stored biogenic carbon (separate)',
   'lcaPanel.partial': { one: '{count} share was not calculated, so the total is partial.', other: '{count} shares were not calculated, so the total is partial.' },
   'lcaPanel.gaps.title': 'Not calculated',
   'lcaPanel.assumedEqualShares': 'Where proportions were missing, the calculation assumed equal shares ({count} calculated).',
   'lcaPanel.gap.unresolved': 'Material assignments conflict or cannot be read',
   'lcaPanel.gap.incomplete': 'No material volumes',
   'lcaPanel.gap.noQuantity': 'No volume',
-  'lcaPanel.gap.unassigned': 'No KBOB match',
-  'lcaPanel.gap.unknownCode': 'Unknown KBOB code',
-  'lcaPanel.gap.unitMismatch': 'Volume does not convert to the KBOB unit',
-  'lcaPanel.gap.massRange': 'KBOB gives a density range',
+  'lcaPanel.gap.unassigned': 'No dataset match',
+  'lcaPanel.gap.unknownCode': 'Unknown dataset code',
+  'lcaPanel.gap.unitMismatch': 'Volume does not convert to the declared unit',
+  'lcaPanel.gap.massRange': 'Dataset gives a density range',
   'lcaPanel.gap.invalidQuantity': 'Invalid quantity',
   'lcaPanel.gap.overflow': 'Too large to sum',
   'lcaPanel.col.material': 'Material',
-  'lcaPanel.col.entry': 'KBOB entry',
+  'lcaPanel.col.entry': 'Dataset entry',
   'lcaPanel.col.impact': 'Impact',
   'lcaPanel.unnamed': '(no material)',
   'lcaPanel.unmatched': 'No match',
@@ -45,7 +57,9 @@ export const lcaPanelEn = {
   'lcaPanel.select': 'Select the elements of {material}',
   'lcaPanel.whatIf.badge': 'what-if',
   'lcaPanel.whatIf.edit': 'What-if for {material}',
-  'lcaPanel.whatIf.entry': 'Use KBOB entry',
+  'lcaPanel.whatIf.entry': 'Use dataset entry',
+  'lcaPanel.whatIf.search': 'Filter entries',
+  'lcaPanel.whatIf.searchPlaceholder': 'Type material name…',
   'lcaPanel.whatIf.factor': 'Quantity factor',
   'lcaPanel.whatIf.factorInvalid': 'Enter a number of 0 or more.',
   'lcaPanel.whatIf.apply': 'Apply',
@@ -55,5 +69,5 @@ export const lcaPanelEn = {
   'lcaPanel.legend.unquantified': 'Not fully calculated',
   'lcaPanel.legend.notAssessed': 'Not assessed',
   'lcaPanel.legend.upTo': 'up to {value}',
-  'panelNoModel.line.lca': 'Assess the model\'s materials with KBOB data and try what-ifs. Load a model to assess it.',
+  'panelNoModel.line.lca': 'Assess the model\'s materials with KBOB or ÖKOBAUDAT data and try what-ifs. Load a model to assess it.',
 } as const;

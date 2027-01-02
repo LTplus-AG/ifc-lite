@@ -9,7 +9,7 @@
 
 import { useMemo, useState } from 'react';
 import { Pencil } from 'lucide-react';
-import type { IndicatorKey, LcaDataset, LcaResult, Override } from '@ifc-lite/lca';
+import { hasIndicator, isUnreinforcedForReinforcedConcrete, type IndicatorKey, type LcaDataset, type LcaResult, type Override } from '@ifc-lite/lca';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -17,7 +17,7 @@ import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { selectCostTargets } from '@/lib/cost/select-targets';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
-import { entryName } from '@/lib/lca/labels';
+import { entryDisplayLabel } from '@/lib/lca/labels';
 import { findOverride } from '@/lib/lca/override-history';
 import { LcaWhatIfEditor } from './LcaWhatIfEditor';
 
@@ -34,10 +34,15 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
   const setOverride = useViewerStore((s) => s.setLcaOverride);
   const removeOverride = useViewerStore((s) => s.removeLcaOverride);
   const [editing, setEditing] = useState<string | null>(null);
+  const activeIndicator: IndicatorKey = hasIndicator(dataset, indicator) ? indicator : 'gwp';
   const byCode = useMemo(() => new Map(dataset.materials.map((m) => [m.code, m])), [dataset]);
   const rows = useMemo(
-    () => [...result.byMaterial].sort((a, b) => Math.abs(b.impacts[indicator].total) - Math.abs(a.impacts[indicator].total)),
-    [result, indicator],
+    () => [...result.byMaterial].sort((a, b) => {
+      const av = a.impacts[activeIndicator].total;
+      const bv = b.impacts[activeIndicator].total;
+      return (Number.isFinite(bv) ? Math.abs(bv) : -1) - (Number.isFinite(av) ? Math.abs(av) : -1);
+    }),
+    [result, activeIndicator],
   );
   return (
     <table className="w-full table-fixed text-xs">
@@ -54,8 +59,13 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
           const key = row.materialName ?? '';
           const label = row.materialName ?? t('lcaPanel.unnamed');
           const entry = row.code ? byCode.get(row.code) : undefined;
-          const entryLabel = entry ? `${entry.code} ${entryName(entry, locale)}` : undefined;
+          const entryLabel = entry ? entryDisplayLabel(entry, locale) : undefined;
+          const entryTitle = entry
+            ? [entryLabel, entry.standard, entry.owner].filter(Boolean).join(' · ')
+            : undefined;
           const override = row.materialName ? findOverride(overrides, row.materialName) : undefined;
+          const missingRebar = Boolean(row.materialName && entry && isUnreinforcedForReinforcedConcrete(row.materialName, entry));
+          const impactValue = row.impacts[activeIndicator].total;
           return [
             <tr key={`row:${key}`} className="border-t border-border align-top">
               <td className="py-1 pr-1">
@@ -69,16 +79,24 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                 </span>
                 {row.quantity && row.issueCount > 0 && <span className="block text-warn">{t('lcaPanel.rowPartial', { count: row.issueCount })}</span>}
               </td>
-              <td className="py-1 pr-1" title={entryLabel}>
+              <td className="py-1 pr-1" title={entryTitle}>
                 {/* The badge keeps its place; only the entry name truncates. */}
                 <div className="flex min-w-0 items-center gap-1">
                   <span className={entryLabel ? 'truncate' : 'truncate text-muted-foreground'}>{entryLabel ?? t('lcaPanel.unmatched')}</span>
                   {override && <Badge variant="secondary" className="shrink-0">{t('lcaPanel.whatIf.badge')}</Badge>}
                 </div>
+                {entry?.standard && (
+                  <span className="block truncate text-xs text-muted-foreground">{entry.standard}</span>
+                )}
+                {missingRebar && (
+                  <span className="block text-xs text-warn" data-testid="lca-no-reinforcement">
+                    {t('lcaPanel.reinforcementNotIncluded')}
+                  </span>
+                )}
               </td>
               {/* A quantity means at least one row was calculated; otherwise the sum is no impact, not zero. */}
               <td className="whitespace-nowrap py-1 text-right tabular-nums">
-                {row.quantity ? format(row.impacts[indicator].total) : '–'}
+                {row.quantity && Number.isFinite(impactValue) ? format(impactValue) : '–'}
               </td>
               <td className="py-1 text-right">
                 {row.materialName && (
@@ -92,8 +110,8 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
               <tr key={`edit:${key}`}>
                 <td colSpan={4} className="pb-2">
                   <LcaWhatIfEditor
-                    // Undo, redo or a language switch while open starts the form again from the current what-if.
-                    key={`${locale}:${JSON.stringify(override ?? null)}`}
+                    // Undo, redo, source switch, or language switch while open resets the form from the current what-if.
+                    key={`${dataset.source}:${locale}:${JSON.stringify(override ?? null)}`}
                     materialName={row.materialName}
                     dataset={dataset}
                     current={override}

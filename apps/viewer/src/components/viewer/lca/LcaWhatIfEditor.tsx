@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * One material's what-if: the KBOB entry to use instead and a quantity
- * factor. Applying records it in the panel's undo history.
+ * One material's what-if: the dataset entry to use instead and a quantity
+ * factor. Applying records it in the active source's undo history.
  */
 
 import { useMemo, useState } from 'react';
@@ -15,7 +15,9 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n/useTranslation';
 import { parseLocaleNumber } from '@/i18n/intlFormat';
-import { entryName, factorText } from '@/lib/lca/labels';
+import { entryDisplayLabel, factorText } from '@/lib/lca/labels';
+
+const MAX_VISIBLE_OPTIONS = 80;
 
 interface Props {
   materialName: string;
@@ -32,13 +34,32 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
   // No preselected entry for an unmatched material: Apply waits for a deliberate choice.
   const [code, setCode] = useState(current?.code ?? initialCode ?? '');
   const [factor, setFactor] = useState(() => factorText(locale, current?.quantityFactor ?? 1));
+  const [filter, setFilter] = useState('');
   const value = parseLocaleNumber(locale, factor);
   const valid = value !== null && Number.isFinite(value) && value >= 0;
-  // Hundreds of entries: build them once, not on every keystroke in the factor.
-  const entries = useMemo(
-    () => dataset.materials.map((m) => <SelectItem key={m.code} value={m.code} className="text-xs">{`${m.code} ${entryName(m, locale)} (${m.unit})`}</SelectItem>),
-    [dataset, locale],
-  );
+  const largeCatalog = dataset.materials.length > 200;
+
+  const entries = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    const list = !q
+      ? dataset.materials
+      : dataset.materials.filter((m) =>
+        m.code.toLowerCase().includes(q)
+        || m.name.de.toLowerCase().includes(q)
+        || (m.name.en?.toLowerCase().includes(q) ?? false)
+        || m.name.fr.toLowerCase().includes(q));
+    const capped = largeCatalog ? list.slice(0, MAX_VISIBLE_OPTIONS) : list;
+    // Keep the currently selected code in the option list even when filtered out.
+    const hasSelected = !code || capped.some((m) => m.code === code);
+    const selected = !hasSelected ? dataset.materials.find((m) => m.code === code) : undefined;
+    const shown = selected ? [selected, ...capped] : capped;
+    return shown.map((m) => (
+      <SelectItem key={m.code} value={m.code} className="text-xs">
+        {`${entryDisplayLabel(m, locale)} (${m.unit})`}
+      </SelectItem>
+    ));
+  }, [dataset, locale, filter, largeCatalog, code]);
+
   return (
     <form
       className="space-y-2 rounded border border-border p-2"
@@ -46,11 +67,20 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
       onSubmit={(event) => {
         event.preventDefault();
         if (value === null || !valid || !code) return;
-        // The slice drops a factor of 1.
         onApply({ materialName, code, quantityFactor: value });
         onDone();
       }}
     >
+      {largeCatalog && (
+        <Field label={t('lcaPanel.whatIf.search')} labelClassName="text-xs font-normal">
+          <Input
+            className="h-7 text-xs"
+            value={filter}
+            placeholder={t('lcaPanel.whatIf.searchPlaceholder')}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </Field>
+      )}
       <Field label={t('lcaPanel.whatIf.entry')} labelClassName="text-xs font-normal">
         <Select value={code} onValueChange={setCode}>
           <SelectTrigger className="h-7 text-xs"><SelectValue placeholder={t('lcaPanel.unmatched')} /></SelectTrigger>

@@ -18,7 +18,7 @@ type BoundsGeometry = Pick<GeometryResult, 'meshes' | 'instancedGeometryAabbs'> 
 
 // Raw occurrence and stored boxes are absolute. Bring them to the owner's
 // frame first, just like the resident vertices, then place all three alike.
-function placedBox(box: EntityWorldAabb, geometry: BoundsGeometry | undefined, delta: Vec3): EntityBoundsInput {
+function placedBox(box: EntityWorldAabb, geometry: BoundsGeometry | null | undefined, delta: Vec3): EntityBoundsInput {
   const local = worldBoxToRenderFrame(box, geometry);
   const move = ([x, y, z]: readonly number[]) => ({ x: x + delta.x, y: y + delta.y, z: z + delta.z });
   return { min: move(local.min), max: move(local.max) };

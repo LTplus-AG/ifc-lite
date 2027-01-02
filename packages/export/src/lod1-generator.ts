@@ -126,7 +126,7 @@ function hasValidLengthSiNames(extractor: EntityExtractor, byId: Map<number, Ent
   if (!assignRef) return false;
   const visited = new Set<number>();
   for (const unitId of extractor.referencesInList(assignRef, 0)) {
-    for (let ref = byId.get(unitId), depth = 0; ref && depth < 16 && !visited.has(ref.expressId); depth++) {
+    for (let ref = byId.get(unitId); ref && !visited.has(ref.expressId); ) {
       visited.add(ref.expressId);
       const e = extractor.extractEntity(ref);
       if (!e) break;

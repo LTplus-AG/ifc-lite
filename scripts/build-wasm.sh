@@ -240,6 +240,7 @@ echo "🟢 Building single-thread core bundle → $OUT_DIR"
 # panic-location telemetry intact) plus default std sort algorithms (avoiding
 # `optimize_for_size` heapsort divergence). Native builds keep their existing profiles.
 if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
+  RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg wasm_core_opt_size" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \

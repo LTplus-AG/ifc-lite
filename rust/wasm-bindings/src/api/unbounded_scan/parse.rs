@@ -52,13 +52,13 @@ pub(super) const IDENTITY_AFFINE: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum RefAttr { Absent, Valid(u32), Refused }
 
-#[inline]
+#[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn is_guid_char(b: u8) -> bool { b.is_ascii_alphanumeric() || b == b'_' || b == b'$' }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn skip_trivia(s: &[u8], i: usize) -> Option<usize> { skip_step_trivia(s, i) }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn find_byte(s: &[u8], b: u8) -> Option<usize> {
     let mut i = 0;
     while i < s.len() { if s[i] == b { return Some(i); } i += 1; }
@@ -66,13 +66,13 @@ pub(super) fn find_byte(s: &[u8], b: u8) -> Option<usize> {
 }
 
 /// Offset of the first attribute's opening quote, skipping leading STEP trivia.
-pub(super) fn guid_literal_start(body: &[u8]) -> Option<usize> {
+#[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn guid_literal_start(body: &[u8]) -> Option<usize> {
     let i = skip_trivia(body, find_byte(body, b'(')? + 1)?;
     (body.get(i) == Some(&b'\'')).then_some(i)
 }
 
 /// Extract FNV-1a 64-bit hash of attribute 0 if it is a valid 22-char IFC GlobalId string.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn extract_guid_hash64(body: &[u8], streamed_boundary: Option<u8>) -> Option<u64> {
     let i = guid_literal_start(body)?;
     let end = step_string_literal_end(body, i)?;
@@ -83,14 +83,14 @@ pub(super) fn extract_guid_hash64(body: &[u8], streamed_boundary: Option<u8>) ->
     (guid.len() == 22 && guid.iter().copied().all(is_guid_char)).then(|| fnv1a64(guid))
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn skip_step_quote(s: &[u8], start: usize) -> usize {
     step_string_literal_end(s, start).unwrap_or(s.len())
 }
 
 /// Strip leading and trailing STEP whitespace and `/* ... */` comments without
 /// touching comment-like markers inside single-quoted STEP strings.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn trim_step_trivia(s: &[u8]) -> &[u8] {
     let Some(start) = skip_trivia(s, 0) else { return &[]; };
     let (mut i, mut end) = (start, start);
@@ -104,7 +104,7 @@ pub(super) fn trim_step_trivia(s: &[u8]) -> &[u8] {
 }
 
 /// Locate the trimmed byte slice of top-level argument `slot` (0-based) inside `(a0, a1, ...)`.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn top_level_attr(body: &[u8], slot: usize) -> Option<&[u8]> {
     let open = find_byte(body, b'(')?;
     let (mut i, mut cur_slot, mut depth, mut seg_start) = (open + 1, 0usize, 0u32, open + 1);
@@ -125,7 +125,7 @@ pub(super) fn top_level_attr(body: &[u8], slot: usize) -> Option<&[u8]> {
     None
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn parse_hash_digits(s: &[u8], start: usize) -> (Option<u32>, usize) {
     let (mut i, mut acc) = (start, 0u64);
     while let Some(&d) = s.get(i) {
@@ -137,7 +137,7 @@ fn parse_hash_digits(s: &[u8], start: usize) -> (Option<u32>, usize) {
     (id, i)
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn parse_opt_ref(tok: &[u8]) -> RefAttr {
     let t = trim_step_trivia(tok);
     if t == b"$" || t == b"*" { return RefAttr::Absent; }
@@ -147,7 +147,7 @@ pub(super) fn parse_opt_ref(tok: &[u8]) -> RefAttr {
     id.map_or(RefAttr::Refused, RefAttr::Valid)
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn parse_opt_ref_at(body: &[u8], slot: usize) -> RefAttr {
     match top_level_attr(body, slot) {
         Some(tok) => parse_opt_ref(tok),
@@ -157,7 +157,7 @@ pub(super) fn parse_opt_ref_at(body: &[u8], slot: usize) -> RefAttr {
 
 /// Extract all valid `u32` `#id` references from a list attribute `(#1, #2, ...)` or single `#1`,
 /// skipping STEP `/* ... */` comments and `'...'` string literals.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) -> bool {
     let mut refused = false;
     let mut i = 0usize;
@@ -175,14 +175,14 @@ fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) -> bool {
 }
 
 /// True if at least one reference was refused, so the list is incomplete.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) -> bool {
     out.clear();
     top_level_attr(body, slot).is_some_and(|slice| parse_refs_in_slice(slice, out))
 }
 
 // Lexer offsets point just past opening quotes. Only the selected slot matters.
-fn literal_clipped(body: &[u8], literal: &[u8], clipped: &[u32]) -> bool {
+#[cfg_attr(wasm_core_opt_size, optimize(size))] fn literal_clipped(body: &[u8], literal: &[u8], clipped: &[u32]) -> bool {
     let Some(content) = literal.strip_prefix(b"'") else { return false; };
     clipped.iter().any(|&start| {
         body.get(start as usize..).is_some_and(|s| s.as_ptr() == content.as_ptr())
@@ -191,14 +191,14 @@ fn literal_clipped(body: &[u8], literal: &[u8], clipped: &[u32]) -> bool {
 
 /// An absent label defaults to empty. A clipped label is unknown, even if
 /// its captured prefix would decode to a valid representation identifier.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn decoded_attr<'a>(body: &'a [u8], slot: usize, clipped: &[u32]) -> Option<std::borrow::Cow<'a, str>> {
     let literal = top_level_attr(body, slot).unwrap_or_default();
     if literal_clipped(body, literal, clipped) { return None; }
     Some(decode_step_literal(literal).unwrap_or_default())
 }
 
-fn hex_nibble(b: u8) -> Option<u32> {
+#[cfg_attr(wasm_core_opt_size, optimize(size))] fn hex_nibble(b: u8) -> Option<u32> {
     match b {
         b'0'..=b'9' => Some(u32::from(b - b'0')),
         b'a'..=b'f' | b'A'..=b'F' => Some(u32::from((b | 0x20) - b'a') + 10),
@@ -209,7 +209,7 @@ fn hex_nibble(b: u8) -> Option<u32> {
 /// Trim any STEP escape sequence cut mid-token when string capture hit `MAX_REC_STRING_BYTES`,
 /// closing any active `\X2\` / `\X4\` run with `\X0\` only on complete Unicode character boundaries
 /// (never keeping a lone UTF-16 high surrogate or an empty escape run).
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) {
     if str_start >= body.len() { return; }
     let (mut i, mut safe_end, mut hex_unit, mut hex_nibbles, mut hex_val, mut hex_has_char) =
@@ -265,7 +265,7 @@ pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) 
 
 /// Extract, apostrophe-unescape, and STEP-decode a single-quoted string at `slot`
 /// and indicate whether the selected string lost any bytes during capture or decoding.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn parse_step_string_at(body: &[u8], slot: usize, clipped: &[u32]) -> Option<(String, bool)> {
     let literal = top_level_attr(body, slot)?;
     let decoded = decode_step_literal(literal)?;
@@ -276,7 +276,7 @@ pub(super) fn parse_step_string_at(body: &[u8], slot: usize, clipped: &[u32]) ->
     Some((decoded[..end].to_owned(), lost))
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn step_coord(bytes: &[u8], i: usize) -> Option<(f64, usize)> {
     let start = skip_trivia(bytes, i)?;
     let (val, len) = step_number(bytes.get(start..)?)?;
@@ -284,7 +284,7 @@ fn step_coord(bytes: &[u8], i: usize) -> Option<(f64, usize)> {
 }
 
 /// Parse an optional numeric `f64` attribute at `slot` using the canonical STEP number grammar.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn parse_f64_at(body: &[u8], slot: usize) -> Option<f64> {
     let tok = top_level_attr(body, slot)?;
     if tok.is_empty() || tok == b"$" || tok == b"*" { return None; }
@@ -292,14 +292,14 @@ pub(super) fn parse_f64_at(body: &[u8], slot: usize) -> Option<f64> {
     (end == tok.len()).then_some(val)
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn expect_byte(body: &[u8], i: usize, expected: u8) -> Option<usize> {
     let pos = skip_trivia(body, i)?;
     (*body.get(pos)? == expected).then_some(pos + 1)
 }
 
 /// Parse `((x,y[,z]))` under the canonical coordinate-leaf rule: 2 or 3 finite STEP numbers.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn parse_vec3_body(body: &[u8]) -> Option<[f64; 3]> {
     let mut i = expect_byte(body, expect_byte(body, 0, b'(')?, b'(')?;
     let mut out = [0.0f64; 3];
@@ -318,7 +318,7 @@ pub(super) fn parse_vec3_body(body: &[u8]) -> Option<[f64; 3]> {
     matches!(body.get(end), None | Some(b';')).then_some(out)
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn classify_type(ty: &IfcType) -> u8 {
     match ty {
         IfcType::IfcRelDefinesByProperties => REL_PROPS,
@@ -365,7 +365,7 @@ pub(super) fn classify_type(ty: &IfcType) -> u8 {
     }
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn body_cap_for_kind(k: u8) -> usize {
     match k {
         // Only the opening parenthesis and the first quoted literal are kept.
@@ -379,7 +379,7 @@ pub(super) fn body_cap_for_kind(k: u8) -> usize {
     }
 }
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn default_rgba8_for_type(ty: IfcType) -> u32 {
     let [rf, gf, bf, af] = default_color_for_type(ty).0;
     let c = |f: f32| (f.clamp(0.0, 1.0) * 255.0).round() as u32;

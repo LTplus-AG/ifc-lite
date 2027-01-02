@@ -153,7 +153,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-echo "INVOCATION out=$out name=$name profile=$profile features=$features"
+echo "INVOCATION out=$out name=$name profile=$profile features=$features rustflags=\${RUSTFLAGS:-}"
 if [ "$out" = "packages/wasm/pkg-retained" ] && [ "\${FAIL_RETAINED:-}" = "1" ]; then exit 1; fi
 mkdir -p "$out"
 printf '\\000asm\\001\\000\\000\\000' > "$out/\${name}_bg.wasm"
@@ -179,9 +179,10 @@ test('SKIP_WASM_PAYLOADS with BUILD_RETAINED builds pkg, pkg-extras and pkg-reta
   const invocations = result.stdout.split('\n').filter((line) => line.startsWith('INVOCATION '));
   assert.match(result.stdout, /^CARGO .* ifc-lite-wasm-shrink -- (\S+\/pkg\/ifc-lite_bg\.wasm) \1$/m);
   assert.equal(invocations.length, 3, `expected core + extras + retained only, got:\n${invocations.join('\n')}`);
-  assert.match(invocations[0], /name=ifc-lite profile=wasm-core/);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*--cfg wasm_core_opt_size/);
   assert.match(invocations[1], /name=ifc-lite-extras profile=wasm-extras/);
-  assert.equal(invocations[2], 'INVOCATION out=packages/wasm/pkg-retained name=ifc-lite profile= features=retained-browser');
+  assert.doesNotMatch(invocations[1], /wasm_core_opt_size/);
+  assert.equal(invocations[2], 'INVOCATION out=packages/wasm/pkg-retained name=ifc-lite profile= features=retained-browser rustflags=');
   assert.deepEqual(readFileSync(join(root, 'packages/wasm/pkg/ifc-lite_bg.wasm')), wasm);
   assert.deepEqual(readFileSync(join(root, 'packages/wasm/pkg-retained/ifc-lite_bg.wasm')), wasm);
   assert.equal(existsSync(join(root, 'packages/wasm/pkg-diff')), false, 'independent payloads must be skipped');

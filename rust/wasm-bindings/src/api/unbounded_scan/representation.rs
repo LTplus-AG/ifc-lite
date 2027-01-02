@@ -37,7 +37,7 @@ pub(super) enum Context {
 }
 
 impl Context {
-    fn uncertain(&self) -> bool {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn uncertain(&self) -> bool {
         matches!(self, Self::Unknown | Self::Parent { clipped: true, .. })
     }
 }
@@ -49,7 +49,7 @@ struct Shape<'a> {
 
 const BODY_REP_PIPE: &[u8] = b"|Body|SweptSolid|Brep|CSG|Clipping|Tessellation|MappedRepresentation|SolidModel|Surface|SurfaceModel|SurfaceOrSolidModel|Surface3D|AdvancedSurface|SectionedSurface|AdvancedSweptSolid|AdvancedBrep|";
 
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn in_pipe_list(haystack: &[u8], needle: &[u8]) -> bool {
     let mut i = 1usize;
     while i < haystack.len() {
@@ -63,7 +63,7 @@ fn in_pipe_list(haystack: &[u8], needle: &[u8]) -> bool {
 
 /// On clipping, preserve the strongest role still possible from the other
 /// label. Never use a partial spelling to admit or exclude a representation.
-pub(super) fn body_shape_rep_role(body: &[u8], clipped: &[u32], truncated: bool) -> (Option<u32>, bool) {
+#[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn body_shape_rep_role(body: &[u8], clipped: &[u32], truncated: bool) -> (Option<u32>, bool) {
     // A cut before the identifier can conceal a primary. A complete $
     // establishes that this representation is not a primary Body.
     let label = |slot| {
@@ -78,7 +78,7 @@ pub(super) fn body_shape_rep_role(body: &[u8], clipped: &[u32], truncated: bool)
 }
 
 /// Classify the labels before assigning a tier, as in Select::Meshed.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn body_role(id: &[u8], ty: Option<&[u8]>) -> Option<u32> {
     let named = |name: &[u8]| id.eq_ignore_ascii_case(name);
     if named(b"Clearance") || named(b"Box") || named(b"Reference") { return None; }
@@ -107,7 +107,7 @@ fn body_role(id: &[u8], ty: Option<&[u8]>) -> Option<u32> {
 }
 
 /// Items drawable for every product. A bare IfcFace requires a member check.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn is_drawable_rep_item(ty: &IfcType) -> bool {
     matches!(
         ty,
@@ -136,7 +136,7 @@ pub(super) enum RepresentationList {
 impl UnboundedStreamScannerCore {
     // Keep only local context data. Re-read the parent when resolving a
     // product so a replacement or a late definition takes effect immediately.
-    pub(super) fn capture_context(&mut self, id: u32, counted: bool, out: &mut ChunkOutput) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn capture_context(&mut self, id: u32, counted: bool, out: &mut ChunkOutput) {
         const LIMIT: usize = 16_384;
         if self.contexts.len() >= LIMIT && !self.contexts.contains_key(&id) {
             if !counted { out.truncated_record_count += 1; }
@@ -147,7 +147,7 @@ impl UnboundedStreamScannerCore {
         self.contexts.insert(id, context);
     }
 
-    fn read_context(&self, truncated: bool) -> Context {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn read_context(&self, truncated: bool) -> Context {
         if self.rec_ifc_type == IfcType::IfcRepresentationContext { return Context::Model; }
         let body = &self.rec_body;
         let kind = decoded_attr(body, IfcRepresentationContext::CONTEXT_TYPE.index(), self.v(V_CLIPPED_STRINGS));
@@ -170,7 +170,7 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-    fn context_is_3d(&self, id: u32) -> Option<bool> {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn context_is_3d(&self, id: u32) -> Option<bool> {
         // ParentNoSub limits the canonical check to one parent, even on cycles.
         let local = self.contexts.get(&id)?;
         if let Context::Parent { id, .. } = local {
@@ -182,7 +182,7 @@ impl UnboundedStreamScannerCore {
         (!local.uncertain()).then_some(!matches!(local, Context::Planar))
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn capture_ref_list(&mut self, id: u32, list: RepresentationList, counted: bool, out: &mut ChunkOutput) {
         let (slot, limit, map, pairs, items, mut tag) = match list {
             RepresentationList::Shapes => (IfcProductDefinitionShape::REPRESENTATIONS.index(),
@@ -217,7 +217,7 @@ impl UnboundedStreamScannerCore {
         *self.vm(V_SCRATCH_REFS) = refs;
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn is_placement_item(&self, id: u32) -> bool {
         self.m_get(M_POINT_SPANS, id).is_some()
             || self.m_get(M_DIR_SPANS, id).is_some()
@@ -225,7 +225,7 @@ impl UnboundedStreamScannerCore {
             || self.m_get(M_EVICTED_NON_DRAWABLE, id).is_some()
     }
 
-    fn shape(&self, id: u32) -> Option<Shape<'_>> {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn shape(&self, id: u32) -> Option<Shape<'_>> {
         let Some((packed, start)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, id) else {
             // A forward reference could still introduce a primary direct Body.
             return Some(Shape { class: DIRECT | CONDITIONAL, items: None });
@@ -260,7 +260,7 @@ impl UnboundedStreamScannerCore {
     /// representation from that item onward for bounds (#14545). An empty
     /// slice means no drawable or no agreement on the items. A missing
     /// dependency that could change the map itself returns None.
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn resolve_rep_hint(&self, prod_rep_id: u32, member: bool) -> Option<(u32, &[u32])> {
         let (count, start) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id)?;
         if count == INCOMPLETE_LIST { return None; }
@@ -293,7 +293,7 @@ impl UnboundedStreamScannerCore {
         Some(hint)
     }
 
-    fn select_hint<'a>(&self, shapes: impl Iterator<Item = Shape<'a>>, primary: bool, types: u32, member: bool) -> Option<(u32, &'a [u32])> {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn select_hint<'a>(&self, shapes: impl Iterator<Item = Shape<'a>>, primary: bool, types: u32, member: bool) -> Option<(u32, &'a [u32])> {
         let mut best_tier = 4;
         let mut best: (u32, &[u32]) = (0, &[]);
         let mut unknown_tier = u32::MAX;

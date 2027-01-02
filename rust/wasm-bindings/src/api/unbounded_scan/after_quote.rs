@@ -61,7 +61,7 @@ impl UnboundedStreamScannerCore {
     /// Start judging the quote before `next`, unless `next` settles it. Outside
     /// a record only a parenthesised string is a parameter: an edition 3 anchor
     /// is `<name>='text';`.
-    #[inline]
+    #[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn judge_quote(&mut self, next: u8) {
         if !matches!(next, b',' | b')') && (self.rec_active || self.section.in_parens()) {
             self.after_quote = AfterQuote::Quote;
@@ -72,7 +72,7 @@ impl UnboundedStreamScannerCore {
     /// Take the byte at `i` while `after_quote` is not settled. Returns where
     /// the scan goes on.
     #[cold]
-    pub(super) fn step_after_quote(&mut self, chunk: &[u8], i: usize, base_off: u64, out: &mut ChunkOutput) -> usize {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn step_after_quote(&mut self, chunk: &[u8], i: usize, base_off: u64, out: &mut ChunkOutput) -> usize {
         use AfterQuote::*;
         let b = chunk[i];
         let state = self.after_quote;
@@ -115,7 +115,7 @@ impl UnboundedStreamScannerCore {
 
     /// Give up the current record at a quote that cannot stand where it does.
     #[cold]
-    pub(super) fn refuse_record(&mut self, hunt: AfterQuote, out: &mut ChunkOutput) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn refuse_record(&mut self, hunt: AfterQuote, out: &mut ChunkOutput) {
         self.rec_active = false;
         self.section.reset();
         self.after_quote = hunt;
@@ -123,7 +123,7 @@ impl UnboundedStreamScannerCore {
     }
 
     /// Read on to the next declaration, or past the `ENDSEC;` that ends DATA.
-    fn hunt_declaration(&mut self, chunk: &[u8], mut i: usize, base_off: u64) -> usize {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn hunt_declaration(&mut self, chunk: &[u8], mut i: usize, base_off: u64) -> usize {
         use AfterQuote::*;
         while i < chunk.len() {
             let b = chunk[i];

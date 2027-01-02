@@ -56,13 +56,13 @@ pub(super) struct PointLists {
 }
 
 impl PointLists {
-    pub(super) fn begin(&mut self) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn begin(&mut self) {
         self.state = State::Before;
         self.empty = true;
         self.number.clear();
     }
 
-    #[inline]
+    #[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn record_point(&mut self, pt: [f64; 3]) {
         if self.empty {
             self.empty = false;
@@ -75,7 +75,7 @@ impl PointLists {
         }
     }
 
-    fn add_number(&mut self, value: f64) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn add_number(&mut self, value: f64) {
         match self.point.get_mut(self.axis) {
             Some(slot) if self.state == State::ExpectCoord => {
                 *slot = value;
@@ -88,7 +88,7 @@ impl PointLists {
 
     /// Finish the number of the last push. Returns where the rest goes on.
     #[cold]
-    fn finish_number(&mut self, bytes: &[u8]) -> usize {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn finish_number(&mut self, bytes: &[u8]) -> usize {
         let ends = |&b: &u8| matches!(b, b',' | b')' | b'/' | b';' | b'\'') || is_step_space(b);
         let len = bytes.iter().position(ends).unwrap_or(bytes.len());
         if self.number.len() + len > MAX_NUMBER {
@@ -108,7 +108,7 @@ impl PointLists {
 
     /// Consume consecutive simple triples. Leave comments, whitespace,
     /// split triples and other STEP number forms to the incremental parser.
-    #[inline]
+    #[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn step_fast_points(&mut self, bytes: &[u8], mut i: usize) -> usize {
         while let Some((pt, len)) = fast_triple(&bytes[i..]) {
             self.record_point(pt);
@@ -124,7 +124,7 @@ impl PointLists {
 
     /// Read on in the list. Returns how much of `bytes` belongs to it: the
     /// scanner goes on from there, also at what may begin a comment.
-    pub(super) fn read(&mut self, bytes: &[u8]) -> usize {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn read(&mut self, bytes: &[u8]) -> usize {
         let mut i = if self.number.is_empty() { 0 } else { self.finish_number(bytes) };
         while i < bytes.len() {
             if self.state == State::ExpectPoint {
@@ -169,7 +169,7 @@ impl PointLists {
 
 impl UnboundedStreamScannerCore {
     /// The list record `id` ended. It is a representation item no body draws.
-    pub(super) fn finish_point_list(&mut self, id: u32) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn finish_point_list(&mut self, id: u32) {
         self.classify_non_drawable(id, true, UNSUPPORTED_ITEM);
         if self.points.state != State::Complete {
             for map in [M_POINT_LISTS, M_POINT_LISTS_OLD] { self.maps[map].remove(&id); }
@@ -191,7 +191,7 @@ impl UnboundedStreamScannerCore {
     }
 
     /// Every product draws a face set. Its list may still come: 0 is none.
-    pub(super) fn capture_face_set(&mut self, id: u32) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn capture_face_set(&mut self, id: u32) {
         if self.m(M_FACE_SETS).len() >= MAX_KEPT {
             self.maps.swap(M_FACE_SETS, M_FACE_SETS_OLD);
             self.m_clear(M_FACE_SETS);
@@ -203,13 +203,13 @@ impl UnboundedStreamScannerCore {
         self.m_put(M_FACE_SETS, id, list);
     }
 
-    pub(super) fn face_set_list(&self, id: u32) -> Option<u32> {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn face_set_list(&self, id: u32) -> Option<u32> {
         self.m_get(M_FACE_SETS, id).or_else(|| self.m_get(M_FACE_SETS_OLD, id))
     }
 
     /// Keep the local box until every parent is known. Rotating an intermediate
     /// axis-aligned box again would enlarge it even for cancelling rotations.
-    pub(super) fn local_points(&self, items: &[u32]) -> Option<[f64; ROW]> {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn local_points(&self, items: &[u32]) -> Option<[f64; ROW]> {
         // The first drawable still owns the first point. A mapped item or
         // solid cannot supply that point in this coordinate frame.
         let (&first, rest) = items.split_first()?;
@@ -236,7 +236,7 @@ impl UnboundedStreamScannerCore {
         Some(bounds)
     }
 
-    fn list_row(&self, list: u32) -> Option<&[f64; ROW]> {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn list_row(&self, list: u32) -> Option<&[f64; ROW]> {
         let row = match (self.m_get(M_POINT_LISTS, list), self.m_get(M_POINT_LISTS_OLD, list)) {
             (Some(at), _) => self.points.rows.get(at as usize..),
             (None, Some(at)) => self.points.old_rows.get(at as usize..),
@@ -245,7 +245,7 @@ impl UnboundedStreamScannerCore {
         row.first_chunk()
     }
 
-    pub(super) fn placed_points(row: &[f64; ROW], place: &[f64; 12]) -> [f32; ROW] {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn placed_points(row: &[f64; ROW], place: &[f64; 12]) -> [f32; ROW] {
         let unknown = [f32::NAN; ROW];
         let &[x, y, z, ax, ay, az, bx, by, bz] = row;
         let mut out = [0.0f32; ROW];

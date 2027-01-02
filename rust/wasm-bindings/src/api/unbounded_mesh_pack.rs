@@ -21,7 +21,7 @@
 
 const FNV1A64_OFFSET: u64 = 0xcbf29ce484222325;
 
-#[inline]
+#[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn fnv1a64_update(mut h: u64, bytes: &[u8]) -> u64 {
     for &b in bytes {
         h ^= u64::from(b);
@@ -36,7 +36,7 @@ pub(super) const INSTANCE_BYTES: usize = 56;
 pub(super) const MAX_PAGE_VERTICES: usize = 65_535;
 
 /// Octahedral normal encoding to `snorm16x2` packed into a `u32` (lo = x, hi = y).
-#[inline]
+#[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn encode_oct_normal(nx: f32, ny: f32, nz: f32) -> u32 {
     let l1 = nx.abs() + ny.abs() + nz.abs();
     if l1 < 1e-12 || !l1.is_finite() {
@@ -55,7 +55,7 @@ pub(super) fn encode_oct_normal(nx: f32, ny: f32, nz: f32) -> u32 {
     u32::from(sx) | (u32::from(sy) << 16)
 }
 
-#[inline]
+#[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn pack_rgba8(c: [f32; 4]) -> u32 {
     let r = (c[0].clamp(0.0, 1.0) * 255.0).round() as u32;
     let g = (c[1].clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -65,7 +65,7 @@ pub(super) fn pack_rgba8(c: [f32; 4]) -> u32 {
 }
 
 /// Convert IFC Z-up `(x, y, z)` to WebGL/WebGPU Y-up `(x, z, -y)` (proper +90° X rotation).
-#[inline]
+#[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn zup_to_yup(x: f64, y: f64, z: f64) -> [f64; 3] {
     [x, z, -y]
 }
@@ -75,7 +75,7 @@ pub(super) fn zup_to_yup(x: f64, y: f64, z: f64) -> [f64; 3] {
 /// `src_origin_zup` (`M * (p + origin) = M_lin * p + (M_lin * origin + t_M)`) in
 /// `f64` so mapped sources with large national-grid `origin` retain full precision,
 /// then subtracting `rtc_zup` before rotation and `tile_origin_yup` after rotation.
-pub(super) fn zup_world_to_yup_tile_rows(
+#[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn zup_world_to_yup_tile_rows(
     m: &[f64; 16],
     src_origin_zup: [f64; 3],
     rtc_zup: [f64; 3],
@@ -103,11 +103,11 @@ pub(super) struct Bounds3 {
 }
 
 impl Bounds3 {
-    pub fn empty() -> Self {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub fn empty() -> Self {
         Self { min: [f64::INFINITY; 3], max: [f64::NEG_INFINITY; 3], valid: false }
     }
 
-    #[inline]
+    #[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn expand(&mut self, x: f64, y: f64, z: f64) {
         if !(x.is_finite() && y.is_finite() && z.is_finite()) { return; }
         self.valid = true;
@@ -119,7 +119,7 @@ impl Bounds3 {
         if z > self.max[2] { self.max[2] = z; }
     }
 
-    pub fn expand_transformed_box(&mut self, rows: &[f32; 12], tile_org: [f64; 3], lmin: [f32; 3], lmax: [f32; 3]) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub fn expand_transformed_box(&mut self, rows: &[f32; 12], tile_org: [f64; 3], lmin: [f32; 3], lmax: [f32; 3]) {
         for &x in &[lmin[0], lmax[0]] {
             for &y in &[lmin[1], lmax[1]] {
                 for &z in &[lmin[2], lmax[2]] {
@@ -140,7 +140,7 @@ pub(super) struct PackedPage {
 }
 
 impl PackedPage {
-    pub fn new() -> Self {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub fn new() -> Self {
         Self { vertices: Vec::new(), indices: Vec::new(), vertex_count: 0 }
     }
 }
@@ -148,7 +148,7 @@ impl PackedPage {
 /// Append a Z-up mesh into `<= 65,535`-vertex `u16`-indexed pages (20 B/vertex).
 /// Returns the number of valid triangles actually emitted into `pages`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn append_flat_mesh_paged(
+#[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn append_flat_mesh_paged(
     positions: &[f32],
     normals: &[f32],
     indices: &[u32],
@@ -255,7 +255,7 @@ pub(super) struct FlatTileBuffers {
 }
 
 impl FlatTileBuffers {
-    pub fn new() -> Self {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub fn new() -> Self {
         Self {
             opaque_pages: Vec::new(),
             trans_pages: Vec::new(),
@@ -267,7 +267,7 @@ impl FlatTileBuffers {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn append_mesh(
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] pub fn append_mesh(
         &mut self,
         express_id: u32,
         color: [f32; 4],
@@ -311,7 +311,7 @@ pub(super) struct PackedPrototype {
 
 /// Pack a canonical local-space Z-up `Mesh` into a 16 B/vert Y-up prototype with
 /// an exact emitted-byte content hash for cross-tile deduplication.
-pub(super) fn pack_canonical_prototype(
+#[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn pack_canonical_prototype(
     rep_map_id: u32,
     positions: &[f32],
     normals: &[f32],
@@ -368,7 +368,7 @@ pub(super) fn pack_canonical_prototype(
     }
 }
 
-pub(super) fn append_instance_record(buf: &mut Vec<u8>, rows: &[f32; 12], rgba8: u32, express_id: u32) {
+#[cfg_attr(wasm_core_opt_size, optimize(size))] pub(super) fn append_instance_record(buf: &mut Vec<u8>, rows: &[f32; 12], rgba8: u32, express_id: u32) {
     buf.reserve(INSTANCE_BYTES);
     for &f in rows {
         buf.extend_from_slice(&f.to_le_bytes());

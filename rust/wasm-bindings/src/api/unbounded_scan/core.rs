@@ -27,7 +27,7 @@ pub(super) const PROD_STRIDE: usize = 8;
 
 pub(super) struct TypeBuf(pub [u8; 64]);
 impl Default for TypeBuf {
-    fn default() -> Self { Self([0; 64]) }
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn default() -> Self { Self([0; 64]) }
 }
 
 /// Core streaming STEP lexer & index extractor.
@@ -91,7 +91,7 @@ pub(super) struct UnboundedStreamScannerCore {
 }
 
 impl UnboundedStreamScannerCore {
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn new(start_in_data: bool) -> Box<Self> {
         Box::new(Self {
             started_in_data: start_in_data, in_data: start_in_data,
@@ -119,34 +119,34 @@ impl UnboundedStreamScannerCore {
         })
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn m(&self, i: usize) -> &FxHashMap<u32, u32> { &self.maps[i] }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn m_get(&self, i: usize, k: u32) -> Option<u32> { map_get(&self.maps[i], k) }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn m_put(&mut self, i: usize, k: u32, v: u32) { map_put(&mut self.maps[i], k, v); }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn m_clear(&mut self, i: usize) { map_clear(&mut self.maps[i]); }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn v(&self, i: usize) -> &[u32] { &self.vecs[i] }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn vm(&mut self, i: usize) -> &mut Vec<u32> { &mut self.vecs[i] }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn v_push(&mut self, i: usize, x: u32) { push_u32(&mut self.vecs[i], x); }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn v_extend(&mut self, i: usize, s: &[u32]) { extend_u32(&mut self.vecs[i], s); }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn v_clear(&mut self, i: usize) { self.vecs[i].clear(); }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn rec_type_str(&self) -> &str {
         self.rec_type.0.get(..self.rec_type_len).and_then(|s| core::str::from_utf8(s).ok()).unwrap_or("")
     }
@@ -156,7 +156,7 @@ impl UnboundedStreamScannerCore {
         (self.vecs[V_AXIS_QUADS].len() / 4, self.vecs[V_PLACE_PAIRS].len() / 2)
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn seed_shared_placements(&mut self, ids: &[u32], parents: &[u32], mats: &[f64]) {
         for (idx, &id) in ids.iter().enumerate() {
             let (Some(&parent), Some(mat)) = (parents.get(idx), mats.get(idx * 12..idx * 12 + 12)) else {
@@ -182,13 +182,13 @@ impl UnboundedStreamScannerCore {
 
     // Retain only the possible \S\ prefix across pushes, even outside records
     // and after a bounded string capture has stopped accepting bytes.
-    fn remember_quote_tail(&mut self, bytes: &[u8]) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn remember_quote_tail(&mut self, bytes: &[u8]) {
         let n = bytes.len().min(3);
         self.quote_tail.rotate_left(n);
         self.quote_tail[3 - n..].copy_from_slice(&bytes[bytes.len() - n..]);
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub fn process_chunk(&mut self, chunk: &[u8], base_off: u64, flush_eof: bool) -> Result<ChunkOutput, &'static str> {
         base_off.checked_add(chunk.len() as u64).ok_or("STEP chunk end exceeds u64")?;
         let mut out = ChunkOutput { truncated_record_count: self.pending_truncated_count, ..ChunkOutput::default() };
@@ -312,7 +312,7 @@ impl UnboundedStreamScannerCore {
         Ok(out)
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn step_record_body(&mut self, chunk: &[u8], start: usize, base_off: u64, out: &mut ChunkOutput) -> usize {
         let mut hit = start;
         if self.rec_kind == K_POINT_LIST { hit += self.points.read(&chunk[start..]); }
@@ -340,7 +340,7 @@ impl UnboundedStreamScannerCore {
         hit + 1
     }
 
-    fn finish_record_string(&mut self) {
+    #[cfg_attr(wasm_core_opt_size, optimize(size))] fn finish_record_string(&mut self) {
         if self.rec_body_cap == 0 { return; }
         if self.rec_str_truncated && self.rec_body.len() < self.rec_body_cap {
             // Keep the quotes for later slots, but never hash a clipped prefix.
@@ -361,10 +361,10 @@ impl UnboundedStreamScannerCore {
         if self.rec_stream_rel != 0 { self.rec_body_cap = 0; }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     pub(super) fn append_body_byte(&mut self, b: u8) { self.append_body_slice(&[b]); }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn append_body_slice(&mut self, mut s: &[u8]) {
         if self.rec_body_cap == 0 {
             // Streamed relationships stop capture at the closing quote. Keep
@@ -390,7 +390,7 @@ impl UnboundedStreamScannerCore {
         if s.len() > rem && self.rec_stream_rel == 0 && self.rec_kind != K_FACE_SET { self.rec_body_truncated = true; }
     }
 
-    #[inline(never)]
+    #[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
     fn append_string_slice(&mut self, s: &[u8]) {
         if self.rec_str_truncated { return; }
         let take = MAX_REC_STRING_BYTES.saturating_sub(self.rec_str_len).min(s.len());

@@ -13,7 +13,7 @@ const POW10: [f64; 16] = [
 ];
 
 /// The value of the STEP number at the start of `bytes`, and its length.
-#[inline(never)]
+#[inline(never)] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn step_number(bytes: &[u8]) -> Option<(f64, usize)> {
     let (number, len) = read_step_number(bytes)?;
     match number {
@@ -26,7 +26,7 @@ pub(super) fn step_number(bytes: &[u8]) -> Option<(f64, usize)> {
 /// Fast inline decimal reader for simple STEP numbers (`[+-]?[0-9]+(\.[0-9]*)?`)
 /// up to 15 digits, terminated immediately by `delim` (`b','` or `b')'`).
 /// Falls back to `None` on exponents, spaces, leading dots, or edge cases.
-#[inline]
+#[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 fn fast_step_f64(bytes: &[u8], mut i: usize, delim: u8) -> Option<(f64, usize)> {
     let b = *bytes.get(i)?;
     let neg = b == b'-';
@@ -63,7 +63,7 @@ fn fast_step_f64(bytes: &[u8], mut i: usize, delim: u8) -> Option<(f64, usize)> 
 }
 
 /// Fast inline `(x,y,z)` triple reader starting at `bytes[0] == b'('`.
-#[inline]
+#[inline] #[cfg_attr(wasm_core_opt_size, optimize(size))]
 pub(super) fn fast_triple(bytes: &[u8]) -> Option<([f64; 3], usize)> {
     if bytes.first() != Some(&b'(') { return None; }
     let (x, i) = fast_step_f64(bytes, 1, b',')?;

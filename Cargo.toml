@@ -64,6 +64,9 @@ zip = { version = "9.0.4", default-features = false, features = ["deflate"] }
 # precise literals in numeric code are intentional. Structure lints that only the
 # geometry kernel needs are allowed in rust/geometry/Cargo.toml, not here, so the
 # gate stays strict for the parser, server, and exporters.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wasm_core_opt_size)'] }
+
 [workspace.lints.clippy]
 excessive_precision = "allow"
 manual_range_contains = "allow"

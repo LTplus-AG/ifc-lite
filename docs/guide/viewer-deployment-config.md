@@ -187,7 +187,7 @@ The viewer fetches that URL once before it mounts:
 
 The request starts before the viewer's code has loaded, so the two overlap. If it fails for any reason (network, no answer within 15 seconds, a status other than 2xx, a body that is not JSON, the wrong shape), the viewer does not start. It shows an error with a reload button (in English if even the translations cannot load). If the viewer's own code fails to load, for example after a new deployment, the boot watchdog in `index.html` reloads the page, at most twice; when that budget is spent, a screen says the viewer could not be loaded. It never falls back to showing everything, because a deployment that restricts features must not expose them when its configuration endpoint is down.
 
-### Your own entry: an object (source checkout only)
+### Your own entry: an object
 
 A host that builds `apps/viewer` **from source** with its own entry file passes the same object. `@/bootstrap` is an internal Vite path alias inside `apps/viewer` (`apps/viewer/src/bootstrap.tsx`), not a published npm package; stock deployments should use `VITE_VIEWER_CONFIG_URL` and `@ifc-lite/host-protocol` above instead. An invalid configuration throws instead of starting with everything on.
 

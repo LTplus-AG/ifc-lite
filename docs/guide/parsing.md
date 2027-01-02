@@ -956,7 +956,7 @@ const storeyId = hierarchy.elementToStorey.get(wallId);
 
 // IFCX path <-> express ID mappings
 const path = result.idToPath.get(wallId);
-const id = result.pathToId.get(path);
+const id = path ? result.pathToId.get(path) : undefined;
 ```
 
 On a STEP store (`IfcDataStore.spatialHierarchy`, whether built by the parser,

@@ -1,36 +1,39 @@
 # `@ifc-lite/mcp`
 
-Model Context Protocol (MCP) server for **ifc-lite** — agent-native BIM via JSON-RPC.
-
-> Make ifc-lite the first BIM platform that any LLM agent (Claude Desktop,
-> Cursor, ChatGPT, Goose, Windsurf, Zed, custom) can drive directly against
-> real models.
+Model Context Protocol (MCP) server for **ifc-lite** — agent-native BIM via JSON-RPC. Install or run this package to connect an AI client (Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, Goose, Zed, or a custom client) to real IFC models, or import `createMCPServer` to embed the server in your own host. With [`@ifc-lite/cli`](https://www.npmjs.com/package/@ifc-lite/cli) installed, run it as `ifc-lite mcp` (and configure clients with `ifc-lite mcp install --client …`); without the CLI, use `npx -y @ifc-lite/mcp`.
 
 ## Quick start
 
 Upgrade to Node.js 22 or later before installing this version. If you still use Node.js 20, stay on the previous `@ifc-lite/mcp@0.40.x` series.
 
+Choose one command. The server uses stdio by default and waits for an MCP client. Replace `ifc-lite mcp` with `npx -y @ifc-lite/mcp` in each command if `@ifc-lite/cli` is not installed.
+
 ```bash
 # Run against a local IFC file over stdio (the default for Claude Desktop / Cursor)
-npx @ifc-lite/mcp ./model.ifc
-
-# Several files in one session
-npx @ifc-lite/mcp ./arch.ifc ./struct.ifc ./mep.ifc
+ifc-lite mcp ./model.ifc
 
 # Read-only (no mutation tools advertised; export and flow-checkpoint tools
 # can still write files under the allowed roots)
-npx @ifc-lite/mcp ./model.ifc --read-only
+ifc-lite mcp ./model.ifc --read-only
+
+# Several files in one session
+ifc-lite mcp ./arch.ifc ./struct.ifc ./mep.ifc
+
+# Drive an already-open browser viewer tab (pair the tab as described below)
+ifc-lite mcp --bridge
 
 # HTTP / Streamable HTTP for remote agents. Files are not preloaded over HTTP:
 # each session starts empty and the agent loads models with model_load.
 # MCP 2026-07-28 clients have no session: one server per token holds their models.
-npx @ifc-lite/mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
+ifc-lite mcp --transport http --port 8765 --token "$API_TOKEN" --allow ./models
 
 # Auto-open the WebGL viewer at startup. Add --open to also pop the URL in
 # the system browser.
-npx @ifc-lite/mcp ./model.ifc --viewer
-npx @ifc-lite/mcp ./model.ifc --open
+ifc-lite mcp ./model.ifc --viewer
+ifc-lite mcp ./model.ifc --open
 ```
+
+In Claude Code, if you also want the bundled skills and viewer bridge plugin, first run `claude plugin marketplace add LTplus-AG/ifc-lite`, then `claude plugin install ifc-lite@ifc-lite`.
 
 Other server options (`npx @ifc-lite/mcp --help` lists them all):
 
@@ -146,7 +149,7 @@ The tools include a text summary and an A2UI v1.0 payload rendered by
 `ui://ifc-lite/a2ui-surface`. Connect the browser viewer through `viewer_open` to
 use row selection and the other viewer controls. In `--bridge` mode,
 `tab_show_ui` delivers validated messages or a builder spec to a compatible
-paired main viewer tab. See the [A2UI architecture guide](../../docs/architecture/a2ui.md#mcp-result-surfaces)
+paired main viewer tab. See the [A2UI architecture guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/architecture/a2ui.md#mcp-result-surfaces)
 for a Claude Desktop walkthrough.
 
 ## 3D viewer integration
@@ -181,19 +184,14 @@ The agent should follow this etiquette by default:
 - `visualize_query` — runs a query, color-codes matches by property value,
   flies the camera to the result.
 
-You can also reach it via the unified CLI:
-
-```bash
-ifc-lite mcp ./model.ifc
-ifc-lite mcp ./model.ifc --read-only
-```
-
 ### Add it to a client in one step
 
+With `@ifc-lite/cli` installed (replace `ifc-lite mcp` with `npx -y @ifc-lite/mcp` in each command without the CLI):
+
 ```bash
-npx -y @ifc-lite/mcp install --client claude-desktop ./model.ifc
-npx -y @ifc-lite/mcp install --client claude-code -- --bridge
-npx -y @ifc-lite/mcp install --client cursor --dry-run
+ifc-lite mcp install --client claude-desktop ./model.ifc
+ifc-lite mcp install --client claude-code -- --bridge
+ifc-lite mcp install --client cursor --dry-run
 ```
 
 Clients: `claude-code`, `claude-desktop`, `cursor`, `vscode`. Existing configs
@@ -225,9 +223,9 @@ The same `npx` command works as a stdio server in any MCP-aware client.
 | --- | --- |
 | Discovery | `model_info`, `model_list`, `model_load`, `model_unload`, `schema_describe` |
 | Query | `query_entities`, `count_entities`, `get_entity`, `get_entities_bulk`, `spatial_hierarchy`, `containment_chain`, `relationships`, `properties_unique`, `materials_list`, `classifications_list`, `georeferencing`, `georeferencing_check`, `units`, `cost_data`, `cost_evaluate`, `structural_data` |
-| Geometry | `geometry_bbox`, `geometry_volume`, `geometry_area`, `geometry_get`, `raycast`, `clash_check`, `clash_matrix` |
+| Geometry | `geometry_bbox`, `geometry_volume`, `geometry_area`, `clash_check`, `clash_matrix` |
 | Validation | `ids_validate`, `ids_explain`, `model_audit`, `check_rules` (a `.rules.json` rule set), `review_findings` |
-| IDS authoring | `ids_audit`, `ids_lint`, `ids_read`, `ids_apply_ops` (grounding-gated), `ids_write`, `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`, `ids_diff`, `ids_preview`, `ids_infer`, `ids_coverage`, `ids_test` |
+| IDS authoring | `ids_audit`, `ids_lint`, `ids_read`, `ids_apply_ops` (grounding-gated), `ids_write`, `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`, `ids_diff` |
 | Parametric definitions | `param_examples`, `param_check`, `param_edit`, `param_flex`, `param_cases`, `param_preview`, `param_explain`, `param_print`, `param_pin`: the read-only authoring tools of [`ifcx-param`](https://www.npmjs.com/package/ifcx-param) |
 | Mutation | `entity_set_property`, `entity_delete_property`, `entity_set_attribute`, `entity_create`, `entity_delete`, `georeferencing_write`, `georeferencing_fix`, `add_classification`, `assign_classification`, `mutation_batch`, `mutation_undo`, `mutation_diff`, `model_save` |
 | Hosted modelling | `place_opening`, `place_door`, `place_window` |
@@ -245,6 +243,8 @@ The same `npx` command works as a stdio server in any MCP-aware client.
 | Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |
 | Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_select`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection` |
+
+Six registered tools return `UNSUPPORTED_OPERATION` in this release. They are `geometry_get`, `raycast`, `ids_preview`, `ids_infer`, `ids_coverage` and `ids_test`. Use `ids_validate` for model checks and `ids_lint` for static checks.
 
 `join_walls` joins two straight walls in the same placement frame through the
 viewer/SDK core. It writes `IfcRelConnectsPathElements` and rewrites bodies and
@@ -301,7 +301,7 @@ ePSet_MapConversion/ePSet_ProjectedCRS), or writes the IfcSite
 position (action `site`), and refuses, naming the missing input, rather than
 guess a CRS, unit or scale. `georeferencing_check` diagnoses the georeferencing
 and plans fixes; `georeferencing_fix` applies only the ones that go through the
-write API with every value known and no checker caveat. See the [Georeferencing guide](../../docs/guide/georeferencing.md).
+write API with every value known and no checker caveat. See the [Georeferencing guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/georeferencing.md).
 
 One GlobalId resolves to one entity everywhere: an entity the session created
 wins over a same-GlobalId entity in the file, and a deleted one never resolves.
@@ -649,9 +649,11 @@ per-request `_meta`) next to the 2025 revisions; query, geometry (bbox, volume,
 area), clash, IDS validation, mutation, BCF, bSDD, diff, export (IFC, CSV, JSON,
 GLB, OBJ, IFCX), and live viewer control.
 
-Planned: mesh geometry (`geometry_get`) and `raycast` (both need the WASM
-geometry pipeline). These tools are registered but currently return
-`UNSUPPORTED_OPERATION`. For 2026-07-28 clients, planned: the
+Planned: mesh geometry (`geometry_get`), `raycast`, and the IDS model-loop /
+test-suite tools (`ids_preview`, `ids_infer`, `ids_coverage`, `ids_test`). All
+six tools are registered but currently return `UNSUPPORTED_OPERATION` (use
+`ids_validate` for model checks and `ids_lint` for static checks). For
+2026-07-28 clients, planned: the
 `subscriptions/listen` protocol method (until then they get no change
 notifications) and log forwarding (the per-request
 `io.modelcontextprotocol/logLevel` is ignored for now). Also planned: OAuth
@@ -690,7 +692,7 @@ AI Flow nodes use explicit host environment configuration (`IFC_LITE_AI_MODEL`,
 a new allowed `checkpoint_path` and return a pending artifact. A separate
 `resume_flow` with the exact `approved_digest` rechecks native source state and
 current scope, restores the original budget and consumes one durable disk claim.
-See the [MCP guide](../../docs/guide/mcp.md) for further pauses and refusals.
+See the [MCP guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md) for further pauses and refusals.
 
 Flow `secret.read:<NAME>` and `network.fetch:<host>` declarations are requests,
 not authority. After reviewing the exact graph and Player input set, compute
@@ -712,7 +714,7 @@ permission. Native producer capture binds full source SHA-256, definition/run
 provenance and exact model ownership; scope revocation suppresses the whole
 multi-model envelope. No editor, artifact or decision is created. Unsupported
 sources, incomplete overlays and bounded output stay explicit. See
-[the captured native Review contract](../../docs/guide/mcp.md#captured-native-review-reads).
+[the captured native Review contract](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md#captured-native-review-reads).
 
 
 `review_findings` can read supplied `saved_analysis_runs` or
@@ -721,7 +723,7 @@ duplicate-preserving identity binding. This is a separate historical read mode;
 without either input the existing captured native read remains. Imported
 provenance never attests execution or complete native coverage. Read scope,
 current permissions/ownership and known-credential guards still apply. See
-[the supplied-input contract](../../docs/guide/mcp.md#supplied-historical-review-inputs).
+[the supplied-input contract](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md#supplied-historical-review-inputs).
 
 Native Flow `bcf.createTopic` and `bcf.addComment` writes use a durable,
 credential-free publication journal. Local MCP and CLI share

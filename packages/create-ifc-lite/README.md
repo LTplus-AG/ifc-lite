@@ -39,11 +39,11 @@ npx create-ifc-lite my-backend --template server-native
 | Template | What you get | Stack |
 |---|---|---|
 | `basic` (default) | Minimal CLI parser | TypeScript + `@ifc-lite/parser` |
-| `react` | WebGPU 3D viewer with drag-and-drop, hierarchy, properties | React + Vite + WebGPU |
+| `react` | WebGPU 3D viewer with file picker and drag-and-drop | React + Vite + WebGPU |
 | `threejs` | Three.js (WebGL) viewer | Three.js + Vite |
 | `babylonjs` | Babylon.js (WebGL) viewer | Babylon.js + Vite |
-| `server` | IFC parsing server (Docker) | Rust + Docker Compose |
-| `server-native` | IFC parsing server (no Docker) | Rust binary via `@ifc-lite/server-bin` |
+| `server-native` | Local IFC parsing server (recommended for local dev and CI, no Docker) | Rust binary via `@ifc-lite/server-bin` |
+| `server` | Containerized IFC parsing server (for production Docker deployments) | Rust + Docker Compose |
 
 Each template ships with a `README.md` documenting what it does and how to extend it.
 

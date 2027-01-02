@@ -41,5 +41,6 @@
 // 17: retire stored georeferences of a later project that were read in the first project's units (#14634). The meshes are
 // those of 16; snapshots, tile manifests and cached answers keep the georeference beside them, so it needs this number too.
 // 18: retire meshes from before the geometry fixes that land after 20.1.0.
+// 19: retire meshes from before the next batch of geometry fixes after revision 18.
 // A change to the meshes that lands after the newest number here needs the next one.
-export const GEOMETRY_OUTPUT_REVISION = 18;
+export const GEOMETRY_OUTPUT_REVISION = 19;

@@ -1,6 +1,6 @@
 # @ifc-lite/cache
 
-Binary cache format for IFClite. Caches the parsed data store and geometry in a compact binary format so a previously-loaded IFC reopens without re-running the full parse + tessellation pipeline (see [Performance](https://ifclite.dev/docs/guide/performance/)). Content-addressable (xxHash64 of the source IFC), so cache invalidation is automatic.
+Binary cache format for IFClite. Caches the parsed data store and geometry in a compact binary format so a previously-loaded IFC reopens without re-running the full parse + tessellation pipeline (see [Performance](https://ifclite.dev/docs/guide/performance/)). Content-addressable (xxHash64 of the source IFC), so cache invalidation is automatic when the source bytes change. Include format version and geometry options in your cache key.
 
 **Properties and quantities are not part of that speedup.** `BinaryCacheWriter.write` serializes whatever the data store's property/quantity tables already hold. A STEP-parsed store resolves properties lazily on demand and never populates those tables, so a cache written straight from a STEP parse round-trips with EMPTY property/quantity tables — a cache-restored model queries properties exactly as slow as a fresh parse (see `docs/guide/querying.md`). If your application needs fast repeat property queries too, retain the source buffer alongside the cache entry and re-attach on-demand extraction on read, the way the viewer's cache hook does.
 
@@ -21,15 +21,17 @@ trailer to the entity-index section). Format v27 adds the optional IfcSite
 world origin (`CoordinateInfo.siteOrigin`). Format v29 stores compact GPU-record
 meshes (`MeshData.compact`) as their records, in chunks flagged `CompactRows`,
 and reads them back as compact meshes without decoding them. The current version is the exported
-`FORMAT_VERSION`; [`SPEC.md`](./SPEC.md) lists every version.
+`FORMAT_VERSION`; [`SPEC.md`](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/cache/SPEC.md) lists every version.
 
 ## Installation
 
 ```bash
-npm install @ifc-lite/cache
+npm install @ifc-lite/cache @ifc-lite/parser @ifc-lite/geometry
 ```
 
 ## Skip the parse on warm load
+
+The first call parses an uncompressed STEP file and caches the store and flat meshes. The second reads the cache. Both return placed parts. This example uses a `Map`. For persistence, use IndexedDB, a file or object storage such as S3.
 
 ```typescript
 import {
@@ -38,48 +40,84 @@ import {
   BinaryCacheReader,
   BinaryCacheWriter,
   toCacheDataStore,
+  type GeometryData,
 } from '@ifc-lite/cache';
-import { IfcParser } from '@ifc-lite/parser';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { parseModel } from '@ifc-lite/parser';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
-// Your own persistence layer: IndexedDB, fs, S3, ...
-declare const myStorage: {
-  get(key: string): Promise<ArrayBuffer | undefined>;
-  put(key: string, value: ArrayBuffer): Promise<void>;
-};
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const entries = new Map<string, ArrayBuffer>();
 
-async function loadWithCache(file: File) {
-  const ifcBuffer = await file.arrayBuffer();
-  // Put FORMAT_VERSION in the key so a format bump misses old entries.
-  const cacheKey = `${xxhash64Hex(ifcBuffer)}-v${FORMAT_VERSION}`;
+function placed(meshes: MeshData[]) {
+  const parts = meshes.filter(
+    (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+  );
+  if (!parts.length) throw new Error('No placed parts');
+  return parts;
+}
 
-  // Try cache first
-  const cached = await myStorage.get(cacheKey);
+async function loadWithCache(bytes: ArrayBuffer) {
+  // Include FORMAT_VERSION and geometry mode in the key so a format bump or option change misses old entries.
+  const key = `${xxhash64Hex(bytes)}-v${FORMAT_VERSION}-flat`;
+  const cached = entries.get(key);
   if (cached) {
-    const hit = await new BinaryCacheReader().read(cached).catch(error => {
-      console.warn('Could not read the IFC cache; rebuilding it.', error);
+    const hit = await new BinaryCacheReader().read(cached).catch((error) => {
+      console.warn('Unreadable cache, rebuilding', error);
       return null;
     });
-    if (hit) {
-      renderer.loadGeometry(hit.geometry?.meshes ?? []);
-      return; // no parse, no tessellation
+    if (hit?.geometry && !hit.geometry.instancedShards?.length && hit.geometry.meshes.length) {
+      return placed(hit.geometry.meshes);
     }
   }
 
-  // Cold path — full parse + tessellation, then write the cache.
-  const dataStore = await new IfcParser().parseColumnar(ifcBuffer);
-  const geometry = await new GeometryProcessor().process(new Uint8Array(ifcBuffer));
-
-  const writer = new BinaryCacheWriter();
-  // toCacheDataStore adapts the parser's IfcDataStore (string `schemaVersion`)
-  // to the CacheDataStore shape write() requires (numeric `schema` enum) —
-  // see the note above about what it does and does not carry over.
-  const cacheBuffer = await writer.write(toCacheDataStore(dataStore), geometry, ifcBuffer, {
-    includeGeometry: true,
-  });
-  await myStorage.put(cacheKey, cacheBuffer);
+  const { store, report } = await parseModel(bytes);
+  if (report.completeness !== 'complete') throw new Error(report.completeness);
+  const geometry = await buildGeometry(bytes);
+  const parts = placed(geometry.meshes);
+  entries.set(key, await new BinaryCacheWriter().write(toCacheDataStore(store), geometry, bytes));
+  return parts;
 }
+
+async function buildGeometry(bytes: ArrayBuffer): Promise<GeometryData> {
+  const processor = new GeometryProcessor({ enableInstancing: false });
+  try {
+    await processor.init();
+    const meshes: MeshData[] = [];
+    let coordinateInfo: GeometryData['coordinateInfo'] | undefined;
+    for await (const event of processor.processAdaptive(new Uint8Array(bytes))) {
+      if (event.type === 'unitRefused') throw new Error('Unsupported length unit');
+      if (event.type === 'batch') {
+        if (event.instancedShards?.length) throw new Error('Expected flat meshes');
+        for (const mesh of event.meshes) {
+          if (mesh.compact) throw new Error('Expected flat meshes');
+          meshes.push(mesh);
+        }
+      }
+      if (event.type === 'complete') {
+        if (event.skippedHungElements) throw new Error('Geometry incomplete');
+        coordinateInfo = event.coordinateInfo;
+      }
+    }
+    if (!coordinateInfo) throw new Error('Geometry did not finish');
+    return {
+      meshes,
+      coordinateInfo,
+      totalVertices: meshes.reduce((n, m) => n + m.positions.length / 3, 0),
+      totalTriangles: meshes.reduce((n, m) => n + m.indices.length / 3, 0),
+    };
+  } finally {
+    processor.dispose();
+  }
+}
+
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const bytes = await response.arrayBuffer();
+console.log((await loadWithCache(bytes)).length, (await loadWithCache(bytes)).length);
 ```
+
+`toCacheDataStore` adapts the parser's `IfcDataStore` (string `schemaVersion`) to the `CacheDataStore` shape `BinaryCacheWriter.write()` requires (numeric `schema` enum) — see the note above about what it does and does not carry over. `write()` includes geometry by default (`includeGeometry: true`). This example returns placed meshes and leaves rendering to [`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer).
 
 ## Pure GLB read
 
@@ -128,7 +166,7 @@ const identity = sourceModelIdentity('office.ifc', buffer);
 
 ## Format versioning
 
-The byte-level layout, the reader's compatibility rules and the conformance criterion for another writer are specified in [`SPEC.md`](./SPEC.md).
+The byte-level layout, the reader's compatibility rules and the conformance criterion for another writer are specified in [`SPEC.md`](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/cache/SPEC.md).
 
 The binary layout is versioned via the exported `FORMAT_VERSION` constant. Readers accept entries written by the current or an older format version (with backward-compatible decoding, e.g. the per-mesh source ids added in v14) and reject entries written by a newer one, so mixed-version deployments fail safely toward a cold parse. One exception: `read()` throws on geometry written before v13 (`skipGeometry: true` still reads the rest), so discard such an entry and rebuild it. Nonempty quantity tables written through v16, and nonempty property tables written before the `psetGlobalId` column was added during v16, are decoded with the current layout and can be misread; rebuild such entries. `skipGeometry: true` bypasses only the geometry check. `SPEC.md` §11 lists every version gate.
 
@@ -176,7 +214,7 @@ See the [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-litecache).
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)
 
 
 ### Compact entity-index input

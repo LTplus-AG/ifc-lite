@@ -10,10 +10,12 @@ npm install @ifc-lite/query
 
 ## Fluent queries
 
+Start with the checked `store` from the parser example and reuse one `IfcQuery` for that store.
+
 ```typescript
 import { IfcQuery } from '@ifc-lite/query';
 
-const query = new IfcQuery(store); // store from `parseColumnar()`
+const query = new IfcQuery(store); // checked store from parseModel()
 
 // All external load-bearing walls
 const walls = query
@@ -118,23 +120,7 @@ const { types, filters } = selectorToQueryDescriptor(
 
 ## SQL via DuckDB-WASM
 
-```typescript
-const result = await query.sql(`
-  SELECT e.type, COUNT(*) AS count, AVG(q.value) AS avg_volume
-  FROM entities e
-  JOIN quantities q ON q.entity_id = e.express_id
-  WHERE q.quantity_name = 'NetVolume'
-  GROUP BY e.type
-  ORDER BY count DESC
-  LIMIT 10
-`);
-
-console.table(result.rows);
-```
-
-Tables exposed: `entities`, `properties`, `quantities`, `relationships`, plus the views `walls`, `doors`, `windows`, `slabs`, `columns`, `beams`, `spaces`, `entity_properties` and `entity_quantities`. Useful when you'd rather write SQL than chain method calls.
-
-The `properties` and `quantities` tables are copied from the store's property and quantity tables. A STEP store from `parseColumnar()` leaves those empty and extracts property sets on demand, so on such a store the two tables are empty. An inner join on them, like the example above, returns no rows; a left join from `entities` (as `entity_properties` and `entity_quantities` use) still returns the entities, with `NULL` for the missing values. Use the fluent `whereProperty` filter or an entity's `properties()` and `quantities()` to read the on-demand values. IFCX stores fill both tables.
+Browser SQL needs `@duckdb/duckdb-wasm` resolvable at runtime and a worker URL the browser can load. The default jsDelivr worker can fail same-origin checks. `IfcQuery` has no public disposal method. For explicit cleanup use `DuckDBIntegration` and await its `dispose()` in `finally`.
 
 DuckDB is loaded lazily on the first `sql()` call and is not bundled; its WASM bundle is fetched from jsDelivr (`getJsDelivrBundles`) at that point. To use the SQL API, install it alongside:
 
@@ -143,6 +129,20 @@ npm install @duckdb/duckdb-wasm
 ```
 
 The fluent query API works without it.
+
+In a browser, put the SQL below in a string named `sql`, then run `const result = await query.sql(sql);` and `console.table(result.rows);`.
+
+```sql
+SELECT type, COUNT(*) AS count
+FROM entities
+GROUP BY type
+ORDER BY count DESC
+LIMIT 10
+```
+
+Tables exposed: `entities`, `properties`, `quantities`, `relationships`, plus the views `walls`, `doors`, `windows`, `slabs`, `columns`, `beams`, `spaces`, `entity_properties` and `entity_quantities`. Useful when you'd rather write SQL than chain method calls.
+
+The `properties` and `quantities` tables are copied from the store's property and quantity tables. A STEP store from `parseModel()` or `parseColumnar()` leaves those empty and extracts property sets on demand, so on such a store the two tables are empty. For a materialized quantity table, start with `FROM entities e JOIN quantities q ON q.entity_id = e.express_id`, filter on `q.quantity_name = 'NetVolume'` and group by `e.type` to compute `AVG(q.value)`. A STEP store has no such rows; a left join from `entities` (as `entity_properties` and `entity_quantities` use) still returns the entities, with `NULL` for the missing values. Use the fluent `whereProperty` filter or an entity's `properties()` and `quantities()` to read the on-demand values. IFCX stores fill both tables.
 
 ## Migrating from 2.x
 
@@ -223,4 +223,4 @@ See the [Querying Guide](https://ifclite.dev/docs/guide/querying/) and [API Refe
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

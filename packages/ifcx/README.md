@@ -1,6 +1,6 @@
 # @ifc-lite/ifcx
 
-IFC5 (IFCX) parser for IFClite. Parses the JSON-based IFCX format with ECS composition, USD geometry, and federated layer support — and writes IFCX too. Compatible with the existing IFClite data pipeline so you can mix IFC4 STEP and IFC5 IFCX in the same scene.
+IFC5 (IFCX) parser for IFClite. Parses the JSON-based IFCX format with ECS composition, USD geometry, and federated layer support — and writes IFCX too. Convert STEP with `ifc-lite convert model.ifc --schema IFC5 --out model.ifcx`. To read either format use `parseAuto` from [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser). Compatible with the existing IFClite data pipeline so you can mix IFC4 STEP and IFC5 IFCX in the same scene.
 
 ## Installation
 
@@ -50,17 +50,38 @@ in `@ifc-lite/create` writes the result as IFC4 or IFC4.3.
 
 ## Auto-detect format
 
+For these alternatives, install `@ifc-lite/parser` alongside `@ifc-lite/ifcx`.
+
+When STEP (`.ifc` / `.ifczip`) and IFC5 (`.ifcx`) files are mixed, supply an `ArrayBuffer` (for example from `fetch` as on the [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) page) to `parseAuto`:
+
+```typescript
+import { parseAuto } from '@ifc-lite/parser';
+
+const parsed = await parseAuto(buffer, {
+  onScanReport(report) {
+    if (report.completeness !== 'complete') throw new Error(report.completeness);
+  },
+});
+console.log(parsed.format, parsed.data.entityCount);
+```
+
+If you need custom dispatch before parsing an uncompressed buffer (`detectFormat` does not unwrap `.ifczip`), call `detectFormat` with `parseIfcx` and `parseModel`:
+
 ```typescript
 import { detectFormat, parseIfcx } from '@ifc-lite/ifcx';
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 
 const format = detectFormat(buffer);
 // 'ifcx' | 'ifc' | 'glb' | '3dm' | 'unknown'
 
 if (format === 'ifcx') {
-  await parseIfcx(buffer);
+  console.log((await parseIfcx(buffer)).entityCount);
 } else if (format === 'ifc') {
-  await new IfcParser().parse(buffer);
+  const { store, report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') throw new Error(report.completeness);
+  console.log(store.entityCount);
+} else {
+  throw new Error('Expected IFC or IFCX');
 }
 ```
 
@@ -113,7 +134,7 @@ Use `viewParamDraft(content, paths)` to preview occurrences and
 `await applyParamDraftOps(content, ops, host)` to prepare an atomic draft update.
 Pass a `ParamWriterHost` for placement and input changes. Moving or deleting an
 occurrence needs only the layer stack and draft. The caller checks the revision
-and applies the result. See the [draft guide](../../docs/guide/exporting.md#editing-parametric-ifcx-objects-in-a-draft).
+and applies the result. See the [draft guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/exporting.md#editing-parametric-ifcx-objects-in-a-draft).
 
 ## Other exports
 
@@ -130,14 +151,14 @@ See the [Parsing Guide](https://ifclite.dev/docs/guide/parsing/) and [API Refere
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)
 
 Textured IFCX mesh roundtrips use the declared `ifclite::appearance::v1` /
 `ifclite::image::v1` extension. Standard USD geometry and IFC owner paths remain
 readable without the extension. `parseIfcx` returns per-fragment UVs and shared
 RGBA pixels, plus optional original PNG/JPEG bytes retained without decoding.
 The shared wire exports are consumed by `@ifc-lite/export`; see
-[texture portability](../../docs/guide/exporting.md#ifcx-texture-portability)
+[texture portability](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/exporting.md#ifcx-texture-portability)
 for interoperability, allocation limits, and the native structural-only boundary.
 
 IFCX files may carry `ifclite::georeference::v1` on one model node, and `georeferencePaths` names the nodes that do. A writer can ask `checkIfcxGeoreference` whether the parser accepts a value, and declare the attribute with `IFCX_GEOREFERENCE_SCHEMAS`. The parse result's optional `georeferencing` field preserves canonical `IfcProjectedCRS` (`Name`, metre `MapUnit`) and `IfcMapConversion` (`Eastings`, `Northings`, `OrthogonalHeight`, `XAxisAbscissa`, `XAxisOrdinate`, `Scale`) attributes. The viewer maps this into its existing federation alignment and map placement path. Invalid or conflicting placement records fail parsing. If an overlay fails composition or extraction, `addIfcxOverlay` removes the rejected layer so the previous stage remains usable.

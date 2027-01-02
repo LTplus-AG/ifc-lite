@@ -1,6 +1,6 @@
 # @ifc-lite/server-bin
 
-Pre-built native binary for the IFClite server. No Docker, no Rust toolchain — just `npx @ifc-lite/server-bin`. Auto-downloads the right binary for your platform on first run.
+Pre-built native binary for the IFClite server. Recommended for quick local and CI runs (no Docker, no Rust toolchain) — just `npx @ifc-lite/server-bin`. For production, scaffold Docker Compose with `npx create-ifc-lite my-server --template server`. Auto-downloads the right binary for your platform on first run.
 
 ## Quick Start
 
@@ -123,10 +123,10 @@ If pre-built binaries don't fit (unsupported platform, locked-down corp environm
 npx create-ifc-lite my-server --template server
 cd my-server && docker compose up -d
 
-# Build from source
+# Build from source (--profile server-release sets panic = "unwind" so the server's panic catches work)
 git clone https://github.com/LTplus-AG/ifc-lite
-cd ifc-lite/apps/server
-cargo build --release
+cd ifc-lite
+cargo build --profile server-release -p ifc-lite-server
 ```
 
 ## API

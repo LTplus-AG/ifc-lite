@@ -32,8 +32,10 @@ npm install @ifc-lite/flood-check @ifc-lite/parser
 
 ## Usage
 
+Supply model bytes and a terrain source in the provider CRS. The example calls the Swiss provider.
+
 ```ts
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 import {
   BAFU_ATTRIBUTION,
   BAFU_CLASSES,
@@ -45,15 +47,16 @@ import {
   type TerrainSource,
 } from '@ifc-lite/flood-check';
 
-declare const bytes: ArrayBuffer;
-declare const terrain: TerrainSource; // e.g. swissALTI3D, see "Terrain" below
-
-const store = await new IfcParser().parseColumnar(bytes);
-const facts = extractModelFacts(store, { expectedCrs: 'EPSG:2056' });
-const result = await runFloodCheck(facts, createBafuRunoffProvider(), terrain);
-for (const r of result.results) console.log(r.candidate.name, r.outcome, r.meaning.en, r.caveat.en);
-const { site, elements } = toPropertySets(result, BAFU_CLASSES);
-console.log(site.Name, elements.length, BAFU_ATTRIBUTION, BAFU_DISCLAIMER.de);
+export async function screenBuilding(bytes: ArrayBuffer, terrain: TerrainSource) {
+  const { store, report } = await parseModel(bytes);
+  if (report.completeness !== 'complete') throw new Error(`Incomplete record scan: ${report.completeness}`);
+  const facts = extractModelFacts(store, { expectedCrs: 'EPSG:2056' });
+  const result = await runFloodCheck(facts, createBafuRunoffProvider(), terrain);
+  for (const r of result.results) console.log(r.candidate.name, r.outcome, r.meaning.en, r.caveat.en);
+  const { site, elements } = toPropertySets(result, BAFU_CLASSES);
+  console.log(site.Name, elements.length, BAFU_ATTRIBUTION, BAFU_DISCLAIMER.de);
+  return { result, site, elements };
+}
 ```
 
 `checkFloodExposure(facts, raster, terrainSampler, options)` is the pure core:

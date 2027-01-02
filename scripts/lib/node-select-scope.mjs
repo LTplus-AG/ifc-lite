@@ -144,6 +144,30 @@ export function withinBudget({ affected, changed, always, dependencies, seconds,
   };
 }
 
+/**
+ * Partition a selected `ran` list into priority execution tiers so each tier
+ * completes in its own Turbo invocation before the next begins:
+ *   1. `changed`: directly changed packages (`always`);
+ *   2. `direct`: direct dependents of `always` plus direct readers of changed
+ *      outside files;
+ *   3. `transitive`: remaining selected packages (Rust fan-out, transitive rest).
+ * Empty tiers are omitted; every element of `ran` appears in exactly one tier.
+ *
+ * @param {{ ran: string[], always: Set<string>, dependencies: Map<string, string[]>, readers?: Iterable<string> }} input
+ * @returns {{ name: 'changed' | 'direct' | 'transitive', packages: string[] }[]}
+ */
+export function executionTiers({ ran, always, dependencies, readers = [] }) {
+  const readerSet = new Set(readers);
+  const direct = new Set(
+    ran.filter((name) => !always.has(name) && ((dependencies.get(name) ?? []).some((dep) => always.has(dep)) || readerSet.has(name))),
+  );
+  return [
+    { name: 'changed', packages: ran.filter((name) => always.has(name)) },
+    { name: 'direct', packages: ran.filter((name) => direct.has(name)) },
+    { name: 'transitive', packages: ran.filter((name) => !always.has(name) && !direct.has(name)) },
+  ].filter((group) => group.packages.length > 0);
+}
+
 const names = (name, path) => (name.endsWith('${')
   ? path.startsWith(name.slice(0, -2))
   : path === name || extensionless(path) === extensionless(name) || path.startsWith(name.replace(/\/?$/, '/')));

@@ -45,13 +45,30 @@ pub enum Senses {
     Backward,
     /// Every bound is `.T.`.
     Forward,
+    /// Every bound is `.F.` and its edges run the right way all the same, so that every plane
+    /// face is drawn from behind.
+    Behind,
 }
 
+/// Stands for a gap in the list of faces (`$`).
+pub const NO_FACE: usize = 0;
+
+/// What a loop of `Solid::marked` bounds.
+#[derive(Clone, Copy, Debug)]
+pub enum Bound {
+    Outline,
+    Hole,
+}
+
+#[derive(Clone)]
 pub struct Solid {
     source: String,
     next: usize,
     pub faces: Vec<usize>,
     pub senses: Senses,
+    /// The `SameSense` of the faces that are added next. On a round wall it is the other way
+    /// round in a recess.
+    pub same_sense: bool,
     /// Corners and straight edges that polygons share, each `group` its own.
     corners: HashMap<(usize, [i64; 3]), usize>,
     lines: HashMap<(usize, usize), usize>,
@@ -66,7 +83,7 @@ impl Solid {
         let source = "#4=IFCCARTESIANPOINT((0.,0.,0.));#5=IFCDIRECTION((0.,0.,1.));#6=IFCDIRECTION((1.,0.,0.));\n\
              #7=IFCAXIS2PLACEMENT3D(#4,#5,#6);#8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#7,$);\n";
         let (corners, lines) = (HashMap::new(), HashMap::new());
-        Self { source: source.into(), next: 100, faces: Vec::new(), senses: Senses::Wrong, corners, lines, group: 0, quality: TessellationQuality::Medium, far: 0. }
+        Self { source: source.into(), next: 100, faces: Vec::new(), senses: Senses::Wrong, same_sense: true, corners, lines, group: 0, quality: TessellationQuality::Medium, far: 0. }
     }
 
     pub fn add(&mut self, record: &str) -> usize {
@@ -166,6 +183,22 @@ impl Solid {
         edges
     }
 
+    /// Gives the polygons that follow an edge of their own between two corners. If it is `torn`,
+    /// it ends at a second vertex in the same place.
+    pub fn another_edge(&mut self, ends: [[f64; 3]; 2], torn: bool) {
+        self.polygon(&ends);
+        let [(from, _), (to, [x, y, z])] = ends.map(|p| (self.corners[&(self.group, p.map(|c| (c * 1e6).round() as i64))], p));
+        let end = if torn {
+            let at = self.point(x, y, z);
+            self.add(&format!("IFCVERTEXPOINT(#{at})"))
+        } else {
+            to
+        };
+        assert!(from < to, "the corner that is older comes first");
+        let edge = self.add(&format!("IFCEDGECURVE(#{from},#{end},$,.T.)"));
+        self.lines.insert((from, to), edge);
+    }
+
     /// `outer` says whether the bound is marked as the outer one.
     fn bound(&mut self, ring: &[(usize, bool)], outer: bool) -> usize {
         let kind = if outer { "IFCFACEOUTERBOUND" } else { "IFCFACEBOUND" };
@@ -173,9 +206,14 @@ impl Solid {
             Senses::Wrong => (if outer { "T" } else { "F" }, ring.to_vec()),
             Senses::Backward => ("F", reversed(ring)),
             Senses::Forward => ("T", ring.to_vec()),
+            Senses::Behind => ("F", ring.to_vec()),
         };
+        self.bound_as(&ring, kind, sense)
+    }
+
+    fn bound_as(&mut self, ring: &[(usize, bool)], kind: &str, sense: &str) -> usize {
         let mut list = Vec::new();
-        for (edge, forward) in ring {
+        for &(edge, forward) in ring {
             let way = if forward { "T" } else { "F" };
             list.push(format!("#{}", self.add(&format!("IFCORIENTEDEDGE(*,*,#{edge},.{way}.)"))));
         }
@@ -186,8 +224,27 @@ impl Solid {
     /// A face on `plane` that covers all of `ring`.
     pub fn filled(&mut self, plane: usize, ring: &[(usize, bool)], outer: bool) {
         let bound = self.bound(ring, outer);
-        let face = self.add(&format!("IFCADVANCEDFACE((#{bound}),#{plane},.T.)"));
+        self.plane_face(plane, &format!("#{bound}"));
+    }
+
+    fn plane_face(&mut self, plane: usize, bounds: &str) {
+        let sense = if self.same_sense { "T" } else { "F" };
+        let face = self.add(&format!("IFCADVANCEDFACE(({bounds}),#{plane},.{sense}.)"));
         self.faces.push(face);
+    }
+
+    /// One face of several loops, each an outline or a hole with a mark of its own. Their
+    /// edges run the way they are given, whatever the mark says.
+    pub fn marked(&mut self, plane: usize, loops: &[(Loop, Bound, bool)]) {
+        let mut bounds = Vec::new();
+        for (ring, bound, mark) in loops {
+            let kind = match bound {
+                Bound::Outline => "IFCFACEOUTERBOUND",
+                Bound::Hole => "IFCFACEBOUND",
+            };
+            bounds.push(format!("#{}", self.bound_as(ring, kind, if *mark { "T" } else { "F" })));
+        }
+        self.plane_face(plane, &bounds.join(","));
     }
 
     pub fn holed(&mut self, plane: usize, ring: &[(usize, bool)], hole: &[(usize, bool)]) {
@@ -227,7 +284,7 @@ impl Solid {
                     self.add(&format!("IFCSURFACEOFREVOLUTION(#{profile},$,#{axis})"))
                 }
             };
-            let (bound, sense) = (self.bound(&sides, true), if recess { "F" } else { "T" });
+            let (bound, sense) = (self.bound(&sides, true), if recess == self.same_sense { "F" } else { "T" });
             let face = self.add(&format!("IFCADVANCEDFACE((#{bound}),#{surface},.{sense}.)"));
             self.faces.push(face);
         }
@@ -240,13 +297,34 @@ impl Solid {
         self.add(&format!("IFCFACE((#{bound}))"))
     }
 
+    /// The faces as they are read, before a closed solid is turned outward.
+    pub fn drawn(self) -> Mesh {
+        self.drawn_as("IFCADVANCEDBREP(#21)", "AdvancedBrep")
+    }
+
+    /// The same for a copy that is mirrored from east to west.
+    pub fn drawn_mirrored(mut self) -> Mesh {
+        let solid = self.add("IFCADVANCEDBREP(#21)");
+        let shape = self.add(&format!("IFCSHAPEREPRESENTATION(#8,'Body','AdvancedBrep',(#{solid}))"));
+        let map = self.add(&format!("IFCREPRESENTATIONMAP(#7,#{shape})"));
+        let [west, north] = ["(-1.,0.,0.)", "(0.,1.,0.)"].map(|way| self.add(&format!("IFCDIRECTION({way})")));
+        let mirror = self.add(&format!("IFCCARTESIANTRANSFORMATIONOPERATOR3D(#{west},#{north},#4,1.,#5)"));
+        self.drawn_as(&format!("IFCMAPPEDITEM(#{map},#{mirror})"), "MappedRepresentation")
+    }
+
     pub fn mesh(self) -> Mesh {
         self.mesh_as("IFCADVANCEDBREP(#21)", "AdvancedBrep")
     }
 
     /// The solid as the viewer gets it: read, then turned outward.
-    pub fn mesh_as(mut self, item: &str, kind: &str) -> Mesh {
-        let faces: Vec<_> = self.faces.iter().map(|id| format!("#{id}")).collect();
+    pub fn mesh_as(self, item: &str, kind: &str) -> Mesh {
+        let mut mesh = self.drawn_as(item, kind);
+        orient_mesh_outward(&mut mesh);
+        mesh
+    }
+
+    fn drawn_as(mut self, item: &str, kind: &str) -> Mesh {
+        let faces: Vec<_> = self.faces.iter().map(|&id| if id == NO_FACE { "$".into() } else { format!("#{id}") }).collect();
         writeln!(
             self.source,
             "#21=IFCCLOSEDSHELL(({}));#22={item};\n\
@@ -258,8 +336,6 @@ impl Solid {
         let mut decoder = EntityDecoder::new(&self.source);
         decoder.seed_unit_scales(1.0, 1.0);
         let member = decoder.decode_by_id(26).unwrap();
-        let mut mesh = GeometryRouter::with_quality(self.quality).process_element(&member, &mut decoder).expect("the solid meshes");
-        orient_mesh_outward(&mut mesh);
-        mesh
+        GeometryRouter::with_quality(self.quality).process_element(&member, &mut decoder).expect("the solid meshes")
     }
 }

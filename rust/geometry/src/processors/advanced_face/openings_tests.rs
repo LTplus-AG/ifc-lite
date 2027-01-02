@@ -52,6 +52,7 @@ fn a_face_counts_as_filled_only_without_gaps_14983() {
         outer: rect(PLATE, false),
         hole_points: vec![rect(hole, true)],
         rtc: (0.0, 0.0, 0.0),
+        triangles: None,
     };
     assert!(fills(&plan(OPENING)));
     assert!(!fills(&plan([8.0, 8.0, 12.0, 12.0])), "the hole leaves the face");
@@ -62,7 +63,7 @@ fn a_face_counts_as_filled_only_without_gaps_14983() {
 fn a_corner_that_is_no_number_bounds_nothing_14983() {
     for (wrong, k) in [(f64::NAN, 0), (f64::NAN, 3), (f64::INFINITY, 1)] {
         let (mut outer, mut hole) = (rect(PLATE, false), rect(OPENING, true));
-        let plan = |outer: &Ring, hole: &Ring| PlanarPlan { outer: outer.clone(), hole_points: vec![hole.clone()], rtc: (0.0, 0.0, 0.0) };
+        let plan = |outer: &Ring, hole: &Ring| PlanarPlan { outer: outer.clone(), hole_points: vec![hole.clone()], rtc: (0.0, 0.0, 0.0), triangles: None };
         hole[k].x = wrong;
         assert!(!fills(&plan(&outer, &hole)), "{wrong} in the hole");
         let bounds = bounded(&[outer.clone(), hole.clone()]);
@@ -86,7 +87,7 @@ fn slit_plate(far: f64, slit: Option<[f64; 2]>) -> PlanarPlan {
         let outer = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)].map(|(x, y)| at(x, y)).into();
         let turn = |k: i32| (-f64::from(k) * std::f64::consts::TAU / 96.0).sin_cos();
         let hole = (0..96).map(turn).map(|(sin, cos)| at(2.0 + cos, 1.5 + sin)).collect();
-        return PlanarPlan { outer, hole_points: vec![hole], rtc: (0.0, 0.0, 0.0) };
+        return PlanarPlan { outer, hole_points: vec![hole], rtc: (0.0, 0.0, 0.0), triangles: None };
     };
     let (low, half, gap) = (3.0 - depth, 3.0 - depth / 2.0, depth / 5.0);
     let (x0, x1) = (2.0, 2.0 + width);
@@ -95,7 +96,7 @@ fn slit_plate(far: f64, slit: Option<[f64; 2]>) -> PlanarPlan {
         (1.0, half - gap), (x0, half), (1.0, half + gap), (1.0, 3.0), (3.0, 3.0), (3.0, half + gap), (x1, half),
         (3.0, half - gap), (3.0, low), (1.0, low),
     ];
-    PlanarPlan { outer: outer.map(|(x, y)| at(x, y)).into(), hole_points: vec![hole.map(|(x, y)| at(x, y)).into()], rtc: (0.0, 0.0, 0.0) }
+    PlanarPlan { outer: outer.map(|(x, y)| at(x, y)).into(), hole_points: vec![hole.map(|(x, y)| at(x, y)).into()], rtc: (0.0, 0.0, 0.0), triangles: None }
 }
 
 /// Only rounding may turn a triangle round. It grows with the distance from the origin.
@@ -118,7 +119,7 @@ fn an_opening_that_crosses_itself_fills_nothing_14983() {
         if spread(&hole).z > 0.0 {
             hole.reverse();
         }
-        let plan = |outer: &Ring, hole_points: Vec<Ring>| PlanarPlan { outer: outer.clone(), hole_points, rtc: (0.0, 0.0, 0.0) };
+        let plan = |outer: &Ring, hole_points: Vec<Ring>| PlanarPlan { outer: outer.clone(), hole_points, rtc: (0.0, 0.0, 0.0), triangles: None };
         assert!(fills(&plan(&rect(PLATE, false), vec![hole.clone()])), "{corners:?} in the face");
         assert!(!fills(&plan(&hole, Vec::new())), "{corners:?} alone");
     }
@@ -132,7 +133,7 @@ fn a_face_too_large_to_measure_is_not_filled_14983() {
         assert!(!fills(&plan), "{size}");
     }
     let row = (0..MAX_CORNERS).map(|k| Point3::new(k as f64, (k as f64).powi(2), 0.0)).collect();
-    let mut plan = PlanarPlan { outer: row, hole_points: Vec::new(), rtc: (0.0, 0.0, 0.0) };
+    let mut plan = PlanarPlan { outer: row, hole_points: Vec::new(), rtc: (0.0, 0.0, 0.0), triangles: None };
     assert!(fills(&plan));
     plan.outer.insert(0, Point3::new(-1.0, 1.0, 0.0));
     assert!(!fills(&plan), "one corner over the limit");

@@ -33,6 +33,8 @@ pub(super) struct PlanarPlan {
     pub(super) outer: Vec<Point3<f64>>,
     pub(super) hole_points: Vec<Vec<Point3<f64>>>,
     pub(super) rtc: (f64, f64, f64),
+    /// Its triangles, if they are known before it is evaluated.
+    pub(super) triangles: Option<Vec<u32>>,
 }
 impl PlanarPlan {
     pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
@@ -40,6 +42,7 @@ impl PlanarPlan {
             outer,
             hole_points,
             rtc,
+            triangles,
         } = self;
         let mut positions = Vec::with_capacity(
             (outer.len() + hole_points.iter().map(|h| h.len()).sum::<usize>()) * 3,
@@ -50,8 +53,11 @@ impl PlanarPlan {
             rtc,
         );
 
-        let indices = triangulate_planar_face(&outer, &hole_points)
-            .map_err(|error| Error::geometry(error.to_string()))?;
+        let indices = match triangles {
+            Some(triangles) => triangles,
+            None => triangulate_planar_face(&outer, &hole_points)
+                .map_err(|error| Error::geometry(error.to_string()))?,
+        };
 
         Ok((positions, indices))
     }

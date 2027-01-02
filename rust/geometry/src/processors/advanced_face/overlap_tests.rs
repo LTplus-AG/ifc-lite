@@ -13,7 +13,7 @@ fn rect([x0, y0, x1, y1]: [f64; 4], z: f64, turned: bool) -> Vec<Point3<f64>> {
 }
 
 fn face(outer: Vec<Point3<f64>>, hole_points: Vec<Vec<Point3<f64>>>) -> PlanarPlan {
-    PlanarPlan { outer, hole_points, rtc: (0.0, 0.0, 0.0) }
+    PlanarPlan { outer, hole_points, rtc: (0.0, 0.0, 0.0), triangles: None }
 }
 
 fn overlap(faces: &[&PlanarPlan], room: usize) -> bool {

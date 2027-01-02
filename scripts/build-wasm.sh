@@ -239,8 +239,11 @@ echo "🟢 Building single-thread core bundle → $OUT_DIR"
 # uses `-Oz` globally, and both keep `panic = "abort"` (`#1196/#2527`
 # panic-location telemetry intact) plus default std sort algorithms (avoiding
 # `optimize_for_size` heapsort divergence). Native builds keep their existing profiles.
+# RUSTFLAGS fully replaces .cargo/config.toml's [target.wasm32-unknown-unknown]
+# rustflags, so repeat the base wasm32 flags (max-memory, stack-size, simd128)
+# alongside `--cfg wasm_core_opt_size`.
 if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
-  RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg wasm_core_opt_size" \
+  RUSTFLAGS="-C link-arg=--max-memory=4294967296 -C link-arg=-zstack-size=8388608 -C target-feature=+simd128 ${RUSTFLAGS:+$RUSTFLAGS }--cfg wasm_core_opt_size" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \

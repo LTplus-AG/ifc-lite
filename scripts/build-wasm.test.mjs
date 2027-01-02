@@ -179,6 +179,9 @@ test('SKIP_WASM_PAYLOADS with BUILD_RETAINED builds pkg, pkg-extras and pkg-reta
   const invocations = result.stdout.split('\n').filter((line) => line.startsWith('INVOCATION '));
   assert.match(result.stdout, /^CARGO .* ifc-lite-wasm-shrink -- (\S+\/pkg\/ifc-lite_bg\.wasm) \1$/m);
   assert.equal(invocations.length, 3, `expected core + extras + retained only, got:\n${invocations.join('\n')}`);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*--max-memory=4294967296/);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*-zstack-size=8388608/);
+  assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*target-feature=\+simd128/);
   assert.match(invocations[0], /name=ifc-lite profile=wasm-core .*rustflags=.*--cfg wasm_core_opt_size/);
   assert.match(invocations[1], /name=ifc-lite-extras profile=wasm-extras/);
   assert.doesNotMatch(invocations[1], /wasm_core_opt_size/);

@@ -38,7 +38,7 @@ export function ClashModelTagNotice() {
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
             <strong>{t('idsPanel.status.couldNotCheck')}</strong>{' '}
-            {notEvaluated[0].reason}
+            {notEvaluated.map((entry) => entry.reason).join(' ')}
           </span>
         </output>
       )}

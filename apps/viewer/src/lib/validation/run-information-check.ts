@@ -45,10 +45,22 @@ export async function runInformationCheck(options: RunInformationCheckOptions) {
     if (store === model.store) {
       throw new RefusalError(captureValidationRefusal('validation.editedModelExportUnavailable', { modelId: model.id }));
     }
+    const scanWarnings = [
+      ...(model.store.scanWarnings ?? []),
+      ...(store.scanWarnings ?? []),
+    ];
+    const unreadRecords = [
+      ...(model.store.unreadRecords ?? []),
+      ...(store.unreadRecords ?? []),
+    ];
     models.push({
       ...model,
-      store: model.store.unreadRecords?.length || model.store.scanWarnings?.length
-        ? { ...store, scanWarnings: model.store.scanWarnings, unreadRecords: model.store.unreadRecords }
+      store: scanWarnings.length || unreadRecords.length
+        ? {
+          ...store,
+          ...(scanWarnings.length ? { scanWarnings } : {}),
+          ...(unreadRecords.length ? { unreadRecords } : {}),
+        }
         : store,
       mutationView: undefined,
     });

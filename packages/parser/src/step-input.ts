@@ -18,12 +18,6 @@ import { readHeader } from './step-header-quotes.js';
 import { inspectStepEnvelope, inspectStepEnvelopeSource } from './step-envelope.js';
 import { isPageQuoteOperand } from './step-lexing.js';
 import { StepTokenizer } from './tokenizer.js';
-export {
-  getModelNotEvaluated,
-  getUnreadRecords,
-  type NotEvaluatedEntry,
-  type UnreadRecord,
-} from './unread-records.js';
 
 import { assertParsedEntities as assertParsedBytesEntities } from './empty-step-input.js';
 export { IfcInputError, type IfcInputErrorCode };
@@ -227,7 +221,7 @@ export function assertParsedEntities(
     if (ambiguity) {
       throw new IfcInputError('MISSING_DATA', `NOT EVALUATED: ${OPEN_FILE_REASONS[ambiguity]}`);
     }
-    if (store.sourceKind === 'step' && store.source && (store.source.byteLength ?? 0) > 0) {
+    if (store.sourceKind === 'step' && store.source && store.source.byteLength !== 0) {
       const envelope = inspectStepEnvelopeSource(store.source);
       if (envelope) {
         if (!envelope.footer) {

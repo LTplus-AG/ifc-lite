@@ -68,6 +68,7 @@ export async function loadModelForDelivery(
   openModelInput: (path: string) => Promise<{ bytes: Uint8Array; name: string }> = async (file) => ({
     bytes: await readFile(file), name: basename(file),
   }),
+  options?: { allowPartialRead?: boolean },
 ): Promise<LoadedModel | ModelLoadError> {
   let bytes: Uint8Array;
   let name: string;
@@ -87,13 +88,13 @@ export async function loadModelForDelivery(
     return { path, error: `could not be unwrapped: ${(err as Error).message}` };
   }
 
-  const ambiguity = ambiguityOf(bytes);
-  if (ambiguity) return { path, error: `could not be checked. ${OPEN_FILE_REASONS[ambiguity]}` };
-
   const headerSnippet = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.byteLength, 256)));
   if (!headerSnippet.includes('ISO-10303-21')) {
     return { path, error: 'is not a valid IFC/STEP file' };
   }
+
+  const ambiguity = ambiguityOf(bytes);
+  if (ambiguity) return { path, error: `could not be checked. ${OPEN_FILE_REASONS[ambiguity]}` };
 
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const { sourceModelIdentity } = await import('@ifc-lite/cache');
@@ -109,7 +110,7 @@ export async function loadModelForDelivery(
         if (message.startsWith('scan: ')) unread.push(message.slice(6));
       },
     });
-    if (unread.length) return { path, error: `could not be read completely: ${unread.join(' ')}` };
+    if (!options?.allowPartialRead && unread.length) return { path, error: `could not be read completely: ${unread.join(' ')}` };
     assertParsedEntities(store, bytes, name); // an unreadable DATA section is an error entry, not a clean model
     store.fileSize = bytes.byteLength;
     return { path, sha256, sourceFingerprint, store };

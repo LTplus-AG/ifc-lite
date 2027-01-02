@@ -286,7 +286,7 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
       {notJudged && <p className="px-3 pb-2 text-xs text-muted-foreground" data-testid="georef-check-not-judged">{t(notJudged)}</p>}
       {(unreadableReason || notEvaluated?.length) && (
         <p className="px-3 pb-2 text-xs text-muted-foreground" data-testid="georef-check-not-evaluated">
-          {unreadableReason ?? notEvaluated?.[0]?.reason}
+          {unreadableReason ?? notEvaluated?.map((entry) => entry.reason).join(' ')}
         </p>
       )}
     </div>

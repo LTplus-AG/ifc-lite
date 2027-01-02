@@ -211,6 +211,7 @@ export async function scanEntitiesCore(
 
   const wasmScanFn = processed === 0 && uint8Buffer ? selectWasmScanFunction(options.wasmApi, uint8Buffer) : null;
   if (processed === 0 && wasmScanFn) {
+    oversizedRecords = undefined;
     try {
       const raw = wasmScanFn();
       entityRefs = normalizeWasmEntityRefs(raw);

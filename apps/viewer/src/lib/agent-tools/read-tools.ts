@@ -335,10 +335,10 @@ export const readTools: Record<string, AgentTool> = {
       const issues = missingGid + (missingName > products.length / 2 ? 1 : 0);
       const score = Math.max(0, 100 - issues * 5);
       const incompleteNote = notEvaluated.length > 0
-        ? ` Could not be checked completely: ${notEvaluated[0].reason}`
+        ? ` Could not be checked completely: ${notEvaluated.map((e) => e.reason).join(' ')}`
         : '';
       return {
-        text: `Audit score: ${score}/100${issues > 0 ? ` (${issues} issue${issues === 1 ? '' : 's'}).` : '. Clean.'}${incompleteNote}`,
+        text: `Audit score: ${score}/100${issues > 0 ? ` (${issues} issue${issues === 1 ? '' : 's'}).` : notEvaluated.length > 0 ? '.' : '. Clean.'}${incompleteNote}`,
         structured: {
           overall: score,
           issues: { missingGlobalIds: missingGid, missingNamesRatio: missingName / Math.max(1, products.length) },

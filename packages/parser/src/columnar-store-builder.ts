@@ -22,15 +22,9 @@ import { prepareColumnarEntities, type ColumnarEntityInput } from './columnar-en
 import { collectRepeatedExpressIdUnreadRecords, formatRepeatedExpressIdDiagnostic } from './repeated-express-ids.js';
 import { scanColumnarEntitiesCore, type EntityScanOptions, type WorkerScanFn } from './entity-scanner-core.js';
 import {
-    StringTable,
-    PropertyTableBuilder,
-    QuantityTableBuilder,
-    RelationshipGraphBuilder,
-    RelationshipType,
-    createLogger,
-    yieldToEventLoop,
+    StringTable, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder, RelationshipType,
+    createLogger, yieldToEventLoop, type SpatialHierarchy,
 } from '@ifc-lite/data';
-import type { SpatialHierarchy } from '@ifc-lite/data';
 import { entityAccessors } from './entity-source.js';
 import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
@@ -40,7 +34,7 @@ import { startPropertyReports } from './property-reports.js';
 import { keepReportsIn, refusedMessage, reportedUnreadRecords } from './record-width.js';
 import { contiguousSourceBytes, isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
-import { stripScanPrefix, type UnreadRecord } from './unread-records.js';
+import { pushUnreadRecord, stripScanPrefix, type UnreadRecord } from './unread-records.js';
 
 export interface ColumnarParseOptions {
     onProgress?: (progress: { phase: string; percent: number }) => void;
@@ -357,8 +351,12 @@ export async function buildColumnarStore(
         scanWarnings.push(message);
         finalStore.scanWarnings = [...scanWarnings];
         const details = reportedUnreadRecords(reported);
-        if (details.size > 0) unreadRecords.push(...details.values());
-        else unreadRecords.push({ expressId: null, entityType: null, reason: stripScanPrefix(message) });
+        const seenTypes = new Set(unreadRecords.map(r => r.entityType ?? ''));
+        if (details.size > 0) {
+            for (const rec of details.values()) pushUnreadRecord(unreadRecords, seenTypes, rec);
+        } else {
+            pushUnreadRecord(unreadRecords, seenTypes, { expressId: null, entityType: null, reason: stripScanPrefix(message) });
+        }
         finalStore.unreadRecords = [...unreadRecords];
         emitDiagnostic(message);
     }

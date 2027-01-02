@@ -139,7 +139,7 @@ ${WORKER_LEXING}
           if (pc === 0x20 || pc === 0x09 || pc === 0x0D || pc === 0x0A || pc === 0x0C || pc === 0x0B) { peek++; }
           else break;
         }
-        if (opensCommentAt(peek)) { peek = skipTriviaAt(peek); }
+        if (opensCommentAt(peek)) { var savedLine = line; peek = skipTriviaAt(peek); line = savedLine; }
         var oType = null;
         if (peek >= 0 && peek < len && isKeywordLeadByteAt(peek)) {
           var oEnd = peek + 1;

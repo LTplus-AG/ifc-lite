@@ -283,6 +283,36 @@ function inspectStepEnvelopePaged(r: PagedSource): StepEnvelope {
     const after = skipGap(r, at + word.length);
     return after >= 0 && r.at(after) === SEMICOLON ? after + 1 : -1;
   };
+  const dataSectionEnd = (at: number): number => {
+    if (at > 0) {
+      const prev = r.at(at - 1);
+      if (isKeywordLeadByte(prev) || (prev >= 48 && prev <= 57) || prev === 95) return -1;
+    }
+    const word = 'DATA';
+    if (at + word.length > len) return -1;
+    for (let j = 0; j < word.length; j++) {
+      const b = r.at(at + j);
+      if ((b >= 97 && b <= 122 ? b - 32 : b) !== word.charCodeAt(j)) return -1;
+    }
+    const after = skipGap(r, at + word.length);
+    if (after < 0) return -1;
+    if (r.at(after) === SEMICOLON) return after + 1;
+    if (r.at(after) !== LPAREN) return -1;
+    // STEP Part 21 Edition 3 parameterized DATA section: DATA('name',('SCHEMA'));
+    let p = after + 1;
+    let paramDepth = 1;
+    while (p < len && paramDepth > 0) {
+      const b = r.at(p);
+      if (b === QUOTE) { const next = skipStringLiteral(r, p); if (next < 0) return -1; p = next; }
+      else if (opensComment(r, p)) { const next = skipComment(r, p); if (next < 0) return -1; p = next; }
+      else if (b === LPAREN) { paramDepth++; p++; }
+      else if (b === RPAREN) { paramDepth--; p++; }
+      else p++;
+    }
+    if (paramDepth !== 0) return -1;
+    const semi = skipGap(r, p);
+    return semi >= 0 && r.at(semi) === SEMICOLON ? semi + 1 : -1;
+  };
   for (let i = 0; i < len;) {
     const byte = r.at(i);
     if (byte < 0) break;
@@ -321,7 +351,7 @@ function inspectStepEnvelopePaged(r: PagedSource): StepEnvelope {
         lastSyntax = SEMICOLON; i = end;
         continue;
       }
-      if (byte === 68 && headerEnded && !header && (end = keyword(i, 'DATA')) >= 0) {
+      if ((byte === 68 || byte === 100) && headerEnded && !header && (end = dataSectionEnd(i)) >= 0) {
         if (inData) dataContent = true;
         data = true; inData = true; lastSyntax = SEMICOLON; i = end; continue;
       }

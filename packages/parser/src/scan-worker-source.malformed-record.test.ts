@@ -294,3 +294,20 @@ describe('scan-worker-source WORKER_CODE: entity keyword case (#4713)', () => {
     expect(result.malformedRecords).toBe(0);
   });
 });
+
+describe('scan-worker-source WORKER_CODE: oversized id line tracking', () => {
+  it('does not double-count newlines inside a multiline comment after an oversized id', () => {
+    const text = [
+      "#1=IFCWALL('0000000000000000000001',$,'Wall1',$,$,$,$,$,$);",
+      "#999999999999= /* line 2",
+      'line 3',
+      "line 4 */ IFCDOOR('0000000000000000000002',$,'Door',$,$,$,$,$,$);",
+      "#2=IFCWALL('0000000000000000000003',$,'Wall2',$,$,$,$,$,$);",
+    ].join('\n');
+
+    const result = runWorkerCode(text);
+    expect(result.oversizedIds).toBe(1);
+    expect(Array.from(new Uint32Array(result.ids))).toEqual([1, 2]);
+    expect(Array.from(new Uint32Array(result.lines))).toEqual([1, 5]);
+  });
+});

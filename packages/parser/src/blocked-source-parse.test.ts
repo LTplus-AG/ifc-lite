@@ -765,7 +765,7 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
         [
           'parameterized-data-after-damaged-header',
           padToBoundary("ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's", ".ifc);\nENDSEC;\nDATA('it',('IFC4'));\nENDSEC;\nEND-ISO-10303-21;\n"),
-          { data: false, footer: true, dataContent: false },
+          { data: true, footer: true, dataContent: false },
         ],
         [
           'lowercase-endsec-data-after-damaged-header',

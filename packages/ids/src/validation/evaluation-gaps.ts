@@ -98,11 +98,15 @@ export class EvaluationGaps {
   finish(result: IDSSpecificationResult): IDSSpecificationResult {
     // A malformed selector cannot be certified by an empty index lookup.
     if (!this.uncertainCandidates && result.applicableCount === 0) {
+      let addedRestriction = false;
       for (const facet of result.specification.applicability.facets) {
         const reason = this.restriction(facet);
-        if (reason) this.record({ expressId: null, reason });
+        if (reason) {
+          this.record({ expressId: null, reason });
+          addedRestriction = true;
+        }
       }
-      if (this.entries.size) result.cardinalityResult = undefined;
+      if (addedRestriction) result.cardinalityResult = undefined;
     }
     if (!this.entries.size) return result;
     const notEvaluated: Gap[] = [];

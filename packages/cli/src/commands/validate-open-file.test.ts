@@ -9,10 +9,25 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_FILE_REASONS, type Ambiguity } from '@ifc-lite/encoding';
 import { IfcParser } from '@ifc-lite/parser';
 import { deliveryCommand } from './delivery.js';
 import { validateCommand } from './validate.js';
+
+type Ambiguity = 'text' | 'comment' | 'slashes' | 'zero';
+const OPEN_FILE_REASONS: Record<Ambiguity, string> = {
+  text: 'This file writes a special character, such as "§", in a form of the old spelling (`\\S\\`) that this check does not support yet. '
+    + 'The file was therefore not fully checked. That says nothing about its quality. '
+    + 'Write the character in the newer spelling, for example `\\X2\\00A7\\X0\\` for "§", and check the file again.',
+  comment: 'This file contains `*` and `/` with only line breaks or special characters between them. '
+    + 'This check does not support that yet. The file was therefore not fully checked. That says nothing about its quality. '
+    + 'If they close a comment, write `*/` without anything in between. Otherwise add a space between them, and check the file again.',
+  slashes: 'This file contains the characters `/*/`. This check does not support them yet. '
+    + 'The file was therefore not fully checked. That says nothing about its quality. '
+    + 'If they start a comment, put a space after `/*`, and check the file again. '
+    + 'If it is part of a text, such as a web address, write `/\\X\\2A/` in the file instead.',
+  zero: 'This file contains a zero byte (NUL). The file was therefore not fully checked. '
+    + 'Export the file again, and check the new file.',
+};
 
 const dirs: string[] = [];
 afterEach(() => {

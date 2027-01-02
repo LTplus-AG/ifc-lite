@@ -95,20 +95,29 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     request: ClashRunRequest | null,
     hostInputs: Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'>,
     precomputed?: PrecomputedClashProjection,
-  ): boolean => {
-    if (!owns()) return false;
+  ): ClashResult | null => {
+    if (!owns()) return null;
     const state = useViewerStore.getState();
     if (!federationIsCurrent(federationIdentity, state.models) || !jobPlacementIsCurrent(federationIdentity, state)) {
       reportInterrupted(new ClashRunInterruptedError('modelsChanged'));
-      return false;
+      return null;
     }
+    const notEvaluated = collectClashNotEvaluated(state.models);
+    const publishedRes = notEvaluated.length > 0 && !res.notEvaluated?.length ? { ...res, notEvaluated } : res;
+    const publishedPrecomputed = precomputed && publishedRes !== res && precomputed.rawResult === res
+      ? {
+          ...precomputed,
+          rawResult: publishedRes,
+          clashResult: precomputed.clashResult === res
+            ? publishedRes
+            : precomputed.clashResult ? { ...precomputed.clashResult, notEvaluated: publishedRes.notEvaluated } : null,
+        }
+      : precomputed;
     const write = () => {
-      const notEvaluated = collectClashNotEvaluated(state.models);
-      const publishedRes = notEvaluated.length > 0 && !res.notEvaluated?.length ? { ...res, notEvaluated } : res;
       rememberFederationIdentity(publishedRes, federationIdentity);
       carryDetectedLift(federationIdentity, publishedRes);
       rememberRunRequest(publishedRes, request);
-      state.setClashResult(stampAnalysisReport(publishedRes, stamp), precomputed);
+      state.setClashResult(stampAnalysisReport(publishedRes, stamp), publishedPrecomputed);
       state.bumpClashRunSeq();
       return true;
     };
@@ -121,9 +130,9 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       // Copy the worker getters without evaluating them or capturing the full store.
       const live = { models: current.models, exclusionRules: current.clashExclusions, reviews: current.clashReviews };
       const ctx = Object.defineProperties(live, Object.getOwnPropertyDescriptors(hostInputs)) as typeof live & typeof hostInputs;
-      void notifyClashRunComplete(res, ctx);
+      void notifyClashRunComplete(publishedRes, ctx);
     }
-    return published;
+    return published ? publishedRes : null;
   };
   const run = async (
     /** The rules, or how to build them from the gathered elements (explicit members); a build may throw HostClashRuleRefusal. */
@@ -169,9 +178,10 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           if (!workerOut) { state.setClashError(CLASH_NO_GEOMETRY, 'unavailable'); return; }
           guard.track(workerOut.federationIdentity);
           const hostInputs = buildWorkerHostInputs(workerOut, tagInputs, presets);
-          if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, request, hostInputs, precomputed)) return;
+          const published = publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, request, hostInputs, precomputed);
+          if (!published) return;
           elementsByIdentity.current = new Map();
-          rememberModelTagInputs(workerOut.result, tagInputs);
+          rememberModelTagInputs(published, tagInputs);
           state.setClashSelectedId(null);
           posthog.capture('clash_detection_run', { clash_count: workerOut.result.clashes.length, rule_count: workerOut.rules.length, mode: request?.kind === 'host' ? 'host' : state.clashMode });
           return;
@@ -204,9 +214,10 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
       const { elements, exclusions, federationIdentity, rules, res } = out;
       guard.track(federationIdentity);
-      if (!publishClashResult(federationIdentity, res, owns, stamp, request, { exclusions, tagInputs, presets, rules, elementTypes: elements })) return;
-      keepClashElements(res, elements);
-      rememberModelTagInputs(res, tagInputs);
+      const published = publishClashResult(federationIdentity, res, owns, stamp, request, { exclusions, tagInputs, presets, rules, elementTypes: elements });
+      if (!published) return;
+      keepClashElements(published, elements);
+      rememberModelTagInputs(published, tagInputs);
       state.setClashSelectedId(null);
       posthog.capture('clash_detection_run', {
         clash_count: res.clashes.length,
@@ -354,8 +365,9 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         exclusions,
         positionTolerance: state.clashDuplicateTolerance,
       });
-      if (!publishClashResult(federationIdentity, res, owns, stamp, { kind: 'duplicates' }, { exclusions, tagInputs: null, presets: [], rules: [], elementTypes: elements })) return;
-      keepClashElements(res, elements);
+      const published = publishClashResult(federationIdentity, res, owns, stamp, { kind: 'duplicates' }, { exclusions, tagInputs: null, presets: [], rules: [], elementTypes: elements });
+      if (!published) return;
+      keepClashElements(published, elements);
       const sets = groupDuplicateSets(res);
       state.setClashGroups(sets);
       state.setClashSelectedId(null);

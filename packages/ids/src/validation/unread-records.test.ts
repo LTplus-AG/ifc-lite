@@ -145,4 +145,50 @@ describe('IDS gentle notEvaluated for unread STEP records', () => {
   it('still hard-refuses truly unreadable STEP files with IfcInputError', async () => {
     await expect(runIds(makeStep('/*\0*/'), WALL_PASS)).rejects.toThrow(IfcInputError);
   });
+
+  it('unions IFC2X3 inheritance, IFC2X3 occurrence aliases, geotechnical assemblies, and transitive partOf relations', async () => {
+    // 1. IFC2X3 occurrence IFCFLOWTERMINAL maps to IFCAIRTERMINAL in IDS 1.0
+    const airTerminalSpec = `<specification name="Air terminals named" ifcVersion="IFC2X3">
+      <applicability minOccurs="0" maxOccurs="unbounded"><entity><name><simpleValue>IFCAIRTERMINAL</simpleValue></name></entity></applicability>
+      <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>`;
+    const ifc2x3FlowTerminal = makeStep("#999999999999=IFCFLOWTERMINAL('0Flow0000000000000001',$,'FT',$,$,$,$,$);")
+      .replace("FILE_SCHEMA(('IFC4'));", "FILE_SCHEMA(('IFC2X3'));");
+    const aliasReport = await runIds(ifc2x3FlowTerminal, WALL_PASS.replace('IFC4', 'IFC2X3') + airTerminalSpec);
+    expect(aliasReport.specificationResults[0].status).toBe('pass');
+    expect(aliasReport.specificationResults[0].error).toBeUndefined();
+    expect(aliasReport.specificationResults[1].error).toContain('Specification could not be checked');
+
+    // 2. IfcReinforcingBar inherits from IfcBuildingElement in IFC2X3
+    const rebarStep = makeStep("#999999999999=IFCREINFORCINGBAR('0Rebar000000000000001',$,'Bar',$,$,$,$,$,$);");
+    const rebarReport = await runIds(rebarStep, WALL_PASS + BUILDING_ELEMENT_PASS);
+    expect(rebarReport.specificationResults[0].status).toBe('pass');
+    expect(rebarReport.specificationResults[0].error).toBeUndefined();
+    expect(rebarReport.specificationResults[1].error).toContain('Specification could not be checked');
+
+    // 3. IfcGeotechnicalAssembly is auxiliary and affects all passing specs
+    const geoStep = makeStep("#999999999999=IFCGEOTECHNICALASSEMBLY('0Geo00000000000000001',$,'Geo',$,$,$,$,$);");
+    const geoReport = await runIds(geoStep, WALL_PASS);
+    expect(geoReport.specificationResults[0].error).toContain('Specification could not be checked');
+
+    // 4. Transitive element-nesting partOf (IfcRelAggregates) is affected by an unread intermediate standalone element
+    const partOfAggSpec = `<specification name="Walls aggregated in building" ifcVersion="IFC4">
+      <applicability minOccurs="0" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCWALL</simpleValue></name></entity>
+        <partOf relation="IfcRelAggregates"><entity><name><simpleValue>IFCBUILDING</simpleValue></name></entity></partOf>
+      </applicability>
+      <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>`;
+    const partOfSpatialSpec = `<specification name="Walls contained in storey" ifcVersion="IFC4">
+      <applicability minOccurs="0" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCWALL</simpleValue></name></entity>
+        <partOf relation="IfcRelContainedInSpatialStructure"><entity><name><simpleValue>IFCBUILDINGSTOREY</simpleValue></name></entity></partOf>
+      </applicability>
+      <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>`;
+    const unreadCurtain = makeStep("#999999999999=IFCCURTAINWALL('0Curt0000000000000001',$,'CW',$,$,$,$,$,$);");
+    const partOfReport = await runIds(unreadCurtain, partOfAggSpec + partOfSpatialSpec);
+    expect(partOfReport.specificationResults[0].error).toContain('Specification could not be checked');
+    expect(partOfReport.specificationResults[1].error).toBeUndefined();
+  });
 });

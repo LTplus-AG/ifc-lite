@@ -300,6 +300,25 @@ it('check handles readable unread records gently and keeps exit 2 beating exit 1
   }
   {
     write.mockClear();
+    const doorFailOnly: RuleSetFile = {
+      version: 1,
+      name: 'door-fail-only',
+      rules: [{
+        id: 'door-fail',
+        name: 'Doors impossible',
+        applicability: { groups: [{ rules: [{ kind: 'ifcType', values: ['IfcDoor'], op: 'in' }], combinator: 'AND' }], authoredAs: 'chips' },
+        requirement: { kind: 'element', block: { groups: [{ rules: [{ kind: 'name', op: 'eq', value: 'NOPE' }], combinator: 'AND' }], authoredAs: 'chips' } },
+      }],
+    };
+    const { modelPath, rulesPath } = writeFixtures(tmpDir(), model, doorFailOnly);
+    await checkCommand([modelPath, '--rules', rulesPath, '--format', 'table']);
+    const out = write.mock.calls.map(c => String(c[0])).join('');
+    expect(out).toContain('1 not evaluated');
+    expect(out).toContain('#999999999999');
+    expect(process.exitCode).toBe(2);
+  }
+  {
+    write.mockClear();
     const unreadable = model.replace('#999999999999=IFCDOOR', '/*\0*/\n#99=IFCDOOR');
     const { modelPath, rulesPath } = writeFixtures(tmpDir(), unreadable, wallPass);
     await checkCommand([modelPath, '--rules', rulesPath, '--format', 'json']);

@@ -81,6 +81,22 @@ describe('computeValidationIssues gentle unread-record handling', () => {
     } finally {
       spy.mockRestore();
     }
+
+    // Synthetic scanWarnings-only store falls back to records-not-read gently without throwing.
+    const cleanStore = await new IfcParser().parseColumnar(
+      new TextEncoder().encode(CLEAN_STEP).buffer as ArrayBuffer,
+      { disableWorkerScan: true },
+    );
+    const syntheticIssues = computeValidationIssues({
+      ...cleanStore,
+      unreadRecords: undefined,
+      scanWarnings: ['scan: synthetic warning'],
+    });
+    expect(syntheticIssues[0]).toEqual({
+      severity: 'error',
+      rule: 'records-not-read',
+      message: 'synthetic warning',
+    });
   });
 
   it('returns [file-not-evaluated] only when nothing reliable can be read', async () => {

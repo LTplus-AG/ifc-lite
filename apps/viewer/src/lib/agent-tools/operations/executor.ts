@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { IfcInputError } from '@ifc-lite/parser';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { isAbortError } from '@/lib/runs/abort';
 import { useViewerStore } from '@/store';
@@ -78,6 +79,9 @@ function withoutReason(details: Record<string, unknown> | undefined) {
 }
 function operationFailure(error: unknown, operationId: string): ToolExecutionError {
   if (isAbortError(error)) return cancelledDispatch();
+  if (error instanceof IfcInputError) {
+    return new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: error.message });
+  }
   if (error instanceof ToolExecutionError) {
     if (error.code === ToolErrorCode.ENTITY_NOT_FOUND) return invalidInput('unknown-target', error.message, error.details);
     return error;

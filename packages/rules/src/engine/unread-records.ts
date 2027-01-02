@@ -47,10 +47,12 @@ function typeRuleAllowsClass(
   exactName: string,
   chain: readonly string[],
   opts: ValidationOpts,
+  respectExactClass = true,
 ): boolean {
-  if (rule.exactClass) return setOpMatches(rule.op, exactName, rule.values, opts);
   const fold = { ...opts, caseSensitive: false };
-  if (rule.op === 'notIn') return chain.every((cls) => setOpMatches('notIn', cls, rule.values, fold));
+  if ((respectExactClass && rule.exactClass) || rule.op === 'notIn') {
+    return setOpMatches(rule.op, exactName, rule.values, fold);
+  }
   return chain.some((cls) => setOpMatches(rule.op, cls, rule.values, fold));
 }
 
@@ -59,13 +61,37 @@ function groupsCouldMatchClass(
   exactName: string,
   chain: readonly string[],
   opts: ValidationOpts,
+  respectExactClass = true,
 ): boolean {
   if (groups.length === 0) return true;
   return groups.some((group) => {
+    if (group.rules.length === 0) return true;
     const typeRules = group.rules.filter((r): r is IfcTypeRule => r.kind === 'ifcType');
     if (typeRules.length === 0) return true;
-    return typeRules.every((r) => typeRuleAllowsClass(r, exactName, chain, opts));
+    if (group.combinator === 'OR') {
+      if (typeRules.length < group.rules.length) return true;
+      return typeRules.some((r) => typeRuleAllowsClass(r, exactName, chain, opts, respectExactClass));
+    }
+    return typeRules.every((r) => typeRuleAllowsClass(r, exactName, chain, opts, respectExactClass));
   });
+}
+
+function blockUsesParent(block: RuleBlock | undefined): boolean {
+  return block?.groups.some((g) => g.rules.some((r) => r.kind === 'parent')) ?? false;
+}
+
+function ruleUsesParent(rule: InformationRule): boolean {
+  if (blockUsesParent(rule.applicability)) return true;
+  const req = rule.requirement;
+  if (req.kind === 'element') return blockUsesParent(req.block);
+  if (req.kind === 'unique') return req.subject.kind === 'parent';
+  if (req.kind === 'aggregate') {
+    return req.subject?.kind === 'parent'
+      || req.groupBy?.subject.kind === 'parent'
+      || blockUsesParent(req.groupBy?.universe);
+  }
+  if (req.kind === 'compare') return req.left.kind === 'parent' || req.right.kind === 'parent';
+  return false;
 }
 
 /** True when `record` could change the verdict of `rule`. */
@@ -75,6 +101,7 @@ export function unreadRecordAffectsRule(
   opts: ValidationOpts,
 ): boolean {
   if (!record.entityType || !isStandaloneElementClass(record.entityType)) return true;
+  if (ruleUsesParent(rule)) return true;
   const upper = record.entityType.toUpperCase();
   const chain = getInheritanceChainAcrossSchemas(upper);
   const lineage = [...unreadTypeLineage(upper)];
@@ -84,7 +111,7 @@ export function unreadRecordAffectsRule(
   if (
     rule.requirement.kind === 'aggregate' &&
     rule.requirement.groupBy?.universe &&
-    groupsCouldMatchClass(rule.requirement.groupBy.universe.groups, exactName, lineage, opts)
+    groupsCouldMatchClass(rule.requirement.groupBy.universe.groups, exactName, lineage, opts, false)
   ) {
     return true;
   }
@@ -124,14 +151,18 @@ export function applyUnreadRecordsToRuleResult(
     cardinality.maxExpected !== 'unbounded' &&
     result.applicableCount > cardinality.maxExpected;
   const setsFail = (result.setResults ?? []).some((s) => !s.passed);
-  const definiteFailure = result.failedCount > 0 || setsFail || exceededMax;
+  const definiteFailure = rule.requirement.kind === 'aggregate'
+    ? result.entityResults.some((e) => !e.passed)
+      || exceededMax
+      || (setsFail && rule.requirement.fn === 'count' && (rule.requirement.op === 'lt' || rule.requirement.op === 'lte'))
+    : result.failedCount > 0 || setsFail || exceededMax;
 
   if (definiteFailure) return { ...result, notEvaluated };
   return {
     ...result,
     status: 'fail',
     passRate: result.passRate === 100 ? 0 : result.passRate,
-    cardinalityResult: cardinality?.passed === false ? undefined : cardinality,
+    cardinalityResult: undefined,
     notEvaluated,
     error: `Specification could not be checked. ${notEvaluated[0].reason}`,
   };

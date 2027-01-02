@@ -576,8 +576,9 @@ describe('gymCommand GeometryProcessor disposal (#1959 P2 leak)', () => {
 
 it('refuses unreadable ambiguous STEP input before scoring', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gym-model-'));
-  const path = join(dir, 'model.ifc');
-  await writeFile(path, `ISO-10303-21;
+  try {
+    const path = join(dir, 'model.ifc');
+    await writeFile(path, `ISO-10303-21;
 HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
 #1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);
@@ -585,5 +586,8 @@ DATA;
 /*\0*/
 ENDSEC;
 END-ISO-10303-21;`);
-  await expect(runGym(['--model', path, '--checks', 'schema'], [{ type: 'close' }])).rejects.toThrow(/NOT EVALUATED/);
+    await expect(runGym(['--model', path, '--checks', 'schema'], [{ type: 'close' }])).rejects.toThrow(/NOT EVALUATED/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

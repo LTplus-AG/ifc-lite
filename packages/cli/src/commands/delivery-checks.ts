@@ -8,3 +8,7 @@ import { openModelInput } from '../model-input.js';
 export function loadModelForDelivery(path: string): ReturnType<typeof load> {
   return load(path, openModelInput);
 }
+
+export function loadModelForCheck(path: string): ReturnType<typeof load> {
+  return load(path, openModelInput, { allowPartialRead: true });
+}

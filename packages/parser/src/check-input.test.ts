@@ -8,8 +8,6 @@ import {
   compressSource,
   compressSourceInPlace,
   EMPTY_SOURCE_BYTES,
-  getModelNotEvaluated,
-  getUnreadRecords,
   IfcInputError,
   IfcParser,
 } from './index.js';
@@ -50,13 +48,12 @@ END-ISO-10303-21;`);
         expect(check).not.toThrow();
       }
       expect(model.scanWarnings ?? []).toEqual(diagnostics.filter(line => line.startsWith('scan: ')));
-      const unread = getUnreadRecords(model);
+      const unread = model.unreadRecords ?? [];
       expect(unread.length).toBe(expectedUnread.length);
       for (let i = 0; i < expectedUnread.length; i++) {
         expect(unread[i]).toMatchObject(expectedUnread[i]);
         expect(unread[i].reason.length).toBeGreaterThan(0);
       }
-      expect(getModelNotEvaluated(model).length).toBe(expectedUnread.length > 0 ? 1 : 0);
     }
   }
 });
@@ -123,11 +120,8 @@ it('retains structured unread records for too-wide records without hard-refusing
     for (const model of [store, fromTransport(structuredClone(payload), store.source)]) {
       expect(model.scanWarnings).toContain('refused: 1 record is too wide to build');
       expect(() => assertParsedEntities(model, 'check')).not.toThrow();
-      expect(getUnreadRecords(model)).toEqual([
+      expect(model.unreadRecords).toEqual([
         { expressId: 11, entityType: 'IFCDOOR', reason: 'Record #11 is too wide to build' },
-      ]);
-      expect(getModelNotEvaluated(model)).toEqual([
-        { expressId: 11, reason: 'Record #11 is too wide to build' },
       ]);
     }
   } finally {
@@ -135,11 +129,11 @@ it('retains structured unread records for too-wide records without hard-refusing
   }
 });
 
-it('captures damaged header, unreported pre-scan counts, and synthetic scanWarnings fallback with null entityType', async () => {
+it('captures damaged header and unreported pre-scan counts with null entityType', async () => {
   const damagedHeader = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('it's broken'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${wall}\nENDSEC;\nEND-ISO-10303-21;\n`;
   const damagedStore = await new IfcParser().parseColumnar(new TextEncoder().encode(damagedHeader).buffer as ArrayBuffer, { disableWorkerScan: true });
   expect(() => assertParsedEntities(damagedStore, 'check')).not.toThrow();
-  expect(getUnreadRecords(damagedStore)).toEqual([
+  expect(damagedStore.unreadRecords).toEqual([
     expect.objectContaining({ expressId: null, entityType: null, reason: expect.stringMatching(/header is damaged/i) }),
   ]);
 
@@ -153,16 +147,8 @@ it('captures damaged header, unreported pre-scan counts, and synthetic scanWarni
     },
   });
   expect(() => assertParsedEntities(unreportedStore, 'check')).not.toThrow();
-  expect(getUnreadRecords(unreportedStore)).toEqual([
+  expect(unreportedStore.unreadRecords).toEqual([
     expect.objectContaining({ expressId: null, entityType: null, reason: expect.stringMatching(/does not report refused/i) }),
-  ]);
-
-  const synthetic = { scanWarnings: ['scan: synthetic warning'] };
-  expect(getUnreadRecords(synthetic)).toEqual([
-    { expressId: null, entityType: null, reason: 'synthetic warning' },
-  ]);
-  expect(getModelNotEvaluated(synthetic)).toEqual([
-    { expressId: null, reason: 'synthetic warning' },
   ]);
 });
 
@@ -244,4 +230,26 @@ it('inspects compressed and chunked STEP sources without whole-file materializat
     decodeUtf8: (start: number, end: number) => decoder.decode(padded.subarray(start, end)),
   };
   expect(() => assertParsedEntities({ entityCount: 1, source: utf8Only, sourceKind: 'step' }, 'check')).not.toThrow();
+
+  // decodeUtf8-only source WITHOUT byteLength must still run envelope validation.
+  const truncatedUtf8 = new TextEncoder().encode("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n" + wall);
+  const utf8NoLen = {
+    decodeUtf8: (start: number, end: number) => decoder.decode(truncatedUtf8.subarray(start, Math.min(end, truncatedUtf8.byteLength))),
+  };
+  expect(() => assertParsedEntities({ entityCount: 1, source: utf8NoLen, sourceKind: 'step' }, 'check')).toThrow(/NOT EVALUATED.*truncated/);
+
+  // Compressed / chunked STEP with a damaged HEADER (unescaped apostrophe) must recover across DATA; instead of reporting TRUNCATED_STEP.
+  const damagedPayload = `${wall}\n${'/* pad */\n'.repeat(30_000)}`;
+  const damagedCompressed = new TextEncoder().encode(
+    `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('it's broken'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${damagedPayload}ENDSEC;\nEND-ISO-10303-21;\n`,
+  );
+  const damagedStore = await new IfcParser().parseColumnar(damagedCompressed.buffer as ArrayBuffer, { disableWorkerScan: true });
+  compressSourceInPlace(damagedStore.source, compressSource(damagedCompressed, 16 * 1024));
+  expect(damagedStore.source.isResident).toBe(false);
+  expect(() => assertParsedEntities(damagedStore, 'check')).not.toThrow();
+
+  const damagedTruncated = new TextEncoder().encode(
+    `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('it's broken'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${damagedPayload}`,
+  );
+  expect(() => assertParsedEntities({ entityCount: 1, source: chunkedSource(damagedTruncated, 4096), sourceKind: 'step' }, 'check')).toThrow(/NOT EVALUATED.*truncated/);
 });

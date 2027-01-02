@@ -323,7 +323,7 @@ const modelAudit: Tool = {
     };
     const overall = Math.round((scores.structure + scores.identity + scores.dataQuality) / 3);
     const incompleteNote = notEvaluated.length > 0
-      ? ` Could not be checked completely: ${notEvaluated[0].reason}`
+      ? ` Could not be checked completely: ${notEvaluated.map((e) => e.reason).join(' ')}`
       : '';
     return okResult(
       `Audit score: ${overall}/100 (${issues.length} issue${issues.length === 1 ? '' : 's'}).${incompleteNote}`,

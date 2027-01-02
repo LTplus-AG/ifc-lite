@@ -10653,11 +10653,7 @@
   "@ifc-lite/parser/step-input": [
     "IfcInputError: class",
     "IfcInputErrorCode: type",
-    "NotEvaluatedEntry: interface",
-    "UnreadRecord: interface",
     "assertParsedEntities: function",
-    "getModelNotEvaluated: function",
-    "getUnreadRecords: function",
     "plainStepModelBytes: function",
     "validateStepInput: function"
   ],

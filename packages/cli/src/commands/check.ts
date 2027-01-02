@@ -24,7 +24,7 @@
 import { readFile } from 'node:fs/promises';
 import { IfcInputError } from '@ifc-lite/parser/step-input';
 import { getFlag, fatal, printJson } from '../output.js';
-import { loadModelForDelivery } from './delivery-checks.js';
+import { loadModelForCheck } from './delivery-checks.js';
 import { parseRuleSetFile, runRuleSet, type EvaluatorModel } from '@ifc-lite/rules';
 import type { ValidationReport } from '@ifc-lite/ids';
 
@@ -82,7 +82,7 @@ export async function checkCommand(args: string[]): Promise<void> {
   // that DID parse (that would misrepresent what was actually checked).
   const models: EvaluatorModel[] = [];
   for (const modelPath of modelPaths) {
-    const loaded = await loadModelForDelivery(modelPath);
+    const loaded = await loadModelForCheck(modelPath);
     if ('error' in loaded) {
       process.stderr.write(`Error: model "${modelPath}" ${loaded.error}\n`);
       process.exitCode = 2;
@@ -140,8 +140,14 @@ function printHumanTable(report: ValidationReport, rulesPath: string): void {
     process.stdout.write(
       `  [${status}] ${spec.specification.name}  applicable=${spec.applicableCount} passed=${spec.passedCount} failed=${spec.failedCount}${setInfo}${errInfo}\n`,
     );
+    for (const gap of spec.notEvaluated ?? []) {
+      const target = gap.expressId === null ? '' : ` #${gap.expressId}`;
+      process.stdout.write(`    ${spec.specification.name}${target}: ${gap.reason}\n`);
+    }
   }
 
-  const unreadable = report.specificationResults.filter(spec => spec.error !== undefined).length;
+  const unreadable = report.specificationResults.filter(
+    spec => spec.error !== undefined || (spec.notEvaluated?.length ?? 0) > 0,
+  ).length;
   process.stdout.write(`\n  ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed, ${unreadable} not evaluated\n\n`);
 }

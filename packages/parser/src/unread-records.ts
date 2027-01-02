@@ -8,6 +8,7 @@
  */
 
 import { MAX_EXPRESS_ID } from './express-id.js';
+import { isScanCount } from './scan-report.js';
 import { decodeAsciiUpper, isKeywordByte, isKeywordLeadByte, skipTrivia } from './step-lexing.js';
 
 /** One unreadable, skipped, dropped, or refused record from a parsed model. */
@@ -85,7 +86,7 @@ export interface ScanUnreadInput {
 export function buildScanUnreadRecords(input: ScanUnreadInput): UnreadRecord[] {
   const out: UnreadRecord[] = [];
   const seenTypes = new Set<string>();
-  if (input.oversizedIdCount > 0) {
+  if (isScanCount(input.oversizedIdCount) && input.oversizedIdCount > 0) {
     if (input.oversizedRecords && input.oversizedRecords.length > 0) {
       for (const rec of input.oversizedRecords) {
         const idLabel = rec.expressId !== null ? ` #${rec.expressId}` : '';
@@ -104,7 +105,7 @@ export function buildScanUnreadRecords(input: ScanUnreadInput): UnreadRecord[] {
       });
     }
   }
-  if (input.malformedRecordCount > 0) {
+  if (isScanCount(input.malformedRecordCount) && input.malformedRecordCount > 0) {
     out.push({
       expressId: null,
       entityType: null,

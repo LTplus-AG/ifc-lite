@@ -144,4 +144,169 @@ describe('rules engine gentle notEvaluated for unread STEP records', () => {
       evalRules(makeStep('/*\0*/'), [makeRule('r-wall', 'Walls named', ['IfcWall'], NAME_NONEMPTY)]),
     ).rejects.toThrow(IfcInputError);
   });
+
+  it('handles combinator OR groups soundly for mixed and pure ifcType rules', async () => {
+    const unreadDoor = "#999999999999=IFCDOOR('0Door00000000000000002',$,'Oversized Door',$,$,$,$,$,$);";
+    const unreadSlab = "#999999999998=IFCSLAB('0Slab00000000000000002',$,'Oversized Slab',$,$,$,$,$,$);";
+    const mixedOrRule: InformationRule = {
+      id: 'r-or-mixed',
+      name: 'Wall OR named X',
+      applicability: {
+        groups: [{ combinator: 'OR', rules: [{ kind: 'ifcType', values: ['IfcWall'], op: 'in' }, { kind: 'name', op: 'eq', value: 'Wall A' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: NAME_NONEMPTY,
+    };
+    const typeOrRule: InformationRule = {
+      id: 'r-or-types',
+      name: 'Wall OR Door',
+      applicability: {
+        groups: [{ combinator: 'OR', rules: [{ kind: 'ifcType', values: ['IfcWall'], op: 'in' }, { kind: 'ifcType', values: ['IfcDoor'], op: 'in' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: NAME_NONEMPTY,
+    };
+
+    const doorReport = await evalRules(makeStep(unreadDoor), [mixedOrRule, typeOrRule]);
+    expect(doorReport.specificationResults[0].error).toContain('Specification could not be checked');
+    expect(doorReport.specificationResults[1].error).toContain('Specification could not be checked');
+
+    const slabReport = await evalRules(makeStep(unreadSlab), [mixedOrRule, typeOrRule]);
+    expect(slabReport.specificationResults[0].error).toContain('Specification could not be checked');
+    expect(slabReport.specificationResults[1].status).toBe('pass');
+    expect(slabReport.specificationResults[1].error).toBeUndefined();
+  });
+
+  it('handles notIn, aliased exactClass, and groupBy.universe exactClass accurately', async () => {
+    const unreadDoor = "#999999999999=IFCDOOR('0Door00000000000000002',$,'Oversized Door',$,$,$,$,$,$);";
+    const notInSuper: InformationRule = {
+      id: 'r-notin-super',
+      name: 'Not IfcBuildingElement exact',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcBuildingElement'], op: 'notIn' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: NAME_NONEMPTY,
+    };
+    const notInDoor: InformationRule = {
+      id: 'r-notin-door',
+      name: 'Not IfcDoor',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcDoor'], op: 'notIn' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: NAME_NONEMPTY,
+    };
+    const universeExact: InformationRule = {
+      id: 'r-universe',
+      name: 'Universe ignores exactClass',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcWall'], op: 'in' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: {
+        kind: 'aggregate',
+        fn: 'count',
+        op: 'gte',
+        value: 0,
+        groupBy: {
+          subject: { kind: 'name' },
+          universe: {
+            groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcBuildingElement'], op: 'in', exactClass: true }] }],
+            authoredAs: 'chips',
+          },
+        },
+      },
+    };
+    const report = await evalRules(makeStep(unreadDoor), [notInSuper, notInDoor, universeExact]);
+    expect(report.specificationResults[0].error).toContain('Specification could not be checked');
+    expect(report.specificationResults[1].status).toBe('pass');
+    expect(report.specificationResults[1].error).toBeUndefined();
+    expect(report.specificationResults[2].error).toContain('Specification could not be checked');
+
+    const unreadStratum = "#999999999997=IFCSOLIDSTRATUM('0Stratum0000000000001',$,'Rock',$,$,$,$,$,$);";
+    const exactStratum: InformationRule = {
+      id: 'r-exact-stratum',
+      name: 'Exact aliased IfcSolidStratum',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcSolidStratum'], op: 'in', exactClass: true }] }],
+        authoredAs: 'chips',
+      },
+      requirement: NAME_NONEMPTY,
+    };
+    const stratumReport = await evalRules(makeStep(unreadStratum), [exactStratum]);
+    expect(stratumReport.specificationResults[0].error).toContain('Specification could not be checked');
+  });
+
+  it('treats unread standalone elements as affecting rules referencing parent', async () => {
+    const unreadCurtainWall = [
+      "#30=IFCRELAGGREGATES('0RelAgg00000000000001',$,$,$,#1,(#10));",
+      "#999999999999=IFCCURTAINWALL('0Curtain0000000000001',$,'CW',$,$,$,$,$,$);",
+    ].join('\n');
+    const parentInApp: InformationRule = {
+      id: 'r-parent-app',
+      name: 'Walls in CW parent',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcWall'], op: 'in' }, { kind: 'parent', op: 'eq', value: 'CW' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: NAME_NONEMPTY,
+    };
+    const parentInReq: InformationRule = {
+      id: 'r-parent-req',
+      name: 'Wall parent check',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcWall'], op: 'in' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: {
+        kind: 'element',
+        block: {
+          groups: [{ combinator: 'AND', rules: [{ kind: 'parent', op: 'ne', value: 'NEVER' }] }],
+          authoredAs: 'chips',
+        },
+      },
+    };
+    const parentInUnique: InformationRule = {
+      id: 'r-parent-unique',
+      name: 'Unique parent',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcWall'], op: 'in' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: { kind: 'unique', subject: { kind: 'parent' } },
+    };
+    const report = await evalRules(makeStep(unreadCurtainWall), [parentInApp, parentInReq, parentInUnique]);
+    expect(report.specificationResults[0].error).toContain('Specification could not be checked');
+    expect(report.specificationResults[1].error).toContain('Specification could not be checked');
+    expect(report.specificationResults[2].error).toContain('Specification could not be checked');
+  });
+
+  it('marks non-monotonic aggregate failures as notEvaluated and clears stale cardinalityResult', async () => {
+    const unreadDoor = "#999999999999=IFCDOOR('0Door00000000000000002',$,'Oversized Door',$,$,$,$,$,$);";
+    const countGte2: InformationRule = makeRule(
+      'r-count-gte-2',
+      'At least 2 doors',
+      ['IfcDoor'],
+      { kind: 'aggregate', fn: 'count', op: 'gte', value: 2 },
+    );
+    const countLte0: InformationRule = makeRule(
+      'r-count-lte-0',
+      'At most 0 doors',
+      ['IfcDoor'],
+      { kind: 'aggregate', fn: 'count', op: 'lte', value: 0 },
+    );
+    const aggReport = await evalRules(makeStep(unreadDoor), [countGte2, countLte0]);
+    expect(aggReport.specificationResults[0].status).toBe('fail');
+    expect(aggReport.specificationResults[0].error).toContain('Specification could not be checked');
+    expect(aggReport.specificationResults[1].status).toBe('fail');
+    expect(aggReport.specificationResults[1].error).toBeUndefined();
+
+    // 0 readable doors + 1 unread door with maxApplicable: 0 -> cardinalityResult must be undefined, not { passed: true }
+    const noReadableDoorsStep = makeStep(unreadDoor).replace("#20=IFCDOOR('0Door00000000000000001',$,'Door A',$,$,$,$,$,$);\n", '');
+    const maxZeroRule = makeRule('r-max-zero', 'No doors allowed', ['IfcDoor'], NAME_NONEMPTY, { maxApplicable: 0 });
+    const cardReport = await evalRules(noReadableDoorsStep, [maxZeroRule]);
+    expect(cardReport.specificationResults[0].error).toContain('Specification could not be checked');
+    expect(cardReport.specificationResults[0].cardinalityResult).toBeUndefined();
+  });
 });

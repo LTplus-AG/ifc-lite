@@ -224,7 +224,7 @@ export const clashCheck = {
       ? ` Showing top ${truncated.shown} by distance; ${truncated.dropped} more not shown.`
       : '';
     const incompleteNote = result.notEvaluated?.length
-      ? ` Could not be checked completely: ${result.notEvaluated[0].reason}`
+      ? ` Could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`
       : '';
     return okResult(
       `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}${incompleteNote}`,
@@ -270,7 +270,7 @@ const clashMatrix: Tool = {
       ? ` Sampling top ${truncated.shown} by distance; ${truncated.dropped} more not shown.`
       : '';
     const incompleteNote = result.notEvaluated?.length
-      ? ` Could not be checked completely: ${result.notEvaluated[0].reason}`
+      ? ` Could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`
       : '';
     return okResult(
       `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}${incompleteNote}`,

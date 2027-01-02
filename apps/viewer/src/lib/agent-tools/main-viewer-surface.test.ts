@@ -21,9 +21,11 @@ import { LocalBackend } from '@/sdk/local-backend';
 import { fixtureModel } from '@/test/store-fixture';
 import { configureMutationView } from '@/utils/configureMutationView';
 import { CATALOG } from '@/components/mcp/data';
+import { createClashTools } from '@/components/mcp/playground-dispatch-clash';
 import { dispatch, parsePlaygroundModel, supportedToolNames } from '@/components/mcp/playground-dispatcher';
 import { createMainViewerToolHost } from './main-viewer-host.js';
 import { MAIN_VIEWER_EDIT_TOOLS, MAIN_VIEWER_TOOL_ALLOWLIST, dispatchMainViewerTool, mainViewerTool } from './main-viewer-dispatch.js';
+import { executeOperationRequest } from './operations/executor.js';
 import { VIEWER_COMMAND_SPECS } from './viewer-command-tools';
 import { mainViewerToolDefinitions } from './main-viewer-tool-definitions.js';
 
@@ -235,21 +237,92 @@ describe('main viewer tools leave the viewer\'s state alone (#9523)', () => {
     assert.equal(view.hasPendingChanges(), false);
   });
 
-  it('returns PARSE_FAILED for unreadable STEP models and attaches notEvaluated gently in model_audit', async () => {
+  it('returns PARSE_FAILED for unreadable STEP models and attaches notEvaluated gently in model_audit, ids_validate, operations, mutation_batch, and playground clash', async () => {
     const base = new TextDecoder().decode(await readFile(HELLO_WALL));
     const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
 
-    await seedMainViewer(new TextEncoder().encode(base.replace('DATA;', 'DATA;\n/*\0*/')));
+    // 1. Unreadable STEP -> PARSE_FAILED across model_audit, executeOperationRequest, and playground mutation_batch
+    const badBytes = new TextEncoder().encode(base.replace('DATA;', 'DATA;\n/*\0*/'));
+    await seedMainViewer(badBytes);
     const refused = await dispatchMainViewerTool(host, 'model_audit', {});
     assert.equal(refused.isError, true);
     assert.equal(refused.errorCode, 'PARSE_FAILED');
 
-    await seedMainViewer(new TextEncoder().encode(base.replace('DATA;', "DATA;\n#999999999999=IFCDOOR('0Door0000000000000000a',$,'D',$,$,$,$,$,$);")));
+    await assert.rejects(
+      () => executeOperationRequest(
+        host,
+        {
+          operation_id: 'clash.analyze',
+          model_id: MODEL_ID,
+          input: { rules: [{ id: 'r1', name: 'All', a: '*', b: '*', mode: 'hard', tolerance: 0, clearance: 0 }] },
+        },
+        {},
+        true,
+      ),
+      (err: unknown) => err instanceof Error && 'code' in err && (err as { code: string }).code === 'PARSE_FAILED',
+    );
+
+    const badPlayground = await parsePlaygroundModel(badBytes.slice().buffer, 'bad.ifc');
+    const batchOut = await dispatch(badPlayground, 'mutation_batch', { operations: [{ tool: 'model_audit' }] });
+    assert.equal(batchOut.isError, false);
+    const batchResults = (batchOut.structured as { results: Array<{ ok: boolean; errorCode?: string }> }).results;
+    assert.equal(batchResults[0]?.ok, false);
+    assert.equal(batchResults[0]?.errorCode, 'PARSE_FAILED');
+
+    // 2. Partial-read STEP -> model_audit never prints ". Clean." and joins all notEvaluated reasons
+    const twoUnread = [
+      'ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1=IFCPROJECT('0Project0000000000000a',$,'Proj',$,$,$,$,$,$);",
+      "#10=IFCWALL('0Wall0000000000000000a',$,'Wall A',$,$,$,$,$,$);",
+      "#999999999999=IFCDOOR('0Door0000000000000000a',$,'Door 1',$,$,$,$,$,$);",
+      "#999999999998=IFCSLAB('0Slab0000000000000000a',$,'Slab 1',$,$,$,$,$,$);",
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n');
+    await seedMainViewer(new TextEncoder().encode(twoUnread));
     const gentle = await dispatchMainViewerTool(host, 'model_audit', {});
     assert.equal(gentle.isError, false);
+    assert.equal(gentle.text.includes('. Clean.'), false, `must not say Clean when incomplete: ${gentle.text}`);
     assert.match(gentle.text, /Could not be checked completely/);
+    assert.match(gentle.text, /#999999999999/);
+    assert.match(gentle.text, /#999999999998/);
     const structured = gentle.structured as { notEvaluated?: Array<{ expressId: number | null }> };
-    assert.equal(structured.notEvaluated?.[0]?.expressId, 999999999999);
+    assert.equal(structured.notEvaluated?.length, 2);
+
+    // 3. ids_validate summary reports ", 1 not evaluated" and renders "?" instead of "✗"
+    const idsXml = `<ids xmlns="http://standards.buildingsmart.org/IDS">
+      <info><title>Unread IDS</title></info>
+      <specifications>
+        <specification name="Walls named" ifcVersion="IFC4">
+          <applicability minOccurs="1" maxOccurs="unbounded"><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+          <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+        </specification>
+        <specification name="Doors named" ifcVersion="IFC4">
+          <applicability minOccurs="0" maxOccurs="unbounded"><entity><name><simpleValue>IFCDOOR</simpleValue></name></entity></applicability>
+          <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+        </specification>
+      </specifications>
+    </ids>`;
+    const idsOut = await dispatchMainViewerTool(host, 'ids_validate', { ids_xml: idsXml });
+    assert.equal(idsOut.isError, false);
+    assert.match(idsOut.text, /, 1 not evaluated/);
+    assert.match(idsOut.text, /✓ Walls named/);
+    assert.match(idsOut.text, /\? Doors named — not evaluated:/);
+    assert.equal(idsOut.text.includes('✗ Doors named'), false);
+
+    // 4. playground clash_check merges m.store and mutated store notEvaluated entries
+    const pgModel = await parsePlaygroundModel(new TextEncoder().encode(twoUnread).buffer as ArrayBuffer, 'unread.ifc');
+    const mutatedBytes = new TextEncoder().encode(
+      twoUnread.replace("#999999999999=IFCDOOR('0Door0000000000000000a',$,'Door 1',$,$,$,$,$,$);", '')
+        .replace("#999999999998=IFCSLAB('0Slab0000000000000000a',$,'Slab 1',$,$,$,$,$,$);", "#999999999997=IFCBEAM('0Beam0000000000000000a',$,'Beam 1',$,$,$,$,$,$);"),
+    );
+    const mutatedStore = await new IfcParser().parseColumnar(mutatedBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const { clashTools } = createClashTools(async () => ({ meshes: [], coordinateInfo: undefined, store: mutatedStore }));
+    const clashOut = await clashTools.clash_check(pgModel, {}, {});
+    const clashStructured = clashOut.structured as { notEvaluated?: Array<{ expressId: number | null; reason: string }> };
+    const ids = (clashStructured.notEvaluated ?? []).map((e) => e.expressId);
+    assert.deepEqual(new Set(ids), new Set([999999999999, 999999999998, 999999999997]));
+    assert.match(clashOut.text, /#999999999999/);
+    assert.match(clashOut.text, /#999999999997/);
   });
 });
 

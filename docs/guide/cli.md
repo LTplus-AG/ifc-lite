@@ -943,7 +943,12 @@ ifc-lite clash model.ifc --matrix --csv clashes.csv
 | `--bcf-status <s>` | Topic status for exported BCF topics |
 | `--max-topics <N>` | Cap the number of BCF topics |
 | `--csv <file>` | Write every clash as one row of an RFC 4180 CSV table: `ClashId, Rule, Status, Severity, Review, ReviewComment, ReviewUpdatedAt, GlobalIdA, GlobalIdB, KeyA, KeyB, ModelA, ModelB, TypeA, TypeB, NameA, NameB, StoreyA, StoreyB, PointX, PointY, PointZ, Distance, DistanceKind, Group`. Uncapped (the `--json` limit is a display cap); `GlobalId*` is empty for an element without an IfcGUID while `Key*` always carries the run's durable key |
-| `--json` | JSON output (stdout carries exactly one JSON document; progress and geometry diagnostics go to stderr) |
+| `--json` | JSON output (stdout carries exactly one JSON document; progress and geometry diagnostics go to stderr). Includes an optional `notEvaluated` array (`{ expressId, reason }[]`) only when the input STEP model had skipped, dropped, or refused records |
+
+**Exit codes:**
+- `0` — no clashes found and the model was read completely
+- `1` — one or more clashes found
+- `2` — no clashes found, but `notEvaluated` is non-empty (partial read), or the input file could not be read completely (`NOT EVALUATED`)
 
 ---
 

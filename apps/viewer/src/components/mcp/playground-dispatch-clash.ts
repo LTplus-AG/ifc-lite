@@ -71,6 +71,24 @@ export function topClashRows(clashes: Clash[], cap: number): {
   return { rows, truncated };
 }
 
+function mergeNotEvaluated(
+  first: ReturnType<typeof getModelNotEvaluated>,
+  second: ReturnType<typeof getModelNotEvaluated>,
+): ReturnType<typeof getModelNotEvaluated> {
+  if (second.length === 0) return first;
+  if (first.length === 0) return second;
+  const byId = new Map<number | null, Set<string>>();
+  for (const entry of [...first, ...second]) {
+    let reasons = byId.get(entry.expressId);
+    if (!reasons) byId.set(entry.expressId, reasons = new Set());
+    reasons.add(entry.reason);
+  }
+  return Array.from(byId, ([expressId, reasons]) => ({
+    expressId,
+    reason: [...reasons].join(' '),
+  }));
+}
+
 export function createClashTools(
   meshForClash: (m: LoadedPlaygroundModel, signal?: AbortSignal) => Promise<ClashMeshes>,
 ): {
@@ -93,7 +111,10 @@ export function createClashTools(
       maxCandidatePairs: CLASH_MAX_CANDIDATE_PAIRS,
       signal,
     });
-    const notEvaluated = getModelNotEvaluated(store);
+    const baseNotEvaluated = getModelNotEvaluated(m.store);
+    const notEvaluated = store === m.store
+      ? baseNotEvaluated
+      : mergeNotEvaluated(baseNotEvaluated, getModelNotEvaluated(store));
     const result: ClashResult = notEvaluated.length > 0 ? { ...rawResult, notEvaluated } : rawResult;
     lastClashResult.set(meshCacheKey(m), { result, coordinateInfo });
     return result;
@@ -124,7 +145,7 @@ export function createClashTools(
         ? ` Showing top ${truncated.shown} by penetration depth; ${truncated.dropped} more not shown.`
         : '';
       const incompleteNote = result.notEvaluated?.length
-        ? ` Could not be checked completely: ${result.notEvaluated[0].reason}`
+        ? ` Could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`
         : '';
       return {
         text: `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}${clashCapNote(result)}${incompleteNote}`,
@@ -151,7 +172,7 @@ export function createClashTools(
         ? ` Sampling top ${truncated.shown} by penetration depth; ${truncated.dropped} more not shown.`
         : '';
       const incompleteNote = result.notEvaluated?.length
-        ? ` Could not be checked completely: ${result.notEvaluated[0].reason}`
+        ? ` Could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`
         : '';
       return {
         text: `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}${clashCapNote(result)}${incompleteNote}`,

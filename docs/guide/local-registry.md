@@ -283,3 +283,9 @@ with independent ORAS integrity verification.
 
 <a id="open-and-save-a-version-from-a-file-store"></a>
 For hosted OCI file stores and handoff links, see [Cloud Sources](cloud-sources.md#open-and-save-a-version-from-a-file-store). For CLI OCI commands (`ifc-lite oci`), see [CLI Toolkit](cli.md#models-in-oci-registries).
+
+<a id="subsoil-setup"></a>
+[Subsoil setup](cloud-sources.md#subsoil-setup)
+
+<a id="oci-connections"></a>
+[OCI connections](cloud-sources.md#oci-connections)

@@ -1,5 +1,7 @@
 # Web viewer workspace and controls
 
+<a id="web-viewer-pointer-controls"></a>
+
 These controls apply to the first-party web viewer, with one model or a federation of models.
 For [large local IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer),
 the read-only streaming banner explains which tools are unavailable, including measurement snapping.
@@ -203,7 +205,7 @@ Open **Settings → API keys** to add, replace or remove a key. A check mark bes
 
 - **Gemini** is for IFCRender. Its key stays in memory in this tab until you remove it, reload or leave the page. Changing it resets consent for paid generation.
 - **Anthropic** and **OpenAI** keys stay in this browser's local storage.
-  - For **Anthropic**, paste an `sk-ant-` key from the provider console. A workspace-scoped personal or service-account key needs no other field. For an unscoped key, enter the **Workspace ID** from Claude Console **Settings → Workspaces**. Save stores both fields together. The provider checks expiry, permissions and workspace access when you send a message. See [Anthropic authentication](https://platform.claude.com/docs/en/manage-claude/authentication).
+  - For **Anthropic**, paste a key from the provider console. The viewer recognizes the `sk-ant-` prefix and requires no particular key version. A workspace-scoped personal or service-account key needs no other field. For an unscoped key, enter the **Workspace ID** from Claude Console **Settings → Workspaces**. Save stores both fields together. The provider checks expiry, permissions and workspace access when you send a message. See [Anthropic authentication](https://platform.claude.com/docs/en/manage-claude/authentication).
   - **OpenAI** project and service-account keys need API billing and access to both the selected model and inference endpoint. ChatGPT sign-in and plan usage require a separate OAuth integration. See [OpenAI API authentication](https://developers.openai.com/api/reference/overview#authentication).
 
 ## IFCRender

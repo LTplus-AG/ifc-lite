@@ -318,9 +318,12 @@ export function loadRendererGeometry<TPipeline, TDevice>(
     host: RendererGeometryUploadHost<TPipeline, TDevice>,
     geometry: GeometryResult | MeshData[],
 ): GpuUploadOutcome<void> {
-    const meshes = Array.isArray(geometry) ? geometry : geometry.meshes;
-    if (host.isDeviceLost()) return warnRefusedUpload('loadGeometry', meshes.length, { ok: false, reason: 'device-lost' }); // #4885: zombie device stays "initialized"
+    if (host.isDeviceLost()) { // #4885: zombie device stays "initialized"
+        const refused = Array.isArray(geometry) ? geometry : geometry.meshes;
+        return warnRefusedUpload('loadGeometry', refused.length, { ok: false, reason: 'device-lost' });
+    }
     if (!host.device.isInitialized() || !host.getPipeline()) throw new Error('Renderer not initialized. Call init() first.');
+    const meshes = Array.isArray(geometry) ? geometry : geometry.meshes;
 
     if (meshes.length === 0) {
         console.warn('[Renderer] loadGeometry called with empty mesh array');

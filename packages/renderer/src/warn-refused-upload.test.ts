@@ -159,7 +159,10 @@ describe('Renderer refused upload warnings', () => {
       const h = makeRenderer(() => { throw new DOMException('invalid state', 'InvalidStateError'); });
       const batch = [triangle(1), triangle(2)];
       h.renderer.onDeviceLost(() => { batch.length = 0; });
-      const warnings = captureWarnings(() => { h.renderer[method](batch, true); });
+      const warnings = captureWarnings(() => {
+        if (method === 'loadGeometry') h.renderer.loadGeometry(batch);
+        else h.renderer.addMeshes(batch, true);
+      });
       assert.equal(batch.length, 0);
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], new RegExp(`${method} \\(2 shapes\\)`));

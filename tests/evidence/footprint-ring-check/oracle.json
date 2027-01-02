@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Without the check in ring_check a ring with an invalid coordinate is accepted.",
+  "key": "rust/export/src/cityjson/ring_check.rs",
+  "mutation": "tests/evidence/footprint-ring-check/behaviour.oracle.patch",
+  "test": "rust/export/src/cityjson/ring_check_tests.rs"
+}

@@ -9,16 +9,10 @@
 
 import { isIndexableExpressId } from './express-id.js';
 import { BalancedEntityScan, type ScannedEntityRef } from './scan-entities-balanced.js';
+import { peekStepTypeName, type OversizedIdRecord } from './unread-records.js';
 import {
-  countNewlines,
-  isKeywordLeadByte,
-  isPageQuoteOperand,
-  isSpaceByte,
-  opensComment,
-  opensLiteralOrComment,
-  skipComment,
-  skipTrivia,
-  upperKeywordByte, decodeAsciiUpper,
+  countNewlines, isKeywordLeadByte, isPageQuoteOperand, isSpaceByte,
+  opensComment, opensLiteralOrComment, skipComment, skipTrivia, upperKeywordByte, decodeAsciiUpper,
 } from './step-lexing.js';
 import { headerScan, skipOutsideRecord } from './step-header-quotes.js';
 import {
@@ -32,15 +26,16 @@ const NOT_COMPUTED = -3;
 export class StepTokenizer {
   private buffer: Uint8Array;
   private oversizedIds: number = 0;
+  private oversizedRecords: OversizedIdRecord[] = [];
   private malformedRecords: number = 0;
 
-  constructor(buffer: Uint8Array) {
-    this.buffer = buffer;
-  }
+  constructor(buffer: Uint8Array) { this.buffer = buffer; }
 
-  /** Records the last scan refused for an out-of-contract express id
-   *  (express-id.ts, #3395). Reset per scan; the caller reports it. */
+  /** Records the last scan refused for an out-of-contract express id (#3395). */
   get oversizedIdCount(): number { return this.oversizedIds; }
+
+  /** Structured oversized-id records (expressId if safe integer + uppercase STEP type when readable). */
+  get oversizedIdRecords(): readonly OversizedIdRecord[] { return this.oversizedRecords; }
 
   /** 0 or 1: whether the last run DROPPED a record for having no terminator
    *  of its own. Never a count of how many: the first is reported and later
@@ -66,23 +61,19 @@ export class StepTokenizer {
    */
   *scanEntities(): Generator<ScannedEntityRef> {
     const scan = new BalancedEntityScan(this.buffer);
-    this.oversizedIds = 0;
-    this.malformedRecords = 0;
+    this.oversizedIds = 0; this.oversizedRecords = []; this.malformedRecords = 0;
     try {
       yield* scan.run();
     } finally {
       this.oversizedIds = scan.oversizedIdCount;
+      this.oversizedRecords = [...scan.oversizedIdRecords];
       this.malformedRecords = scan.malformedRecordCount;
     }
   }
 
-  /**
-   * FAST scan - skips to semicolon instead of matching parentheses
-   * ~5-10x faster for large files, yields length=0 (calculate on-demand)
-   */
+  /** FAST scan - skips to semicolon instead of matching parentheses (~5-10x faster). */
   *scanEntitiesFast(): Generator<ScannedEntityRef> {
-    this.oversizedIds = 0;
-    this.malformedRecords = 0;
+    this.oversizedIds = 0; this.oversizedRecords = []; this.malformedRecords = 0;
 
     // Pre-compute common byte codes
     const HASH = 0x23;      // '#'
@@ -189,7 +180,11 @@ export class StepTokenizer {
         // overstates is the same class of defect as one that undercounts.
         // Refused for being out of range, not for running out of buffer, so
         // it does not belong to `declOpen`'s "cut off by EOF" story either.
-        if (!isIndexableExpressId(expressId)) { this.oversizedIds++; declOpen = false; continue; }
+        if (!isIndexableExpressId(expressId)) {
+          this.oversizedIds++;
+          this.oversizedRecords.push({ expressId: Number.isSafeInteger(expressId) ? expressId : null, entityType: peekStepTypeName(buf, pos, len) });
+          declOpen = false; continue;
+        }
 
         // Skip whitespace
         while (pos < len) {

@@ -99,6 +99,7 @@ const shape = {
   'idsBcf.snapshotsNoRenderer': [],
   'idsBcf.camerasNoRenderer': [],
   'idsBcf.snapshotFailed': ['title'],
+  'validation.modelInput': [],
   'validation.editedModelExportUnavailable': ['modelId'],
 } as const satisfies Record<Key, readonly string[]>;
 

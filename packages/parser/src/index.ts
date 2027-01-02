@@ -9,6 +9,12 @@
 export { parseModel, validateStepInput, assertParsedEntities } from './parse-model.js';
 export type { ParseModelOptions, ParsedModel } from './parse-model.js';
 export { IfcInputError, type IfcInputErrorCode } from './ifc-input-error.js';
+export {
+  getModelNotEvaluated,
+  getUnreadRecords,
+  type NotEvaluatedEntry,
+  type UnreadRecord,
+} from './unread-records.js';
 export type { EntityScanReport, ScanDiagnostic, ScanCompleteness } from './scan-report.js';
 import { unwrapIfcZip } from './ifczip.js';
 // `unwrapIfcZip` unwraps an ArrayBuffer (no-op for non-zip); `unwrapIfcZipView`

@@ -15,6 +15,7 @@
  */
 
 import { isIndexableExpressId } from './express-id.js';
+import { peekStepTypeName, type OversizedIdRecord } from './unread-records.js';
 import {
   countNewlines,
   isKeywordLeadByte,
@@ -44,6 +45,7 @@ export class BalancedEntityScan {
   private position = 0;
   private lineNumber = 1;
   private oversizedIds = 0;
+  private oversizedRecords: OversizedIdRecord[] = [];
   private malformed = 0;
 
   constructor(private readonly buffer: Uint8Array) {}
@@ -51,6 +53,10 @@ export class BalancedEntityScan {
   /** Records this scan refused for an out-of-contract express id (#3395). */
   get oversizedIdCount(): number {
     return this.oversizedIds;
+  }
+
+  get oversizedIdRecords(): readonly OversizedIdRecord[] {
+    return this.oversizedRecords;
   }
 
   /** Mirrors `StepTokenizer.malformedRecordCount`'s contract: 0 or 1, set by
@@ -64,6 +70,7 @@ export class BalancedEntityScan {
     this.position = 0;
     this.lineNumber = 1;
     this.oversizedIds = 0;
+    this.oversizedRecords = [];
     this.malformed = 0;
 
     // Set on the way to the single post-loop check below: `stopped` for an
@@ -232,7 +239,13 @@ export class BalancedEntityScan {
       // declarations the accept path above does. Skipping only whitespace here
       // would let `#4294967297 /* n */ =` be dropped without being counted.
       const probe = skipTrivia(this.buffer, pos, this.buffer.length).next;
-      if (probe < this.buffer.length && this.buffer[probe] === 0x3D) this.oversizedIds++;
+      if (probe < this.buffer.length && this.buffer[probe] === 0x3D) {
+        this.oversizedIds++;
+        this.oversizedRecords.push({
+          expressId: Number.isSafeInteger(id) ? id : null,
+          entityType: peekStepTypeName(this.buffer, probe + 1, this.buffer.length),
+        });
+      }
       return null;
     }
     this.position = pos;

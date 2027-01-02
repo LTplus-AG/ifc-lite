@@ -126,5 +126,6 @@ export const captureValidationRefusalsRu: Catalogue = {
   'captureValidationRefusal.idsBcf.snapshotsNoRenderer': 'Не удалось снять изображения BCF IDS: откройте модель в 3D-просмотрщике и повторите попытку.',
   'captureValidationRefusal.idsBcf.camerasNoRenderer': 'Не удалось экспортировать камеры BCF IDS: откройте модель в 3D-просмотрщике и повторите попытку. Полные границы сущностей и активный рендерер недоступны.',
   'captureValidationRefusal.idsBcf.snapshotFailed': 'Не удалось снять изображение BCF IDS для «{title}». Держите модель открытой в 3D-просмотрщике и повторите попытку.',
+  'captureValidationRefusal.validation.modelInput': 'Модель не проверена. Не удалось прочитать весь файл. Экспортируйте модель заново и повторите проверку.',
   'captureValidationRefusal.validation.editedModelExportUnavailable': 'Не удалось проверить изменённую модель {modelId}: канонический экспорт изменений STEP недоступен.',
 };

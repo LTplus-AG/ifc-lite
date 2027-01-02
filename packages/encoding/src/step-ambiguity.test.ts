@@ -50,6 +50,41 @@ describe('sourceAmbiguity', () => {
     expect(sourceAmbiguity(source)).toBeUndefined();
   });
 
+  it.each(['{', '{"a":1}\n', 'glTF', 'PK\x03\x04', '3D Geometry File Format 70'])('scans prefixed STEP sources when step mode is forced (%s)', prefix => {
+    const source = new TextEncoder().encode(prefix + 'ISO-10303-21;/*/ a */');
+    expect(sourceAmbiguity(source, { step: true })).toBe('slashes');
+  });
+
+  it('does not treat a bare { before STEP text as JSON', () => {
+    expect(sourceAmbiguity(bytes('{ISO-10303-21;/*/ a */'))).toBe('slashes');
+  });
+
+  it('does not skip bytes when a chunked source returns short reads', () => {
+    const raw = bytes("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n/*\0*/\nENDSEC;\nEND-ISO-10303-21;\n");
+    const shortReader = {
+      byteLength: raw.byteLength,
+      slice: (start: number, end: number) => raw.subarray(start, Math.min(end, start + 7)),
+    };
+    expect(sourceAmbiguity(shortReader, { step: true })).toBe('zero');
+    expect(sourceAmbiguity({ byteLength: 100, slice: () => new Uint8Array(0) }, { step: true })).toBeUndefined();
+  });
+
+  it('does not overshoot when decodeUtf8 splits a multibyte UTF-8 sequence across a block boundary', () => {
+    const boundary = 1 << 20;
+    const raw = new Uint8Array(boundary + 8).fill(0x20);
+    raw.set(bytes('ISO-10303-21;'));
+    // 'é' (0xC3 0xA9) straddles the 1 MiB boundary immediately before a NUL byte.
+    raw[boundary - 1] = 0xc3;
+    raw[boundary] = 0xa9;
+    raw[boundary + 1] = 0x00;
+    const decoder = new TextDecoder('utf-8');
+    const source = {
+      byteLength: raw.byteLength,
+      decodeUtf8: (start: number, end: number) => decoder.decode(raw.subarray(start, end)),
+    };
+    expect(sourceAmbiguity(source, { step: true })).toBe('zero');
+  });
+
   it('looks only at STEP files', () => {
     for (const [pattern] of CASES) expect(sourceAmbiguity(bytes(`{"data": "${pattern}"}`))).toBeUndefined();
     expect(sourceAmbiguity(new Uint8Array())).toBeUndefined();

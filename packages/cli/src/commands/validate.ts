@@ -31,10 +31,12 @@
  * Exit codes:
  * - `0` — valid
  * - `1` — invalid (structural, EXPRESS and/or verified findings) or CLI usage error
- * - `2` — the file was not read completely, or requested `--express` or `--verified`
- *         validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input,
- *         unsupported or missing schema, unevaluated rules or `evaluation_error`,
- *         missing verified programs without `--fallback`, or runtime validator failure)
+ * - `2` — the file was not read completely (for unread records, when no confirmed
+ *         error was found — an EXPRESS or verified finding still exits `1`), or
+ *         requested `--express` or `--verified` validation could not run or evaluate
+ *         completely (unreadable/non-STEP/truncated/unparseable input, unsupported or
+ *         missing schema, unevaluated rules or `evaluation_error`, missing verified
+ *         programs without `--fallback`, or runtime validator failure)
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -153,10 +155,11 @@ function parseValidateArgs(args: readonly string[]): ParsedValidateArgs {
 }
 
 function classifyExpressStatus(report: ValidationReport): ExpressValidationStatus {
-  if (report.schema === 'unsupported') return 'unsupported';
+  if (report.schema === 'unsupported' && report.findings.length > 0) return 'unsupported';
   if (report.notEvaluated.length > 0 || report.findings.some(f => f.category === 'evaluation_error')) {
     return 'not-evaluated';
   }
+  if (report.schema === 'unsupported') return 'unsupported';
   if (!report.valid || report.findings.length > 0) return 'invalid';
   return 'valid';
 }
@@ -285,7 +288,7 @@ function writeExpressTextHeader(express: ExpressValidationSummary): void {
     process.stdout.write(`  EXPRESS: error (${express.error ?? 'unknown error'})\n`);
   } else {
     const details: string[] = [];
-    if (express.schema) details.push(`table: ${express.schema}`);
+    if (express.schema && express.schema !== 'unsupported') details.push(`table: ${express.schema}`);
     details.push(`${express.stats.instances} instances`);
     details.push(`${express.stats.entityRuleEvaluations} entity rules`);
     details.push(`${express.stats.typeRuleEvaluations} type rules`);

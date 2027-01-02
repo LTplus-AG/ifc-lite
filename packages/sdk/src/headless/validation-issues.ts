@@ -3,9 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EntityNode } from '@ifc-lite/query';
-import { expandTypes, getInheritanceChainAcrossSchemas, structuralConsistencyReport, type IfcDataStore, type StructuralLine, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
+import { assertParsedEntities, expandTypes, getInheritanceChainAcrossSchemas, IfcInputError, structuralConsistencyReport, type IfcDataStore, type StructuralLine, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
 import { resolvedTypeName } from '@ifc-lite/data';
-import { OPEN_FILE_REASONS, sourceAmbiguity } from '@ifc-lite/encoding';
 import { collectDanglingReferences } from './validate-references.js';
 
 export interface ValidationIssue {
@@ -118,8 +117,12 @@ export function validationIssuesWith(
   store: IfcDataStore,
   readPhysicalAxes: ((store: IfcDataStore) => Map<number, StructuralLine>) | undefined,
 ): ValidationIssue[] {
-  const ambiguity = sourceAmbiguity(store.source);
-  if (ambiguity) return [{ severity: 'error', rule: FILE_NOT_EVALUATED, message: OPEN_FILE_REASONS[ambiguity] }];
+  try {
+    assertParsedEntities(store, 'check');
+  } catch (error) {
+    if (!(error instanceof IfcInputError)) throw error;
+    return [{ severity: 'error', rule: FILE_NOT_EVALUATED, message: error.message.replace(/^NOT EVALUATED: /, '') }];
+  }
 
   const issues: ValidationIssue[] = [];
 

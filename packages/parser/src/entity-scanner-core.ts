@@ -11,6 +11,7 @@ import type { EntityScanWorkerResult } from './scan-worker-inline.js';
 import { isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import { StepTokenizer } from './tokenizer.js';
 import type { EntityRef } from './types.js';
+import { buildScanUnreadRecords, type OversizedIdRecord, type UnreadRecord } from './unread-records.js';
 
 export type EntityScanPath = 'worker' | 'wasm' | 'tokenizer' | 'pre-scanned';
 
@@ -115,6 +116,7 @@ export interface EntityScanResult {
    * property (#7393), with the same older-build caveat as `oversizedIdCount`.
    */
   malformedRecordCount: number;
+  unreadRecords?: readonly UnreadRecord[];
 }
 
 type WasmScanFunction = () => unknown;
@@ -148,6 +150,7 @@ export async function scanEntitiesCore(
   let processed = 0;
   let scanPath: EntityScanPath = 'tokenizer';
   let oversizedIdCount = 0;
+  let oversizedRecords: readonly OversizedIdRecord[] | undefined;
   let malformedRecordCount = 0;
   let preScanCountUnreported = false;
   let oversizedReported = true;
@@ -187,6 +190,7 @@ export async function scanEntitiesCore(
       const scan = await workerScan(buffer as ArrayBuffer | SharedArrayBuffer);
       entityRefs = scan.refs;
       oversizedIdCount = scan.oversizedIdCount;
+      oversizedRecords = scan.oversizedRecords;
       malformedRecordCount = scan.malformedRecordCount;
       processed = entityRefs.length;
       scanPath = 'worker';
@@ -196,6 +200,7 @@ export async function scanEntitiesCore(
       entityRefs = [];
       processed = 0;
       oversizedIdCount = 0;
+      oversizedRecords = undefined;
       malformedRecordCount = 0;
     }
   }
@@ -252,30 +257,37 @@ export async function scanEntitiesCore(
       }
     }
     oversizedIdCount = tokenizer.oversizedIdCount;
+    oversizedRecords = tokenizer.oversizedIdRecords;
     malformedRecordCount = tokenizer.malformedRecordCount;
   }
 
   reportScanDiagnostics(scanPath, oversizedIdCount, malformedRecordCount,
     preScanCountUnreported, options.onDiagnostic);
-  if (uint8Buffer && (scanPath === 'worker' || scanPath === 'tokenizer')) reportDamagedHeader(uint8Buffer, options.onDiagnostic);
+  const damagedHeader = !!(uint8Buffer && (scanPath === 'worker' || scanPath === 'tokenizer') && reportDamagedHeader(uint8Buffer, options.onDiagnostic));
   const report = buildScanReport(scanPath, processed,
     oversizedReported ? oversizedIdCount : null, malformedReported ? malformedRecordCount : null);
+  let unreportedMessage: string | undefined;
   // Legacy listeners must see uncertainty too, including invalid counters from
   // JavaScript pre-scans and older WASM producers (PR #7632).
   if (!(preScanCountUnreported && scanPath === 'pre-scanned')) {
     const unknown = report.diagnostics.find(diagnostic => diagnostic.code === 'UNREPORTED_SCAN_COUNTS');
     if (unknown) {
+      unreportedMessage = unknown.message;
       console.warn(`[IfcParser] scan: ${unknown.message}`);
       options.onDiagnostic?.(`scan: ${unknown.message}`);
     }
   }
+  const unreadRecords = buildScanUnreadRecords({
+    oversizedIdCount, oversizedRecords, malformedRecordCount,
+    preScanCountUnreported, scanPath, damagedHeader, unreportedMessage,
+  });
   options.onScanReport?.(report);
 
   const elapsedMs = performance.now() - scanStartTime;
   options.onDiagnostic?.(`scan complete: entities=${processed} elapsed=${elapsedMs.toFixed(0)}ms`);
   options.onProgress?.({ phase: 'scanning', percent: 100 });
 
-  return { report, entityRefs, ...(entityColumns && processed > 0 && scanPath === 'pre-scanned' ? { entityColumns } : {}), processed, elapsedMs, scanPath, oversizedIdCount, malformedRecordCount };
+  return { report, entityRefs, ...(entityColumns && processed > 0 && scanPath === 'pre-scanned' ? { entityColumns } : {}), ...(unreadRecords.length ? { unreadRecords } : {}), processed, elapsedMs, scanPath, oversizedIdCount, malformedRecordCount };
 }
 
 /**

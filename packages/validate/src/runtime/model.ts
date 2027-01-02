@@ -39,6 +39,7 @@ export interface StepRecordRef {
 
 /** The part of `@ifc-lite/parser`'s `IfcDataStore` this package reads. */
 export interface StepRecordSource {
+  sourceKind?: 'step' | 'tabular';
   source: {
     decodeUtf8(start: number, end: number): string;
     byteLength?: number;
@@ -135,7 +136,8 @@ export class Model {
   get duplicateIds(): readonly number[] { return this.records.duplicateIds ?? []; }
 
   static fromDataStore(store: StepRecordSource, schema: SchemaRuntime): Model {
-    return fromSource(new Model(schema, dataStoreRecords(store)), sourceAmbiguity(store.source));
+    const ambiguity = store.sourceKind === 'tabular' ? undefined : sourceAmbiguity(store.source, { step: true });
+    return fromSource(new Model(schema, dataStoreRecords(store)), ambiguity);
   }
 
   static fromStepText(text: string, schema: SchemaRuntime): Model {

@@ -47,4 +47,30 @@ describe('a file with characters that the checks do not support yet', () => {
     expect(report.findings.length).toBeGreaterThan(0);
     expect(report.stats.instances).toBe(1);
   });
+
+  it.each(['{', 'glTF', '3D Geometry File Format 70'])('refuses prefixed STEP stores parsed by parseColumnar (%s)', async prefix => {
+    const text = prefix + file('/*/ a */').replace('#1=IFCDIRECTION((0.,0.,0.));', '#1=IFCDIRECTION((1.,0.,0.));');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer);
+    const schema = await loadSchema('IFC4');
+    for (const report of [await validateDataStore(store), validateModel(Model.fromDataStore(store, schema))]) {
+      expect(report).toMatchObject({ valid: false, findings: [], stats: { instances: 0 } });
+      expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'file', label: 'content', reason: OPEN_FILE_REASONS.slashes }]);
+    }
+  });
+
+  it('does not flag a tabular JSON store containing ISO-10303-21 as STEP ambiguity', async () => {
+    const json = JSON.stringify({ header: { id: 'x.ifcx' }, data: [{ path: 'a', attributes: { note: 'ISO-10303-21;/*/' } }] });
+    const bytes = new TextEncoder().encode(json);
+    const report = await validateDataStore({
+      sourceKind: 'tabular',
+      source: {
+        byteLength: bytes.byteLength,
+        slice: (s, e) => bytes.subarray(s, e),
+        decodeUtf8: (s, e) => new TextDecoder().decode(bytes.subarray(s, e)),
+      },
+      entityIndex: { byId: new Map() },
+    });
+    expect(report.schema).toBe('unsupported');
+    expect(report.notEvaluated).toEqual([]);
+  });
 });

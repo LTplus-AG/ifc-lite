@@ -12,6 +12,7 @@
 
 import type { ScannedEntityColumns } from './entity-refs-from-index.js';
 import type { EntityRef } from './types.js';
+import { pushUnreadRecord, type UnreadRecord } from './unread-records.js';
 
 export type RepeatedIdInput = EntityRef[] | ScannedEntityColumns;
 
@@ -187,4 +188,43 @@ export function formatRepeatedExpressIdDiagnostic(scan: RepeatedExpressIdScan): 
     ? ` (+${scan.repeatedIds.length - MAX_NAMED_REPEATED_IDS} more)`
     : '';
   return `scan: ${scan.repeatedIds.length} express ids appear more than once in the source (${shown}${more}); only each id's last record was kept, and ${scan.droppedCount} earlier record(s) were dropped.`;
+}
+
+/** Collect structured unread records for every earlier duplicate row dropped during loading. */
+export function collectRepeatedExpressIdUnreadRecords(
+  input: RepeatedIdInput,
+  scan: RepeatedExpressIdScan,
+): UnreadRecord[] {
+  const refs = Array.isArray(input) ? input : undefined;
+  const columns = Array.isArray(input) ? undefined : input;
+  const idAt = (row: number): number => (refs ? refs[row].expressId : columns!.expressIds[row]);
+  const typeAt = (row: number): string | null => {
+    const raw = refs ? refs[row].type : columns!.typeStrings[columns!.typeIndices[row]];
+    return raw ? raw.toUpperCase() : null;
+  };
+  const out: UnreadRecord[] = [];
+  const seenTypes = new Set<string>();
+  const seenPairs = new Set<string>();
+  for (const row of scan.replacedRows) {
+    const id = idAt(row);
+    const entityType = typeAt(row);
+    const reason = `Entity #${id} appears more than once in the source; only its last record was kept, and every earlier record with that id was dropped.`;
+    const pairKey = `${id}:${entityType ?? ''}`;
+    if (!seenPairs.has(pairKey)) {
+      seenPairs.add(pairKey);
+      pushUnreadRecord(out, seenTypes, { expressId: id, entityType, reason });
+    }
+    const winnerRow = scan.winnerRowById.get(id);
+    if (winnerRow !== undefined) {
+      const winnerType = typeAt(winnerRow);
+      if (winnerType !== entityType) {
+        const winnerKey = `${id}:${winnerType ?? ''}`;
+        if (!seenPairs.has(winnerKey)) {
+          seenPairs.add(winnerKey);
+          pushUnreadRecord(out, seenTypes, { expressId: id, entityType: winnerType, reason });
+        }
+      }
+    }
+  }
+  return out;
 }

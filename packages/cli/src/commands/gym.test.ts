@@ -573,3 +573,17 @@ describe('gymCommand GeometryProcessor disposal (#1959 P2 leak)', () => {
     expect(disposeSpy).not.toHaveBeenCalled();
   });
 });
+
+it('refuses unreadable ambiguous STEP input before scoring', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gym-model-'));
+  const path = join(dir, 'model.ifc');
+  await writeFile(path, `ISO-10303-21;
+HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);
+#2=IFCLOCALPLACEMENT($,$);
+/*\0*/
+ENDSEC;
+END-ISO-10303-21;`);
+  await expect(runGym(['--model', path, '--checks', 'schema'], [{ type: 'close' }])).rejects.toThrow(/NOT EVALUATED/);
+});

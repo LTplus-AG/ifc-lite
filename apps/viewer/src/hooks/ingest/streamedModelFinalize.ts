@@ -113,7 +113,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     const cacheCoordinateInfo = finalCoordinateInfo;
     const boundedPrimary = target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode;
     const cacheableGeometry = !skipsTextureCache && allGpuParametricBlobs.length === 0 && !boundedPrimary
-      && !ctx.facts.unitRefused && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && !scanOutcome.refusedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
+      && !ctx.facts.unitRefused && !skippedHungElements && !omittedTypeRecords && !dataStore.scanWarnings?.length && !scanOutcome.droppedRecords() && !scanOutcome.refusedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
     const cacheable = cachePlan.shouldCache && cacheableGeometry;
     const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
       meshes, coordinateInfo: cacheCoordinateInfo,

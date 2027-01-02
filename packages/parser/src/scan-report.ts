@@ -89,12 +89,13 @@ export function reportScanDiagnostics(scanPath: EntityScanPath, oversizedIdCount
 }
 
 /** Say that a TypeScript scan read a damaged header by its lenient rule (step-header-quotes.ts). */
-export function reportDamagedHeader(bytes: Uint8Array, onDiagnostic?: (message: string) => void): void {
-  if (readHeader(bytes) !== 'damaged') return;
+export function reportDamagedHeader(bytes: Uint8Array, onDiagnostic?: (message: string) => void): boolean {
+  if (readHeader(bytes) !== 'damaged') return false;
   const message = 'scan: the file header is damaged (an apostrophe that is not doubled, or a closing quote or ' +
     'parenthesis missing); where it ends was estimated, so entities may be missing';
   console.warn(`[IfcParser] ${message}`);
   onDiagnostic?.(message);
+  return true;
 }
 
 /** Refusal counts are non-negative safe integers, including across host boundaries. */

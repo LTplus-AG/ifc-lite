@@ -109,6 +109,7 @@ export async function validateDataStore(store: DataStoreLike, options: ValidateI
   const headerText = options.headerText ?? readHeader(store.source);
   const declared = fileSchemaIdentifiers(headerText);
   const identifiers = declared.length ? declared : store.sourceHeader?.schemaIdentifiers ?? [];
-  return validateInput(identifiers, headerText, options, sourceAmbiguity(store.source), schema =>
+  const ambiguity = store.sourceKind === 'tabular' ? undefined : sourceAmbiguity(store.source, { step: true });
+  return validateInput(identifiers, headerText, options, ambiguity, schema =>
     validateModel(new Model(schema, dataStoreRecords(store)), { ...options, headerText }));
 }

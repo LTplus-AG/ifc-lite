@@ -20,6 +20,7 @@ import { readEntityQuantities } from './current-occurrence-quantities.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import type { ColumnarEntityInput } from './columnar-entity-preparation.js';
 import type { DropCensus } from './drop-census.js';
+import type { UnreadRecord } from './unread-records.js';
 import type {
     StringTable,
     EntityTableBuilder,
@@ -78,6 +79,10 @@ export interface IfcDataStore extends IfcStoreBase {
      * is what means "the census did not run".
      */
     dropCensus?: DropCensus;
+    /** Record scan diagnostics retained for checks on this model, including worker loads. */
+    scanWarnings?: readonly string[];
+    /** Structured unread/skipped/refused record metadata for class-scoped checks. */
+    unreadRecords?: readonly UnreadRecord[];
 
     strings: StringTable;
     entities: ReturnType<EntityTableBuilder['build']>;

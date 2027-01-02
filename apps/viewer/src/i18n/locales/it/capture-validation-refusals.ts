@@ -121,5 +121,6 @@ export const captureValidationRefusalsIt: Catalogue = {
   'captureValidationRefusal.idsBcf.snapshotsNoRenderer': 'Impossibile acquisire le istantanee BCF IDS: aprire il modello nel visualizzatore 3D e riprovare.',
   'captureValidationRefusal.idsBcf.camerasNoRenderer': 'Impossibile esportare le telecamere BCF IDS: aprire il modello nel visualizzatore 3D e riprovare. I limiti completi delle entità e un renderer attivo non sono disponibili.',
   'captureValidationRefusal.idsBcf.snapshotFailed': 'Impossibile acquisire l’istantanea BCF IDS per «{title}». Tenere aperto il modello nel visualizzatore 3D e riprovare.',
+  'captureValidationRefusal.validation.modelInput': 'Modello non valutato. Impossibile leggere l’intero file. Esporta di nuovo il modello e riprova.',
   'captureValidationRefusal.validation.editedModelExportUnavailable': 'Impossibile validare il modello modificato {modelId}: l’esportazione STEP canonica delle modifiche non è disponibile.',
 };

@@ -58,8 +58,8 @@ async function run(content: string | Buffer, ...flags: string[]): Promise<{ code
 }
 
 // A deflated entry so only the unwrapped bytes contain the STEP text.
-function archive(text: string): Buffer {
-  const data = Buffer.from(text), compressed = deflateRawSync(data), name = Buffer.from('model.ifc');
+function archive(text: string, entryName = 'model.ifc'): Buffer {
+  const data = Buffer.from(text), compressed = deflateRawSync(data), name = Buffer.from(entryName);
   const local = Buffer.alloc(30);
   local.writeUInt32LE(0x04034b50);
   local.writeUInt16LE(20, 4);
@@ -131,6 +131,66 @@ describe('validate: a file with characters that the checks do not support yet', 
       expect(code).toBe(1);
       expect(out.trimStart()).toMatch(/^INVALID: /);
       expect(out).toContain('Entities: 2');
+    }
+  });
+
+  it('reports NOT EVALUATED (not UNSUPPORTED) under --express when an ambiguous file has a missing or unknown FILE_SCHEMA', async () => {
+    for (const replacement of ['', "FILE_SCHEMA(('OTHER'));"]) {
+      const content = file(`/*/ a */${PROJECT}`).replace("FILE_SCHEMA(('IFC4'));", replacement);
+      const text = await run(content, '--express');
+      expect(text.code).toBe(2);
+      expect(text.out.trimStart()).toMatch(/^NOT EVALUATED: /);
+      expect(text.out).not.toContain('UNSUPPORTED:');
+      expect(text.out).toContain('EXPRESS: not-evaluated');
+      expect(text.out).toContain(OPEN_FILE_REASONS.slashes);
+
+      const json = await run(content, '--express', '--json');
+      const summary = JSON.parse(json.out);
+      expect(json.code).toBe(2);
+      expect(summary).toMatchObject({
+        valid: false,
+        entityCount: null,
+        errors: 1,
+        express: { status: 'not-evaluated', valid: false, findings: [] },
+      });
+      expect(summary.issues).toHaveLength(1);
+      expect(summary.issues[0].message).toContain(OPEN_FILE_REASONS.slashes);
+    }
+  });
+
+  it('keeps non-STEP rejection for binary and XML inputs while preserving NOT EVALUATED for parse-throwing ambiguous STEP', async () => {
+    const png = Buffer.from('\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00', 'latin1');
+    const xml = '<?xml version="1.0"?><ifc:ifcXML>/*/</ifc:ifcXML>';
+    const xmlZip = archive(xml, 'model.ifcxml');
+
+    for (const [name, content] of [['image.png', png], ['model.ifcxml', xml], ['model.ifczip', xmlZip]] as const) {
+      const dir = mkdtempSync(join(tmpdir(), 'validate-nonstep-'));
+      dirs.push(dir);
+      const filePath = join(dir, name);
+      writeFileSync(filePath, content, typeof content === 'string' ? 'utf8' : undefined);
+
+      let out = '';
+      let err = '';
+      vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { out += String(chunk); return true; });
+      vi.spyOn(process.stderr, 'write').mockImplementation(chunk => { err += String(chunk); return true; });
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: string | number | null): never => {
+        throw new Error(`EXIT:${code}`);
+      }) as typeof process.exit);
+      await expect(validateCommand([filePath])).rejects.toThrow('EXIT:1');
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(out).toBe('');
+      expect(err).toContain('is not a valid IFC/STEP file');
+      vi.restoreAllMocks();
+
+      const express = await run(typeof content === 'string' ? content : content, '--express', '--json');
+      expect(express).toEqual({ code: 2, out: '' });
+    }
+
+    const longComment = `/*${' '.repeat(300)}*/ISO-10303-21;/*/ a */`;
+    for (const sample of ['iso-10303-21;/*/ a */', longComment, archive('iso-10303-21;/*/ a */'), archive(longComment)]) {
+      const { code, out } = await run(sample, '--json');
+      expect(code).toBe(2);
+      expect(JSON.parse(out)).toMatchObject({ valid: false, entityCount: null, issues: [{ message: OPEN_FILE_REASONS.slashes }] });
     }
   });
 });

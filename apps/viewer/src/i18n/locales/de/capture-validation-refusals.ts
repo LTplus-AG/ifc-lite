@@ -116,5 +116,6 @@ export const captureValidationRefusalsDe: Catalogue = {
   'captureValidationRefusal.idsBcf.snapshotsNoRenderer': 'IDS-BCF-Ansichtsbilder können nicht aufgenommen werden: Das Modell im 3D-Viewer öffnen und erneut versuchen.',
   'captureValidationRefusal.idsBcf.camerasNoRenderer': 'IDS-BCF-Kameras können nicht exportiert werden: Das Modell im 3D-Viewer öffnen und erneut versuchen. Vollständige Bauteilgrenzen und ein aktiver Renderer sind nicht verfügbar.',
   'captureValidationRefusal.idsBcf.snapshotFailed': 'Das IDS-BCF-Ansichtsbild für „{title}“ konnte nicht aufgenommen werden. Das Modell im 3D-Viewer geöffnet lassen und erneut versuchen.',
+  'captureValidationRefusal.validation.modelInput': 'Modell nicht geprüft. Die Datei konnte nicht vollständig gelesen werden. Das Modell erneut exportieren und die Prüfung wiederholen.',
   'captureValidationRefusal.validation.editedModelExportUnavailable': 'Das bearbeitete Modell {modelId} kann nicht geprüft werden: Der kanonische STEP-Änderungsexport ist nicht verfügbar.',
 };

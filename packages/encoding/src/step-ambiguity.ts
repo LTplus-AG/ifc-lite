@@ -70,19 +70,26 @@ function otherFormat(bytes: Uint8Array): boolean {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return true;
   if (bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46) return true;
   const start = new TextDecoder().decode(bytes.slice(0, 100)).trim();
-  return start.startsWith('{') || start.startsWith('3D Geometry File Format ');
+  if (start.startsWith('3D Geometry File Format ')) return true;
+  if (start.startsWith('{')) {
+    const after = start.slice(1).trimStart();
+    return after.length === 0 || after.startsWith('"') || after.startsWith('}');
+  }
+  return false;
 }
 
 /** Check a parsed STEP source, including readers that only provide decoded blocks. */
-export function sourceAmbiguity(source: Source): Ambiguity | undefined {
+export function sourceAmbiguity(source: Source, options?: { step?: boolean }): Ambiguity | undefined {
   const size = source.byteLength ?? Infinity;
   const blocks = function* () {
     const encoder = new TextEncoder();
-    for (let start = 0; start < size; start += BLOCK_BYTES) {
+    for (let start = 0; start < size;) {
       const end = Math.min(start + BLOCK_BYTES, size);
-      const bytes = source.slice?.(start, end) ?? encoder.encode(source.decodeUtf8?.(start, end));
-      if (!bytes.length || (start === 0 && otherFormat(bytes))) return;
+      if (end <= start) return;
+      const bytes = source.slice ? source.slice(start, end) : encoder.encode(source.decodeUtf8?.(start, end));
+      if (!bytes.length || (start === 0 && !options?.step && otherFormat(bytes))) return;
       yield bytes;
+      start += source.slice ? bytes.length : end - start;
     }
   };
   return ambiguityOf(blocks());

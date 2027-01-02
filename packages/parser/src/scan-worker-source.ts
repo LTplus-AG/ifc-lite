@@ -52,6 +52,7 @@ ${WORKER_LEXING}
   var count = 0;
   // Records refused by the express-id bound, reported back to the caller.
   var oversizedIds = 0;
+  var oversizedRecords = [];
   // 0 or 1, never a count: see malformedRecordCount in tokenizer.ts.
   var malformedRecords = 0;
   // Read by the post-loop check. Argued in tokenizer.ts's scanEntitiesFast.
@@ -130,7 +131,28 @@ ${WORKER_LEXING}
 
       // Express-id bound, tested only after '=': the same records must be
       // refused and counted as in tokenizer.ts's scanEntitiesFast, which argues it.
-      if (expressId > ${MAX_EXPRESS_ID}) { oversizedIds++; declOpen = false; continue; }
+      if (expressId > ${MAX_EXPRESS_ID}) {
+        oversizedIds++;
+        var peek = pos;
+        while (peek < len) {
+          var pc = buf[peek];
+          if (pc === 0x20 || pc === 0x09 || pc === 0x0D || pc === 0x0A || pc === 0x0C || pc === 0x0B) { peek++; }
+          else break;
+        }
+        if (opensCommentAt(peek)) { peek = skipTriviaAt(peek); }
+        var oType = null;
+        if (peek >= 0 && peek < len && isKeywordLeadByteAt(peek)) {
+          var oEnd = peek + 1;
+          while (oEnd < len) {
+            var oc = buf[oEnd];
+            if ((oc >= 0x41 && oc <= 0x5A) || (oc >= 0x61 && oc <= 0x7A) || (oc >= 0x30 && oc <= 0x39) || oc === 0x5F) oEnd++;
+            else break;
+          }
+          oType = decodeAsciiUpper(peek, oEnd);
+        }
+        oversizedRecords.push({ expressId: Number.isSafeInteger(expressId) ? expressId : null, entityType: oType });
+        declOpen = false; continue;
+      }
 
       // Skip whitespace and comments
       while (pos < len) {
@@ -331,6 +353,7 @@ ${WORKER_LEXING}
     types: types.slice(0, count),
     count: count,
     oversizedIds: oversizedIds,
+    oversizedRecords: oversizedRecords,
     malformedRecords: malformedRecords,
   }, [
     trimmedIds.buffer,

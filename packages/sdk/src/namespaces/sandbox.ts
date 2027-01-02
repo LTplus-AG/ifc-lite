@@ -118,9 +118,9 @@ async function loadSandbox(): Promise<Record<string, unknown>> {
     }
     throw cause;
   }
-  // Vite production builds replace an uninstalled optional peer dependency with
-  // an empty stand-in (`export default {}`) instead of throwing on import; an
-  // incompatible installed version would also lack `createSandbox`.
+  // A bundler may replace an uninstalled optional peer dependency with an empty
+  // stand-in instead of throwing on import; an incompatible installed version
+  // would also lack `createSandbox`.
   if (typeof mod.createSandbox !== 'function') {
     throw invalidSandboxModuleError();
   }

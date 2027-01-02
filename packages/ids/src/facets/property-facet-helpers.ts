@@ -13,7 +13,7 @@ import type {
   PropertySetInfo,
 } from '../types.js';
 import { matchConstraint } from '../constraints/index.js';
-import { ifcMeasureToXsdTypes, literalCastsUnderAnyType } from '../constraints/xsd-cast.js';
+import { ifcMeasureToXsdTypes, isNumericXsdBase, literalCastsUnderAnyType } from '../constraints/xsd-cast.js';
 import { isExpressStringOnlyMeasure } from '../constraints/express-base.js';
 import { dataTypePasses } from './property-datatype.js';
 
@@ -105,6 +105,7 @@ export function isStringOnlyValue(
 ): boolean {
   if (prop.dataType !== undefined) return isExpressStringOnlyMeasure(prop.dataType, schemaVersion);
   if (facet.dataType?.type === 'simpleValue') return isExpressStringOnlyMeasure(facet.dataType.value, schemaVersion);
+  if (facet.value && 'base' in facet.value && isNumericXsdBase(facet.value.base)) return false;
   return true;
 }
 

@@ -53,7 +53,7 @@ export function matchOneFamily(
   constraint: IDSConstraint,
   actualValue: string | number | boolean,
   ci: boolean,
-  stringOnly = false
+  stringOnly?: boolean
 ): boolean {
   switch (constraint.type) {
     case 'simpleValue':
@@ -90,6 +90,25 @@ function isCoercibleSimpleValue(constraint: IDSSimpleValue): boolean {
   return coercible;
 }
 
+const LEADING_ZERO_NUMERIC_RE = /^[+-]?0\d/;
+
+/**
+ * True when two plain strings would only match by stripping leading zeros
+ * (e.g. `"001"` vs `"1"`) and neither the caller (`stringOnly === false`)
+ * nor the restriction base (`xs:integer`, `xs:decimal`, …) declares a
+ * numeric datatype.
+ */
+function blockLeadingZeroStringCoercion(
+  expected: string,
+  actualValue: string | number | boolean,
+  stringOnly: boolean | undefined,
+  constraintBase?: string
+): boolean {
+  if (stringOnly === false || isNumericXsdBase(constraintBase)) return false;
+  if (typeof actualValue !== 'string') return false;
+  return LEADING_ZERO_NUMERIC_RE.test(actualValue) || LEADING_ZERO_NUMERIC_RE.test(expected);
+}
+
 /**
  * Match against a simple value. Tries each comparator in order:
  * string → numeric → boolean. The first decisive result wins;
@@ -99,7 +118,7 @@ function matchSimpleValue(
   constraint: IDSSimpleValue,
   actualValue: string | number | boolean,
   caseInsensitive: boolean,
-  stringOnly = false
+  stringOnly?: boolean
 ): boolean {
   const expected = constraint.value;
   const stringResult = compareString(expected, actualValue, caseInsensitive);
@@ -109,8 +128,10 @@ function matchSimpleValue(
   // A non-numeric, non-boolean literal can only match through string
   // equality — skip the comparators that would return undefined anyway.
   if (!isCoercibleSimpleValue(constraint)) return false;
-  const numericResult = compareNumeric(expected, actualValue, constraint.toleranceRule);
-  if (numericResult !== undefined) return numericResult;
+  if (!blockLeadingZeroStringCoercion(expected, actualValue, stringOnly)) {
+    const numericResult = compareNumeric(expected, actualValue, constraint.toleranceRule);
+    if (numericResult !== undefined) return numericResult;
+  }
   const booleanResult = compareBoolean(expected, actualValue);
   if (booleanResult !== undefined) return booleanResult;
   return false;
@@ -293,7 +314,7 @@ function matchEnumeration(
   constraint: IDSEnumerationConstraint,
   actualValue: string | number | boolean,
   caseInsensitive: boolean,
-  stringOnly = false
+  stringOnly?: boolean
 ): boolean {
   // O(1) fast path: a set hit is exactly the condition under which
   // `compareString` would have returned true for some value, so this
@@ -312,8 +333,10 @@ function matchEnumeration(
   return constraint.values.some((v) => {
     const stringResult = compareString(v, actualValue, caseInsensitive);
     if (stringResult !== undefined) return stringResult;
-    const numericResult = compareNumeric(v, actualValue, constraint.toleranceRule);
-    if (numericResult !== undefined) return numericResult;
+    if (!blockLeadingZeroStringCoercion(v, actualValue, stringOnly, constraint.base)) {
+      const numericResult = compareNumeric(v, actualValue, constraint.toleranceRule);
+      if (numericResult !== undefined) return numericResult;
+    }
     const booleanResult = compareBoolean(v, actualValue);
     if (booleanResult !== undefined) return booleanResult;
     return false;

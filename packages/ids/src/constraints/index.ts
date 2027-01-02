@@ -42,7 +42,7 @@ export function matchConstraint(
   }
 
   const ci = options?.caseInsensitive ?? false;
-  const stringOnly = options?.stringOnly ?? false;
+  const stringOnly = options?.stringOnly;
 
   if (!matchOneFamily(constraint, actualValue, ci, stringOnly)) return false;
 

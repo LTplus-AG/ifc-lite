@@ -107,11 +107,12 @@ const largeWalls = query
   .execute()
   .filter(w => (quantityValue(query, w.expressId, 'NetSideArea') ?? 0) > 20);
 
-// Thick slabs (>= 300mm)
+// Thick slabs (>= 300 mm in a model authored in metres: quantity values are in
+// the file's own length unit). `Qto_SlabBaseQuantities.Width` is the thickness.
 const thickSlabs = query
   .slabs()
   .execute()
-  .filter(s => (quantityValue(query, s.expressId, 'Thickness') ?? 0) >= 0.3);
+  .filter(s => (quantityValue(query, s.expressId, 'Width') ?? 0) >= 0.3);
 ```
 
 ### Spatial Queries
@@ -121,6 +122,8 @@ storey nodes (sorted by elevation), `onStorey(storeyId)` returns the elements
 contained on that storey, and `inBounds(aabb)` queries by a bounding box.
 
 ```typescript
+import { buildSpatialIndex } from '@ifc-lite/spatial';
+
 // Get all elements on ground floor (find the storey node by name first)
 const groundFloor = query.storeys.find(s => s.name === 'Ground Floor');
 const groundFloorElements = groundFloor
@@ -129,17 +132,21 @@ const groundFloorElements = groundFloor
 
 // Get elements within a bounding box.
 // `inBounds` reads `store.spatialIndex`, which processing geometry does NOT
-// set on its own -- build it first (the viewer does this via
-// `buildSpatialIndexAsync`), or this throws
+// set on its own -- build it first from the processed meshes
+// (`npm install @ifc-lite/spatial`), or this throws
 // "Spatial index not available. Geometry must be processed first."
+// The box is in the mesh frame: Y-up, not the IFC file's Z-up.
+store.spatialIndex = buildSpatialIndex(geometryResult.meshes);
 const buildingElements = query
   .inBounds({ min: [0, 0, 0], max: [100, 100, 30] })
   .execute();
 
-// Get spaces on a specific storey (filter the results by type)
+// Get spaces on a specific storey. Spaces are spatial structure, so
+// `onStorey` does not return them: follow the storey's relationships instead
+// (usually IfcRelAggregates; some exporters use containment).
 const level1 = query.storeys.find(s => s.name === 'Level 1');
 const storeySpaces = level1
-  ? query.onStorey(level1.expressId).execute().filter(e => e.type === 'IfcSpace')
+  ? [...level1.decomposes(), ...level1.contains()].filter(e => e.type === 'IfcSpace')
   : [];
 ```
 
@@ -203,19 +210,30 @@ const structuralElements = [
 ### Exclusion Patterns
 
 ```typescript
-// All elements except spaces and openings
+import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+
+// `all()` also returns spatial containers, relationships, units and styles, so
+// keep the IfcElement subtypes, minus openings and other features
 const physicalElements = query
   .all()
   .execute()
-  .filter(e =>
-    e.type !== 'IfcSpace' &&
-    e.type !== 'IfcOpeningElement'
-  );
+  .filter(e => {
+    const chain = getInheritanceChainAcrossSchemas(e.type);
+    return chain.includes('IfcElement') && !chain.includes('IfcFeatureElement');
+  });
 ```
 
 ## SQL Queries
 
 For complex analytics, use SQL:
+
+!!! warning "Where `sql()` can start"
+
+    `sql()` imports the bare specifier `@duckdb/duckdb-wasm` at runtime, which
+    bundlers do not rewrite, and needs a global `Worker`. In a plain Vite app it
+    throws "DuckDB-WASM is not available" even with the package installed (the
+    browser needs to resolve the specifier, for example through an import map),
+    and in Node it fails with `Worker is not defined`.
 
 !!! warning "`properties` and `quantities` are empty for `.ifc` input"
 
@@ -266,7 +284,7 @@ const floorAreaByStorey = await query.sql(`
     JOIN entities e ON r.target_id = e.express_id
     WHERE s.type = 'IfcBuildingStorey'
       AND e.type = 'IfcSpace'
-      AND r.rel_type = 'IfcRelContainedInSpatialStructure'
+      AND r.rel_type IN ('IfcRelAggregates', 'IfcRelContainedInSpatialStructure')
   )
   SELECT
     ss.storey_name,
@@ -415,7 +433,10 @@ const walls = query.walls().execute();
 
 // For aggregations: SQL
 const stats = await query.sql(`
-  SELECT type, COUNT(*), AVG(quantity) ...
+  SELECT type, COUNT(*) AS count
+  FROM entities
+  GROUP BY type
+  ORDER BY count DESC
 `);
 ```
 

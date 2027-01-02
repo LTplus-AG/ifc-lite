@@ -49,7 +49,7 @@ export interface CollabAttemptApis {
   /** Geometry helpers, so a local create can push its mesh blob into the room. */
   geom: CollabGeomApi;
   /** Where an element hangs in the room's tree. */
-  tree: RoomTreeApi;
+  tree: RoomTreeApi & { roomTreeRules: CollabModule['roomTreeRules'] };
 }
 
 export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
@@ -75,7 +75,7 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       declaredQuantity: collab.declaredQuantity,
       PROPERTY_TYPE_NAMES: collab.PROPERTY_TYPE_NAMES,
     },
-    tree: { setChild: collab.setChild, removeChild: collab.removeChild },
+    tree: { setChild: collab.setChild, removeChild: collab.removeChild, roomTreeRules: collab.roomTreeRules },
     placement: {
       getEntityPlacement: collab.getEntityPlacement,
       setEntityPlacement: collab.setEntityPlacement,

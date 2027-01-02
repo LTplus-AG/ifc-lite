@@ -187,6 +187,64 @@ describe('ViewerBimcollabProvider downloads through SourceHost (#15514)', () => 
     assert.equal(new TextDecoder().decode(await provider.download(context, historical)), 'PK-azure');
     for (status of [403, 404]) await assert.rejects(provider.download(context, historical), { status });
   });
+
+  it('opens a blocked-host current model when the index uses recordsFiltered and download redirects to storage (#15947)', async t => {
+    const saved = config({ serverUrl: 'https://demo.bimcollab.com/bcf' });
+    const provider = new ViewerBimcollabProvider(() => saved, relayOnlyFetch(origin));
+    const host = new SourceHost();
+    assert.equal(host.register(provider), true);
+    const context = host.createContext(provider.manifest, {});
+    const storageTarget = 'https://files.eu.bimcollab.com/models/model.ifczip?sig=signed';
+    const seenStorageAuth: Array<string | null> = [];
+    const relay = createBimcollabRelayHandler({ allowedOrigins: [origin] }, {
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        assert.equal(init?.redirect, 'manual');
+        assert.equal(init?.credentials, 'omit');
+        const auth = new Headers(init?.headers).get('authorization');
+        if (url.href === storageTarget) {
+          seenStorageAuth.push(auth);
+          return new Response('PK-redirected-model', { headers: { 'content-type': 'application/octet-stream' } });
+        }
+        assert.equal(auth, `Bearer ${saved.accessToken}`);
+        if (url.origin === 'https://demo.bimcollab.com') {
+          if (url.pathname === '/documents/api/documentapi/getdocuments') {
+            const locationId = JSON.parse(String(init?.body)).locationId as number;
+            if (locationId === 1) return Response.json({ recordsTotal: 25, recordsFiltered: 0, data: [] });
+            if (locationId === 2) {
+              return Response.json({
+                recordsTotal: 40,
+                recordsFiltered: 1,
+                data: [{
+                  id: 1, documentNumber: 'D1', allowDownload: true,
+                  attachedToLocation: { id: 2, name: 'Location' }, attachedToProject: { id: 3, name: 'Project' },
+                  attachedToProjectPhase: null, latestVersion: { id: 42, versionNumber: 4, originalFileName: 'model.ifczip' },
+                }],
+              });
+            }
+            return Response.json({ recordsTotal: 0, recordsFiltered: 0, data: [] });
+          }
+          if (url.pathname === '/documents/da/location/0/project/0/documentinstance/download/42') {
+            return new Response(null, { status: 302, headers: { location: storageTarget } });
+          }
+        }
+        assert.equal(url.origin, 'https://api.eu.bimcollab.com');
+        const base = `/spaces/${SPACE}/documents/v1/`;
+        switch (url.pathname.slice(base.length)) {
+          case 'project-structure': return Response.json({ locations: [{ locationId: 'loc', name: 'Location',
+            projects: [{ projectId: 'p', name: 'Project' }] }] });
+          case 'projects/p/documents': return Response.json([{ documentId: 'd', documentNumber: 'D1', latestVersion: version }]);
+          case 'documents/d/document-versions': return Response.json([version]);
+          case 'document-versions/v/download': return Response.json({ downloadUrl: blocked });
+          default: throw new Error(`Unexpected Documents route: ${url.pathname}`);
+        }
+      },
+    });
+    t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => relay(new Request(input, init)));
+    const bytes = await provider.download(context, { ...ref, revisionId: 'v' });
+    assert.equal(new TextDecoder().decode(bytes), 'PK-redirected-model');
+    assert.deepEqual(seenStorageAuth, [null]);
+  });
 });
 
 describe('ViewerBimcollabProvider region', () => {

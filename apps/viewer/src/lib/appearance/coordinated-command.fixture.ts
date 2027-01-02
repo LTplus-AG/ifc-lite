@@ -5,7 +5,7 @@ import '@/test/setup-dom.js';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
-import { federationRegistry, type Renderer } from '@ifc-lite/renderer';
+import { federationRegistry, Renderer } from '@ifc-lite/renderer';
 import type { MeshData, GeometryResult } from '@ifc-lite/geometry';
 import { AppearancePreviewController } from '../../../../../packages/renderer/src/appearance-preview.js';
 import { useViewerStore } from '@/store';
@@ -94,9 +94,12 @@ export async function coordinatedFixture() {
       if (failInstall === target.expressId) { failInstall = undefined; throw new Error('Scene observer refused after installation'); } },
     release: gpu => { for (const item of gpu) item.released = true; },
   });
-  const renderer = { getAppearancePreview: () => controller, requestRender() {}, getScene: () => ({
-    getMeshDataPieces: (expressId: number) => scene.get(expressId)?.parts ?? [],
-  }) } as unknown as Renderer;
+  const renderer = new Renderer(document.createElement('canvas'));
+  renderer.getAppearancePreview = () => controller;
+  renderer.requestRender = () => {};
+  const rendererScene = renderer.getScene();
+  rendererScene.getMeshDataPieces = (expressId: number) => [...(scene.get(expressId)?.parts ?? [])];
+  rendererScene.appearanceSourceMesh = (mesh: MeshData) => mesh;
   const groups = new Map(entries.map(e => [e.modelId, [{ globalId: e.globalId, modelIndex: e.modelIndex, parts: [e.after] }]]));
   const preview = new AppearancePreviewSession(renderer);
   const preparation = { steps, snapshots, validate() { for (const snapshot of snapshots.values()) snapshot.validate(); } };

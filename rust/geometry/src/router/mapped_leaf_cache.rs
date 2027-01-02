@@ -136,6 +136,8 @@ impl Shard {
             }
         }
         while self.bytes + bytes > MAX_BYTES || self.entries.len() >= MAX_ENTRIES {
+            // `MappedLeaves::insert` admits only `bytes <= MAX_BYTES`, so an empty shard never
+            // enters this loop, whatever the size of the mesh in the file.
             let (old, size) = self.order.pop_front().expect("nonempty mapped leaf cache");
             // At most one extra pass: the same lock excludes new hits.
             let entry = self.entries.get_mut(&old).expect("queued mapped leaf");

@@ -4,41 +4,36 @@ You can build extensions two ways: by hand with the CLI, or by asking the AI ass
 
 ## Quick start
 
-Scaffold a starter bundle:
+Run these commands from the parent directory. Choose a new directory name
+if `my-tool` already exists and a new output filename if `my-tool.iflx`
+already exists.
 
 ```bash
 npx @ifc-lite/cli ext init my-tool
-```
-
-This creates:
-
-```
-my-tool/
-├── manifest.json
-├── README.md
-└── src/
-    └── commands/
-        └── hello.js
-```
-
-The scaffolded `hello.js` contributes one command (`ext.starter.hello`) and returns a fixed greeting. It follows the entry-script contract as scaffolded: a plain top-level `function run(ctx)`, no `export`, no `ctx.log`/`ctx.notify` (see [Writing entry code](#writing-entry-code) - entry files allow no `export` and no `import`, and `ctx` is `{ bim }`). Validate it:
-
-```bash
 npx @ifc-lite/cli ext validate my-tool
-# ✓ my-tool is valid.
-```
-
-Pack it into a `.iflx`:
-
-```bash
+npx @ifc-lite/cli ext test my-tool
 npx @ifc-lite/cli ext pack my-tool --out my-tool.iflx
 ```
 
-Drop the `.iflx` onto the Extensions panel in the viewer.
+The scaffold contains `manifest.json`, `README.md` and
+`src/commands/hello.js`. Directory validation checks the manifest and
+referenced files. The test runs the starter command and checks that it
+returns `hello`. Expect **1 passed, 0 failed**. Packing writes
+`my-tool.iflx` next to the directory.
+
+[Import the bundle in the viewer](extensions.md#install-a-iflx-file).
+Look for `com.example.my-tool` under **Installed** and search for
+**Hello from starter** in the Command Palette. The command returns a
+string without displaying a notification. Use **Run tests** on the
+enabled extension to check the greeting.
 
 ## The manifest
 
-The manifest is the contract between your bundle and the host. Every field is hand-validated — no Zod, no runtime surprises.
+For a command that works on a loaded model, create a separate
+`fire-rating` directory. Save the following as `fire-rating/manifest.json`
+and the [handler below](#writing-entry-code) as
+`fire-rating/src/commands/check.js`. The command ID must match in
+`contributes.commands`, the toolbar button and `entry.commands`.
 
 ```json
 {
@@ -58,14 +53,14 @@ The manifest is the contract between your bundle and the host. Every field is ha
       {
         "id": "ext.fire-rating.check",
         "title": "Check fire ratings",
-        "category": "Compliance"
+        "paletteCategory": "Compliance",
+        "icon": "shield"
       }
     ],
     "toolbar": [
       {
         "command": "ext.fire-rating.check",
-        "slot": "toolbar.right",
-        "icon": "shield-check"
+        "slot": "toolbar.right"
       }
     ]
   },
@@ -73,15 +68,7 @@ The manifest is the contract between your bundle and the host. Every field is ha
     "commands": {
       "ext.fire-rating.check": "src/commands/check.js"
     }
-  },
-  "tests": [
-    {
-      "name": "marks walls missing fire rating",
-      "command": "ext.fire-rating.check",
-      "fixture": "residential-small",
-      "expect": { "jsonShape": { "missing": { "type": "number" } } }
-    }
-  ]
+  }
 }
 ```
 
@@ -97,8 +84,10 @@ The manifest is the contract between your bundle and the host. Every field is ha
 | `engines.ifcLiteSdk` | SDK range your bundle works against (`>=2.0.0`, `^2.1`, `~2.0.3`, etc.). |
 | `capabilities` | Array of capability strings (see [Capabilities](#capabilities)). |
 | `activation` | When the host should activate your bundle. Allowed forms: `onStartup`, `onModelLoad`, `onCommand:<id>`, `onLens:<id>`, `onExporter:<id>`, `onIdsValidator:<id>`, `onSchema:<v>`, `onSlot:<id>`. |
-| `contributes` | What your bundle adds to the UI. |
-| `entry` | Map from command id → JS file path. |
+| `entry` | Handler paths. Use `entry.commands` to map each command ID to its JS file. |
+
+`contributes` is optional for the manifest as a whole. To make a command
+runnable, include it in both `contributes.commands` and `entry.commands`.
 
 ### Contribution slots
 
@@ -107,14 +96,14 @@ The manifest is the contract between your bundle and the host. Every field is ha
 | Slot | What it does |
 |------|--------------|
 | `commands` | Available in the Command Palette and dispatchable from other slots. |
-| `toolbar` | Icon buttons in `toolbar.left` / `toolbar.center` / `toolbar.right`. |
+| `toolbar` | Use `toolbar.right` for a visible button. The viewer accepts `toolbar.left` and `toolbar.center` but leaves them unavailable. |
 | `dock` | Tabbed panels in `dock.left` / `dock.right` / `dock.bottom`. |
-| `contextMenu` | Items in `contextMenu.entity` / `contextMenu.canvas` / `contextMenu.tree`. |
+| `contextMenu` | Use `contextMenu.entity` or `contextMenu.canvas`. The tree placement is unavailable. |
 | `keybindings` | Keyboard shortcuts bound to a command. |
-| `lenses` | Visualisation presets registered in the lens library. |
+| `lenses` | The viewer currently marks the lens library placement unavailable. |
 | `exporters` | Custom export formats added to the export menu, the ribbon's Export group and the command palette. The file is named after the active model. |
 | `idsValidators` | Reserved custom IDS validator contribution. The viewer currently marks this placement unavailable. |
-| `statusBar` | Items in `statusBar.left` / `statusBar.right`. |
+| `statusBar` | Both `statusBar.left` and `statusBar.right` are currently unavailable. |
 | `flows` | `.flow.json` graphs shipped with the bundle, listed in the viewer's Flow panel (since #5167 Phase 4.2). Older viewers skip this key and load the rest of the extension. |
 
 #### Checking an IFC model against IDS
@@ -130,15 +119,17 @@ leaves the Data validation panel and saved report history untouched.
 #### Shipping a flow graph
 
 ```json
-"contributes": {
-  "flows": [
-    {
-      "id": "fire-rating-audit",
-      "name": "Fire rating audit",
-      "description": "Flags walls missing Pset_WallCommon.FireRating.",
-      "path": "flows/fire-rating-audit.flow.json"
-    }
-  ]
+{
+  "contributes": {
+    "flows": [
+      {
+        "id": "fire-rating-audit",
+        "name": "Fire rating audit",
+        "description": "Flags walls missing Pset_WallCommon.FireRating.",
+        "path": "flows/fire-rating-audit.flow.json"
+      }
+    ]
+  }
 }
 ```
 
@@ -224,7 +215,7 @@ async function run(ctx) {
   const missing = [];
   for (const wall of walls) {
     const fireRating = await ctx.bim.query.property(wall, 'Pset_WallCommon', 'FireRating');
-    if (!fireRating) missing.push(wall);
+    if (fireRating == null || String(fireRating).trim() === '') missing.push(wall);
   }
   // Visual feedback via the viewer.colorize capability.
   if (missing.length) {
@@ -234,13 +225,29 @@ async function run(ctx) {
 }
 ```
 
+Validate and pack from the parent directory.
+
+```bash
+npx @ifc-lite/cli ext validate fire-rating
+npx @ifc-lite/cli ext pack fire-rating --out fire-rating.iflx
+```
+
+Import the bundle, grant `model.read` and `viewer.colorize`, load an IFC
+with walls, and run **Check fire ratings** from the palette. Walls whose
+occurrence property is absent or blank turn red. The command leaves other
+colors alone. If nothing changes, inspect a wall's `Pset_WallCommon` and
+check the grants under **Installed**. This example has no declared
+manifest tests because it needs the viewer’s property and coloring methods.
+
 ### What's in `ctx`
 
 | Field | Capability gate | Notes |
 |-------|----------------|-------|
 | `ctx.bim` | All bim namespaces are reachable through `ctx.bim`. | Method calls are checked at runtime against your granted capabilities; denied calls throw `CapabilityDeniedError`. |
 
-The `ctx.bim` API mirrors the `@ifc-lite/sdk` surface. Run `ifc-lite schema` (no args) to dump the full API tree.
+Use the sandbox calling convention inside viewer extensions. For example,
+`ctx.bim.query.byType('IfcWall')` returns the wall list directly. The
+standalone SDK uses a query builder with `bim.query().byType('IfcWall').toArray()`.
 
 Viewer commands can call `await ctx.bim.network.fetch(url, options)` when the
 user granted `network.fetch:<host>`. Use an HTTPS URL for a granted host.
@@ -260,16 +267,10 @@ The sandbox runtime blocks these at execution time. The AI authoring pipeline ad
 
 ### Async handlers
 
-`run` can be `async`. The runtime captures the returned Promise's `value` so test expectations and the activation record have access:
-
-```js
-async function run(ctx) {
-  const result = await ctx.bim.query.byType('IfcWall');
-  return { count: result.length };
-}
-```
-
-The host never `await`s a long-running entry — async work runs inside the sandbox's microtask queue, and the runtime returns the Promise to the caller.
+The test runner waits for the value returned by an `async function run(ctx)`
+before applying the matchers. Return the result you want to test and
+`await` operations the result depends on. The Command Palette reports errors
+but does not display the returned value.
 
 ### Reading element bounds
 
@@ -330,23 +331,25 @@ The renderer validates the widget JSON against the DSL schema before mounting; m
 
 ## Tests
 
-Declare manifest tests so the runner can verify your bundle works. The test runner is the same path the CLI uses for `ext test` and the viewer uses for the Repair queue.
+The CLI and viewer share the manifest test runner. Each test needs a
+command declared in `contributes.commands` and mapped in `entry.commands`.
+This is the test in the starter manifest.
 
 ```json
 {
   "tests": [
     {
-      "name": "wall query returns rows",
-      "command": "ext.fire-rating.check",
-      "fixture": "residential-small",
-      "args": { "minRating": 60 },
-      "expect": {
-        "jsonShape": { "missing": { "type": "number" } }
-      }
+      "name": "returns the starter greeting",
+      "command": "ext.starter.hello",
+      "fixture": "empty-model",
+      "expect": { "regex": "^hello$" }
     }
   ]
 }
 ```
+
+Run `ext test` only on code you trust. The CLI uses an in-process JavaScript
+runner. The viewer uses a separate QuickJS sandbox.
 
 ### Matchers
 
@@ -361,23 +364,28 @@ Matchers accumulate — every failing matcher is reported in one go so you don't
 
 ### Fixtures
 
-The `fixture` field names a model the runner resolves. Out of the box:
+The CLI supplies an empty `ctx.bim` to `ext test`. Naming a fixture does
+not load a model. If the CLI reports an undefined query, check whether the
+handler needs model services. Keep CLI tests focused on handlers that can
+run without those services.
 
-- `residential-small` - 12 walls, 4 slabs, 6 doors, 8 windows, 5 spaces (IFC4)
-- `office-medium` - 120 walls, 24 slabs, 48 columns, 96 beams, 32 doors, 64 windows, 40 spaces (IFC4)
-- `empty-model` - no entities
-
-Custom fixtures can be wired by the host. From the CLI:
+The viewer's **Run tests** and **Repair** actions use synthetic fixtures.
+Choose `residential-small` (12 walls), `office-medium` (120 walls) or
+`empty-model` (no entities). These provide `query.byType` and `query.count`.
+To check real property values and colors, run the command itself on an
+open model.
 
 ```bash
-npx @ifc-lite/cli ext test ./my-bundle --bail
+npx @ifc-lite/cli ext test my-tool --bail --json
 ```
 
-Exits non-zero on any failure; `--bail` stops on first fail.
+`--bail` stops at the first failure. The CLI exits nonzero if any test
+fails or if there are no tests. For a bundle without tests, use
+`ext validate` on its directory to check references before packing.
 
 ## Forking an existing extension
 
-In the Extensions panel, click the **Fork** icon on any installed extension row. The host seeds the chat with:
+In the Extensions panel, enable the extension and click **Fork**. This requires AI chat. The host seeds the chat with:
 
 - The full manifest (in an `ifc-extension-manifest` fenced block)
 - Up to 6 bundle files, each truncated at 4,000 characters and fenced with `ifc-extension-code` / `ifc-extension-widget`
@@ -450,10 +458,10 @@ The signature commits to a canonical hash of the bundle contents + the `signedAt
     Your code references `globalThis`, `window`, `process`, `document`, or `self`. The AST walker (`validate/code.ts`) flags these during the AI authoring / repair loop (`ext validate` does not run it). Remove the reference - the sandbox runtime would block the access anyway, this just surfaces it earlier.
 
 ??? question "Manifest fails with `Command "..." is referenced but not declared`"
-    The cross-reference validator says a `toolbar` / `contextMenu` / `keybinding` contribution names a command that's not declared in `contributes.commands` or `entry.commands`. These are two different sides: `contributes.commands` declares the command's UI metadata (id, title, icon), while `entry.commands` maps the command id to its handler file. The validator only needs the id to appear in one of them, but a working command usually needs both (metadata to show it, a handler to run it). Add whichever side is missing, or remove the reference.
+    The cross-reference validator says a `toolbar` / `contextMenu` / `keybinding` contribution names a command that's not declared in `contributes.commands` or `entry.commands`. These are two different sides: `contributes.commands` declares the command's UI metadata (id, title, icon), while `entry.commands` maps the command id to its handler file. The viewer and test runner require both to run the command. Add whichever side is missing, or remove the reference.
 
 ??? question "Pack succeeds but install fails with 'entry script missing'"
-    The manifest's `entry.commands["x"]` points at a file that isn't in the bundle. Likely you didn't `git add` the file before packing. Run `ext validate` first — it cross-references entries against the bundle's file map.
+    The manifest's `entry.commands["x"]` points at a file that isn't in the bundle. Check the relative path and filename casing on disk. Run `ext validate` on the bundle directory so it can check the file map. Passing only `manifest.json` checks the manifest alone.
 
 ??? question "I want to inspect a packed `.iflx` without installing"
     `ext verify <file>.iflx` unpacks the bundle and prints its `id@version` and signature status (fingerprint and `signedAt` when signed; `--json` for machine output) without writing anything to the viewer's storage. It does not list the files or capabilities; run `ext validate` on the unpacked directory for the manifest checks.

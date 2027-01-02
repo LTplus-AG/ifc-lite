@@ -168,7 +168,7 @@ export function computeOrthogonalHeightForBaseAltitude({
   // back out or the snap lands the model that far above the target.
   const mapScale = getMapUnitScale(projectedCRS, lengthUnitScale);
   const heightShift = mapConversion
-    ? (effectiveMapConversionForGeometry(mapConversion, mapScale, coordinateInfo).orthogonalHeight
+    ? (effectiveMapConversionForGeometry(mapConversion, mapScale, coordinateInfo, lengthUnitScale).orthogonalHeight
       - mapConversion.orthogonalHeight) * mapScale
     : 0;
   const orthogonalHeightMeters = targetBaseAltitude - scaleZ * (rtcYupY + anchorY) - heightShift;
@@ -321,6 +321,7 @@ export function viewerDeltaToProjectedDeltaForGeometry(
     mapConversion,
     getMapUnitScale(projectedCRS, lengthUnitScale),
     coordinateInfo,
+    lengthUnitScale,
   );
   return viewerDeltaToProjectedDelta(deltaX, deltaZ, conversion, projectedCRS, lengthUnitScale);
 }
@@ -344,6 +345,7 @@ export function projectedDeltaToViewerDeltaForGeometry(
     mapConversion,
     getMapUnitScale(projectedCRS, lengthUnitScale),
     coordinateInfo,
+    lengthUnitScale,
   );
   return projectedDeltaToViewerDelta(
     eastingsDelta,

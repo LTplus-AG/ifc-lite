@@ -10,8 +10,8 @@ use crate::Point2;
 /// stand-in for a round window), the resulting prism had too many side
 /// triangles for the (since-deleted) BSP CSG polygon budget and the void cut
 /// fell back to an axis-aligned box, turning round windows into squares.
-/// The downsample is kept: it still makes curved void cuts dramatically
-/// cheaper on the exact kernel.
+/// The downsample is kept for the preview quality levels (#16016): it still
+/// makes curved void cuts dramatically cheaper on the exact kernel.
 ///
 /// Detect over-tessellated curves by comparing average vertex spacing to
 /// the polygon's bounding-box diagonal — anything denser than this ratio

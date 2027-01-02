@@ -42,7 +42,9 @@ export interface UseCesiumSolarParams {
   /** Changes when a DIFFERENT primitive reaches the globe, so its shadow
    *  settings are re-applied (#2583 stopped `cesiumGlbLoaded` from moving). */
   modelEpoch: number;
-  /** The context tileset, installed before the viewer reports ready. */
+  /** Changes when the buildings around the model do. */
+  contextEpoch: number;
+  /** What stands around the model: a tileset, or the open globe's buildings, which arrive late. */
   tilesetRef: RefObject<{ shadows?: unknown } | null>;
   coordinateInfo?: CoordinateInfo;
 }
@@ -65,6 +67,7 @@ export function useCesiumSolar({
   bridgeRef,
   modelRef: cesiumModelRef,
   modelEpoch: cesiumModelEpoch,
+  contextEpoch,
   tilesetRef,
   coordinateInfo,
 }: UseCesiumSolarParams): UseCesiumSolarResult {
@@ -177,6 +180,7 @@ export function useCesiumSolar({
     status, viewerRef, viewerLifetimeRef, bridgeRef, cesiumModelRef, tilesetRef,
     bridgeVersion,
     cesiumModelEpoch,
+    contextEpoch,
     solarEnabled,
     solarDateMs,
     solarClockMode,

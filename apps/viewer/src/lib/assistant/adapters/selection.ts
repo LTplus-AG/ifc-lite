@@ -148,7 +148,7 @@ function elementRow(s: ViewerState, ref: EntityRef, source: ModelSource, rich: b
     ref, relationshipLookupExpressId).relations ?? [] : [];
   const relationshipsUnavailable = relationshipPopulationUnavailable(source.store, source.view);
   const valueLimit = rich ? 32 : 12;
-  const data = effectiveElementData(ref.expressId, source.query, source.view);
+  const data = effectiveElementData(ref.expressId, source.query, source.view, undefined, source.store?.schemaVersion);
   const structuralData = source.store ? effectiveStructuralData(source.store, source.view) : null;
   const { rows: documents, membershipUnavailable: documentsUnavailable } = effectiveDocuments(source.store, ref.expressId, source.view);
   const classifications = source.classifications(ref.expressId);

@@ -111,15 +111,24 @@ export function globalPlanArmed(evt: Record<string, unknown>): boolean {
 /** The planned (job, index) pairs of one `jobs` chunk, or null when it has none. */
 export function plannedJobs(jobs: Uint32Array, planIndex: unknown): { jobIds: Uint32Array; planIndex: Uint32Array } | null {
   if (!(planIndex instanceof Uint32Array) || planIndex.length * 3 !== jobs.length) return null;
-  const ids: number[] = [];
-  const index: number[] = [];
-  for (let j = 0; j < planIndex.length; j++) {
-    if (planIndex[j] !== KEY_PLAN_NONE) {
-      ids.push(jobs[j * 3]);
-      index.push(planIndex[j]);
+  const len = planIndex.length;
+  let count = 0;
+  for (let j = 0; j < len; j++) {
+    if (planIndex[j] !== KEY_PLAN_NONE) count++;
+  }
+  if (count === 0) return null;
+  const jobIds = new Uint32Array(count);
+  const outIndex = new Uint32Array(count);
+  let w = 0;
+  for (let j = 0; j < len; j++) {
+    const p = planIndex[j];
+    if (p !== KEY_PLAN_NONE) {
+      jobIds[w] = jobs[j * 3];
+      outIndex[w] = p;
+      w++;
     }
   }
-  return ids.length > 0 ? { jobIds: Uint32Array.from(ids), planIndex: Uint32Array.from(index) } : null;
+  return { jobIds, planIndex: outIndex };
 }
 
 /** Forward a chunk's planned jobs to every worker (through the pool's setup log). */

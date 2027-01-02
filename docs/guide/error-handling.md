@@ -72,13 +72,72 @@ let api = new IfcAPI();
 try {
   const result = api.processGeometryBatch(...args); // any batch call
   // ... use result ...
+  api.clearPrePassCache();
 } catch (err) {
-  // Optional hard isolation: replace the instance.
-  api.free();
+  // Optional hard isolation: clear caches and replace the instance.
+  try {
+    api.clearPrePassCache();
+  } finally {
+    api.free();
+  }
   api = new IfcAPI();
   throw err; // or handle and continue with the fresh instance
 }
 ```
+
+## Worker timeouts and cancelling geometry streams
+
+In `@ifc-lite/geometry`, the parallel worker pool runs synchronous WASM calls and does not stop its workers automatically when you break out of `for await`. Always pass an `AbortController` `signal` when a load can be cancelled or superseded, and opt into hung-element recovery with `hungJobTimeoutMs` (`DEFAULT_HUNG_JOB_TIMEOUT_MS`) if untrusted models may stall a worker.
+
+- When recovery skips stalled elements, the stream still emits `complete`, with `event.skippedHungElements` listing the skipped `expressIds` and `byType` counts.
+- Treat any load with a non-empty `skippedHungElements` as a partial result: surface a warning and do not cache it as a complete model.
+- See [Hung elements and abandoning a stream](geometry.md#hung-elements-and-abandoning-a-stream) for the recovery thresholds and example.
+
+## WebGPU initialization and GPU device loss
+
+`renderer.init()` throws an `Error` when WebGPU cannot be initialized (`'WebGPU not available'`, `'Failed to get GPU adapter'`, or `'Failed to get WebGPU context'`). Wrap initialization in `try/catch` to show a fallback UI in browsers without WebGPU support.
+
+After initialization, the browser or GPU driver can lose the WebGPU device at any time (driver reset, tab backgrounding, VRAM pressure). Subscribe with `renderer.onDeviceLost(...)` and call `renderer.recoverDevice()` to rebuild the scene in place:
+
+```ts
+const unsubscribe = renderer.onDeviceLost(async ({ reason, message }) => {
+  console.warn(`WebGPU device lost (${reason}): ${message}`);
+  const recovery = await renderer.recoverDevice();
+  if (recovery.ok === true) {
+    // Re-upload any GPU-only transient layers listed in recovery.omissions
+    // (e.g. 'point-clouds', 'reference-images', 'line-overlays', 'symbolic-overlays').
+    if (recovery.omissions.length > 0) {
+      console.warn('Reload omitted layers:', recovery.omissions);
+    }
+    return;
+  }
+
+  // Handle typed DeviceRecoveryFailureReason outcomes explicitly:
+  switch (recovery.reason) {
+    case 'cpu-geometry-released':
+      // Register renderer.setReleasedSceneRebuild(...) or reload the model from source.
+      break;
+    case 'scene-not-settled':
+      // Retry after active streaming/transactions settle.
+      break;
+    case 'device-init-failed':
+    case 'scene-restore-failed':
+    case 'cold-restore-failed':
+      // Replacement device or GPU upload failed; retry with backoff or prompt reload.
+      break;
+    case 'unsupported-authored-meshes':
+      // Public addMesh() content has no retained CPU source; reload the scene.
+      break;
+    case 'renderer-destroyed':
+      // Expected if destroy() ran (or superseded: true if a newer init() took over).
+      break;
+    case 'not-lost':
+      break;
+  }
+});
+```
+
+Call `unsubscribe()` and `renderer.destroy()` when unmounting the viewport. For released-geometry scenes, register `renderer.setReleasedSceneRebuild(...)` so recovery can stream flat batches and instanced shards back from host storage instead of returning `cpu-geometry-released` (see [Device recovery of a released scene](rendering.md#device-recovery-of-a-released-scene)).
 
 ## Headless backend capabilities and lifetime
 

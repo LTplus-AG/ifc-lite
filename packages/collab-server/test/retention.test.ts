@@ -24,6 +24,19 @@ function touch(file: string, ageDays: number, bytes = 16) {
 }
 
 describe('retention', () => {
+  it('drops expired files before trimming by age and skips active logs in the cap pass (#13918)', () => {
+    touch('active.log', 200);
+    touch('expired.log.1', 150);
+    touch('unknown', 80);
+    for (let age = 1; age <= 64; age++) touch('snapshot-' + age + '.ifcx', age);
+    const decision = planRetention(tmpDir, { maxBytesPerRoom: 3 * 16 });
+    // The cap pass historically protects only active logs, even for unknown files.
+    expect(decision.drop.map(file => path.basename(file))).toEqual([
+      'expired.log.1', 'unknown', ...Array.from({ length: 62 }, (_, i) => 'snapshot-' + (64 - i) + '.ifcx'),
+    ]);
+    expect(decision.reclaimBytes).toBe(64 * 16);
+  });
+
   it('keeps active log; drops rotated logs older than fullLogDays', async () => {
     touch('room.log', 0); // active, never dropped
     touch('room.log.2025-01-01', 95); // rotated, beyond default 90 days

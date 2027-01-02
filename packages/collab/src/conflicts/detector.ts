@@ -22,6 +22,7 @@
  */
 
 import * as Y from 'yjs';
+import { writersInTransaction } from './transaction-writers.js';
 import {
   ENTITY_KEY,
   entitiesMap,
@@ -110,9 +111,7 @@ export function createConflictDetector(
   relationshipsMap(doc);
   geometryMap(doc);
 
-  const flag = (info: PathInfo, writers: PendingWrite[]) => {
-    const contributors = Array.from(new Set(writers.map((w) => w.client)));
-    if (contributors.length < 2) return;
+  const flag = (info: PathInfo, contributors: number[]) => {
     const event: ConflictEvent = {
       kind: info.kind,
       path: info.path,
@@ -128,16 +127,35 @@ export function createConflictDetector(
     if (client < 0) return;
     const key = `${info.kind}|${info.path}|${info.field ?? ''}`;
     const now = Date.now();
-    const arr = (recentWrites.get(key) ?? []).filter((w) => now - w.at < windowMs);
-    arr.push({ client, at: now });
-    recentWrites.set(key, arr);
-    if (arr.length >= 2) flag(info, arr);
+    let writes = recentWrites.get(key);
+    if (!writes) recentWrites.set(key, writes = []);
+    // Compact in arrival order. A, B, A must stay separate: after the
+    // first A expires the order becomes B, A.
+    let kept = 0;
+    let hasOther = false;
+    for (const write of writes) {
+      if (now - write.at < windowMs) {
+        writes[kept++] = write;
+        if (write.client !== client) hasOther = true;
+      }
+    }
+    writes.length = kept;
+    // Adjacent writes by one author have just one position in that order.
+    // The greatest timestamp survives as long as any of them would, even
+    // if the wall clock moved backwards.
+    const last = writes.at(-1);
+    if (last?.client === client) last.at = Math.max(last.at, now);
+    else writes.push({ client, at: now });
+    if (hasOther) {
+      const contributors = new Set<number>();
+      for (const write of writes) contributors.add(write.client);
+      flag(info, Array.from(contributors));
+    }
   };
 
   const onAfterTransaction = (tr: Y.Transaction) => {
     if (tr.changed.size === 0) return;
-    const writers = writersInTransaction(tr);
-    const fallback = tr.local ? doc.clientID : guessRemoteClient(tr);
+    const { writers, fallback } = writersInTransaction(tr);
 
     for (const [type, keys] of tr.changed.entries()) {
       const top = topLevelKey(type);
@@ -160,14 +178,18 @@ export function createConflictDetector(
         // batched went unreported while the same edits delivered one per
         // transaction were flagged (#5215). A delete inserts no struct, so it
         // alone falls back to the transaction-level guess.
-        const clients = writers.get(type)?.get(key) ?? [fallback];
-        for (const client of clients) record(info, client);
+        const clients = writers.get(type)?.get(key) ?? fallback;
+        if (typeof clients === 'number') record(info, clients);
+        else for (const client of clients) record(info, client);
       }
     }
 
     const cutoff = Date.now() - windowMs * 4;
-    while (conflicts.length > 0 && conflicts[0].detectedAt < cutoff) {
-      conflicts.shift();
+    let expired = 0;
+    while (expired < conflicts.length && conflicts[expired].detectedAt < cutoff) expired++;
+    if (expired > 0) {
+      conflicts.copyWithin(0, expired);
+      conflicts.length -= expired;
     }
   };
 
@@ -335,61 +357,4 @@ function classify(
   }
 
   return null;
-}
-
-/**
- * The clients that inserted each (parent type, key) in `tr`, read off the
- * structs the transaction added: for every client whose clock advanced, the
- * items from its `beforeState` clock onward are exactly this transaction's
- * insertions (a struct store is clock-ordered per client, so the scan walks
- * back from the tail and stops at the first older struct). Cost is the
- * transaction's size, not the document's or a key's history. A map write is
- * keyed by its `parentSub`; an array insertion by `null`, matching the `null`
- * key `Transaction.changed` reports for array-shaped changes.
- */
-function writersInTransaction(
-  tr: Y.Transaction,
-): Map<object, Map<string | null, number[]>> {
-  const out = new Map<object, Map<string | null, number[]>>();
-  for (const [client, after] of tr.afterState) {
-    const before = tr.beforeState.get(client) ?? 0;
-    if (after <= before) continue;
-    const structs = tr.doc.store.clients.get(client) ?? [];
-    for (let i = structs.length - 1; i >= 0; i--) {
-      const struct = structs[i];
-      if (struct.id.clock + struct.length <= before) break;
-      if (!(struct instanceof Y.Item) || !(struct.parent instanceof Y.AbstractType)) continue;
-      const byKey = out.get(struct.parent) ?? new Map<string | null, number[]>();
-      out.set(struct.parent, byKey);
-      const key = struct.parentSub;
-      const clients = byKey.get(key) ?? [];
-      if (!clients.includes(client)) clients.push(client);
-      byKey.set(key, clients);
-    }
-  }
-  return out;
-}
-
-/**
- * Best-effort attribution of a remote transaction to a clientID, used only
- * for a change that inserted no struct (a delete), where
- * `writersInTransaction` has nothing to read.
- *
- * Yjs doesn't carry "the client that authored this transaction" directly;
- * it carries per-struct clientIDs in the `afterState`/`beforeState`
- * vectors. We pick the client whose clock advanced the furthest. Ties
- * are rare and harmless — the conflict UI surfaces all contributors.
- */
-function guessRemoteClient(tr: Y.Transaction): number {
-  let bestClient = -1;
-  let bestDelta = 0;
-  for (const [client, after] of tr.afterState) {
-    const before = tr.beforeState.get(client) ?? 0;
-    const delta = after - before;
-    if (delta > bestDelta) {
-      bestDelta = delta;
-      bestClient = client;
-    }
-  }
-  return bestClient;
 }

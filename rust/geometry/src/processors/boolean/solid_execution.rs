@@ -37,13 +37,15 @@ impl SolidBooleanPlan {
     /// the file describes nothing here, like `INTERSECTION(B, C)` of two solids
     /// apart (#14799). The second needs certain operands that prove it by
     /// themselves; the kernel's empty result does not.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn evaluate(
         self,
         recorder: &BooleanClippingProcessor,
         first: Mesh,
         second: Mesh,
         second_explained: bool,
-        certain: impl FnOnce() -> bool,
+        exact: u8,
+        certain: &dyn Fn() -> bool,
     ) -> Result<(Mesh, bool)> {
         if second.is_empty() {
             recorder.record_empty_operand(self.operator, second_explained);
@@ -89,7 +91,7 @@ impl SolidBooleanPlan {
         recorder.absorb_failures(clipper.take_failures());
         let mesh = result?;
         let authored = mesh.is_empty() && !recorder.lost_since(mark) && certain()
-            && leaves_nothing(&first, &second, self.operator);
+            && leaves_nothing(&first, &second, self.operator, exact);
         Ok((mesh, authored))
     }
 }

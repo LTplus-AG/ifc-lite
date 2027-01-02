@@ -54,6 +54,12 @@ function comparePrecedence(a, b) {
   return Math.sign(x.length - y.length);
 }
 
+// Recovery only recognizes two stable versions with unambiguous precedence.
+export function isStableDowngrade(from, to) {
+  const [a, b] = [from, to].map((v) => (typeof v === 'string' ? SEMVER.exec(v) : null));
+  return Boolean(a && b && !a[4] && !b[4] && comparePrecedence(a, b) > 0);
+}
+
 /**
  * `version` must move, and nothing else may. Internal dependencies use
  * `workspace:` specifiers and .changeset/config.json sets

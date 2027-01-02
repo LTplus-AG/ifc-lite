@@ -42,8 +42,11 @@ coefficients and traversal identities.
 
 `readExportScene(layers)` gives an exporter what a composed file holds: spatial
 nodes, elements, product types, checked geometry, stated IFC attributes, typed
-values, catalogue entries, ports and materials, with a list of what it left out. `exportParametricIfcx` in `@ifc-lite/create` writes
-the result as IFC4 or IFC4.3.
+values, catalogue entries, ports and materials, with a list of what it left out.
+`readEvaluatedExportScene(layers, evaluator)` adds the extruded and revolved solids
+that the definitions evaluate to. `ifcxParamEvaluator` makes the evaluator of the
+package `ifcx-param`, which this package does not depend on. `exportParametricIfcx`
+in `@ifc-lite/create` writes the result as IFC4 or IFC4.3.
 
 ## Auto-detect format
 
@@ -103,6 +106,14 @@ containing the **complete** current spatial edge set (`sourceId`, `targetId`,
 `relationshipType`). The writer uses those edges to build `children` and raises
 an error if it detects such an edit without them. `applyMutations: false` uses
 the parsed hierarchy.
+
+## Edit a parametric draft
+
+Use `viewParamDraft(content, paths)` to preview occurrences and
+`await applyParamDraftOps(content, ops, host)` to prepare an atomic draft update.
+Pass a `ParamWriterHost` for placement and input changes. Moving or deleting an
+occurrence needs only the layer stack and draft. The caller checks the revision
+and applies the result. See the [draft guide](../../docs/guide/exporting.md#editing-parametric-ifcx-objects-in-a-draft).
 
 ## Other exports
 

@@ -24,6 +24,7 @@ export function formaAdapter(command: string, fetcher = fetch, maxBytes = 512 * 
       const elements: Record<string, Record<string, unknown>> = Object.create(null);
       const blobs: Record<string, string> = Object.create(null);
       const pending = [ref.revisionId]; const queued = new Set(pending);
+      let blobIndex = 0;
       let bytes = 0;
       let metadataBytes = Buffer.byteLength(JSON.stringify(site));
       while (pending.length) {
@@ -64,8 +65,9 @@ export function formaAdapter(command: string, fetcher = fetch, maxBytes = 512 * 
             if (!response.ok) throw new ServiceError(502, 'blob-failed', 'The Forma mesh could not be downloaded.');
             const data = new Uint8Array(await boundedResponse(response, maxBytes - bytes, controller).arrayBuffer());
             bytes += data.byteLength;
-            const name = `blob-${Object.keys(blobs).length}.glb`;
+            const name = `blob-${blobIndex}.glb`;
             await writeFile(join(directory, name), data, { mode: 0o600 }); blobs[blobKey] = name;
+            blobIndex++;
           }
         }
       }

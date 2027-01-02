@@ -218,6 +218,15 @@ export function applyStylesInStore(
   const schema = options.schema ?? store.schemaVersion;
   const read = createStyleEntityReader(store, editor);
   const styledBy = indexExistingStyles(store, editor, read);
+  const repIndexByType = new Map<string, number | null>();
+  const repIndexFor = (typeName: string): number | null => {
+    let idx = repIndexByType.get(typeName);
+    if (idx === undefined) {
+      idx = attributeIndex(typeName, 'Representation');
+      repIndexByType.set(typeName, idx);
+    }
+    return idx;
+  };
 
   const results = batches.map(batch => {
     const items = new Set<number>();
@@ -228,7 +237,7 @@ export function applyStylesInStore(
       // every occurrence after the first "geometry-less" whenever a type's
       // occurrences share one mapped representation — which is most of them.
       const entity = read(product);
-      const repIndex = entity ? attributeIndex(entity.type, 'Representation') : null;
+      const repIndex = entity ? repIndexFor(entity.type) : null;
       const representation = repIndex === null
         ? null
         : asRef(entity?.attributes[repIndex]);
@@ -267,7 +276,12 @@ export function applyStylesInStore(
     const chain: AuthoredChain = {
       styleId: style.surfaceStyleId, chainIds: style.chainIds, styledItemIds: [],
     };
-    authoredChains.set(editor, [...(authoredChains.get(editor) ?? []), chain]);
+    let chains = authoredChains.get(editor);
+    if (!chains) {
+      chains = [];
+      authoredChains.set(editor, chains);
+    }
+    chains.push(chain);
 
     const styledItemIds: number[] = [];
     const replacedStyledItemIds: number[] = [];
@@ -297,9 +311,9 @@ export function applyStylesInStore(
 
   // A styled item can be replaced after its batch returned — by a later batch,
   // or by a later call entirely. Report what is actually still in the file.
-  const live = new Set(editor.getNewEntities().map(e => e.expressId));
+  const hasNewEntity = hasNewEntityCheck(editor);
   return results.map(result => {
-    const surviving = result.styledItemIds.filter(id => live.has(id));
+    const surviving = result.styledItemIds.filter(hasNewEntity);
     if (surviving.length === result.styledItemIds.length) return result;
     return {
       ...result,
@@ -307,6 +321,13 @@ export function applyStylesInStore(
       surfaceStyleId: surviving.length === 0 ? null : result.surfaceStyleId,
     };
   });
+}
+
+function hasNewEntityCheck(editor: StoreEditor): (id: number) => boolean {
+  const view = typeof editor.getMutationView === 'function' ? editor.getMutationView() : undefined;
+  return view && typeof view.hasNewEntity === 'function'
+    ? (id: number) => view.hasNewEntity(id)
+    : (id: number) => editor.getNewEntity(id) !== null;
 }
 
 /**
@@ -353,9 +374,10 @@ function sweepAuthoredChains(editor: StoreEditor): void {
   const chains = authoredChains.get(editor);
   if (!chains || chains.length === 0) return;
 
+  const hasNewEntity = hasNewEntityCheck(editor);
   const surviving: AuthoredChain[] = [];
   for (const chain of chains) {
-    if (chain.styledItemIds.some(id => editor.getNewEntity(id) !== null)) {
+    if (chain.styledItemIds.some(hasNewEntity)) {
       surviving.push(chain);
       continue;
     }

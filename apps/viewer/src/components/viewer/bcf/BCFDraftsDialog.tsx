@@ -23,6 +23,7 @@ import { DraftArchiveError, exportDraftArchive, importDraftArchive } from '@/lib
 import { mergeDraftTopics } from '@/lib/bcf-drafts/draft-edit';
 import { adoptImportedBatches, bcfDraftLibrary, saveDraftBatch, useBcfDraftLibrary } from '@/lib/bcf-drafts/draft-library';
 import type { DraftBatch } from '@/lib/bcf-drafts/draft-types';
+import { bcfTopicNumber } from '@/lib/bcf-topic-number';
 import { sameTarget } from '@/lib/bcf-publication/outbox-dispatch';
 import { bcfOutboxLibrary, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { ContentStorageNotice } from '../ContentStorageNotice';
@@ -122,7 +123,7 @@ export function BCFDraftsDialog({ open, onOpenChange }: { open: boolean; onOpenC
   };
   const publicationOf = (guid: string) => {
     const create = record?.entries.find(entry => entry.operation === 'createTopic' && entry.topicGuid === guid);
-    return create ? t(`bcfDrafts.topic.publication.${create.state}`, { guid: create.receipt?.remoteGuid ?? '' }) : undefined;
+    return create ? t(`bcfDrafts.topic.publication.${create.state}`, { guid: [create.receipt && bcfTopicNumber(create.receipt), create.receipt?.remoteGuid].filter(Boolean).join(' · ') }) : undefined;
   };
 
   const hasStorageProblem = (status: typeof library.status) => status.phase === 'unavailable'

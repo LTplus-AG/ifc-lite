@@ -21,6 +21,14 @@ interface ShadowMeshSources {
   meshes?: readonly Pick<Mesh, MeshFields | 'hydrated' | 'transform' | 'rteOrigin'>[];
 }
 
+/** Shared identity model matrix for origin-only shadow draws (`packShadowDrawUniforms` always reads `origin`). */
+export const IDENTITY_MODEL_MATRIX = new Float32Array([
+  1, 0, 0, 0,
+  0, 1, 0, 0,
+  0, 0, 1, 0,
+  0, 0, 0, 1,
+]);
+
 /**
  * Column-major model matrix for a per-batch/per-mesh local frame: identity
  * rotation with the origin in the translation column, matching how the main
@@ -60,7 +68,7 @@ export function appendMeshShadowDraws(
       vertexBuffer: tm.vertexBuffer,
       indexBuffer: tm.indexBuffer,
       indexCount: tm.indexCount,
-      model: originModelMatrix(tm.origin),
+      model: IDENTITY_MODEL_MATRIX,
       origin: tm.origin,
     });
   }

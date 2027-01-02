@@ -7,15 +7,32 @@ import { resolveEffectiveEntityRecord, type IfcAttributeValue } from '@ifc-lite/
 import { writtenAttributeEdits } from './effective-index-refs.js';
 import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index.js';
 import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
+import { readStepSlots, unwrapStepListSlot } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { forEachExpressRef } from './step-ref-scan.js';
 import type { ExportPass } from './step-export-types.js';
-import { getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
+import { entityLineText, getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
 
 const MEMBER_ATTRIBUTE = new Map([
   ['IFCPROPERTYSET', { name: 'HasProperties', slot: 4 }],
   ['IFCELEMENTQUANTITY', { name: 'Quantities', slot: 5 }],
+  ['IFCCOMPLEXPROPERTY', { name: 'HasProperties', slot: 3 }],
+  ['IFCPHYSICALCOMPLEXQUANTITY', { name: 'HasQuantities', slot: 2 }],
 ]);
+
+function memberIdsAtSlot(ctx: PropertySetContext, id: number, slot: number): number[] {
+  const line = entityLineText(ctx, id);
+  const record = line === null ? null : readStepSlots(line);
+  const raw = record?.slots[slot];
+  const list = raw === undefined ? null : unwrapStepListSlot(raw);
+  if (!list) return [];
+  const ids: number[] = [];
+  forEachExpressRef(list.body, refId => {
+    ids.push(refId);
+    return false;
+  });
+  return ids;
+}
 
 function memberIds(
   ctx: PropertySetContext,
@@ -53,7 +70,9 @@ function memberIds(
 
   // An unedited list can only come from a source record in this layout.
   if (effective.get(id)?.type.toUpperCase() !== type) return [];
-  return getPropertyIdsInSet(ctx, id);
+  return type === 'IFCPHYSICALCOMPLEXQUANTITY'
+    ? memberIdsAtSlot(ctx, id, member.slot)
+    : getPropertyIdsInSet(ctx, id);
 }
 
 /** Undo atom skips only for containers that will actually be emitted. */
@@ -65,12 +84,31 @@ export function* retainSharedAtoms(
 ): Generator<void, void> {
   let processed = 0;
   if (skipIds.size === 0) return;
+  const pending: Array<{ id: number; type: string }> = [];
+  const queued = new Set<number>();
   for (const type of MEMBER_ATTRIBUTE.keys()) {
     for (const containerId of effective.byType.get(type) ?? []) {
       if ((++processed & 127) === 0) yield;
       if (skipIds.has(containerId)) continue;
       if (allowedEntityIds !== null && !allowedEntityIds.has(containerId)) continue;
-      for (const atomId of memberIds(ctx, effective, containerId, type)) skipIds.delete(atomId);
+      if (!queued.has(containerId)) {
+        queued.add(containerId);
+        pending.push({ id: containerId, type });
+      }
+    }
+  }
+  for (let read = 0; read < pending.length; read++) {
+    if ((++processed & 127) === 0) yield;
+    const { id: containerId, type } = pending[read];
+    for (const atomId of memberIds(ctx, effective, containerId, type)) {
+      skipIds.delete(atomId);
+      if (queued.has(atomId)) continue;
+      if (allowedEntityIds !== null && !allowedEntityIds.has(atomId)) continue;
+      const memberType = effective.typeOf(atomId)?.toUpperCase();
+      if (memberType && MEMBER_ATTRIBUTE.has(memberType)) {
+        queued.add(atomId);
+        pending.push({ id: atomId, type: memberType });
+      }
     }
   }
 }

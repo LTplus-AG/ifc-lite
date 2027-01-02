@@ -38,7 +38,7 @@ export function declaredPlaneAngleToRadians(
     const scale = unit?.type === 'IFCSIUNIT' ? siPrefixScale(enumAt(unit, 2), prefix => onUnknownPrefix(prefix, ref))
       : unit?.type === 'IFCCONVERSIONBASEDUNIT' && factor !== undefined
         ? conversionFactorScale(read, factor, 'PLANEANGLEUNIT', onUnknownPrefix) : undefined;
-    if (scale === undefined) continue;
+    if (typeof scale !== 'number') continue;
     if (report !== undefined) onDiagnostic?.(report);
     return scale;
   }

@@ -52,7 +52,7 @@ const mapUnitScale = (frame: HeightFrame) => resolveMapUnitToMetreScale(frame[1]
 export function viewerUpScaleForGeometry(...frame: HeightFrame): number {
   const [conversion, , lengthUnitScale, coordinateInfo] = frame;
   const mapScale = mapUnitScale(frame);
-  const guarded = effectiveMapConversionForGeometry(conversion, mapScale, coordinateInfo);
+  const guarded = effectiveMapConversionForGeometry(conversion, mapScale, coordinateInfo, lengthUnitScale);
   return getEffectiveAxisScales(guarded, mapScale, lengthUnitScale).z;
 }
 

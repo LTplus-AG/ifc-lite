@@ -12,21 +12,38 @@ npm install @ifc-lite/renderer
 
 ```typescript
 import { Renderer } from '@ifc-lite/renderer';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
 const renderer = new Renderer(canvas);
-const geometry = new GeometryProcessor();
+const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
 await Promise.all([renderer.init(), geometry.init()]);
 
-const meshes = [];
-for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
-  if (event.type === 'batch') meshes.push(...event.meshes);
+try {
+  const meshes: MeshData[] = [];
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'batch') meshes.push(...event.meshes);
+  }
+  // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+  const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+  const model = selectModelMeshes(meshes) // without type geometry
+    .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+  renderer.loadGeometry(model);
+  renderer.fitToView();
+  renderer.render();
+} finally {
+  geometry.dispose();
 }
-renderer.loadGeometry(meshes);
-renderer.requestRender();
+// Call renderer.destroy() when unmounting the canvas.
 ```
 
-`loadGeometry()` accepts a `GeometryResult` from `@ifc-lite/geometry` or a raw `MeshData[]`. The renderer keeps geometry in GPU buffers; subsequent `requestRender()` calls coalesce into a single frame.
+Three details in this example decide what you see:
+
+- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `selectModelMeshes()` leaves these shapes out. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
+
+`loadGeometry()` accepts a `GeometryResult` from `@ifc-lite/geometry` or a raw `MeshData[]`. The renderer keeps geometry in GPU buffers. `render()` draws one frame. In an animation loop, call `requestRender()` on changes and draw when `consumeRenderRequest()` returns true: several requests then become one frame.
 
 Camera zoom refuses a step that would move the eye or target outside the renderer's supported source-coordinate envelope (±1,000,000,000 metres per axis). The previous pose, cursor anchor and orbit pivot remain intact, so reversing the gesture works. If another control has already moved outside the envelope, zoom may recover incrementally: each accepted step must strictly reduce the largest absolute eye/target coordinate until the pose is supported again. This applies to ordinary, cursor-anchored, fast, surface and inertial zoom. Orthographic zoom keeps its existing scale behavior while its cursor translation observes the same coordinate boundary.
 
@@ -171,15 +188,11 @@ if (owner) {
 }
 ```
 
-## API
+Call `federationRegistry.clear()` when unloading or replacing a session's models so stale ID ranges do not persist across loads.
 
-See the [Rendering Guide](https://ifclite.dev/docs/guide/rendering/) and [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-literenderer).
+## Registered raster references
 
-## License
-
-[MPL-2.0](../../LICENSE)
-
-Registered raster references are available through `renderer.getReferenceImages()`; see the [rendering guide](../../docs/guide/rendering.md#registered-raster-references) for identity, coordinates, resource ownership and picking.
+Registered raster references are available through `renderer.getReferenceImages()`; see the [rendering guide](https://ifclite.dev/docs/guide/rendering/#registered-raster-references) for identity, coordinates, resource ownership and picking.
 
 ### Exact surface tools and clipping
 
@@ -273,3 +286,11 @@ can combine BIM/context and later selection/partial caches or texture attachment
 can allocate outside import admission; those derived allocations still need
 renderer ownership attribution before a whole-session context GPU hard-cap claim
 is justified. No device-wide allocator interception or BIM eviction is used.
+
+## API
+
+See the [Rendering Guide](https://ifclite.dev/docs/guide/rendering/) and [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-literenderer).
+
+## License
+
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

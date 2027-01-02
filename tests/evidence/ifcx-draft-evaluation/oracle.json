@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Drop the digest of a package used by a definition table from the stored bake.",
+  "key": "packages/ifcx/src/param/writer/bake-occurrence.ts",
+  "mutation": "tests/evidence/ifcx-draft-evaluation/regression.oracle.patch",
+  "test": "packages/ifcx/src/param/writer/evaluated.test.ts"
+}

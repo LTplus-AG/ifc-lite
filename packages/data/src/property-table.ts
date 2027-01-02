@@ -154,8 +154,11 @@ export class PropertyTableBuilder {
           break;
         }
         case PropertyValueType.Integer:
-          if (row.value === null) writeNullNumber({ valueReal, valueString }, i);
-          else writeIntegerColumns({ valueInt, valueReal, valueString }, i, row.value, this.strings);
+          if (row.value === null || (typeof row.value === 'number' && !Number.isFinite(row.value))) {
+            writeNullNumber({ valueReal, valueString }, i);
+          } else {
+            writeIntegerColumns({ valueInt, valueReal, valueString }, i, row.value, this.strings);
+          }
           break;
         case PropertyValueType.Boolean:
         case PropertyValueType.Logical:
@@ -231,6 +234,16 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
     unitId,
     dataType,
   } = columns;
+
+  const minLen = Math.min(
+    entityId.length, psetName.length, psetGlobalId.length, propName.length,
+    propType.length, valueString.length, valueReal.length, valueInt.length,
+    valueBool.length, unitId.length,
+    dataType ? dataType.length : count,
+  );
+  if (!Number.isInteger(count) || count < 0 || count > minLen) {
+    throw new RangeError(`Invalid PropertyTable column count: ${count}`);
+  }
 
   const entityIndex = new Map<number, number[]>();
   const psetIndex = new Map<number, number[]>();

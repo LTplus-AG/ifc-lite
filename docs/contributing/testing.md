@@ -1,6 +1,7 @@
 # Testing
 
-Guide to testing IFClite.
+Run commands from the repository root after [installing dependencies](setup.md#2-install-dependencies).
+Start with a focused test, then run the suites relevant to your change.
 
 ## Overview
 
@@ -30,8 +31,9 @@ flowchart TB
 
 ### Test Suites
 
-The root `package.json` wires up these suites (most need fixtures, fetched
-once with `pnpm fixtures`):
+Use `pnpm fixtures` to download the model corpus and `pnpm fixtures:check`
+to verify it locally. For one fixture, pass the same manifest path to both
+commands. Some tests skip when their input is absent.
 
 | Command | What it runs |
 |---------|--------------|
@@ -41,25 +43,60 @@ once with `pnpm fixtures`):
 | `pnpm test:packed` | Fresh external npm install from local tarballs; installed declarations, headless roundtrip, lifecycle, real WASM geometry and a Vite worker/WASM bundle |
 | `pnpm test:integration` | Cross-package integration pipeline (`tests/integration.test.ts`) |
 | `pnpm test:api` | Server API tests (`tests/api/`) |
-| `pnpm test:wasm-contract` | Real WASM boundary contract tests (run `pnpm build:wasm` first, or it skips) |
+| `pnpm test:wasm-contract` | [Real WASM checks](#real-wasm-checks) against built packages and runtime artifacts |
 | `pnpm test:ids-corpus` | IDS validation corpus |
 | `cargo test --workspace` | All Rust tests (run from the repo root) |
 
 ### TypeScript Tests
 
+The root test command lets Turbo build the selected package and its
+dependencies. The parser uses Vitest. Arguments after `--` go to the
+package runner.
+
 ```bash
-# Run all TypeScript tests
-pnpm test
-
-# Run one package through the dependency graph
-pnpm test --filter=@ifc-lite/parser --concurrency=2 -- --maxWorkers=2
-
-# Run one regression file
-pnpm test --filter=@ifc-lite/parser --concurrency=2 -- parse-model.test --maxWorkers=2
-
-# Watch mode through the same graph
-pnpm test --filter=@ifc-lite/parser -- --watch
+pnpm fixtures ara3d/AC20-FZK-Haus.ifc
+pnpm fixtures:check ara3d/AC20-FZK-Haus.ifc
+pnpm test --filter=@ifc-lite/parser -- src/parse-model.test.ts
 ```
+
+Look for `src/parse-model.test.ts` in the results. The ArchiCAD case checks
+for IFC4, at least one door and complete record coverage. If it skips, verify
+the fixture path above. To widen the run, drop the file argument and then
+the package filter.
+
+```bash
+pnpm test --filter=@ifc-lite/parser
+pnpm test
+```
+
+The viewer uses Node's test runner. Its package script selects file paths
+with the `TEST_PATTERN` regular expression. See the
+[BCF example](#local-bcf-publication-peer) for a single-file run.
+
+### Real WASM checks
+
+The contract runner imports compiled packages, including the renderer,
+and loads the engine's JavaScript and WASM files. For a source change, run
+these steps with rustup and `wasm-pack` installed in a POSIX shell.
+
+```bash
+pnpm fixtures
+pnpm fixtures:check
+pnpm build
+IFC_LITE_REQUIRE_FRESH_WASM=1 pnpm build:wasm
+pnpm test:wasm-contract
+```
+
+The explicit rebuild after the workspace build requires fresh output even
+when an older engine exists. Check for a `Results:` line with executed
+tests, zero failures and the skip count. Investigate any skips before
+claiming coverage.
+
+| Outcome | Recovery |
+|---------|----------|
+| `wasm runtime missing` followed by `Skipping.` | The command exits successfully before running contracts. Check for both `ifc-lite.js` and `ifc-lite_bg.wasm` under `packages/wasm/pkg/`, then [rebuild the runtime](setup.md#wasm-build-fails). |
+| Import error under a package's `dist/` | Run the workspace build. Building WASM alone does not compile the TypeScript dependencies. |
+| `IFC-backed WASM contracts` skipped | Run `pnpm fixtures buildingsmart/column-straight-rectangle-tessellation.ifc` and repeat the contract command. Other fixture warnings identify separate gaps. |
 
 ### Browser-rendered viewer tests
 
@@ -94,10 +131,11 @@ The check removes its temporary installation on success or failure. Capture its 
 
 Run `pnpm dev:bcf-test-server` from the repository root for a controlled local BCF API peer. It prints its loopback URL, synthetic token and project ID. In the viewer's BCF server connection form, choose a custom URL and the access-token sign-in method, then load the printed project. Use a local viewer origin (`localhost` or `127.0.0.1`); the peer does not allow other browser origins. It holds only in-memory test data and discards that data on shutdown.
 
-Run its integration acceptance through root Turbo:
+The automated test starts its own local peer. Run it in a POSIX shell with
+the [viewer runtime](setup.md#4-build-all-packages) available.
 
 ```bash
-TEST_PATTERN='bcf-server.publication' pnpm test --filter=@ifc-lite/viewer --only --env-mode=loose
+TEST_PATTERN='^src/services/bcf-server[.]publication[.]test[.]ts$' pnpm test --filter=@ifc-lite/viewer
 ```
 
 The suite uses actual HTTP requests through the native viewer connector and BCF client. It covers creation/update, human comments, viewpoints referencing a parsed committed SketchUp IFC model, project pull and BCF archive roundtrip, vocabulary rejection, permission loss, and a connection closed after a committed write. This is controlled-peer evidence, not vendor conformance.
@@ -115,12 +153,13 @@ cargo test --workspace
 # Run specific crate
 cargo test -p ifc-lite-core
 
-# Run specific test
-cargo test parse_entity
-
-# With output
-cargo test -- --nocapture
+# Run one integration test by exact name and show its output
+cargo test -p ifc-lite-core --test malformed_input truncated_missing_close_paren_is_err -- --exact --nocapture
 ```
+
+For the focused command, confirm that one test passed. If Cargo reports
+zero tests, check the name in `rust/core/tests/malformed_input.rs` or drop
+everything after `--test malformed_input` to run the whole file.
 
 #### Fuzzing the STEP parser
 
@@ -375,16 +414,17 @@ geometry on fixture bytes (see `rust/*/tests/`).
 
 ### TypeScript Coverage
 
-No package lists a Vitest coverage provider as a dependency, so
-`vitest run --coverage` first asks to install `@vitest/coverage-v8`. For a
-one-off local report in a Vitest package:
+For a local parser report, match the coverage provider to the parser's
+installed Vitest version. The commands below use the version in the lockfile
+at the time of writing.
 
 ```bash
-cd packages/parser
-pnpm add -D @vitest/coverage-v8   # local only; do not commit the change
-pnpm exec vitest run --coverage --coverage.reporter=html
-open coverage/index.html
+pnpm --filter @ifc-lite/parser add -D @vitest/coverage-v8@5.1.2
+pnpm test --filter=@ifc-lite/parser -- --coverage --coverage.reporter=html
 ```
+
+Open `packages/parser/coverage/index.html`. Keep temporary dependency and
+lockfile edits out of your change.
 
 ### Rust Coverage
 
@@ -435,15 +475,14 @@ current list; at the time of writing it covers:
   does not run doctests)
 - `cargo clippy --workspace --all-targets -- -D warnings`: a warning fails CI
 
-Fixtures in CI use the same flow as local development: `pnpm fixtures` to
-fetch, `pnpm fixtures:check` to verify hashes. Heavier suites (benchmarks,
-determinism, fuzzing, IfcOpenShell parity) run in separate scheduled or
-on-demand workflows under `.github/workflows/`.
+Check individual workflows under `.github/workflows/` for additional jobs.
+For example, `ifcopenshell-parity.yml` also checks relevant pull requests
+against committed reference data.
 
 ### Fixture Strategy in CI
 
-Fixtures come from a GitHub Release, not Git LFS (the repo no longer uses
-LFS). The manifest-driven fetcher keeps CI reliable:
+CI uses `pnpm fixtures` and `pnpm fixtures:check`. The fetcher uses GitHub
+Release assets or pinned upstream sources, depending on the entry.
 
 - Fetches are selective: only files listed in `tests/models/manifest.json`
   that are missing or hash-mismatched get downloaded.

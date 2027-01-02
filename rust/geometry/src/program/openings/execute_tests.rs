@@ -344,3 +344,9 @@ fn an_accepted_child_appends_in_order_and_a_rejected_child_leaks_nothing() {
         (Some(8), 1)
     );
 }
+
+#[path = "opening_volume_tests.rs"]
+mod opening_volume_14997;
+
+#[path = "wall_volume_tests.rs"]
+mod wall_volume_14997;

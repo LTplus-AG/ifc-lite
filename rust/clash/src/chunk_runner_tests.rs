@@ -6,6 +6,123 @@ use super::*;
 use crate::broad_cursor::BroadPhaseCursor;
 use crate::session::ClashSession;
 
+mod scratch_allocations {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::ClashStatus;
+
+    struct CountingAllocator;
+
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    thread_local! {
+        static CALLS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    fn count_call() {
+        // Count only on the thread running the measured closure.
+        let _ = CALLS.try_with(|calls| {
+            if let Some(n) = calls.get() {
+                calls.set(Some(n + 1));
+            }
+        });
+    }
+
+    // SAFETY: All allocation and deallocation requests are forwarded unchanged to System.
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            count_call();
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            count_call();
+            unsafe { System.alloc_zeroed(layout) }
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            count_call();
+            unsafe { System.realloc(ptr, layout, new_size) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    fn measure<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        CALLS.set(Some(0));
+        let output = f();
+        (output, CALLS.replace(None).unwrap())
+    }
+
+    #[test]
+    fn warm_session_reuses_scan_buffers_across_pairs_15259() {
+        const PAIRS: usize = 128;
+        let mut positions = Vec::new();
+        let mut indices = Vec::new();
+        let mut pos_ranges = Vec::new();
+        let mut idx_ranges = Vec::new();
+        let mut aabbs = Vec::new();
+        for i in 0..PAIRS {
+            let x = (3 * i) as f32;
+            for z in [0.0, 0.03125] {
+                pos_ranges.extend_from_slice(&[positions.len() as u32, 9]);
+                idx_ranges.extend_from_slice(&[indices.len() as u32, 3]);
+                positions.extend_from_slice(&[x, 0.0, z, x + 1.0, 0.0, z, x, 1.0, z]);
+                indices.extend_from_slice(&[0, 1, 2]);
+                aabbs.extend_from_slice(&[x, 0.0, z, x + 1.0, 1.0, z]);
+            }
+        }
+        let mut session = ClashSession::new();
+        session.ingest(&positions, &pos_ranges, &indices, &idx_ranges, &aabbs);
+        let group: Vec<_> = (0..(2 * PAIRS) as u32).collect();
+        let run = || session.run_rule(&group, None, 1, 0.0, 0.0625, false);
+        run(); // Populate the BVH cache before counting allocations.
+
+        let (output, calls) = measure(run);
+        assert_eq!(output.records.len(), PAIRS);
+        for (i, hit) in output.records.iter().enumerate() {
+            assert_eq!((hit.a, hit.b), ((2 * i) as u32, (2 * i + 1) as u32));
+            assert_eq!(hit.status, ClashStatus::Clearance);
+            assert_eq!(hit.distance.to_bits(), 0.03125f64.to_bits());
+        }
+        // The budget allows cursor and result growth, but less than one call per pair.
+        assert!(calls < PAIRS, "{calls} allocator calls across {PAIRS} warm pairs");
+    }
+
+    #[test]
+    fn chunk_worker_reuses_scan_buffers_after_an_aliased_pair_15259() {
+        const PAIRS: usize = 128;
+        let mut worker = ChunkWorker::default();
+        let positions = vec![
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.03125, 1.0, 0.0, 0.03125, 0.0, 1.0, 0.03125,
+        ];
+        let indices = vec![0, 1, 2, 0, 1, 2];
+        let mut right = [1; PAIRS];
+        right[0] = 0;
+        let ordinals: Vec<_> = (0..PAIRS as u32).rev().collect();
+        let (output, calls) = measure(|| worker.run_chunk(
+            positions, &[0, 9, 9, 9], indices, &[0, 3, 3, 3], &[], &[], &[],
+            &[0, 1], &[0; PAIRS], &right, &ordinals, true, 1, 0.0, 0.0625, true,
+        ));
+        assert_eq!(&output.meta[..3], &[PAIRS as u32, 0, PAIRS as u32]);
+        assert_eq!(output.floats.len(), 11 * PAIRS);
+        let records = output.meta[3..].chunks_exact(2).zip(output.floats.chunks_exact(11));
+        for (((record, fields), ordinal), right_slot) in records.zip(ordinals).zip(right) {
+            assert_eq!(record, &[ordinal, ClashStatus::Clearance as u32]);
+            assert_eq!(fields[0].to_bits(), (f64::from(right_slot) * 0.03125).to_bits());
+            assert!(fields[1].is_nan());
+        }
+        // Include worker setup and packed results in the budget.
+        assert!(calls < PAIRS, "{calls} allocator calls across {PAIRS} chunk pairs");
+    }
+}
+
 fn unit_box_mesh() -> (Vec<f32>, Vec<u32>) {
     let pos = vec![
         0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0,

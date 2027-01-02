@@ -32,6 +32,13 @@ export interface RelConnectsAnchor {
   /** Default IFC4. */
   schema?: SpatialAnchorSchema;
   guidRandom?: RandomSource;
+  /** The class of a record the editor does not have: one of a shared room, whose rebuilt model has no STEP index. */
+  sharedType?: (id: number) => string | null;
+}
+
+/** The class of live entity `id`, in the model or in the shared room it was rebuilt from. */
+export function connectableType(editor: StoreEditor, id: number, sharedType?: RelConnectsAnchor['sharedType']): string | undefined {
+  return editor.getEntityType(id) ?? sharedType?.(id) ?? undefined;
 }
 
 export interface RelConnectsPathElementsParams {
@@ -66,10 +73,11 @@ export function assertConnectableElements(
   relating: number,
   related: number,
   op: string,
+  sharedType?: RelConnectsAnchor['sharedType'],
 ): void {
   for (const id of [relating, related]) {
-    if (!Number.isInteger(id) || id <= 0 || !editor.hasEntity(id)) throw new Error(`${op}: #${id} is not a live entity`);
-    const type = editor.getEntityType(id);
+    const type = Number.isInteger(id) && id > 0 ? connectableType(editor, id, sharedType) : undefined;
+    if (!type && !editor.hasEntity(id)) throw new Error(`${op}: #${id} is not a live entity`);
     if (!type || !conformsTo(registry, type, 'IfcElement')) {
       throw new Error(`${op}: #${id} is ${type ?? 'unknown'}, not an IfcElement`);
     }
@@ -86,7 +94,7 @@ export function relConnectsPathElementsAttributes(
 ): unknown[] {
   const registry = schemaRegistry(anchor.schema, op);
   const { RelatingElement: relating, RelatedElement: related } = params;
-  assertConnectableElements(editor, registry, relating, related, op);
+  assertConnectableElements(editor, registry, relating, related, op, anchor.sharedType);
   for (const value of [params.RelatingConnectionType, params.RelatedConnectionType]) {
     if (!CONNECTION_TYPES.includes(value)) throw new Error(`${op}: connection type must be ATSTART, ATEND or ATPATH; got ${String(value)}`);
   }

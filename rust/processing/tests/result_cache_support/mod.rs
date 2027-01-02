@@ -8,7 +8,7 @@
 
 use ifc_lite_processing::result_cache::{CacheMode, ResultCache, ResultCacheConfig};
 use ifc_lite_processing::{
-    result_fingerprint, Batching, Features, OpeningFilterMode, ProcessingRequest, TessellationQuality,
+    result_fingerprint, Batching, Features, OpeningFilterMode, ProcessingRequest, ProcessingResult, TessellationQuality,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -138,6 +138,19 @@ pub fn apply_policy(name: &str) {
     }
 }
 
+/// Cross-run fingerprint that omits worker-schedule-dependent point-cache
+/// hit/miss counters while keeping meshes, metadata, diagnostics, and all
+/// other stats bit-for-bit. Replay checks still use
+/// `result_fingerprint(..., true)` with both counters intact.
+pub fn cross_run_fingerprint(result: &mut ProcessingResult) -> String {
+    let saved = (result.stats.point_cache_hits, result.stats.point_cache_misses);
+    result.stats.point_cache_hits = 0;
+    result.stats.point_cache_misses = 0;
+    let fp = result_fingerprint(result, false);
+    (result.stats.point_cache_hits, result.stats.point_cache_misses) = saved;
+    fp
+}
+
 pub fn child_main() {
     let Ok(spec) = std::env::var(CHILD_ENV) else { return };
     let parts: Vec<&str> = spec.split('|').collect();
@@ -150,14 +163,16 @@ pub fn child_main() {
     };
     let content = std::fs::read(fixture).expect("child fixture");
     let config = ResultCacheConfig::default().mode(mode).directory(dir).engine_salt(salt.as_bytes());
-    let out = ResultCache::new(config).process(&content, &request_variant(variant));
+    let mut out = ResultCache::new(config).process(&content, &request_variant(variant));
+    let fpt = result_fingerprint(&out.result, true);
+    let fp = cross_run_fingerprint(&mut out.result);
     let w = &out.report.work;
     println!(
         "RCLINE outcome={} publish={:?} fp={} fpt={} meshes={} instances={} hashed={} read={} decoded={} written={}",
         out.report.outcome_label(),
         out.report.publish,
-        result_fingerprint(&out.result, false),
-        result_fingerprint(&out.result, true),
+        fp,
+        fpt,
         out.result.meshes.len(),
         out.result.instances.len(),
         w.bytes_hashed,

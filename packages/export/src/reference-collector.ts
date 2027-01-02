@@ -63,6 +63,15 @@ export { getVisibleEntityIds, hostedFeatureExcludedWarnings } from './visible-en
 // Core closure walk
 // ---------------------------------------------------------------------------
 
+type ReferenceEntityIndex = {
+  get(id: number): { byteOffset: number; byteLength: number; type?: string } | undefined;
+  has(id: number): boolean;
+  refsOf?(id: number): readonly number[] | undefined;
+  refGroupsOf?(id: number, sourceGroups?: ReadonlyArray<number | readonly number[] | undefined>): ReadonlyArray<number | readonly number[]> | undefined;
+  effectiveType?(id: number, recordType: string): string;
+  hasSourceMutation?(id: number): boolean;
+};
+
 /**
  * Collect all entity IDs transitively referenced from a set of root entities.
  *
@@ -138,33 +147,23 @@ export { getVisibleEntityIds, hostedFeatureExcludedWarnings } from './visible-en
  * `sourceRelGroups` below), rather than once per purpose.
  */
 export function collectReferencedEntityIds(
-  rootIds: Set<number>,
-  source: Uint8Array | IfcSourceBytes,
-  entityIndex: {
-    get(id: number): { byteOffset: number; byteLength: number; type?: string } | undefined;
-    has(id: number): boolean;
-    refsOf?(id: number): readonly number[] | undefined;
-    refGroupsOf?(
-      id: number,
-      sourceGroups?: ReadonlyArray<number | readonly number[] | undefined>,
-    ): ReadonlyArray<number | readonly number[]> | undefined;
-    effectiveType?(id: number, recordType: string): string;
-    hasSourceMutation?(id: number): boolean;
-  },
-  excludeIds?: Set<number>,
-  isRefExcluded?: (id: number) => boolean,
+  rootIds: Set<number>, source: Uint8Array | IfcSourceBytes, entityIndex: ReferenceEntityIndex,
+  excludeIds?: Set<number>, isRefExcluded?: (id: number) => boolean,
 ): Set<number> {
-  const src = asSourceBytes(source);
-  const visited = new Set<number>();
-  const queue: number[] = [];
+  return extendReferencedEntityIds(new Set(), rootIds, source, entityIndex, excludeIds, isRefExcluded);
+}
 
-  // Seed the queue with roots that exist in the entity index
+/** Extend an already-closed `visited` set with the forward closure of `rootIds` without re-walking `visited`. */
+export function extendReferencedEntityIds(
+  visited: Set<number>, rootIds: Iterable<number>, source: Uint8Array | IfcSourceBytes,
+  entityIndex: ReferenceEntityIndex, excludeIds?: Set<number>, isRefExcluded?: (id: number) => boolean,
+): Set<number> {
+  const queue: number[] = [];
   for (const id of rootIds) {
-    if (entityIndex.has(id) && !visited.has(id)) {
-      visited.add(id);
-      queue.push(id);
-    }
+    if (entityIndex.has(id) && !visited.has(id)) { visited.add(id); queue.push(id); }
   }
+  if (queue.length === 0) return visited;
+  const src = asSourceBytes(source);
 
   // Reusable buffer for extracted refs (avoids per-entity allocation)
   const refs: number[] = [];

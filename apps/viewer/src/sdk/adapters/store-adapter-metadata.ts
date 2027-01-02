@@ -84,6 +84,15 @@ function tokenOf(session: Session): symbol {
   return token;
 }
 
+/** The members `session` was sent for `mutation`; undefined when it did not get them this way. */
+export function publishedMetadataNames(mutation: Mutation, session: Session): readonly string[] | undefined {
+  const record = publishedMetadata.get(mutation);
+  return record?.session === tokenOf(session) ? record.names : undefined;
+}
+export const rememberPublishedMetadata = (mutation: Mutation, session: Session, names: readonly string[]): void => {
+  publishedMetadata.set(mutation, { session: tokenOf(session), names });
+};
+
 function collectRowNames(value: unknown, out: Set<string>): void {
   if (!Array.isArray(value)) return;
   for (const row of value) {

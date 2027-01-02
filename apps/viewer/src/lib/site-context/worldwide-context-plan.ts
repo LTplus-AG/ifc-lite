@@ -13,8 +13,10 @@ import { localViewerToProjected } from '@ifc-lite/geometry';
 import {
   FOOTPRINT_PREVIEW_ADAPTER_ID,
   GLOBAL_ELEVATION_ADAPTER_ID,
+  JAPAN_GSI_TERRAIN,
   planContext,
   validateThreeDBagAreaBounds,
+  VIENNA_BLOCKS_DATASET,
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextPlan,
 } from '@ifc-lite/site-context';
@@ -24,10 +26,13 @@ import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
-import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
+import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
+import { configuredContextServices, contextServiceCapabilities, elevationServiceMode, footprintGroundPolicy } from './context-services';
+import { nycTerrainWindow } from './nyc-terrain';
+import { nycCovers, NYC_CREDIT } from './nyc-coverage';
 import { declarableHeightReferences } from './regional-coverage';
 import { registerSiteContextCleanup } from './session-cleanup';
-import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
+import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES, VIEWER_DATASETS } from './worldwide-adapters';
 import type { TerrainGroundGrid } from '@/hooks/ingest/terrainGroundGrid';
 import type { StreetscapeArea } from './streetscape-plan';
 import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
@@ -50,6 +55,8 @@ export interface WorldwideContextPlanResult {
   layers: WorldwideLayer[];
   /** Kinds whose detailed source could not be placed; the planned layer, if any, is the approximate one. */
   unavailable: WorldwideLayer['kind'][];
+  /** The widest radius at which a detailed source serves a kind that only has the approximate one, or none, here. */
+  detailedWithin: Partial<Record<WorldwideLayer['kind'], SiteContextRadius>>;
   streetscape: StreetscapeQueries;
   /** Where the street plan asks for what its own services leave out. */
   streetscapeFallback: StreetscapeArea;
@@ -84,25 +91,22 @@ export function buildWorldwideLayerFile(
   }
   const adapter = AREA_ADAPTERS[layer.dataset.adapterId];
   if (!adapter) throw new Error('Unsupported context adapter');
-  if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds);
+  if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds, layer.fallback !== undefined);
   return new File([JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: adapter.provider, bounds: layer.bounds, layer: layer.kind })], `${adapter.provider}.context.json`, { type: 'application/json' });
 }
 
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
 
-/** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
-export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
-  const clampedLat = Math.max(-79.9, Math.min(83.9, lat));
-  const dLat = radiusMetres / 111_320;
-  const cos = Math.max(0.05, Math.cos((clampedLat * Math.PI) / 180));
-  const dLon = Math.min(0.12, radiusMetres / (111_320 * cos));
-  const south = Math.max(-80, clampedLat - dLat);
-  const north = Math.min(84, clampedLat + dLat);
-  const west = Math.max(-180, lon - dLon);
-  const east = Math.min(180, lon + dLon);
-  return [west, south, east, north];
-}
+/** Whether a layer shows measured blocks without roof shapes. Its credits tell, also once it is loaded. */
+export const isBlocks = (attribution: readonly { datasetId: string }[] | undefined): boolean =>
+  attribution !== undefined && attribution.some(credit => credit.datasetId === VIENNA_BLOCKS_DATASET.datasetId);
+
+/** Whether a loaded layer came from an official source that the worldwide loader asks first. Its credits tell. */
+export const isOfficialFirst = (kind: WorldwideLayer['kind'], attribution: readonly { datasetId: string }[] | undefined): boolean => {
+  const official = kind === 'terrain' ? JAPAN_GSI_TERRAIN.credit.datasetId : NYC_CREDIT.datasetId;
+  return attribution !== undefined && attribution.some(credit => credit.datasetId === official);
+};
 
 /** Resolve WGS84 site coordinates and run declarative worldwide provider planning. */
 export async function resolveWorldwideContextPlan(
@@ -147,6 +151,7 @@ export async function resolveWorldwideContextPlan(
   const heightReferences = declarableHeightReferences(own.spatialReference, geoBounds, height);
   const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
   const unreachable = new Set<WorldwideLayer['kind']>();
+  const detailedWithin: WorldwideContextPlanResult['detailedWithin'] = {};
   const configured = configuredContextServices();
   // Read by the browser itself, so it needs no declared height system; an operator's own service does.
   const isBrowserDirect = (d: Dataset) => (d.adapterId === GLOBAL_ELEVATION_ADAPTER_ID && !configured.elevation) || (d.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && !configured.footprints);
@@ -157,7 +162,7 @@ export async function resolveWorldwideContextPlan(
     availableCapabilities: capabilities,
   }, {
     ...WORLDWIDE_CONTEXT_CATALOG,
-    datasets: WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset =>
+    datasets: VIEWER_DATASETS.filter(dataset =>
       dataset.health !== 'unavailable' && !Object.values(dataset.rights).includes('deny')
       && (isBrowserDirect(dataset) || (verticalCrs !== null
         && (dataset.frame.verticalCrs === verticalCrs || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID)))),
@@ -174,8 +179,21 @@ export async function resolveWorldwideContextPlan(
         choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
       try {
         const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres, requestBoxes);
-        if (!extent) continue;
+        if (!extent) {
+          const within = await widestRadius(dataset, cell, radiusMetres);
+          if (within && within > (detailedWithin[kind] ?? 0)) detailedWithin[kind] = within;
+          continue;
+        }
         const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
+        // The direct 3D preview tries NYC first. Show both possible recipients before loading.
+        if (dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && !configured.footprints && nycCovers(extent)) {
+          candidate.dataset = { ...dataset, attribution: [NYC_CREDIT, ...dataset.attribution] };
+        }
+        // The direct worker may try GSI before the worldwide sources. Disclose it before loading.
+        if (dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID && elevationServiceMode() === 'browser-direct'
+          && JAPAN_GSI_TERRAIN.covers(extent)) {
+          candidate.dataset = { ...dataset, attribution: [JAPAN_GSI_TERRAIN.credit, ...dataset.attribution] };
+        }
         if (preferred) { preferred.fallback = candidate; break; }
         preferred = candidate;
         layers.push(preferred);
@@ -190,9 +208,10 @@ export async function resolveWorldwideContextPlan(
     radius: radiusMetres, cell, project: (target, radius) => projectedBox(cell, radius, target),
   });
   if (cache && streetscape.unplaced.length) cache.expires = 0;
+  for (const layer of layers) if (!layer.approximatePreview) delete detailedWithin[layer.kind];
   const unavailable = [...unreachable].filter(kind => layers.every(layer => layer.kind !== kind || layer.approximatePreview));
   return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
-    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, heightReferences, bounds: geoBounds, area: { cell, radius: radiusMetres, projected: requestBoxes }, placementKey: inputs.placement, layers, unavailable,
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, heightReferences, bounds: geoBounds, area: { cell, radius: radiusMetres, projected: requestBoxes }, placementKey: inputs.placement, layers, unavailable, detailedWithin,
         streetscape, streetscapeFallback: streetscapeArea(cell, radiusMetres, 'osm') }
     : null;
 }
@@ -201,16 +220,27 @@ export async function resolveWorldwideContextPlan(
 async function layerBounds(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number, projected: Record<string, RequestBox>): Promise<RequestBox | null> {
   const adapter = AREA_ADAPTERS[dataset.adapterId];
   if (!adapter) return wgs84;
+  if (adapter.provider === 'nyc-3dep' && !nycCovers(wgs84)) return null;
   const { crs, horizontalUnitToMetres } = dataset.frame;
   if (!crs || horizontalUnitToMetres !== 1) return null;
   const box = projected[crs] ??= await projectedBox(cell, radius, crs);
+  if (adapter.provider === 'nyc-3dep' && !nycTerrainWindow(box)) return null;
   const [west, south, east, north] = box;
   return Math.max(east - west, north - south) <= adapter.maxWidth ? box : null;
 }
 
-export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {
+/** The widest radius on offer below `radius` that `dataset` serves around the cell. */
+async function widestRadius(dataset: Dataset, cell: RequestBox, radius: number): Promise<SiteContextRadius | null> {
+  for (const smaller of SITE_CONTEXT_RADII.filter(offered => offered < radius).sort((a, b) => b - a)) {
+    if (await layerBounds(dataset, cell, geographicBox(cell, smaller), smaller, {})) return smaller;
+  }
+  return null;
+}
+
+/** `requireAll`: another source can stand in, so an area with gaps is refused. */
+export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number], requireAll = false): File {
   validateThreeDBagAreaBounds(bounds);
-  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds });
+  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds, ...(requireAll ? { requireAll } : {}) });
   return new File([payload], '3dbag-area.context.json', { type: 'application/json' });
 }
 

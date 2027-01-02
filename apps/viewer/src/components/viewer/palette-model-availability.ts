@@ -10,6 +10,7 @@ import type { ViewerState } from '@/store';
 import { readModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { readTransformSelection } from '@/lib/commands/modeling/commands/element-transform-shared';
 import { selectedElements, readCopyClipboard } from '@/lib/commands/modeling/copy-clipboard-store';
+import { roomCopyRefusal } from '@/lib/commands/modeling/room-copy-refusal';
 import { modelStoreys, sessionWorkplaneBlock } from '@/lib/commands/modeling/workspace-storeys';
 import { modelWorkspaceTarget } from '@/lib/commands/modeling/workspace-target';
 import '@/lib/commands/modeling/builtin-resolvers';
@@ -101,7 +102,7 @@ export function paletteModelBlock(id: string, s: ViewerState): TranslationKey | 
   const unitBlock = copyUnitBlock(context.store);
   if (unitBlock) return unitBlock;
   const sources = copySourcesInStore(context, selected.ids);
-  if ('refusal' in sources) return paste ? 'copyArray.paste.stale' : 'commandPalette.availability.copyTarget';
+  if ('refusal' in sources || roomCopyRefusal(s, context, selected.ids)) return paste ? 'copyArray.paste.stale' : 'commandPalette.availability.copyTarget';
   if (id === 'tool:array') {
     const storeyId = elementStoreyId(s, selected.modelId, sources.ids[0]);
     if (storeyId === null || 'refused' in resolveWorkplane(s, selected.modelId, { kind: 'storey', storeyId, offset: 0 })) {

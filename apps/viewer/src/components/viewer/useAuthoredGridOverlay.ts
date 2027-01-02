@@ -9,8 +9,7 @@
  * with the viewport container.
  *
  * Defers importing `authored-grid-meshes.ts` (and `@ifc-lite/create`'s grid
- * extractor) until the session actually holds mutation/editor state, keeping
- * authoring code off cold viewer boot.
+ * extractor) until the session has a shared model or local edits.
  */
 
 import { useEffect, useRef } from 'react';
@@ -37,7 +36,8 @@ export function useAuthoredGridOverlay(): void {
 
   useEffect(() => {
     if (!setOverlay) return;
-    if (!grid || !hasMutationSurface) {
+    const hasGridSource = hasMutationSurface || [...models.values()].some(model => model.ifcDataStore?.sharedFile);
+    if (!grid || !hasGridSource) {
       if (drawn.current?.upload === setOverlay && drawn.current.key === '') return;
       drawn.current = { upload: setOverlay, key: '' };
       setOverlay('grids', []);

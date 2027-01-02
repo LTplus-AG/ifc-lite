@@ -209,13 +209,40 @@ To symbolize a drawing you cut yourself, call `buildOpeningSymbols(meshes, plane
 ### Generating a Section
 
 ```typescript
-import { generateSection, createSectionConfig } from '@ifc-lite/drawing-2d';
+import { generateSection } from '@ifc-lite/drawing-2d';
 
-// createSectionConfig(axis, position, options?)
-const config = createSectionConfig('z', 5.0);
+const drawing = await generateSection(geometryResult.meshes, 'z', 5.0);
+console.log(drawing.stats.cutLineCount, drawing.stats.projectionLineCount);
+```
 
-// generateSection(meshes: MeshData[], axis: 'x' | 'z', position: number, options?)
-const drawing = await generateSection(meshData, 'z', 5.0);
+Use `'x'` or `'z'` for a vertical section. The position is a coordinate in
+the mesh frame. If you see background outlines but no cut lines, check
+whether the plane crosses the geometry. To inspect just the cut, pass
+`{ includeProjection: false }` as the fourth argument.
+
+For a custom depth, pass a section configuration to `Drawing2DGenerator`.
+The shortcut above creates its own configuration. This example limits the
+background to two model units and omits the band on the opposite side.
+
+```typescript
+import { createSectionConfig, Drawing2DGenerator } from '@ifc-lite/drawing-2d';
+
+const config = createSectionConfig('z', 5, {
+  clipProjectionBands: true,
+  projectionBelowDepth: 2,
+  projectionAboveDepth: 0,
+});
+const generator = new Drawing2DGenerator();
+try {
+  await generator.initialize();
+  const drawing = await generator.generate(geometryResult.meshes, config, {
+    includeProjection: true,
+    includeHiddenLines: false,
+  });
+  console.log(drawing.stats.projectionLineCount);
+} finally {
+  generator.dispose();
+}
 ```
 
 ### Level Markers
@@ -265,7 +292,7 @@ Distance measurements and explicit linear dimensions share the same dimension gr
 For DWG delivery, export DXF and convert it with the free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter) on your computer. The viewer exports DXF directly; the converter is a separate application.
 
 
-Drawings can also be exported as ASCII DXF R12 (`AC1009`) — the universal
+Drawings can also be exported as text DXF R12 (`AC1009`) — the universal
 CAD interop baseline. Coordinates are written verbatim in the drawing's own
 unit (metres); an optional `coordinateTransform` maps every point (drawing
 geometry and underlays alike) right before it reaches the writer, which is
@@ -286,7 +313,7 @@ const dxf = exportToDXF(drawing, {
   // Optional: extra polylines on their own layers, mapped like everything else.
   polylineLayers: [{ name: 'SCAN-OUTLINE', color: '#0d9488', polylines: [[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }]] }],
 });
-// dxf is the full ASCII DXF document text
+// dxf is the document text. Encode it before saving.
 ```
 
 Lines land on per-category layers (`IFC-CUT`, `IFC-PROJECTION`,
@@ -335,14 +362,30 @@ encoder mismatches that declared codepage, and any real DXF reader
 (AutoCAD, `ezdxf`, ...) then decodes non-ASCII text as mojibake:
 
 ```typescript
-import { exportToDXF, encodeDxfCp1252 } from '@ifc-lite/drawing-2d';
+import { encodeDxfCp1252, exportToDXF } from '@ifc-lite/drawing-2d';
 
-declare const dxf: ReturnType<typeof exportToDXF>;
-const { bytes, hadEscaped, hadUnmappable } = encodeDxfCp1252(dxf);
-// bytes is a Uint8Array ready to write to disk or a Blob.
-// hadEscaped reports lossless DXF Unicode escapes for BMP text outside windows-1252.
-// hadUnmappable reports replacement with '?' for unsupported characters such as emoji.
+function dxfFile(dxf: string) {
+  const { bytes, hadEscaped, hadUnmappable } = encodeDxfCp1252(dxf);
+  if (hadUnmappable) throw new Error('Check labels for unsupported characters');
+  if (hadEscaped) console.log('Check Unicode escapes in the receiving CAD reader');
+  return new Blob([new Uint8Array(bytes)], { type: 'application/dxf' });
+}
+
+const file = dxfFile(exportToDXF(drawing, { plotPenColors: true }));
 ```
+
+Pass the string from your configured export to `dxfFile` to keep its
+coordinate transform and extra layers. Save the returned Blob as a
+`.dxf` file. If **Wände** opens as **WÃ¤nde**, check that the file was
+written from the encoded bytes instead of the original string.
+
+The helper stops on `hadUnmappable` because the encoder has substituted
+`?` for a character such as an emoji. Replace that character in the source
+label and export again. `hadEscaped` means the writer used DXF escapes,
+which can preserve characters outside Windows-1252. Check long labels
+separately. R12 limits each TEXT value to 255 encoded bytes and the writer
+can shorten it before encoding the document. Split long notes across
+several TEXT entries.
 
 ## Drawing Sheets
 

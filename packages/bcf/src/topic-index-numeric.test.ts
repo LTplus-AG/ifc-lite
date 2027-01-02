@@ -75,3 +75,27 @@ describe('#3961: non-numeric Topic/Index', () => {
     expect(topic.index).toBeUndefined();
   });
 });
+
+describe('#15994: the issue number survives an archive round trip', () => {
+  const roundTrip = async (indexXml: string) => {
+    const output = await writeBCF(await readBCF(await archiveWithIndex(indexXml)));
+    const restored = await readBCF(new Uint8Array(await output.arrayBuffer()));
+    return [...restored.topics.values()][0].index;
+  };
+
+  it('keeps zero, which is a number and not a missing one', async () => {
+    expect(await roundTrip('<Index>0</Index>')).toBe(0);
+  });
+
+  it('keeps a positive number', async () => {
+    expect(await roundTrip('<Index>42</Index>')).toBe(42);
+  });
+
+  it('leaves a missing number missing', async () => {
+    expect(await roundTrip('')).toBeUndefined();
+  });
+
+  it('drops a number beyond 32 bits, so the project can still be exported', async () => {
+    expect(await roundTrip('<Index>2147483648</Index>')).toBeUndefined();
+  });
+});

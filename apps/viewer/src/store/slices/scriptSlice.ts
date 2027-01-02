@@ -108,11 +108,8 @@ export interface ScriptSlice {
   scriptLastError: string | null;
   scriptLastDiagnostics: ScriptDiagnostic[];
   scriptPanelVisible: boolean;
-  /**
-   * Monotonic count of requests to show the script panel, also while it is
-   * already open: the panel can be showing its definition editor then.
-   */
-  scriptViewRequests: number;
+  /** A fresh request even for the same mode: the user may have switched editors since. */
+  scriptViewRequest: { mode: 'script' | 'definition' };
   scriptDeleteConfirmId: string | null;
   scriptEditorRevision: number;
   scriptEditorSelection: ScriptEditorSelection;
@@ -142,7 +139,7 @@ export interface ScriptSlice {
   setScriptError: (error: string | null, diagnostics?: ScriptDiagnostic[]) => void;
   setScriptDiagnostics: (diagnostics: ScriptDiagnostic[]) => void;
   setScriptPanelVisible: (visible: boolean) => void;
-  requestScriptView: () => void;
+  requestScriptView: (mode?: 'script' | 'definition') => void;
   toggleScriptPanel: () => void;
   setScriptDeleteConfirmId: (id: string | null) => void;
   setScriptCursorContext: (selection: ScriptEditorSelection) => void;
@@ -198,7 +195,7 @@ export const createScriptSlice: StateCreator<ScriptSlice, [], [], ScriptSlice> =
   scriptLastError: null,
   scriptLastDiagnostics: [],
   scriptPanelVisible: loadStoredScriptPanelVisible(),
-  scriptViewRequests: 0,
+  scriptViewRequest: { mode: 'script' },
   scriptDeleteConfirmId: null,
   scriptEditorRevision: 0,
   scriptEditorSelection: { from: 0, to: 0 },
@@ -384,7 +381,7 @@ export const createScriptSlice: StateCreator<ScriptSlice, [], [], ScriptSlice> =
     if (scriptPanelVisible) get().requestScriptView();
   },
 
-  requestScriptView: () => set((s) => ({ scriptViewRequests: s.scriptViewRequests + 1 })),
+  requestScriptView: (mode = 'script') => set({ scriptViewRequest: { mode } }),
 
   toggleScriptPanel: () => {
     const next = !get().scriptPanelVisible;

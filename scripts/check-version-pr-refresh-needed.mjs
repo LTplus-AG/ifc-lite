@@ -7,6 +7,7 @@ import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkReleaseBaseline } from './release-stable.mjs';
 import { pendingChangesets } from './lib/pending-changesets.mjs';
 
 function run(cwd, command, ...args) {
@@ -18,8 +19,15 @@ function stale(reason) {
   return true;
 }
 
+const BASELINE_REMEDIES = {
+  'main-input': 'Fix the invalid workspace package.json or Cargo.toml manifest on main, then refresh the Version Packages PR.',
+  target: 'Fix the Version Packages PR manifests and regenerate with valid, unused, advancing stable versions.',
+  predecessor: 'Finish or reconcile the predecessor release on main (or complete first-publication bootstrap) without retrying a superseded release; a successful push-triggered Release run rechecks automatically.',
+  registry: 'Restore npm/crates.io registry access and re-run Version Packages PR freshness on main without rewriting the branch.',
+};
+
 // Both workflows evaluate the same pair using main's checker, never PR code.
-function assess(root, head) {
+async function assess(root, head, judge = false) {
   if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return stale('Invalid version PR head');
   const main = run(root, 'git', 'rev-parse', 'HEAD');
   run(root, 'git', 'fetch', '--no-tags', 'origin', head);
@@ -40,6 +48,18 @@ function assess(root, head) {
       run(scratch, process.execPath, checker, '--context', 'merge', '--base', main);
       // A tree with no version bump also passes the checker, even with pending files.
       if (pendingChangesets(scratch).length) return stale('Unconsumed changesets in the squash');
+      // Only admission needs published parents. Never rewrite a fresh
+      // version branch just because its predecessor is still publishing.
+      if (judge) {
+        try {
+          await checkReleaseBaseline(root, scratch);
+        } catch (error) {
+          process.exitCode = 3;
+          const message = error?.message ?? String(error);
+          const remedy = BASELINE_REMEDIES[error?.baselineClass] ?? BASELINE_REMEDIES.registry;
+          return stale(`Release baseline unavailable: ${message}. Remedy: ${remedy}`);
+        }
+      }
       return false;
     } finally {
       run(root, 'git', 'worktree', 'remove', '--force', scratch);
@@ -51,7 +71,7 @@ function assess(root, head) {
 
 function refreshNeeded() {
   const root = process.cwd();
-  if (process.argv[2] === '--judge') return assess(root, process.argv[3]);
+  if (process.argv[2] === '--judge') return assess(root, process.argv[3], true);
   if (!pendingChangesets(root).length) return false;
   const repo = process.env.GITHUB_REPOSITORY;
   const owner = repo.split('/')[0];
@@ -64,12 +84,12 @@ function refreshNeeded() {
 
 let needed;
 try {
-  needed = refreshNeeded();
+  needed = await refreshNeeded();
 } catch (error) {
   needed = stale([error.message, error.stderr, error.stdout].filter(Boolean).join('\n'));
 }
 if (process.argv[2] === '--judge') {
-  process.exitCode = needed ? 1 : 0;
+  process.exitCode ??= needed ? 1 : 0;
 } else {
   console.log('Version Packages PR refresh needed:', needed);
   appendFileSync(process.env.GITHUB_OUTPUT, `needed=${needed}\n`);

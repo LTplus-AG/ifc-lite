@@ -61,7 +61,10 @@ the same conversion as an `IfcConversionBasedUnit`, including when another
 unit refers to it. A one-yard edge measures 0.9144 metres.
 
 A nonzero or unreadable length offset, or an `IfcContextDependentUnit` used
-for length, leaves the scale unconfirmed. The parser reports a unit diagnostic
+for length, leaves the scale unconfirmed. So does a conversion-based length unit
+whose chain of units cannot be followed to metres: a unit it is given in is
+missing or cannot be read as a length, the chain loops, or it names more than eight further
+conversion-based units. The parser reports a unit diagnostic
 and sets `store.lengthUnitSource` to `'default'`. Geometry processing refuses
 to generate meshes for those declarations.
 
@@ -135,6 +138,11 @@ if (georef?.hasGeoreference) {
   console.log(`Grid north: ${georef.mapConversion?.xAxisAbscissa}, ${georef.mapConversion?.xAxisOrdinate}`);
 }
 ```
+
+In a file with several projects, the georeference can belong to a later project in another length unit than the
+file's (the first project's). Read the map conversion with `georeferenceLengthUnitScale(georef, store.lengthUnitScale ?? 1)`:
+it returns that project's unit (`georef.projectLengthUnitScale`) when there is one, else the file's. When the units of
+that project cannot be read, `projectLengthUnitScale` is `null` and only the CRS is returned.
 
 The exported, immutable `SI_PREFIX_MULTIPLIERS` table maps the exact `IfcSIPrefix`
 enumeration names to their numeric prefix factors. IFC readers and STEP compatibility writers

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Finds the formally verified Rattle programs on this machine. Node only. */
+/** Finds the Rattle programs on this machine. Node only. */
 
 import { accessSync, constants, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,8 +12,9 @@ import type { SchemaRelease } from '../index.js';
 
 /** Every run needs these for record positions and to explain a refused file. */
 const BASE_BINARIES = ['ifc-parse', 'ifc-check'] as const;
-/** One process for every check. It replaces the single-check programs. */
-const UNIFIED_BINARY = 'ifc-certify';
+/** One process for every check. Renamed from `ifc-certify` in v0.3.0; both names are accepted. */
+const UNIFIED_BINARY = 'ifc-schema-check';
+const LEGACY_UNIFIED_BINARY = 'ifc-certify';
 const SINGLE_CHECK_BINARIES = ['ifc-bind', 'ifc-rel', 'ifc-project', 'ifc-place'] as const;
 /** Compiles a raw `.exp` schema. Only needed for IFC2X3 or a caller-supplied schema. */
 const SCHEMA_BINARY = 'ifc-exp';
@@ -21,7 +22,7 @@ const SCHEMA_BINARY = 'ifc-exp';
 const RULE_BINARIES = ['ifc-where', 'ifc-type'] as const;
 export const RATTLE_BUNDLES = ['ifc4.wherebin', 'ifc4.where.json', 'ifc4.typebin', 'ifc4x3.wherebin', 'ifc4x3.where.json', 'ifc4x3.typebin'] as const;
 export const RATTLE_BINARIES = [
-  ...BASE_BINARIES, UNIFIED_BINARY, ...SINGLE_CHECK_BINARIES, SCHEMA_BINARY, ...RULE_BINARIES,
+  ...BASE_BINARIES, UNIFIED_BINARY, LEGACY_UNIFIED_BINARY, ...SINGLE_CHECK_BINARIES, SCHEMA_BINARY, ...RULE_BINARIES,
 ] as const;
 
 export type RattleBundleName = (typeof RATTLE_BUNDLES)[number];
@@ -52,6 +53,10 @@ export interface RattleHost {
 }
 
 export const RATTLE_PLATFORM_PACKAGE = '@ifc-lite/rattle-linux-x64';
+
+/** Where anyone can get the programs. The npm package is not public. */
+const RATTLE_RELEASE = 'https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.3.0';
+const RATTLE_NEEDS = 'Linux on x86-64 with AVX2';
 
 /**
  * Default local cache directory for downloaded verified Rattle binaries:
@@ -109,6 +114,23 @@ export function bundleNames(family: SchemaRelease): { where: ['ifc4.wherebin' | 
   return undefined;
 }
 
+/** The compiled rule and type tables present in `dir`. */
+export function findBundles(dir: string): RattleBinaries['bundles'] {
+  const bundles: RattleBinaries['bundles'] = {};
+  for (const name of RATTLE_BUNDLES) {
+    const path = join(dir, name);
+    if (readable(path)) bundles[name] = path;
+  }
+  return bundles;
+}
+
+/** The unified checking program present in `binaries`, preferring v0.3.0's `ifc-schema-check` over `ifc-certify`. */
+export function unifiedBinaryName(binaries: RattleBinaries['binaries']): typeof UNIFIED_BINARY | typeof LEGACY_UNIFIED_BINARY | undefined {
+  if (binaries[UNIFIED_BINARY]) return UNIFIED_BINARY;
+  if (binaries[LEGACY_UNIFIED_BINARY]) return LEGACY_UNIFIED_BINARY;
+  return undefined;
+}
+
 function inspectBinDir(dir: string, source: RattleLocationSource): RattleBinaries {
   const binDir = resolve(dir);
   const binaries: RattleBinaries['binaries'] = {};
@@ -116,13 +138,9 @@ function inspectBinDir(dir: string, source: RattleLocationSource): RattleBinarie
     const path = join(binDir, name);
     if (executable(path)) binaries[name] = path;
   }
-  const bundles: RattleBinaries['bundles'] = {};
-  for (const name of RATTLE_BUNDLES) {
-    const path = join(binDir, name);
-    if (readable(path)) bundles[name] = path;
-  }
+  const bundles = findBundles(binDir);
   const missing: string[] = BASE_BINARIES.filter(name => !binaries[name]);
-  if (!binaries[UNIFIED_BINARY]) {
+  if (!unifiedBinaryName(binaries)) {
     const parts = SINGLE_CHECK_BINARIES.filter(name => !binaries[name]);
     if (parts.length) missing.push(`${UNIFIED_BINARY} (or ${parts.join(', ')})`);
   }
@@ -142,7 +160,7 @@ export function locateRattleBinaries(explicitDir?: string, host: RattleHost = {}
   if (platform !== 'linux' || arch !== 'x64') {
     return {
       available: false, binaries: {}, bundles: {},
-      reason: `The verified Rattle programs run natively on Linux x64 only (this is ${platform} ${arch}); pass --rattle-docker <image> or set IFC_LITE_RATTLE_DOCKER to run them in a container`,
+      reason: `The verified programs do not run on this computer (${platform} ${arch}). They need ${RATTLE_NEEDS}`,
     };
   }
   if (explicitDir !== undefined) return inspectBinDir(explicitDir, 'explicit');
@@ -160,6 +178,6 @@ export function locateRattleBinaries(explicitDir?: string, host: RattleHost = {}
   }
   return {
     available: false, binaries: {}, bundles: {},
-    reason: `No verified Rattle programs found: pass their directory (--rattle-bin), set IFC_LITE_RATTLE_BIN, install ${RATTLE_PLATFORM_PACKAGE}, populate ~/.cache/ifc-lite/rattle-bin, or pass --rattle-docker <image>`,
+    reason: `The verified programs are not installed, and IFC-Lite does not include them. They need ${RATTLE_NEEDS}. Download and unpack ${RATTLE_RELEASE}, then pass the folder with --rattle-bin or IFC_LITE_RATTLE_BIN`,
   };
 }

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { isScriptWithinSizeLimit, type SaveResult } from '@/lib/scripts/persistence';
+import { ensureScriptEditorOpsRegistered } from '@/lib/llm/script-edit-ops-runtime';
 import { useViewerStore } from '@/store';
 import { emptySchema } from './contract';
 import { modelCoordination, coordination, textSchema, idSchema } from './coordination-common';
@@ -22,6 +23,7 @@ export const coordinationScriptSessionOperations = [
     type: 'object', properties: { source: { type: 'string', maxLength: 1000000 }, expected_revision: { type: 'integer', minimum: 0 } }, required: ['source', 'expected_revision'], additionalProperties: false,
   }, (i: { source: string; expected_revision: number }, c) => c.commit(() => {
     const s = useViewerStore.getState(); if (s.scriptEditorRevision !== i.expected_revision) throw stale('Script editor revision changed; refresh before replacing.');
+    ensureScriptEditorOpsRegistered();
     const result = s.replaceScriptContentFallback(i.source); if (!result.ok) throw invalidInput('refused', result.error ?? 'Native script edit refused.');
     return { ...result, revision: useViewerStore.getState().scriptEditorRevision };
   })),

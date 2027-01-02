@@ -2,7 +2,7 @@
 /* eslint-disable */
 
 export type IfcxParamSliceResult =
-| { status: 'ok'; sourceHash: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
+| { status: 'ok'; sourceHash: string; bakeProfileDigest: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
 | { status: 'load-error' | 'evaluation-error'; message: string; code?: string; path?: string; at?: string }
 | { status: 'pending'; message: string; path: string };
 
@@ -41,7 +41,7 @@ export class IfcxParamFile {
 }
 
 /**
- * Evaluate an ifcx-param 0.5.0 slice definition and bake the requested representations.
+ * Evaluate an ifcx-param 0.6.0 slice definition and bake the requested representations.
  * `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
  * contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
  */

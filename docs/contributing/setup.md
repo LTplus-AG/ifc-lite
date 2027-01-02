@@ -1,6 +1,13 @@
 # Development Setup
 
-Guide to setting up a development environment for IFClite.
+Choose the tools for the work you plan to do. After [installing dependencies](#2-install-dependencies), run commands from the repository root.
+
+| Goal | What you need |
+|------|---------------|
+| Check TypeScript | Node.js and pnpm. The repository includes the WASM type declarations. |
+| Run the viewer | Node.js, pnpm and a WASM runtime. Fetch the published runtime or build it from source. |
+| Run Rust tests | Rust via rustup. Cargo reads the pinned toolchain in the checkout. |
+| Test local WASM changes | Node.js, pnpm, Rust and `wasm-pack`. Use the [real WASM checks](testing.md#real-wasm-checks). |
 
 ## Prerequisites
 
@@ -15,20 +22,25 @@ Guide to setting up a development environment for IFClite.
 
 ### Installing Prerequisites
 
+Choose one platform below. The Rust and `wasm-pack` steps are optional for
+TypeScript work. If Corepack is available, use `corepack enable` instead of
+the global pnpm install.
+
 === "macOS"
 
     ```bash
     # Install Node.js via Homebrew
     brew install node@22
+    export PATH="$(brew --prefix node@22)/bin:$PATH"
 
     # Install pnpm
-    npm install -g pnpm
+    npm install -g pnpm@10.8.1
 
     # Install Rust (rustup reads rust-toolchain.toml and installs the
     # pinned nightly plus the wasm32-unknown-unknown target automatically)
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-    # Install wasm-pack
+    source ~/.cargo/env
     cargo install wasm-pack
     ```
 
@@ -40,7 +52,7 @@ Guide to setting up a development environment for IFClite.
     sudo apt-get install -y nodejs
 
     # Install pnpm
-    npm install -g pnpm
+    npm install -g pnpm@10.8.1
 
     # Install Rust (rustup reads rust-toolchain.toml and installs the
     # pinned nightly plus the wasm32-unknown-unknown target automatically)
@@ -58,7 +70,7 @@ Guide to setting up a development environment for IFClite.
     winget install OpenJS.NodeJS.LTS
 
     # Install pnpm
-    npm install -g pnpm
+    npm install -g pnpm@10.8.1
 
     # Install Rust via rustup-init.exe (download from https://rustup.rs).
     # rustup reads rust-toolchain.toml and installs the pinned nightly
@@ -68,18 +80,10 @@ Guide to setting up a development environment for IFClite.
     cargo install wasm-pack
     ```
 
-If you do not want a Rust toolchain at all, `pnpm build:wasm:fetch` downloads
-the prebuilt `@ifc-lite/wasm` runtime from npm instead of compiling it.
-
-The published runtime is the last release, so it can be older than your
-checkout. The fetch compares it with the committed type declarations
-(`packages/wasm/pkg/ifc-lite.d.ts`) and, if those declare a top-level export
-the runtime does not provide, lists the missing names, installs nothing and
-exits 1. In that case a source build (`pnpm build:wasm`) is the only way to
-get a matching runtime until the next release. A runtime that is already
-installed gets the same check and is never deleted; `pnpm build:wasm:fetch
---force` re-fetches over it, replacing it only if the published one passes.
-The committed `ifc-lite.d.ts` is never overwritten.
+On Windows, check that the installed LTS release matches the supported
+Node.js range above. Reopen the terminal after installing Node.js or rustup so the
+new commands are available. The WASM build launcher looks for Git Bash
+on Windows. If needed, set `BASH_PATH` to the path of its `bash.exe`.
 
 ## Clone and Build
 
@@ -90,51 +94,63 @@ git clone https://github.com/LTplus-AG/ifc-lite.git
 cd ifc-lite
 ```
 
-The repository does not use Git LFS. Test model files (IFC/IFCX fixtures) are
-not stored in git at all; they are fetched from a GitHub Release in the next
-steps. A fresh clone installs no Git LFS hooks, so there is nothing to do here
-even if you have Git LFS on your machine. (If a later push fails with
-`You need Push access to upload Git LFS objects`, see
-[Push fails with "You need Push access to upload Git LFS objects"](#push-fails-with-you-need-push-access-to-upload-git-lfs-objects).)
+The sample `apps/viewer/public/samples/hello-wall.ifc` ships in Git. The
+larger test corpus is fetched separately. Git LFS is unnecessary for a new
+clone. If you have old LFS hooks, see [push troubleshooting](#push-fails-with-you-need-push-access-to-upload-git-lfs-objects).
 
 ### 2. Install Dependencies
 
 ```bash
+node --version
+pnpm --version
 pnpm install
 ```
 
+Check the versions against [Required Tools](#required-tools). If you only
+need to check TypeScript, run `pnpm typecheck` now. It builds workspace
+dependencies and checks test sources too. You can stop here for that task.
+
 ### 3. Fetch Test Fixtures
 
+For a first parser check, fetch and verify just one model:
+
 ```bash
-pnpm fixtures
+pnpm fixtures ara3d/AC20-FZK-Haus.ifc
+pnpm fixtures:check ara3d/AC20-FZK-Haus.ifc
 ```
 
-This downloads the IFC/IFCX test models catalogued in
-`tests/models/manifest.json` from a GitHub Release. The fetch is selective and
-idempotent: files already on disk with a matching SHA-256 are skipped, and
-every download is hash-verified. Tests skip cleanly when fixtures are absent,
-so this step is optional for a first build. See `tests/models/README.md` for
-details.
+The check reads the local file and reports `all 1 fixtures present and verified`.
+If it reports a missing file or a size or hash mismatch, repeat the fetch.
+For an unknown path, copy the exact spelling from `tests/models/manifest.json`.
+Omit the path from both commands to fetch and verify the whole corpus.
+The viewer can start without these fixtures.
 
 ### 4. Build All Packages
 
-```bash
-pnpm build
-```
+For the viewer, choose one runtime source **before** building:
+
+- **Published runtime.** Without Rust, run `pnpm build:wasm:fetch`. It installs
+  the engine from `@ifc-lite/wasm` and context metadata WASM from `@ifc-lite/tiles3d`.
+- **Local source.** With rustup and `wasm-pack` installed, the workspace build
+  invokes the WASM builds. Use this route to exercise local Rust changes.
+
+Run `pnpm build` to build the workspace and exit. If you want to start the
+viewer immediately, `pnpm dev` already runs this build before launching Vite.
 
 ### 5. Verify Build
 
-```bash
-# Run tests
-pnpm test
+Run `pnpm dev` if the server is not running. Open the URL printed by Vite
+and load `apps/viewer/public/samples/hello-wall.ifc`.
+Look for the wall in the 3D view. Stop the server with Ctrl+C.
 
-# Start viewer (builds packages, then runs the viewer dev server)
-pnpm dev
+For a separate parser check, use the model from step 3:
+
+```bash
+pnpm test --filter=@ifc-lite/parser -- src/parse-model.test.ts
 ```
 
-Without `wasm-pack`, the build leaves out the tiles3d context WASM, and the
-tests that need it fail with a message saying so. To skip them, run
-`IFC_LITE_ALLOW_MISSING_CONTEXT_WASM=1 pnpm test`.
+Look for the selected file in Vitest's results. Its ArchiCAD case skips if
+the model is missing. See [Testing](testing.md) for broader validation.
 
 ## Project Structure
 
@@ -174,32 +190,20 @@ ifc-lite/
 
 ### Watch Mode
 
-Run a specific package in watch mode:
+After an initial build, start a TypeScript compiler in watch mode from the
+root. Choose the package you are editing:
 
 ```bash
-# Watch parser
-cd packages/parser && pnpm dev
-
-# Watch renderer
-cd packages/renderer && pnpm dev
+pnpm --filter @ifc-lite/parser dev
+# Or, in a separate terminal
+pnpm --filter @ifc-lite/renderer dev
 ```
 
 ### Running the Viewer
 
-From the repo root (builds workspace packages first):
-
-```bash
-pnpm dev
-```
-
-Or, if packages are already built:
-
-```bash
-cd apps/viewer
-pnpm dev
-```
-
-Open http://localhost:3000 in your browser.
+Use `pnpm dev` for a full build and launch. If dependencies and the runtime
+are already built, start only Vite with `pnpm --filter @ifc-lite/viewer dev`.
+Open the printed URL (the configured port is 3000).
 
 ### Building WASM
 
@@ -331,11 +335,20 @@ cargo update
 
 ### WASM Build Fails
 
-```bash
-# Clean and rebuild
-cargo clean
-pnpm build:wasm
-```
+- **Missing exports.** The fetcher checks the engine against the committed
+  `packages/wasm/pkg/ifc-lite.d.ts`. To replace a stale local runtime, run
+  `pnpm build:wasm:fetch --force`. If the published engine also lacks required
+  exports, build from source with `pnpm build:wasm`. The fetcher leaves the
+  declarations intact and refuses an incompatible replacement.
+- **Engine installed but context WASM missing.** The fetch can exit with an
+  error after installing the engine. Install `wasm-pack` and run `pnpm build`
+  to build the tiles3d context module as well. For a partial test run in a
+  POSIX shell, `IFC_LITE_ALLOW_MISSING_CONTEXT_WASM=1 pnpm test` allows
+  tests that require the missing context module to skip.
+- **Build reused a runtime or only found declarations.** Check
+  `rustup show active-toolchain` and `wasm-pack --version` from the checkout.
+  For a build that must compile current Rust sources, use the
+  [real WASM checks](testing.md#real-wasm-checks).
 
 ### Node Modules Issues
 
@@ -347,10 +360,10 @@ pnpm install
 
 ### TypeScript Errors
 
-```bash
-# Rebuild type declarations
-pnpm -r build
-```
+Run `pnpm typecheck` from the root so Turbo builds upstream declarations.
+If an imported workspace package still exposes stale types, use
+`pnpm build` with a [runtime installed](#4-build-all-packages), then repeat
+the root check. Test source errors are included in that check.
 
 ### A gate judges my branch against a stale `main`
 

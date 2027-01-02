@@ -11,7 +11,7 @@ import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { axis3d, contextDimension, pointOf, refId, type Vec3 } from './host-geometry-frame.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
-import { assertElementUnit } from './edit/element-unit-guard.js';
+import { assertElementUnit, elementUnitRefusal } from './edit/element-unit-guard.js';
 import { toNativeLength } from './anchor.js';
 import { assertStairParams, emitStairFlightBody, stairFlightOutline } from './stair.js';
 
@@ -122,8 +122,10 @@ function read(store: IfcDataStore, reader: AnchorEntityReader, id: number) {
   return { dimensions, scale, flight, shapeId: shapeId!, shape, rep, solidId: solidId!, profileId: profileId!, profile };
 }
 
-/** Parent and flight resolve to the same strict, single-flight dimensions. */
+/** Parent and flight resolve to the same strict, single-flight dimensions;
+ * null for a stair whose lengths cannot be edited (`elementUnitRefusal`). */
 export function readStairDimensions(store: IfcDataStore, id: number, view?: MutablePropertyView | null): StairDimensions | null {
+  if (elementUnitRefusal(store, view, id)) return null;
   return read(store, new AnchorEntityReader(store, view), id)?.dimensions ?? null;
 }
 

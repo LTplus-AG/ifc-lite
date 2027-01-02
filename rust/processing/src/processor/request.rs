@@ -175,6 +175,14 @@ impl ProcessingRequest {
         Self::default().batching(Batching::single_chunk())
     }
 
+    /// The default 50-job chunks, handed to the sink and then dropped: the
+    /// result's `meshes` stay empty, so the pass never holds the whole model's
+    /// geometry (#16045). The same as `default().retain_meshes(false)`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn streaming() -> Self {
+        Self::default().retain_meshes(false)
+    }
+
     pub fn opening_filter(mut self, mode: OpeningFilterMode) -> Self {
         self.opening_filter = mode;
         self

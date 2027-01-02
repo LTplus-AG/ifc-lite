@@ -12,13 +12,16 @@ use crate::services::cache::DiskCache;
 use crate::{build_router, AppState};
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
-use ifc_lite_processing::TessellationQuality;
+use ifc_lite_processing::{ProcessingRequest, TessellationQuality};
 use std::fmt::Write as _;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{atomic::AtomicBool, Arc};
+use std::time::Duration;
 use tower::ServiceExt;
 
 const CACHE_MISS: &str = "Cache MISS - processing";
+/// What the parse job logs, under the request's key, once it has meshed and
+/// encoded the whole model. A cancelled job returns before it.
+const RESPONSE_ENCODED: &str = "JSON parse response encoded";
 
 /// Walls, each cut by its own opening, so meshing dominates the parse.
 fn slow_model(walls: usize, project: &str) -> String {
@@ -95,46 +98,58 @@ fn parse_request(model: &str) -> Request<Body> {
 }
 
 /// Security finding acf_8d4e6f00fe2504cb1ed1f0782585637f.
+///
+/// Ordered by events, not timed: the job gives its slot back when it ends, so
+/// once the slot is free, the job either reached its last step or was stopped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abandoned_full_parse_stops_native_work_and_frees_its_slot() {
     record_event_threads();
-    let complete_model = slow_model(2_000, "complete");
-    let started = Instant::now();
+    let key_of = |model: &str| {
+        request_cache_key(model.as_bytes(), &ParseQuery::default(), TessellationQuality::default())
+    };
+
+    // Control: a parse left alone is seen to reach its last step.
+    let complete_model = slow_model(1, "complete");
     let response = build_router(one_slot_state("complete").await)
         .oneshot(parse_request(&complete_model))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let full_parse = started.elapsed();
+    assert!(
+        !threads_that_logged(RESPONSE_ENCODED, &key_of(&complete_model)).is_empty(),
+        "a complete parse was not seen to finish",
+    );
 
     // What a TimeoutLayer or a disconnect does: drop the handler future while
     // its blocking parse holds the only admission slot.
     let model = slow_model(2_000, "abandoned");
-    let cache_key = request_cache_key(
-        model.as_bytes(),
-        &ParseQuery::default(),
-        TessellationQuality::default(),
-    );
+    let cache_key = key_of(&model);
     let state = one_slot_state("abandoned").await;
     let mut request = Box::pin(build_router(state.clone()).oneshot(parse_request(&model)));
-    let parsing = tokio::time::timeout(full_parse, async {
-        while threads_that_logged(CACHE_MISS, &cache_key).is_empty() {
-            tokio::select! {
-                _ = &mut request => panic!("the parse finished before it could be abandoned"),
-                _ = tokio::time::sleep(Duration::from_millis(1)) => {}
-            }
+    while threads_that_logged(CACHE_MISS, &cache_key).is_empty() {
+        tokio::select! {
+            _ = &mut request => panic!("the parse finished before it could be abandoned"),
+            _ = tokio::time::sleep(Duration::from_millis(1)) => {}
         }
-    })
-    .await;
-    assert!(parsing.is_ok(), "the parse never reached its blocking task");
-    tokio::time::sleep(full_parse / 10).await;
+    }
     drop(request);
-    let abandoned = Instant::now();
 
     let _slot = state.admission.acquire(0).await.unwrap();
-    let released = abandoned.elapsed();
     assert!(
-        released < full_parse / 2,
-        "the abandoned parse held its slot for {released:?}; a complete parse takes {full_parse:?}",
+        threads_that_logged(RESPONSE_ENCODED, &cache_key).is_empty(),
+        "the abandoned parse ran to its end before it freed its slot",
     );
+}
+
+/// The geometry pass polls the request's own token. That a mid-chunk cancel
+/// skips remaining elements rather than meshing to the end and discarding the
+/// chunk is verified by `a_chunk_cancelled_mid_run_leaves_no_orphan_instances`
+/// in `rust/processing/tests/native_phase_contract.rs`.
+#[test]
+fn a_parse_request_hands_its_cancel_token_to_the_geometry_pass() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let request = ParseQuery::default()
+        .processing_request(ProcessingRequest::full_pass(), &cancel)
+        .unwrap();
+    assert!(request.cancel.is_some_and(|token| Arc::ptr_eq(&token, &cancel)));
 }

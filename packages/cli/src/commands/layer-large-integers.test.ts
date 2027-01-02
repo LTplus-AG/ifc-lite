@@ -56,7 +56,7 @@ describe('IFCX layer files keep every digit of large integers (#15106)', () => {
     writeFileSync(neighborPath, rawIfcx(NEIGHBOR), 'utf-8');
 
     const first = publishLayer(store, {
-      delta: readIfcxFile(inputPath),
+      delta: readIfcxFile(store, inputPath),
       baseRef: null,
       intent: 'probe',
       principal: 'alice',
@@ -77,7 +77,7 @@ describe('IFCX layer files keep every digit of large integers (#15106)', () => {
     });
 
     const second = publishLayer(store, {
-      delta: readIfcxFile(neighborPath),
+      delta: readIfcxFile(store, neighborPath),
       baseRef: null,
       intent: 'probe',
       principal: 'alice',
@@ -95,7 +95,7 @@ describe('IFCX layer files keep every digit of large integers (#15106)', () => {
     writeFileSync(inputPath, rawIfcx(BIG), 'utf-8');
 
     const published = publishLayer(store, {
-      delta: readIfcxFile(inputPath),
+      delta: readIfcxFile(store, inputPath),
       baseRef: null,
       intent: 'probe',
       principal: 'alice',
@@ -175,7 +175,7 @@ describe('IFCX layer files keep every digit of large integers (#15106)', () => {
       'utf-8'
     );
     const barePub = publishLayer(store, {
-      delta: readIfcxFile(barePath),
+      delta: readIfcxFile(store, barePath),
       baseRef: null,
       intent: 'bare quantity and baked path',
       principal: 'alice',

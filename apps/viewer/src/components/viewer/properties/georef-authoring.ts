@@ -10,6 +10,7 @@ import {
   foreignPositionFields,
   mergeMapConversion,
   mergeProjectedCRS,
+  hasUnreadableProjectUnit,
   resolveEpsetMapUnitScale,
   type GeorefMutationDataLike,
 } from '@/lib/geo/effective-georef';
@@ -68,7 +69,7 @@ export function mergeEffectiveGeoref(
   const mergedCRS = baseCRS
     ? { ...baseCRS, mapUnitScale: resolveEpsetMapUnitScale(georef?.source, baseCRS.mapUnitScale, lengthUnitScale) }
     : undefined;
-  const mergedConversion = mergeMapConversion(
+  const mergedConversion = hasUnreadableProjectUnit(georef) ? undefined : mergeMapConversion(
     georef?.mapConversion,
     mutations?.mapConversion,
     mutations?.explicitMapConversion,

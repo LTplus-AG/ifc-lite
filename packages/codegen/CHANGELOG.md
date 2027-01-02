@@ -4,9 +4,15 @@
 
 ### Patch Changes
 
-- [#15446](https://github.com/LTplus-AG/ifc-lite/pull/15446) [`cca758b`](https://github.com/LTplus-AG/ifc-lite/commit/cca758bde94a9b0e8af5ad3c88f78cd57b6096de) Thanks [@louistrue](https://github.com/louistrue)! - Reuse schema name indexes across property edits while keeping bundled registries mutable and directly cloneable with `structuredClone` and `postMessage`. Lookups continue to respect the first matching name in registry order ([#15344](https://github.com/LTplus-AG/ifc-lite/issues/15344)).
-- Updated dependencies [[`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c)]:
-  - @ifc-lite/data@7.5.2
+- [#15876](https://github.com/LTplus-AG/ifc-lite/pull/15876) [`3222c2a`](https://github.com/LTplus-AG/ifc-lite/commit/3222c2a076db2041915779b52419671b237cef69) Thanks [@louistrue](https://github.com/louistrue)! - Reduce operator lookups when parsing EXPRESS schemas. Line comments now end at a bare carriage return, and parser diagnostics count those lines correctly.
+
+- [#15903](https://github.com/LTplus-AG/ifc-lite/pull/15903) [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31) Thanks [@louistrue](https://github.com/louistrue)! - Update package READMEs with setup instructions, usage examples and links to the relevant guides. Package APIs and runtime behavior are unchanged.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Reuse schema name indexes across property edits while keeping bundled registries mutable and directly cloneable with `structuredClone` and `postMessage`. Lookups continue to respect the first matching name in registry order ([#15344](https://github.com/LTplus-AG/ifc-lite/issues/15344)).
+
+- [#15890](https://github.com/LTplus-AG/ifc-lite/pull/15890) [`394e82e`](https://github.com/LTplus-AG/ifc-lite/commit/394e82e93dfbd7f851adf6cffc993754a5034b28) Thanks [@louistrue](https://github.com/louistrue)! - Reuse resolved EXPRESS SELECT members when generating Zod validators for types that share nested alternatives. Recursive groups retain their original member order.
+- Updated dependencies [[`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31), [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/data@7.6.0
 
 ## 1.21.6
 

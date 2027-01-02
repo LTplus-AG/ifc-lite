@@ -62,8 +62,11 @@
 //! Layout: `detect` (with `frame`, `profile`) finds the prism, `extension`
 //! pushes flush caps and edges, `cut` subtracts it (`face`, `decompose`),
 //! `caps` and `cap_cdt` build the reveal, `checks` holds the self-checks and
-//! `driver` runs `try_prism_cut`. `kit`, `plane2`
-//! and `ptri` are the shared f64 vocabulary.
+//! `driver` runs `try_prism_cut`. `tunnel` runs before it and takes the round
+//! openings across flat faces in one step. `idle` finds the openings with
+//! nothing left to remove and `sealed` those that touch no host face, for the
+//! stages of those names. `kit`, `plane2` and `ptri` are the shared f64
+//! vocabulary.
 
 #[cfg(test)]
 #[path = "aabb_fold_tests.rs"]
@@ -90,9 +93,13 @@ mod seam_face;
 mod inclined_seam;
 pub(super) mod interface_patch;
 mod stored_seam;
-mod tjunction_close;
+pub(in crate::router::voids) mod tjunction_close;
+pub(crate) use tjunction_close::close_t_junctions;
 mod planar_correction;
+pub(super) mod pocket_seams;
 pub(super) mod paired_cap;
+pub(super) mod idle;
+pub(super) mod sealed;
 #[cfg(test)]
 #[path = "prism_cut_tests.rs"]
 mod tests;
@@ -259,6 +266,7 @@ mod profile;
 mod select;
 mod slabs;
 mod ptri;
+pub(super) mod tunnel;
 
 pub(in crate::router::voids) use driver::PrismCut;
 pub(in crate::router::voids) use select::{

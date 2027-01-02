@@ -10,7 +10,11 @@
  * stay reviewable on their own.
  */
 
+import { FORMAT_VERSION, GeometryChunkFlags } from '../types.js';
 import type { GeometryHead } from './geometry-chunks.js';
+import { MAX_UNCOMPRESSED_CHUNK_BYTES } from './geometry-codec.js';
+
+const KNOWN_CHUNK_FLAGS = GeometryChunkFlags.DeflateRaw | GeometryChunkFlags.CompactRows;
 
 /**
  * Validate a parsed v13 geometry head's directory against the structural
@@ -18,7 +22,12 @@ import type { GeometryHead } from './geometry-chunks.js';
  * landed (relative to the section start) — a fact independent of anything
  * the on-disk `headLength` field claims. Throws on any inconsistency.
  */
-export function validateGeometryDirectory(head: GeometryHead, actualHeadEnd: number): void {
+export function validateGeometryDirectory(
+  head: GeometryHead,
+  actualHeadEnd: number,
+  version: number = FORMAT_VERSION,
+  sectionSize?: number,
+): void {
   // Validate `headLength` against that structural fact BEFORE it is trusted
   // as the chunk-0 anchor below. Without this, the anchor check further down
   // (`chunks[0].byteOffset === 4 + head.headLength`) only cross-validates two
@@ -73,6 +82,37 @@ export function validateGeometryDirectory(head: GeometryHead, actualHeadEnd: num
       throw new Error(
         `Invalid cache: geometry chunk ${i} byteOffset ${head.chunks[i].byteOffset} is not contiguous with the previous chunk (expected ${expectedStart})`,
       );
+    }
+  }
+
+  let totalChunkMeshes = 0;
+  for (let i = 0; i < head.chunks.length; i++) {
+    const chunk = head.chunks[i];
+    if (chunk.flags & ~KNOWN_CHUNK_FLAGS) {
+      throw new Error(`Invalid cache: geometry chunk ${i} has unknown flags 0x${chunk.flags.toString(16)}`);
+    }
+    if ((chunk.flags & GeometryChunkFlags.CompactRows) && version < 29) {
+      throw new Error(`Invalid cache: v${version} geometry chunk ${i} claims compact rows (v29+)`);
+    }
+    if (!chunk.aabbMin.every(Number.isFinite) || !chunk.aabbMax.every(Number.isFinite)) {
+      throw new Error(`Invalid cache: geometry chunk ${i} has non-finite AABB`);
+    }
+    if ((chunk.flags & GeometryChunkFlags.DeflateRaw) && chunk.uncompressedLength > MAX_UNCOMPRESSED_CHUNK_BYTES) {
+      throw new Error(`Invalid cache: geometry chunk ${i} uncompressedLength ${chunk.uncompressedLength} exceeds limit ${MAX_UNCOMPRESSED_CHUNK_BYTES}`);
+    }
+    totalChunkMeshes += chunk.meshCount;
+  }
+  if (totalChunkMeshes !== head.meshCount) {
+    throw new Error(
+      `Invalid cache: geometry head declares ${head.meshCount} mesh(es), but chunks sum to ${totalChunkMeshes}`,
+    );
+  }
+  if (sectionSize !== undefined) {
+    const declaredEnd = head.chunks.length > 0
+      ? head.chunks[head.chunks.length - 1].byteOffset + head.chunks[head.chunks.length - 1].byteLength
+      : actualHeadEnd;
+    if (declaredEnd !== sectionSize) {
+      throw new Error(`Invalid cache: geometry section ends at ${declaredEnd}, section table declares ${sectionSize}`);
     }
   }
 }

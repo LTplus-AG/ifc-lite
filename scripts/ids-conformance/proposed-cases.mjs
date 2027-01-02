@@ -45,7 +45,7 @@ function doc(name, applicability, requirements, description) {
 function ifc(lines) {
   return [
     'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
-    "FILE_NAME('','2026-10-08T00:00:00',(),(),'ifc-lite proposed cases','ifc-lite proposed cases','');",
+    "FILE_NAME('','2026-10-08T00:00:00',(''),(''),'ifc-lite proposed cases','ifc-lite proposed cases','');",
     "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
     "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Project',$,$,$,$,$,#6);",
     '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);',

@@ -54,4 +54,6 @@ export interface MutationStoreShape {
    * already owns (#5008).
    */
   entities?: { expressId: ArrayLike<number>; getTypeName?(expressId: number): string };
+  /** Rebuilt room records when the store came from a shared room without STEP bytes. */
+  sharedFile?: { readonly records: ReadonlyMap<number, { readonly type: string; readonly attributes: readonly unknown[] }> };
 }

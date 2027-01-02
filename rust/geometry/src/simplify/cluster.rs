@@ -155,6 +155,7 @@ pub(crate) fn cluster_to_ratio(mesh: &Mesh, target_ratio: f32, min_floor: u32) -
             best = Some(candidate);
         }
         if count <= target {
+            // The first candidate always becomes `best`, and nothing clears it.
             return (best.unwrap(), iteration);
         }
         cell *= CELL_GROWTH;

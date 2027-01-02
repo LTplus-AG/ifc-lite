@@ -8,7 +8,7 @@
  * STEP hydration.
  */
 
-import { EntityExtractor } from '@ifc-lite/parser';
+import { EntityExtractor, unitSiOffset } from '@ifc-lite/parser';
 import {
   scanStepRecordsBytes,
   scanStepRecordsBytesWithState,
@@ -161,6 +161,9 @@ export function resolveExplicitUnit(
     const baseId = parseExplicitUnitRef(mArgs[1]).refId;
     const base = baseId ? resolveExplicitUnit(baseId, unitRecs, depth + 1) : null;
     if (factor === null || factor <= 0 || !base || base.siScale === undefined) return null;
+    // A unit over one with its own zero (°C, °F) would need both offsets: unknown, as in the parser.
+    const zero = unitSiOffset({ symbol: base.symbol, siOffset: base.siOffset }, 'THERMODYNAMICTEMPERATUREUNIT');
+    if (base.siOffset || (zero && rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET')) return null;
     const symbol = conversionUnitSymbol(args[2]) || base.symbol;
     const siScale = factor * base.siScale;
     if (rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
@@ -269,8 +272,12 @@ function scanTailUnitRecords(
 export function detectUnitsFromHeadTail(
   headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array = new Uint8Array(),
 ): ScoutUnitScales & { schema: string } {
-  const { unitRecs, schema } = collectUnitRecords(headBytes, tailBytes, precedingBytes);
-  return { ...scoutUnitScales(unitRecs, tailBytes.byteLength === 0), schema };
+  return unitsOfRecords(collectUnitRecords(headBytes, tailBytes, precedingBytes), tailBytes.byteLength === 0);
+}
+
+/** The same from records that were collected before. `whole` says that they are from the whole file. */
+export function unitsOfRecords({ unitRecs, schema }: ReturnType<typeof collectUnitRecords>, whole: boolean): ScoutUnitScales & { schema: string } {
+  return { ...scoutUnitScales(unitRecs, whole ? 'whole' : 'windows'), schema };
 }
 
 export function collectUnitRecords(headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array) {

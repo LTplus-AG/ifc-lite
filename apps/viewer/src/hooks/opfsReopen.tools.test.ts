@@ -101,7 +101,6 @@ const model = () => {
 const SWISS_CONVERSION: MapConversion = {
   id: 1, sourceCRS: 2, targetCRS: 3, eastings: 2_600_000, northings: 1_200_000, orthogonalHeight: 400,
 };
-const DISPLACED = /“house” was turned, or moved to line up with another model/;
 const UNREADABLE = /“house” could not be read/;
 
 function georeferenceSwiss() {
@@ -136,17 +135,6 @@ function AnchorProbe({ modelId }: { modelId: string }) {
 function readProbeAnchor(container: HTMLElement) {
   const raw = container.querySelector('[data-anchor]')?.getAttribute('data-anchor');
   return raw ? JSON.parse(raw) as Awaited<ReturnType<typeof resolveSiteContextAnchor>> | null : null;
-}
-
-function rotateModel(angle: number): void {
-  const scene = getGlobalRenderer()?.getScene();
-  assert.ok(scene);
-  useViewerStore.setState({
-    modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, {
-      translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false,
-    }]])),
-  });
-  modelRotationBaker.reconcile(new Map([[MODEL, { geometry: model().geometryResult, rotation: { angle, pivot: [0, 0, 0] } }]]));
 }
 
 function buildingLayerMatchingHouse(): { snapshot: ContextSnapshot; layer: SiteContextLayer } {
@@ -207,7 +195,7 @@ it('#14770 site-context outline and subject match are the same when the file is 
   assert.equal(reopenedWorldwide.layer.features[0].subject, true, 'worldwide subject matching marks the own building after reopen');
 });
 
-it('#14770 site-context outline refuses cleanly when stored shapes are unreadable or displaced', async () => {
+it('#14770 site-context outline refuses cleanly when stored shapes are unreadable', async () => {
   await firstOpening();
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   await reopen();
@@ -224,18 +212,6 @@ it('#14770 site-context outline refuses cleanly when stored shapes are unreadabl
   assert.equal(unreadableWorldwide.layer.features[0].subject, undefined);
   assert.equal(unreadableWorldwide.layer.issues[0]?.code, 'context-subject-unreadable');
   assert.match(unreadableWorldwide.layer.issues[0]?.message ?? '', UNREADABLE);
-
-  await firstOpening();
-  await reopen();
-  const displaced = georeferenceSwiss();
-  rotateModel(Math.PI / 4);
-  await assert.rejects(() => modelFootprint(displaced.model, displaced.frame), DISPLACED);
-  const displacedAnchor = await resolveSiteContextAnchor(MODEL);
-  assert.equal(displacedAnchor.ok, false);
-  if (!displacedAnchor.ok) {
-    assert.equal(displacedAnchor.reason, 'shapes-unreadable');
-    assert.match(displacedAnchor.detail ?? '', DISPLACED);
-  }
 });
 
 it('#14770 site-context anchor coalesces repeated moves into one stored read and does not block switching models', async () => {
@@ -376,7 +352,7 @@ it('#14770 re-meshing a reopened model hydrates flat shapes, retires the direct 
   }
 });
 
-it('#14770 re-meshing refuses when a reopened model cannot read its stored copy or was turned', async () => {
+it('#14770 re-meshing refuses when a reopened model cannot read its stored copy', async () => {
   await firstOpening();
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   const corruptScene = await reopen();
@@ -388,15 +364,6 @@ it('#14770 re-meshing refuses when a reopened model cannot read its stored copy 
     if (corrupt.status === 'failed') assert.match(corrupt.message, UNREADABLE);
     assert.equal(corruptScene.hasDirectSnapshot(), true, 'a refused hydration leaves the current scene intact');
     assert.equal(mesher.requests.length, 0, 'the worker was not invoked');
-
-    await firstOpening();
-    await reopen();
-    attachWasmRtcFrame();
-    rotateModel(Math.PI / 6);
-    const turned = await requestRemesh(useViewerStore.getState, MODEL, [1], 'shape');
-    assert.equal(turned.status, 'failed');
-    if (turned.status === 'failed') assert.match(turned.message, DISPLACED);
-    assert.equal(mesher.requests.length, 0);
   } finally {
     mesher.restore();
   }

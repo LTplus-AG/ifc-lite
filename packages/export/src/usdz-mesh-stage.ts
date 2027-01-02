@@ -110,6 +110,9 @@ export function buildTexturedUsdaFromMeshes(
     const m = active[mIdx];
     const vCount = Math.floor(m.positions.length / 3);
     if (vCount < 3 || m.indices.length < 3) { skippedInvalidMeshes++; continue; }
+    if (m.origin && (!Number.isFinite(m.origin[0]) || !Number.isFinite(m.origin[1]) || !Number.isFinite(m.origin[2]))) {
+      warnings.push(`Skipped mesh #${m.expressId} containing non-finite origin.`); continue;
+    }
 
     const extMin: [number, number, number] = [Infinity, Infinity, Infinity];
     const extMax: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -152,7 +155,7 @@ export function buildTexturedUsdaFromMeshes(
       if (item.extMin[2] + oz < minZ) minZ = item.extMin[2] + oz;
       if (item.extMax[2] + oz > maxZ) maxZ = item.extMax[2] + oz;
     }
-    return count > 0 && Number.isFinite(minX) ? { minX, maxX, minY, maxY, minZ, maxZ } : null;
+    return count > 0 && [minX, maxX, minY, maxY, minZ, maxZ].every(Number.isFinite) ? { minX, maxX, minY, maxY, minZ, maxZ } : null;
   };
   const bounds = computeBounds(false) ?? computeBounds(true);
   if (!bounds) {
@@ -232,9 +235,11 @@ export function buildTexturedUsdaFromMeshes(
     const r = srgbToLinear(mesh.color[0] ?? 0.8);
     const g = srgbToLinear(mesh.color[1] ?? 0.8);
     const b = srgbToLinear(mesh.color[2] ?? 0.8);
-    const a = Math.max(0, Math.min(1, mesh.color[3] ?? 1));
-    const metallic = Math.max(0, Math.min(1, mesh.material?.metallic ?? 0));
-    const roughness = Math.max(0, Math.min(1, mesh.material?.roughness ?? (a < 0.99 ? 0.08 : 0.5)));
+    const clamp01 = (v: number | undefined, fallback: number) =>
+      v !== undefined && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback;
+    const a = clamp01(mesh.color[3], 1);
+    const metallic = clamp01(mesh.material?.metallic, 0);
+    const roughness = clamp01(mesh.material?.roughness, a < 0.99 ? 0.08 : 0.5);
     const q = (v: number) => Math.round(v * 1000);
     const key = tex
       ? `tex_${tex.path}_${tex.wrapS}_${tex.wrapT}_${q(r)}_${q(g)}_${q(b)}_${q(a)}_${q(metallic)}_${q(roughness)}`

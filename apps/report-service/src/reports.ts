@@ -41,8 +41,10 @@ export interface UploadRow {
   object_checksum?: string | null;
   expires_at: Date;
 }
-// Every existing-report receipt uses the same durable publication hold projection.
-const RECEIPT_REPORT_SELECT = `SELECT r.*, (r.status='submitted' AND EXISTS(
+// Receipt queries share the durable publication hold and leave the PDF in storage.
+const RECEIPT_REPORT_SELECT = `SELECT r.id, r.created_at, r.expires_at, r.session_id,
+  r.draft, r.status, r.agreement, r.custom_nda, r.issue_url, r.fingerprint, r.issue_binding,
+  (r.status='submitted' AND EXISTS(
   SELECT 1 FROM report_publication_intents i WHERE i.report_id=r.id
 )) AS publication_hold FROM model_reports r`;
 

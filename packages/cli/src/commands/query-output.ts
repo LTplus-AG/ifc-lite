@@ -196,6 +196,9 @@ export function outputGroupBy(entities: readonly CliEntityLike[], groupByKey: st
     fatal(`Unknown grouping "${groupByKey}". Valid options: ${VALID_GROUP_BY_KEYS.join(', ')}, or PsetName.PropName`);
   }
 
+  // JSON keeps the first groups seen (zero means unlimited). Keep accepting
+  // later members of those groups. Text needs all groups to rank them by size.
+  const maxGroups = jsonOutput && groupLimit ? groupLimit : Infinity;
   const groups = new Map<string, CliEntityLike[]>();
 
   for (const e of entities) {
@@ -223,7 +226,7 @@ export function outputGroupBy(entities: readonly CliEntityLike[], groupByKey: st
     const existing = groups.get(groupValue);
     if (existing) {
       existing.push(e);
-    } else {
+    } else if (groups.size < maxGroups) {
       groups.set(groupValue, [e]);
     }
   }
@@ -255,10 +258,7 @@ export function outputGroupBy(entities: readonly CliEntityLike[], groupByKey: st
 
   if (jsonOutput) {
     const result: Record<string, unknown> = {};
-    let entries = [...groups.entries()];
-    // B12: --limit limits groups, not entities
-    if (groupLimit) entries = entries.slice(0, groupLimit);
-    for (const [key, groupEntities] of entries) {
+    for (const [key, groupEntities] of groups) {
       const entry: Record<string, unknown> = { count: groupEntities.length };
       if (sumQuantity) {
         entry[sumQuantity] = groupAgg.get(key) ?? 0;

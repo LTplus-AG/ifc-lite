@@ -62,6 +62,9 @@ pub enum ScanClass {
     Property,
     /// No scan-time reaction by keyword.
     Other,
+    // New variants go last: callers can cast this enum, so a variant's position is public API.
+    /// `IFCBLOBTEXTURE`.
+    BlobTexture,
 }
 
 /// Case-insensitive equality against an uppercase keyword, on bytes.
@@ -72,7 +75,7 @@ fn is(raw: &[u8], upper: &str) -> bool {
 
 impl ScanClass {
     /// Classify a scanned keyword (any case, as the file spelled it).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn classify(type_name: &str) -> Self {
         let raw = type_name.as_bytes();
         // Length first: all but a few records differ in length from every
@@ -84,6 +87,7 @@ impl ScanClass {
             13 if is(raw, "IFCSTYLEDITEM") => Self::StyledItem,
             13 if is(raw, "IFCMAPPEDITEM") => Self::MappedItem,
             14 if is(raw, "IFCPROPERTYSET") => Self::PropertySet,
+            14 if is(raw, "IFCBLOBTEXTURE") => Self::BlobTexture,
             16 if is(raw, "IFCRELAGGREGATES") => Self::RelAggregates,
             18 if is(raw, "IFCRELVOIDSELEMENT") => Self::RelVoidsElement,
             18 if is(raw, "IFCRELFILLSELEMENT") => Self::RelFillsElement,
@@ -122,6 +126,7 @@ impl ScanClass {
             Self::MappedItem => w::PREPASS_CLASS_MAPPED_ITEM,
             Self::RelDefinesByType => w::PREPASS_CLASS_REL_DEFINES_BY_TYPE,
             Self::MaterialLayerSet => w::PREPASS_CLASS_MATERIAL_LAYER_SET,
+            Self::BlobTexture => w::PREPASS_CLASS_BLOB_TEXTURE,
             Self::Building
             | Self::PresentationLayerAssignment
             | Self::PropertySet
@@ -159,6 +164,7 @@ impl TryFrom<u8> for ScanClass {
             w::PREPASS_CLASS_MAPPED_ITEM => Self::MappedItem,
             w::PREPASS_CLASS_REL_DEFINES_BY_TYPE => Self::RelDefinesByType,
             w::PREPASS_CLASS_MATERIAL_LAYER_SET => Self::MaterialLayerSet,
+            w::PREPASS_CLASS_BLOB_TEXTURE => Self::BlobTexture,
             other => return Err(other),
         })
     }

@@ -8,11 +8,11 @@
 //! cylindrical surface types. Used by B-rep processors and structural
 //! reference topology.
 
+use crate::trial_counts::{self, Fallback};
 #[cfg(test)]
 use crate::{Result, TessellationQuality};
 #[cfg(test)]
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 mod analytic_plan;
 mod angular;
@@ -27,17 +27,29 @@ mod bspline_rings;
 mod bspline_span;
 mod bspline_trim;
 mod bspline_trim_mesh;
+mod bspline_weights;
 mod conics;
+pub(super) mod conform;
+mod curve_breaks;
+mod curve_refine;
 mod curves;
+mod even_steps;
 pub(super) mod edge_loop;
 mod extrusion;
+pub(super) mod openings;
+pub(super) mod overlap;
 mod parametric;
 mod pcurve_bounds;
 mod plan;
 mod planar_slab;
 mod polyline;
+mod profile_curve;
+mod refs;
 mod revolution;
+pub(super) mod shared_steps;
 mod surfaces;
+#[cfg(test)]
+mod ramp_trim_tests;
 mod swept_basis;
 mod uv_refine;
 
@@ -50,7 +62,9 @@ pub(super) use plan::{lower_bounded_item, lower_face, lower_planar_regions, Face
 // report a capped B-spline curve edge (#4901); see `bspline_budget.rs`.
 pub(crate) use bspline_budget::take_curve_capped;
 pub(crate) use bounds::take_face_refused;
+pub(crate) use profile_curve::sample_bspline_profile_curve;
 pub(super) use bounds::note_face_refused;
+pub(super) use surfaces::step_bare_strip;
 
 /// A point on a swept surface (linear extrusion or revolution) at
 /// parameters (0, 0), placed, from the same generator evaluation the
@@ -74,12 +88,6 @@ pub(crate) fn restore_reports(curve_capped: bool, face_types: &[ifc_lite_core::I
     }
 }
 
-/// Bounded B-spline faces drawn untrimmed since the last
-/// [`take_untrimmed_bspline_faces`]. A process-global relaxed counter, like
-/// `cdt::take_cdt_recovery_fallbacks`: a stale read under concurrency
-/// mis-reports a count, never geometry.
-static UNTRIMMED_BSPLINE_FACES: AtomicU64 = AtomicU64::new(0);
-
 /// Read and reset the count of bounded B-spline faces tessellated over their
 /// whole surface because their bounds could not be applied (a loop off the
 /// surface, on two sheets, wound round it alone, a failed triangulation, a
@@ -87,7 +95,7 @@ static UNTRIMMED_BSPLINE_FACES: AtomicU64 = AtomicU64::new(0);
 /// Only tests read it for now; nothing surfaces it in a per-item report.
 #[cfg(test)]
 pub(crate) fn take_untrimmed_bspline_faces() -> u64 {
-    UNTRIMMED_BSPLINE_FACES.swap(0, Ordering::Relaxed)
+    trial_counts::take(Fallback::Untrimmed)
 }
 
 /// A known approximation, recorded rather than silent (#7687, PROC-S20): a
@@ -99,8 +107,11 @@ fn note_untrimmed_bspline_face(face_id: u32, bound_count: usize) {
     if bound_count == 0 {
         return;
     }
-    UNTRIMMED_BSPLINE_FACES.fetch_add(1, Ordering::Relaxed);
-    #[cfg(not(any(feature = "debug_geometry", feature = "observability")))]
+    trial_counts::note(Fallback::Untrimmed);
+    #[cfg(any(
+        not(any(feature = "debug_geometry", feature = "observability")),
+        all(not(feature = "observability"), target_arch = "wasm32", target_os = "unknown")
+    ))]
     let _ = face_id;
     crate::diag::diag_debug!(
         { face_id = face_id, bounds = bound_count,

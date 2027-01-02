@@ -8,10 +8,13 @@
 use crate::math::tol;
 use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use std::cell::Cell;
 
-use super::bspline::evaluate_bspline_curve;
+use super::bspline::evaluate_parsed_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
-use super::bspline_parse::expand_knots;
+use super::bspline_parse::{expand_knots, numbers, point_row};
+use super::curve_breaks::{bend_test, span_depths, turns_at, with_knot_breaks};
+use super::curve_refine::{refine_span, ChordRule};
 
 pub(super) fn finite_point(p: &Point3<f64>) -> bool {
     p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
@@ -35,8 +38,10 @@ pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut Entity
 /// fallback in case a producer emits an extra attribute.
 ///
 /// A layout is matched on its RAW list lengths (one multiplicity per knot).
-/// An entry of the matched layout that is not a number refuses the curve
-/// (#7687): it used to be dropped, shifting every later knot.
+/// An entry of the matched layout that is not a finite number refuses the
+/// curve (#7687): it used to be dropped, shifting every later knot. So does
+/// a knot range whose length overflows f64, which no sampler can step over.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64>, Vec<f64>)>, Refused> {
     use slot::IfcBSplineCurveWithKnots as Spline;
     for shift in 0..=1 {
@@ -49,8 +54,12 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
         if mults.is_empty() || mults.len() != knots.len() {
             continue;
         }
-        let mults = mults.iter().map(|v| v.as_int()).collect::<Option<Vec<_>>>().ok_or(Refused)?;
-        let knots = knots.iter().map(|v| v.as_float()).collect::<Option<Vec<_>>>().ok_or(Refused)?;
+        let mults = numbers(mults, ifc_lite_core::AttributeValue::as_int).ok_or(Refused)?;
+        let knots = numbers(knots, |v| v.as_float().filter(|k| k.is_finite())).ok_or(Refused)?;
+        let (lo, hi) = knots.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &k| (lo.min(k), hi.max(k)));
+        if !(hi - lo).is_finite() {
+            return Err(Refused);
+        }
         return Ok(Some((mults, knots)));
     }
     Ok(None)
@@ -60,19 +69,11 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
 /// one finite weight > 0 per control point, the rule the rational surface
 /// path applies (#7687). A missing, short, non-numeric or non-positive entry
 /// refuses the curve (#7750): sampling it unweighted drew a different curve.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<Vec<f64>, Refused> {
-    let weights = curve
-        .list_at(slot::IfcRationalBSplineCurveWithKnots::WEIGHTS_DATA)
-        .ok_or(Refused)?
-        .iter()
-        .map(|v| v.as_float().filter(|w| w.is_finite() && *w > 0.0))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Refused)?;
-    if weights.len() == control_points {
-        Ok(weights)
-    } else {
-        Err(Refused)
-    }
+    let row = curve.list_at(slot::IfcRationalBSplineCurveWithKnots::WEIGHTS_DATA).ok_or(Refused)?;
+    let weights = numbers(row, |v| v.as_float().filter(|w| w.is_finite() && *w > 0.0)).ok_or(Refused)?;
+    if weights.len() == control_points { Ok(weights) } else { Err(Refused) }
 }
 
 /// Read a parameter trim from an `IfcTrimmedCurve.Trim1/Trim2` SELECT list:
@@ -134,11 +135,21 @@ pub(super) fn resolve_present(
 /// expanded knot vector, with `knots.len() > degree` guaranteed. `weights`
 /// is `Some` (one per control point, finite and > 0) for an
 /// `IfcRationalBSplineCurveWithKnots` (#7750).
-struct BSplineCurve {
-    degree: usize,
-    control_points: Vec<Point3<f64>>,
-    weights: Option<Vec<f64>>,
-    knots: Vec<f64>,
+pub(super) struct BSplineCurve {
+    pub(super) degree: usize,
+    pub(super) control_points: Vec<Point3<f64>>,
+    pub(super) weights: Option<Vec<f64>>,
+    pub(super) knots: Vec<f64>,
+    /// Validated once so each probe can search the knot vector directly.
+    pub(super) ordered_polynomial: bool,
+    /// Whether every authored knot multiplicity was strictly positive.
+    pub(super) positive_multiplicities: bool,
+    /// Set once [`Self::at`] gave a point that is not finite. The sampler
+    /// skips a NaN, so its points alone do not show it.
+    overflowed: Cell<bool>,
+    /// Set once [`with_knot_breaks`] hit the per-edge segment cap and fell
+    /// back to a coarser grid, potentially dropping authored corners or bends.
+    degraded: Cell<bool>,
 }
 
 impl BSplineCurve {
@@ -147,8 +158,21 @@ impl BSplineCurve {
         (self.knots[self.degree], self.knots[self.knots.len() - self.degree - 1])
     }
 
-    fn at(&self, t: f64) -> Point3<f64> {
-        evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots)
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn at(&self, t: f64) -> Point3<f64> {
+        let point = evaluate_parsed_curve(t, self);
+        if !finite_point(&point) {
+            self.overflowed.set(true);
+        }
+        point
+    }
+
+    pub(super) fn overflowed(&self) -> bool {
+        self.overflowed.get()
+    }
+
+    pub(super) fn degraded(&self) -> bool {
+        self.degraded.get()
     }
 }
 
@@ -158,7 +182,8 @@ impl BSplineCurve {
 /// control points, or an unusable knot vector. `Err(Refused)` is a control
 /// point that does not resolve; it was skipped, shifting every later point
 /// against the knots.
-fn parse_bspline_curve(
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn parse_bspline_curve(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<Option<BSplineCurve>, Refused> {
@@ -167,11 +192,8 @@ fn parse_bspline_curve(
         .attr(slot::IfcBSplineCurve::DEGREE)
         .and_then(|a| a.as_float())
         .unwrap_or(3.0) as usize;
-    // Same bound as the surface path (#4901): `evaluate_bspline_curve`'s table
-    // build is safe at any degree (internally clamped too), but a huge
-    // file-supplied degree is never legitimate, so reject it the same way
-    // every other malformed-curve guard here does, rather than spend the
-    // (still-bounded, but pointless) table-build cost.
+    // The local basis buffer has space for exactly this degree plus one
+    // (#4901). Reject oversized degrees before decoding any control points.
     if degree > MAX_BSPLINE_DEGREE {
         super::bspline_budget::note_curve_capped();
         return Ok(None);
@@ -190,15 +212,7 @@ fn parse_bspline_curve(
         super::bspline_budget::note_curve_capped();
         return Ok(None);
     }
-    let control_points = cp_list
-        .iter()
-        .map(|ref_val| {
-            let id = ref_val.as_entity_ref()?;
-            let [x, y, z] = decoder.point3(id).ok()?;
-            Some(Point3::new(x, y, z))
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Refused)?;
+    let control_points = point_row(cp_list, decoder).map_err(|_| Refused)?;
     let weights = if curve.ifc_type == IfcType::IfcRationalBSplineCurveWithKnots {
         Some(parse_curve_weights(curve, control_points.len())?)
     } else {
@@ -220,7 +234,18 @@ fn parse_bspline_curve(
     if knots.len() <= degree {
         return Ok(None);
     }
-    Ok(Some(BSplineCurve { degree, control_points, weights, knots }))
+    Ok(Some(BSplineCurve {
+        ordered_polynomial: weights.is_none()
+            && knots.len() == control_points.len() + degree + 1
+            && knots.is_sorted(),
+        positive_multiplicities: mults.iter().all(|&count| count > 0),
+        degree,
+        control_points,
+        weights,
+        knots,
+        overflowed: Cell::new(false),
+        degraded: Cell::new(false),
+    }))
 }
 
 /// Sample points along a B-spline curve edge.
@@ -271,23 +296,32 @@ pub(super) fn sample_bspline_curve_polyline(
     let Some(parsed) = parse_bspline_curve(curve, decoder)? else {
         return Ok(Vec::new());
     };
+    Ok(sample_whole(&parsed, decoder, quality))
+}
+
+/// A decoded curve sampled over its whole domain, both endpoints included.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn sample_whole(
+    parsed: &BSplineCurve,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
     let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
-    let mut points = sample_between(&parsed, &parsed.at(t_min), true, None, quality, tolerance);
+    let mut points = sample_between(parsed, &parsed.at(t_min), true, None, quality, tolerance);
     let end = parsed.at(t_max);
     if points.last().is_none_or(|last| (last - end).norm_squared() >= tol::SAMPLE_END_COINCIDENT_SQ) {
         points.push(end);
     }
-    Ok(points)
+    points
 }
 
 /// `start` plus the interior samples of `parsed` over its domain, or over
 /// `trim_range` clamped to it; the end point is left to the caller.
 ///
-/// The parameters come from [`chord_samples`] and are always computed in
-/// the curve's own direction, then walked backwards when `curve_forward` is
-/// false, so two faces that share an edge in opposite senses get the same
-/// points bit for bit.
+/// Sample in curve order and reverse only the interior when walking
+/// backwards, so adjacent faces share bit-identical edge points.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn sample_between(
     parsed: &BSplineCurve,
     start: &Point3<f64>,
@@ -307,88 +341,52 @@ fn sample_between(
         }
         None => (t_min, t_max),
     };
-    let at = parsed.evaluator(trim_range.is_some());
-    let samples = chord_samples(parsed.control_points.len(), t_lo, t_hi, quality, tolerance, &at);
-    // Trimmed samples already exclude the end. An absolute margin can erase
-    // the whole trim (#14574). Keep the historical clamp for untrimmed edges.
-    let limit = if trim_range.is_some() { t_hi } else { t_hi - tol::PARAM_END_MARGIN };
-    let mut interior: Vec<Point3<f64>> = Vec::with_capacity(samples.len());
-    let mut prev = samples[0].1;
-    for &(t, p) in &samples[1..samples.len() - 1] {
-        let clamped = t.min(limit).max(t_lo);
-        let pt = if clamped == t { p } else { at(clamped) };
-        if (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
-            interior.push(pt);
-            prev = pt;
-        }
-    }
-    if !curve_forward {
-        interior.reverse();
-    }
-    let mut points = Vec::with_capacity(interior.len() + 1);
-    points.push(*start);
-    points.extend(interior);
-    points
-}
 
-/// Increasing `(parameter, point)` samples over `[t_lo, t_hi]`, both ends
-/// included.
-///
-/// The span starts as the historical uniform grid (twice the control-point
-/// count, 4..16 segments, scaled by `quality`), so a curve whose chords
-/// already meet `tolerance` samples exactly as before. Each grid span is then
-/// halved while the curve's midpoint lies further than `tolerance` (model
-/// units) from the chord AND the span turns by more than a circle edge's
-/// segment ([`tol::EDGE_SEGMENT_ANGLE`], read off the sagitta-to-chord ratio),
-/// so long gentle edges keep their grid. Refinement stops at a depth that
-/// keeps the whole curve within [`MAX_BSPLINE_EDGE_SEGMENTS`] (scaled by the
-/// density factor). Every span is refined on its own, so the result depends
-/// only on the curve, the span and the quality, never on which face or
-/// direction asks. A span whose midpoint happens to sit on its chord (an S
-/// over one grid span) keeps its grid chord, as every span did before.
-fn chord_samples(
-    count: usize,
-    t_lo: f64,
-    t_hi: f64,
-    quality: TessellationQuality,
-    tolerance: f64,
-    at: &impl Fn(f64) -> Point3<f64>,
-) -> Vec<(f64, Point3<f64>)> {
-    let seeds = scale_segments(count * 2, 4, 16, quality);
+    // Refine each span independently within its share of the edge budget.
+    // The uniform grid remains the seed when no bending knots intervene.
+    let seeds = scale_segments(parsed.control_points.len() * 2, 4, 16, quality);
     let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
-    let max_depth = if tolerance.is_finite() && tolerance > 0.0 { (cap / seeds).max(1).ilog2() } else { 0 };
+    // Reconstructing the last parameter from the range can lose t_hi to cancellation.
+    let mut grid = Vec::with_capacity(seeds + 1);
+    grid.push(t_lo);
+    for i in 1..seeds {
+        grid.push(t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64));
+    }
+    grid.push(t_hi);
+    let refine = tolerance.is_finite() && tolerance > 0.0;
     // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
     let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
-    let grid = |i: usize| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64);
-
-    let mut samples = vec![(t_lo, at(t_lo))];
-    for i in 1..=seeds {
-        let (lo, p_lo) = samples[samples.len() - 1];
-        let hi = grid(i);
-        let mut pending = vec![(lo, p_lo, hi, at(hi), 0u32)];
-        while let Some((lo, p_lo, hi, p_hi, depth)) = pending.pop() {
-            if depth < max_depth {
-                let mid = 0.5 * (lo + hi);
-                let p_mid = at(mid);
-                let sagitta = chord_distance(&p_mid, &p_lo, &p_hi);
-                if sagitta > tolerance && sagitta > turn_ratio * (p_hi - p_lo).norm() {
-                    pending.push((mid, p_mid, hi, p_hi, depth + 1));
-                    pending.push((lo, p_lo, mid, p_mid, depth + 1));
-                    continue;
-                }
-            }
-            samples.push((hi, p_hi));
-        }
+    let rule = ChordRule { tolerance, turn_ratio };
+    let bends = bend_test(|t| parsed.at(t), |p, a, b| rule.off_chord(p, a, b));
+    // A knot repeated past the degree lets the curve jump, a corner anyway.
+    let p = parsed.degree;
+    let corner = |last: usize, count: usize| count > p || turns_at(&parsed.control_points, last.saturating_sub(p));
+    let (breaks, degraded) = with_knot_breaks(&grid, &parsed.knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
+    if degraded {
+        parsed.degraded.set(true);
     }
-    samples
-}
+    let depths = if refine { span_depths(&breaks, cap, seeds, breaks != grid) } else { vec![0; breaks.len() - 1] };
 
-/// Distance from `p` to the segment `a`-`b`.
-fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
-    let ab = b - a;
-    let len_sq = ab.norm_squared();
-    let s = if len_sq > 0.0 { ((p - a).dot(&ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
-    (p - (a + ab * s)).norm()
+    // Keep the authored vertex separate from the evaluated start used for
+    // distance comparisons. The next edge supplies the closing vertex.
+    let mut points = Vec::with_capacity(breaks.len());
+    points.push(*start);
+    let mut lo = (t_lo, parsed.at(t_lo));
+    let mut prev = lo.1;
+    for (&t, &depth) in breaks[1..].iter().zip(&depths) {
+        let hi = (t, parsed.at(t));
+        refine_span(parsed, lo, hi, None, depth, rule, &mut |t, pt| {
+            if t < t_hi && (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
+                points.push(pt);
+                prev = pt;
+            }
+        });
+        lo = hi;
+    }
+    if !curve_forward {
+        points[1..].reverse();
+    }
+    points
 }
 
 mod trimmed;

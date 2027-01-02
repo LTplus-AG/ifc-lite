@@ -136,18 +136,28 @@ test('#6695 repeated quota-refused backup imports preserve one edited draft thro
   const file = { name: 'same-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) };
   await page.evaluate(() => {
     const original = IDBDatabase.prototype.transaction;
+    let refusedImports = 0;
     IDBDatabase.prototype.transaction = function (this: IDBDatabase, stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
-      if (mode === 'readwrite' && (stores === 'items' || Array.isArray(stores) && stores.includes('items'))) throw new DOMException('Storage full', 'QuotaExceededError');
+      // Refuse the backup commit only. A late library migration also writes items,
+      // and refusing that makes the importer allocate independent document IDs.
+      if (mode === 'readwrite' && Array.isArray(stores) && stores.length === 2 && stores.includes('items') && stores.includes('recovery')) {
+        refusedImports++;
+        throw new DOMException('Storage full', 'QuotaExceededError');
+      }
       return original.call(this, stores, mode, options);
     };
-    (globalThis as { restoreContentTransaction?: () => void }).restoreContentTransaction = () => { IDBDatabase.prototype.transaction = original; };
+    (globalThis as { restoreContentTransaction?: () => number }).restoreContentTransaction = () => {
+      IDBDatabase.prototype.transaction = original;
+      return refusedImports;
+    };
   });
   const panel = page.locator('[data-document-panel]').first(), input = panel.getByLabel('Import library backup', { exact: true });
   await input.setInputFiles(file);
-  await page.waitForFunction(id => globalThis.__ifc_lite_viewer_store__.getState().documents.some(entry => entry.id === id), entry.id);
-  expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().documents)).toHaveLength(neighbours.length + 1);
   const refusedNotice = page.locator('[data-toast-seq]').filter({ hasText: 'The backup was not saved.' });
   await expect(refusedNotice).toBeVisible();
+  const staged = await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().documents);
+  expect(staged).toHaveLength(neighbours.length + 1);
+  expect(staged).toContainEqual({ ...entry, version: DOCUMENT_VERSION });
   await refusedNotice.getByRole('button', { name: 'Dismiss notification' }).click();
   await expect(panel.getByRole('button', { name: 'Retry save', exact: true })).toBeEnabled();
   await page.evaluate(id => {
@@ -162,7 +172,7 @@ test('#6695 repeated quota-refused backup imports preserve one edited draft thro
   expect(await page.evaluate(id => globalThis.__ifc_lite_viewer_store__.getState().documents.filter(entry => entry.id === id).map(entry => entry.name), entry.id)).toEqual(['Author edit kept']);
   expect(await page.evaluate(id => globalThis.__ifc_lite_viewer_store__.getState().documents.filter(entry => entry.id !== id), entry.id)).toEqual(neighbours);
   await page.screenshot({ path: info.outputPath('repeated-quota-import-one-draft.png') });
-  await page.evaluate(() => (globalThis as { restoreContentTransaction?: () => void }).restoreContentTransaction?.());
+  expect(await page.evaluate(() => (globalThis as { restoreContentTransaction?: () => number }).restoreContentTransaction?.())).toBe(2);
   await panel.getByRole('button', { name: 'Retry save', exact: true }).click();
   await page.waitForFunction(() => Object.values(globalThis.__ifc_lite_viewer_store__.getState().documentsStorage.items).every(value => value === 'saved'));
   await page.reload(); await ready(page); await openDocument(page, entry.id);

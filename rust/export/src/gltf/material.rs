@@ -1,14 +1,31 @@
 // SPDX-License-Identifier: MPL-2.0
 //! glTF material construction, content-dedup hashing, texture attachment, and node metadata helpers.
 
-use serde_json::{json, Value};
+use std::sync::Arc;
 
-use crate::color_space::{material_key as color_key, srgba_to_linear};
+use rustc_hash::FxHashMap;
+
+use crate::color_space::srgba_to_linear;
 use crate::material_key::MaterialKey;
 
 use super::chunker::Chunker;
-use super::schema::{Accessor, EmptyObj, Extensions, Material, Mesh, Node, Pbr};
+use super::schema::{Accessor, EmptyObj, Extensions, Material, Mesh, Node, NodeExtras, Pbr};
 use super::texture::{TextureTable, ViewTexture};
+
+/// Intern IFC type names so each distinct type is heap-allocated once per export.
+#[derive(Default)]
+pub(super) struct TypeInterner(FxHashMap<String, Arc<str>>);
+
+impl TypeInterner {
+    pub(super) fn intern(&mut self, name: &str) -> Arc<str> {
+        if let Some(cached) = self.0.get(name) {
+            return Arc::clone(cached);
+        }
+        let shared: Arc<str> = Arc::from(name);
+        self.0.insert(name.to_owned(), Arc::clone(&shared));
+        shared
+    }
+}
 
 pub(super) type FlatKey = (u128, [u32; 2]);
 
@@ -59,7 +76,7 @@ pub(super) fn geom_color_key(
     indices: &[u32],
     color: [f32; 4],
 ) -> u128 {
-    let (r, g, b, a) = color_key(color);
+    let [r, g, b, a] = MaterialKey::color_bits(color);
     let mut h = ifc_lite_core::hash::ContentHash::new();
     h.write_f32s(positions).write_f32s(normals).write_u32s(indices);
     h.write(&r.to_le_bytes())
@@ -74,23 +91,16 @@ pub(super) fn geom_color_key(
 pub(super) fn node_extras(
     include_metadata: bool,
     express_id: u32,
-    ifc_type: &str,
-    global_id: Option<&str>,
-    model_id: Option<&str>,
-) -> Option<Value> {
-    if !include_metadata {
-        return None;
-    }
-    let mut extras = json!({ "expressId": express_id, "ifcType": ifc_type });
-    let obj = extras.as_object_mut().expect("json! built an object");
-    if let Some(g) = global_id {
-        // EXPRESS PascalCase for the IFC attribute (AGENTS.md).
-        obj.insert("GlobalId".to_string(), json!(g));
-    }
-    if let Some(m) = model_id {
-        obj.insert("modelId".to_string(), json!(m));
-    }
-    Some(extras)
+    ifc_type: &Arc<str>,
+    global_id: Option<String>,
+    model_id: Option<&Arc<str>>,
+) -> Option<NodeExtras> {
+    include_metadata.then(|| NodeExtras {
+        global_id,
+        express_id,
+        ifc_type: Arc::clone(ifc_type),
+        model_id: model_id.cloned(),
+    })
 }
 
 /// Push the node(s) for one instanced occurrence placed by `matrix`; returns the
@@ -101,7 +111,7 @@ pub(super) fn push_occurrence_node(
     mesh: u32,
     matrix: [f32; 16],
     dequant: Option<Dequant>,
-    extras: Option<Value>,
+    extras: Option<NodeExtras>,
 ) -> u32 {
     let mesh_node = nodes.len() as u32;
     let (translation, scale) = dequant.map_or((None, None), |(c, h)| (Some(c), Some(h)));

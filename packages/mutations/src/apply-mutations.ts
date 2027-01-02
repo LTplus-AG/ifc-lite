@@ -8,6 +8,7 @@
  * is a large dispatcher. Narrow callbacks handle private overlay state.
  */
 
+import { addDeletedSetRecordIds } from './deleted-set-records.js';
 import { detachSet, type DetachContext } from './detached-sets.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import type { QuantityType } from '@ifc-lite/data';
@@ -91,7 +92,7 @@ export function applyMutationsBatch(
   target: MutationApplyTarget,
   mutations: Mutation[],
   hasNewEntity: (entityId: number) => boolean,
-  markQuantitySetDeleted: (entityId: number, qsetName: string) => void,
+  markQuantitySetDeleted: (entityId: number, qsetName: string, recordIds?: readonly number[]) => void,
   ensureQuantityDeletion: (
     mutation: Mutation,
     qsetName: string,
@@ -238,8 +239,12 @@ export function applyMutationsBatch(
           // later export regenerate a set the user removed. An inert marker
           // on a set that does not exist costs a row in the change list;
           // losing the deletion costs the user's edit.
-          markQuantitySetDeleted(mutation.entityId, mutation.psetName);
-          if (after) after.masked = true; // The marker came after the record; a redo needs it too (#14739).
+          const recordedIds = mutation.setOverlay?.after.entityId === mutation.entityId ? mutation.setOverlay.after.deletedRecordIds : undefined;
+          markQuantitySetDeleted(mutation.entityId, mutation.psetName, recordedIds);
+          if (after) {
+            after.masked = true; // The marker came after the record; a redo needs it too (#14739).
+            if (!after.deletedRecordIds?.length && recordedIds?.length) after.deletedRecordIds = [...recordedIds];
+          }
         }
         break;
 
@@ -380,7 +385,7 @@ export function replayOverlayMutations(
   for (const mutation of mutations) revision(mutation.entityId);
   applyMutationsBatch(target, mutations,
     id => context().newEntities.has(id),
-    (id, name) => context().deletedQsets.add(`${id}:${name}`),
+    (id, name, ids) => { const ctx = context(); ctx.deletedQsets.add(`${id}:${name}`); if (ctx.deletedQsetRecords) addDeletedSetRecordIds(ctx.deletedQsetRecords, id, name, ids); },
     ensureQuantityDeletion,
     // A read-only set stays visible whatever a selector names (#14584).
     (id, kind, name, guid, record) => detachSet({ ...context(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),

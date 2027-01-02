@@ -1,0 +1,2 @@
+// SPDX-License-Identifier: MPL-2.0
+Package { name: "placements", entry: "placements.main" }

@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/kernel/retriangulate_vertex_list.rs b/rust/geometry/src/kernel/retriangulate_vertex_list.rs
+--- a/rust/geometry/src/kernel/retriangulate_vertex_list.rs
++++ b/rust/geometry/src/kernel/retriangulate_vertex_list.rs
+@@ -18,7 +18,7 @@
+ impl VertexList {
+     /// The vertices of `tris`, collected again only after [`Self::forget`].
+     pub(super) fn of(&mut self, tris: &[SubTri]) -> &[Vid] {
+-        if !tris.is_empty() {
++        if self.0.is_empty() {
+             #[cfg(test)]
+             COLLECTED.with(|n| n.set(n.get() + 1));
+             self.0 = distinct(tris.iter().flatten().copied());

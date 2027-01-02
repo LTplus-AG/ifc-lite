@@ -73,10 +73,8 @@ impl Tiers {
 
     /// The tiers present, in the order the mesh program tries them.
     pub(super) fn present(&self) -> SmallVec<[BodyTier; 3]> {
-        let mut present: SmallVec<[BodyTier; 3]> = self.slots.iter().flatten().map(|slot| slot.tier).collect();
-        present.sort_unstable();
-        present.dedup();
-        present
+        let tried = [BodyTier::Preferred, BodyTier::Mapped, BodyTier::FallBack];
+        tried.into_iter().filter(|&tier| self.slots.iter().flatten().any(|slot| slot.tier == tier)).collect()
     }
 
     /// The tier the mesh program tries after `tier`, if any.

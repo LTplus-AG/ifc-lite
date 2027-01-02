@@ -12,6 +12,7 @@ import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.j
 import { isQuantityProperty, quantityTypeOf } from './quantity-records.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
+import { retainOrigins } from './property-origins.js';
 import { parseUserKey } from './user-key.js';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/data';
 import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
@@ -56,6 +57,7 @@ export function extractProperties(
   getDefinition = embeddedDefinitionReader(composed),
 ): PropertyTable {
   const builder = new PropertyTableBuilder(strings);
+  const origins = new Map<number, Set<string>>();
   const parameterValues = parameterValueReader(composed, getDefinition);
 
   for (const node of composed.values()) {
@@ -63,7 +65,14 @@ export function extractProperties(
     if (expressId === undefined) continue;
 
     // Group attributes by namespace
-    const grouped = groupAttributesByNamespace(withoutStatedValues(node.attributes));
+    const grouped = groupAttributesByNamespace(withoutStatedValues(node.attributes), (key) => {
+      let keys = origins.get(expressId);
+      if (!keys) {
+        keys = new Set();
+        origins.set(expressId, keys);
+      }
+      keys.add(key);
+    });
 
     for (const [psetName, props] of grouped) {
       for (const [propName, value] of props) {
@@ -87,7 +96,9 @@ export function extractProperties(
     }
   }
 
-  return builder.build();
+  const table = builder.build();
+  retainOrigins(table, origins);
+  return table;
 }
 
 /**
@@ -95,7 +106,8 @@ export function extractProperties(
  * Excludes quantity-like properties (they go to QuantityTable instead).
  */
 function groupAttributesByNamespace(
-  attributes: Map<string, unknown>
+  attributes: Map<string, unknown>,
+  remember: (key: string) => void,
 ): Map<string, Map<string, unknown>> {
   const grouped = new Map<string, Map<string, unknown>>();
   const mirrored = mirroredFlatPropertyKeys(attributes);
@@ -225,6 +237,8 @@ function groupAttributesByNamespace(
     const v5a = parseV5aKey(key);
     const user = parseUserKey(key);
     const psetName = v5a ? v5a.setName : user ? `User ${user.setName}` : formatNamespace(namespace);
+    if (user) remember(psetName);
+    if (key === 'bsi::ifc::prop::Name' || key === 'bsi::ifc::prop::Description') remember(key);
     const memberName = (v5a ?? user)?.name ?? propName;
 
     if (!grouped.has(psetName)) {
@@ -236,31 +250,35 @@ function groupAttributesByNamespace(
   return grouped;
 }
 
+const NAMESPACE_MAP: Record<string, string> = {
+  'bsi::ifc::prop': 'IFC Properties',
+  'bsi::ifc::presentation': 'Presentation',
+  'bsi::ifc::material': 'Material',
+  'bsi::ifc::spaceBoundary': 'Space Boundary',
+  'bsi::ifc': 'IFC',
+  'usd::usdgeom': 'Geometry',
+  'usd': 'USD',
+};
+
+const NAMESPACE_PREFIXES: ReadonlyArray<readonly [prefixWithSep: string, name: string]> =
+  Object.entries(NAMESPACE_MAP).map(([prefix, name]) => [`${prefix}::`, name] as const);
+
 /**
  * Format namespace for display as PropertySet name.
  * Maps technical namespaces to user-friendly names.
  */
 function formatNamespace(namespace: string): string {
-  // Map common IFC5 namespaces to user-friendly names
-  const namespaceMap: Record<string, string> = {
-    'bsi::ifc::prop': 'IFC Properties',
-    'bsi::ifc::presentation': 'Presentation',
-    'bsi::ifc::material': 'Material',
-    'bsi::ifc::spaceBoundary': 'Space Boundary',
-    'bsi::ifc': 'IFC',
-    'usd::usdgeom': 'Geometry',
-    'usd': 'USD',
-  };
-
   // Check for exact match first
-  if (namespaceMap[namespace]) {
-    return namespaceMap[namespace];
+  const exact = Object.hasOwn(NAMESPACE_MAP, namespace) ? NAMESPACE_MAP[namespace] : undefined;
+  if (exact) {
+    return exact;
   }
 
   // Check for prefix match (e.g., custom extensions)
-  for (const [prefix, name] of Object.entries(namespaceMap)) {
-    if (namespace.startsWith(prefix + '::')) {
-      const suffix = namespace.slice(prefix.length + 2);
+  for (let i = 0; i < NAMESPACE_PREFIXES.length; i++) {
+    const [prefixWithSep, name] = NAMESPACE_PREFIXES[i];
+    if (namespace.startsWith(prefixWithSep)) {
+      const suffix = namespace.slice(prefixWithSep.length);
       return `${name} - ${suffix}`;
     }
   }

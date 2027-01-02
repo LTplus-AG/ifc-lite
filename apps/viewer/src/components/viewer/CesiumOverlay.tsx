@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * CesiumOverlay — renders Google Photorealistic 3D Tiles behind the WebGPU
- * canvas, providing real-world 3D context for georeferenced IFC models.
+ * CesiumOverlay — renders a globe with terrain, ground images and buildings
+ * behind the WebGPU canvas, as real-world context for georeferenced models.
  *
  * Architecture:
  *   - A separate <div> behind the WebGPU <canvas> (z-index layering)
@@ -19,10 +19,11 @@
  *   - The Cesium viewer itself is NOT recreated — only the bridge is updated
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { useViewerStore } from '@/store';
+import { showsGoogleMaps } from '@/store/slices/cesiumSlice';
 import { useTranslation } from '@/i18n';
 import { HudChip, HudItem } from '../viewport-ui/hud';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
@@ -33,6 +34,10 @@ import { loadCesium } from './cesium/cesium-module';
 import { addDataSourceLayer } from './cesium/addDataSourceLayer';
 import { configureCesiumScene, createCesiumViewer, setupCesiumDataSource } from './cesium/initCesiumViewer';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
+import { createOpenTerrain } from './cesium/open-terrain';
+import { OpenBuildingsSession, type OpenBuildingsPlace } from './cesium/open-buildings-session';
+import { startGoogleTiles } from './cesium/google-tiles-session';
+import { GoogleMapsMark } from './cesium/GoogleMapsMark';
 import { useCesiumBridge } from './cesium/useCesiumBridge';
 import { useCesiumModel, type UseCesiumModelParams } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
@@ -108,11 +113,18 @@ export function CesiumOverlay({
   // selected, so editing the URL elsewhere does not tear down the viewer.
   const customTilesetUrl = dataSource === 'custom-3dtiles' ? storedCustomTilesetUrl : null;
   const ionToken = useViewerStore((s) => s.cesiumIonToken);
-  const terrainEnabled = useViewerStore((s) => s.cesiumTerrainEnabled);
+  const googleShown = useViewerStore(showsGoogleMaps);
+  // Google's tiles are terrain already, and no other map may stand beside them.
+  const terrainEnabled = useViewerStore((s) => s.cesiumTerrainEnabled) && !googleShown;
 
   // Active 3D context tileset (Google Photorealistic / OSM buildings) — kept so
   // solar mode can toggle its shadow casting/receiving.
   const tilesetRef = useRef<{ shadows?: unknown } | null>(null);
+  const openBuildingsRef = useRef<OpenBuildingsSession | null>(null);
+  const [buildingsEpoch, setBuildingsEpoch] = useState(0);
+  const onBridgeOrigin = useCallback((origin: OpenBuildingsPlace | null) => {
+    openBuildingsRef.current?.update(origin);
+  }, []);
 
   // ─── Effect 1: Create/destroy the Cesium viewer (heavy, rare) ───────────
   useEffect(() => {
@@ -159,6 +171,7 @@ export function CesiumOverlay({
           viewer,
           lifetime,
           dataSource,
+          ionToken,
           customBasemap,
           customTilesetUrl,
           isCancelled: () => cancelled,
@@ -171,17 +184,20 @@ export function CesiumOverlay({
         });
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
-        if (terrainEnabled && (ionToken || dataSource === 'osm-buildings' || dataSource === 'osm-map')) {
+        if (terrainEnabled) {
           try {
             const terrainProvider = ionToken ? await Cesium.CesiumTerrainProvider.fromIonAssetId(1)
-              : typeof Cesium.createWorldTerrainAsync === 'function' ? await Cesium.createWorldTerrainAsync() : null;
+              : createOpenTerrain(Cesium, lifetime.host());
             if (terrainProvider && lifetime.isLive(viewer)) viewer.terrainProvider = terrainProvider;
           } catch (err) {
             if (lifetime.isLive(viewer)) console.warn('[CesiumOverlay] terrain unavailable:', err);
           }
         }
-        if (dataSource !== 'custom-3dtiles') {
-          const tileset = await addDataSourceLayer(Cesium, viewer, dataSource, ionToken, lifetime, () => setOsmIncomplete(true));
+        if (ionToken && dataSource !== 'custom-3dtiles') {
+          const tileset = await addDataSourceLayer(
+            Cesium, viewer, dataSource, ionToken, lifetime, () => setOsmIncomplete(true),
+            () => useViewerStore.getState().cesiumIonToken === ionToken,
+          );
           if (!cancelled && lifetime.isLive(viewer)) {
             tilesetRef.current = tileset;
             if (!tileset && dataSource === 'osm-buildings') setOsmIncomplete(true);
@@ -190,6 +206,22 @@ export function CesiumOverlay({
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
         bindGroundXray(lifetime, dataSource);
+        openBuildingsRef.current = !ionToken && dataSource === 'osm-buildings'
+          ? new OpenBuildingsSession(
+            Cesium,
+            lifetime,
+            tilesetRef,
+            () => setBuildingsEpoch((value) => value + 1),
+            () => setOsmIncomplete(true),
+            () => setOsmIncomplete(false),
+          )
+          : null;
+        if (googleShown) {
+          startGoogleTiles({
+            Cesium, lifetime, tilesetRef, origin: () => bridgeRef.current?.modelOrigin ?? null,
+            onLoaded: () => setBuildingsEpoch((value) => value + 1),
+          });
+        }
         setStatus('ready');
       } catch (err) {
         if (!cancelled) {
@@ -211,6 +243,7 @@ export function CesiumOverlay({
       invalidateModelRef.current();
       bridgeRef.current = null;
       // The destroyed viewer also took the tileset + sun-path entities.
+      openBuildingsRef.current = null;
       tilesetRef.current = null;
       invalidateSolarRef.current();
       removeBasemapErrorListener?.();
@@ -219,7 +252,7 @@ export function CesiumOverlay({
       setOsmIncomplete(false);
       setBasemapWarning(null);
     };
-  }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl, groundReader]);
+  }, [cesiumEnabled, ionToken, terrainEnabled, googleShown, dataSource, customBasemap, customTilesetUrl, groundReader]);
 
   // ─── Coordinate bridge: georeference to a place on the globe ────────────
   // After the viewer effect (it needs a live viewer for terrain sampling) and
@@ -237,6 +270,7 @@ export function CesiumOverlay({
     coordinateInfo,
     lengthUnitScale,
     storeyElevations,
+    onBridgeOrigin,
   });
 
   // ─── Model lifecycle: build, load, swap, keep the matrix current ────────
@@ -271,6 +305,7 @@ export function CesiumOverlay({
     bridgeRef,
     modelRef: cesiumModelRef,
     modelEpoch: cesiumModelEpoch,
+    contextEpoch: buildingsEpoch,
     tilesetRef,
     coordinateInfo,
   });
@@ -288,14 +323,14 @@ export function CesiumOverlay({
       <div ref={containerRef} className="absolute inset-0 z-0" style={{ pointerEvents: 'none' }} />
       {/* The model canvas covers the globe and takes every click, so the attribution sits above it.
           Only its links and the popup take the pointer; a drag between them still orbits. */}
-      <div
-        ref={creditLineRef}
-        className="pointer-events-none absolute left-0 top-0 z-(--z-scene) max-w-full [&_.cesium-widget-credits]:static! [&_a]:pointer-events-auto"
-      />
+      <div className="pointer-events-none absolute left-0 top-0 z-(--z-scene) max-w-full">
+        <GoogleMapsMark />
+        <div ref={creditLineRef} className="[&_.cesium-widget-credits]:static! [&_a]:pointer-events-auto" />
+      </div>
       <div ref={creditPopupRef} className="pointer-events-none absolute inset-0 z-(--z-hud-popover) *:pointer-events-auto" />
       {/* Starts the status chips below the 28px attribution line, which they would otherwise cover. */}
       <HudItem region="top-left" order={-1}>
-        <div aria-hidden className="h-1" />
+        <div aria-hidden className={googleShown ? 'h-8' : 'h-1'} />
       </HudItem>
       {(status === 'loading' || (status === 'error' && error) || basemapWarning || osmIncomplete) && (
         // Top-left HudChips (#5504, charter #5478 item 22), stacked below the

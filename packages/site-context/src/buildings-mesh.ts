@@ -54,23 +54,49 @@ export interface BuildingMeshResult {
   flippedPieces: number;
 }
 
-function cross(p: Float64Array, a: number, b: number, c: number): [number, number, number] {
-  const ux = p[b * 3] - p[a * 3], uy = p[b * 3 + 1] - p[a * 3 + 1], uz = p[b * 3 + 2] - p[a * 3 + 2];
-  const vx = p[c * 3] - p[a * 3], vy = p[c * 3 + 1] - p[a * 3 + 1], vz = p[c * 3 + 2] - p[a * 3 + 2];
-  return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+function nextPow2(n: number): number {
+  let p = 16;
+  while (p < n) p *= 2;
+  return p;
+}
+
+function sameCoord(a: number, b: number): boolean {
+  return a === b || (Number.isNaN(a) && Number.isNaN(b));
 }
 
 function weld(positions: Float64Array): Uint32Array {
-  const ids = new Map<string, number>();
-  const out = new Uint32Array(positions.length / 3);
-  for (let v = 0; v < out.length; v++) {
-    const key = `${Math.round(positions[v * 3] / WELD)},${Math.round(positions[v * 3 + 1] / WELD)},${Math.round(positions[v * 3 + 2] / WELD)}`;
-    let id = ids.get(key);
-    if (id === undefined) {
-      id = ids.size;
-      ids.set(key, id);
+  const numVerts = positions.length / 3;
+  const out = new Uint32Array(numVerts);
+  if (numVerts === 0) return out;
+  const cap = nextPow2(numVerts * 2);
+  const mask = cap - 1;
+  const slots = new Int32Array(cap).fill(-1);
+  const ux = new Float64Array(numVerts);
+  const uy = new Float64Array(numVerts);
+  const uz = new Float64Array(numVerts);
+  let unique = 0;
+  for (let v = 0; v < numVerts; v++) {
+    const o = v * 3;
+    const qx = Math.round(positions[o] / WELD) + 0;
+    const qy = Math.round(positions[o + 1] / WELD) + 0;
+    const qz = Math.round(positions[o + 2] / WELD) + 0;
+    let slot = ((Math.imul(qx | 0, 73856093) ^ Math.imul(qy | 0, 19349663) ^ Math.imul(qz | 0, 83492791)) >>> 0) & mask;
+    for (;;) {
+      const id = slots[slot];
+      if (id < 0) {
+        slots[slot] = unique;
+        ux[unique] = qx;
+        uy[unique] = qy;
+        uz[unique] = qz;
+        out[v] = unique++;
+        break;
+      }
+      if (sameCoord(ux[id], qx) && sameCoord(uy[id], qy) && sameCoord(uz[id], qz)) {
+        out[v] = id;
+        break;
+      }
+      slot = (slot + 1) & mask;
     }
-    out[v] = id;
   }
   return out;
 }
@@ -79,80 +105,140 @@ function weld(positions: Float64Array): Uint32Array {
  * Per kept triangle, whether to reverse its winding. Iterative flood over
  * manifold edges (exactly two triangles): a visited set bounds the work.
  */
-function orient(input: BuildingMeshInput, keep: number[], welded: Uint32Array): { flip: Uint8Array; pieces: number; flippedPieces: number } {
+function orient(
+  input: BuildingMeshInput,
+  keep: Uint32Array,
+  n: number,
+  welded: Uint32Array,
+): { flip: Uint8Array; pieces: number; flippedPieces: number } {
   const { positions: p, indices } = input;
-  const n = keep.length;
-  const edges = new Map<number, number[]>();
-  const span = welded.length + 1;
-  for (let k = 0; k < n; k++) {
-    const t = keep[k];
-    for (let e = 0; e < 3; e++) {
-      const a = welded[indices[t * 3 + e]], b = welded[indices[t * 3 + ((e + 1) % 3)]];
-      const key = a < b ? a * span + b : b * span + a;
-      let list = edges.get(key);
-      if (!list) edges.set(key, (list = []));
-      list.push(a < b ? k : ~k); // sign records the direction the triangle walks the edge
-    }
-  }
   const flip = new Uint8Array(n);
-  const seen = new Uint8Array(n);
-  const neighbours = (k: number): Array<[number, boolean]> => {
-    const t = keep[k];
-    const out: Array<[number, boolean]> = [];
+  if (n === 0) return { flip, pieces: 0, flippedPieces: 0 };
+
+  const maxEdges = n * 3;
+  const cap = nextPow2(maxEdges * 2);
+  const mask = cap - 1;
+  const slots = new Int32Array(cap).fill(-1);
+  const edgeU = new Uint32Array(maxEdges);
+  const edgeV = new Uint32Array(maxEdges);
+  const edgeFirst = new Int32Array(maxEdges);
+  const edgeSecond = new Int32Array(maxEdges);
+  const edgeCount = new Uint8Array(maxEdges);
+  const triEdge = new Int32Array(maxEdges);
+  const triDir = new Uint8Array(maxEdges);
+  let edgeTotal = 0;
+
+  for (let k = 0; k < n; k++) {
+    const t3 = keep[k] * 3;
+    const w0 = welded[indices[t3]];
+    const w1 = welded[indices[t3 + 1]];
+    const w2 = welded[indices[t3 + 2]];
+    const base = k * 3;
     for (let e = 0; e < 3; e++) {
-      const a = welded[indices[t * 3 + e]], b = welded[indices[t * 3 + ((e + 1) % 3)]];
-      const list = edges.get(a < b ? a * span + b : b * span + a)!;
-      if (list.length !== 2) continue;
-      const other = list[0] === (a < b ? k : ~k) ? list[1] : list[0];
-      const j = other < 0 ? ~other : other;
-      if (j === k) continue;
-      // Same direction on the shared edge means opposite windings: the neighbour must flip relative to k.
-      out.push([j, other < 0 === !(a < b)]);
+      const a = e === 0 ? w0 : e === 1 ? w1 : w2;
+      const b = e === 0 ? w1 : e === 1 ? w2 : w0;
+      const forward = a < b;
+      const u = forward ? a : b;
+      const v = forward ? b : a;
+      const signedK = forward ? k : ~k;
+      let slot = ((Math.imul(u, 73856093) ^ Math.imul(v, 19349663)) >>> 0) & mask;
+      let edgeIdx = 0;
+      for (;;) {
+        const id = slots[slot];
+        if (id < 0) {
+          edgeIdx = edgeTotal++;
+          slots[slot] = edgeIdx;
+          edgeU[edgeIdx] = u;
+          edgeV[edgeIdx] = v;
+          edgeFirst[edgeIdx] = signedK;
+          edgeCount[edgeIdx] = 1;
+          break;
+        }
+        if (edgeU[id] === u && edgeV[id] === v) {
+          edgeIdx = id;
+          const cnt = edgeCount[id];
+          if (cnt === 1) {
+            edgeSecond[id] = signedK;
+            edgeCount[id] = 2;
+          } else if (cnt === 2) {
+            edgeCount[id] = 3;
+          }
+          break;
+        }
+        slot = (slot + 1) & mask;
+      }
+      triEdge[base + e] = edgeIdx;
+      triDir[base + e] = forward ? 1 : 0;
     }
-    return out;
-  };
-  // Building centre: the middle of the bounding box.
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < p.length; i++) {
-    lo[i % 3] = Math.min(lo[i % 3], p[i]);
-    hi[i % 3] = Math.max(hi[i % 3], p[i]);
   }
-  const centre = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+
+  // Building centre: the middle of the bounding box.
+  let lo0 = Infinity, lo1 = Infinity, lo2 = Infinity;
+  let hi0 = -Infinity, hi1 = -Infinity, hi2 = -Infinity;
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i], y = p[i + 1], z = p[i + 2];
+    lo0 = Math.min(lo0, x); hi0 = Math.max(hi0, x);
+    lo1 = Math.min(lo1, y); hi1 = Math.max(hi1, y);
+    lo2 = Math.min(lo2, z); hi2 = Math.max(hi2, z);
+  }
+  const cx = (lo0 + hi0) / 2;
+  const cy = (lo1 + hi1) / 2;
+  const cz = (lo2 + hi2) / 2;
+
+  const seen = new Uint8Array(n);
+  const members = new Int32Array(n);
+  const stack = new Int32Array(n);
   let pieces = 0;
   let flippedPieces = 0;
   for (let start = 0; start < n; start++) {
     if (seen[start]) continue;
     pieces++;
-    const members: number[] = [];
-    const stack = [start];
+    let memberCount = 0;
+    let stackTop = 0;
+    stack[stackTop++] = start;
     seen[start] = 1;
-    while (stack.length > 0) {
-      const k = stack.pop()!;
-      members.push(k);
-      for (const [j, sameDirection] of neighbours(k)) {
-        if (seen[j]) continue;
+    while (stackTop > 0) {
+      const k = stack[--stackTop];
+      members[memberCount++] = k;
+      const base = k * 3;
+      for (let e = 0; e < 3; e++) {
+        const edgeIdx = triEdge[base + e];
+        if (edgeCount[edgeIdx] !== 2) continue;
+        const forward = triDir[base + e] === 1;
+        const selfSigned = forward ? k : ~k;
+        const other = edgeFirst[edgeIdx] === selfSigned ? edgeSecond[edgeIdx] : edgeFirst[edgeIdx];
+        const j = other < 0 ? ~other : other;
+        if (j === k || seen[j]) continue;
         seen[j] = 1;
+        // Same direction on the shared edge means opposite windings: the neighbour must flip relative to k.
+        const sameDirection = (other < 0) === !forward;
         flip[j] = sameDirection ? flip[k] ^ 1 : flip[k];
-        stack.push(j);
+        stack[stackTop++] = j;
       }
     }
     let outward = 0;
     let up = 0;
-    for (const k of members) {
-      const t = keep[k];
-      const a = indices[t * 3], b = indices[t * 3 + 1], c = indices[t * 3 + 2];
+    for (let m = 0; m < memberCount; m++) {
+      const k = members[m];
+      const t3 = keep[k] * 3;
+      const a3 = indices[t3] * 3;
+      const b3 = indices[t3 + 1] * 3;
+      const c3 = indices[t3 + 2] * 3;
       const s = flip[k] ? -1 : 1;
-      const nrm = cross(p, a, b, c);
-      for (let d = 0; d < 3; d++) {
-        const ct = (p[a * 3 + d] + p[b * 3 + d] + p[c * 3 + d]) / 3;
-        outward += s * (ct - centre[d]) * nrm[d];
-      }
-      up += s * nrm[2];
+      const ux = p[b3] - p[a3], uy = p[b3 + 1] - p[a3 + 1], uz = p[b3 + 2] - p[a3 + 2];
+      const vx = p[c3] - p[a3], vy = p[c3 + 1] - p[a3 + 1], vz = p[c3 + 2] - p[a3 + 2];
+      const nx = uy * vz - uz * vy;
+      const ny = uz * vx - ux * vz;
+      const nz = ux * vy - uy * vx;
+      outward += s * ((p[a3] + p[b3] + p[c3]) / 3 - cx) * nx;
+      outward += s * ((p[a3 + 1] + p[b3 + 1] + p[c3 + 1]) / 3 - cy) * ny;
+      outward += s * ((p[a3 + 2] + p[b3 + 2] + p[c3 + 2]) / 3 - cz) * nz;
+      up += s * nz;
     }
     const scale = Math.max(1e-12, Math.abs(up));
     if (outward < -1e-9 * scale || (Math.abs(outward) <= 1e-9 * scale && up < 0)) {
       flippedPieces++;
-      for (const k of members) flip[k] ^= 1;
+      for (let m = 0; m < memberCount; m++) flip[members[m]] ^= 1;
     }
   }
   return { flip, pieces, flippedPieces };
@@ -162,32 +248,72 @@ function orient(input: BuildingMeshInput, keep: number[], welded: Uint32Array): 
 export function buildBuildingMesh(input: BuildingMeshInput): BuildingMeshResult {
   const { positions: p, indices, partOf } = input;
   const welded = weld(p);
-  const faces = new Map<string, number[]>();
+  const triCount = Math.ceil(indices.length / 3);
+  const fCap = nextPow2(Math.max(8, triCount * 2));
+  const fMask = fCap - 1;
+  const fSlots = new Int32Array(fCap).fill(-1);
+  const fW0 = new Uint32Array(triCount);
+  const fW1 = new Uint32Array(triCount);
+  const fW2 = new Uint32Array(triCount);
+  const fFirst = new Uint32Array(triCount);
+  const fPart = new Uint8Array(triCount);
+  const fMixed = new Uint8Array(triCount);
+  const fCount = new Uint32Array(triCount);
+  let faceTotal = 0;
   let degenerate = 0;
-  for (let t = 0; t < indices.length / 3; t++) {
-    const [x, y, z] = cross(p, indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]);
+  for (let t = 0; t < triCount; t++) {
+    const t3 = t * 3;
+    const i0 = indices[t3], i1 = indices[t3 + 1], i2 = indices[t3 + 2];
+    const a3 = i0 * 3, b3 = i1 * 3, c3 = i2 * 3;
+    const ux = p[b3] - p[a3], uy = p[b3 + 1] - p[a3 + 1], uz = p[b3 + 2] - p[a3 + 2];
+    const vx = p[c3] - p[a3], vy = p[c3 + 1] - p[a3 + 1], vz = p[c3 + 2] - p[a3 + 2];
+    const x = uy * vz - uz * vy;
+    const y = uz * vx - ux * vz;
+    const z = ux * vy - uy * vx;
     if (Math.hypot(x, y, z) / 2 < MIN_AREA) {
       degenerate++;
       continue;
     }
-    const key = [welded[indices[t * 3]], welded[indices[t * 3 + 1]], welded[indices[t * 3 + 2]]].sort((a, b) => a - b).join(',');
-    const list = faces.get(key);
-    if (list) list.push(t);
-    else faces.set(key, [t]);
-  }
-  const keep: number[] = [];
-  let duplicates = 0;
-  let interior = 0;
-  for (const list of faces.values()) {
-    if (list.some((t) => partOf[t] !== partOf[list[0]])) interior += list.length;
-    else {
-      keep.push(list[0]);
-      duplicates += list.length - 1;
+    let w0 = welded[i0], w1 = welded[i1], w2 = welded[i2];
+    if (w0 > w1) { const tmp = w0; w0 = w1; w1 = tmp; }
+    if (w1 > w2) { const tmp = w1; w1 = w2; w2 = tmp; }
+    if (w0 > w1) { const tmp = w0; w0 = w1; w1 = tmp; }
+    let slot = ((Math.imul(w0, 73856093) ^ Math.imul(w1, 19349663) ^ Math.imul(w2, 83492791)) >>> 0) & fMask;
+    const part = partOf[t];
+    for (;;) {
+      const id = fSlots[slot];
+      if (id < 0) {
+        fSlots[slot] = faceTotal;
+        fW0[faceTotal] = w0;
+        fW1[faceTotal] = w1;
+        fW2[faceTotal] = w2;
+        fFirst[faceTotal] = t;
+        fPart[faceTotal] = part;
+        fCount[faceTotal] = 1;
+        faceTotal++;
+        break;
+      }
+      if (fW0[id] === w0 && fW1[id] === w1 && fW2[id] === w2) {
+        fCount[id]++;
+        if (part !== fPart[id]) fMixed[id] = 1;
+        break;
+      }
+      slot = (slot + 1) & fMask;
     }
   }
-  keep.sort((a, b) => a - b);
-  const { flip, pieces, flippedPieces } = orient(input, keep, welded);
-  const count = keep.length;
+  // `fFirst` is already strictly ascending in insertion order.
+  const keep = new Uint32Array(faceTotal);
+  let count = 0;
+  let duplicates = 0;
+  let interior = 0;
+  for (let f = 0; f < faceTotal; f++) {
+    if (fMixed[f]) interior += fCount[f];
+    else {
+      keep[count++] = fFirst[f];
+      duplicates += fCount[f] - 1;
+    }
+  }
+  const { flip, pieces, flippedPieces } = orient(input, keep, count, welded);
   const positions = new Float32Array(count * 9);
   const normals = new Float32Array(count * 9);
   const parts: SiteContextMeshPart[] = [];
@@ -197,21 +323,37 @@ export function buildBuildingMesh(input: BuildingMeshInput): BuildingMeshResult 
     for (let k = 0; k < count; k++) {
       const t = keep[k];
       if (partOf[t] !== part) continue;
-      const a = indices[t * 3];
-      const b = flip[k] ? indices[t * 3 + 2] : indices[t * 3 + 1];
-      const c = flip[k] ? indices[t * 3 + 1] : indices[t * 3 + 2];
-      const [nx, ny, nz] = cross(p, a, b, c);
+      const t3 = t * 3;
+      const a = indices[t3];
+      const b = flip[k] ? indices[t3 + 2] : indices[t3 + 1];
+      const c = flip[k] ? indices[t3 + 1] : indices[t3 + 2];
+      const a3 = a * 3, b3 = b * 3, c3 = c * 3;
+      const ux = p[b3] - p[a3], uy = p[b3 + 1] - p[a3 + 1], uz = p[b3 + 2] - p[a3 + 2];
+      const vx = p[c3] - p[a3], vy = p[c3 + 1] - p[a3 + 1], vz = p[c3 + 2] - p[a3 + 2];
+      const nx = uy * vz - uz * vy;
+      const ny = uz * vx - ux * vz;
+      const nz = ux * vy - uy * vx;
       const len = Math.hypot(nx, ny, nz);
-      const vs = [a, b, c];
-      for (let v = 0; v < 3; v++) {
-        const o = tri * 9 + v * 3;
-        positions[o] = p[vs[v] * 3];
-        positions[o + 1] = p[vs[v] * 3 + 1];
-        positions[o + 2] = p[vs[v] * 3 + 2];
-        normals[o] = nx / len;
-        normals[o + 1] = ny / len;
-        normals[o + 2] = nz / len;
-      }
+      const n0 = nx / len, n1 = ny / len, n2 = nz / len;
+      const o = tri * 9;
+      positions[o] = p[a3];
+      positions[o + 1] = p[a3 + 1];
+      positions[o + 2] = p[a3 + 2];
+      normals[o] = n0;
+      normals[o + 1] = n1;
+      normals[o + 2] = n2;
+      positions[o + 3] = p[b3];
+      positions[o + 4] = p[b3 + 1];
+      positions[o + 5] = p[b3 + 2];
+      normals[o + 3] = n0;
+      normals[o + 4] = n1;
+      normals[o + 5] = n2;
+      positions[o + 6] = p[c3];
+      positions[o + 7] = p[c3 + 1];
+      positions[o + 8] = p[c3 + 2];
+      normals[o + 6] = n0;
+      normals[o + 7] = n1;
+      normals[o + 8] = n2;
       tri++;
     }
     if (tri > first) parts.push({ name: PART_ORDER[part], firstIndex: first * 3, indexCount: (tri - first) * 3 });

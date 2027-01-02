@@ -649,3 +649,63 @@ fn point_trim_reports_only_an_unfinished_search_14574() {
         assert_eq!(points.last().unwrap(), &Point3::origin());
     }
 }
+
+/// #14262: a non-rational narrow parameter trim whose second basis stays below
+/// `tol::BASIS_EPS` keeps both its endpoint and interior samples in either sense.
+#[test]
+fn polynomial_narrow_parameter_trim_keeps_tiny_basis_endpoints_and_interior_14262() {
+    let end_knot = 2f64.powi(-34);
+    let trim_end = 2f64.powi(-68);
+    let end_x = 2f64.powi(-10);
+    let trimmed = |trims: &str| {
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((16777216.,0.,0.));\
+             #11=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,{end_knot:.17E}),.UNSPECIFIED.);\
+             #40=IFCTRIMMEDCURVE(#11,{trims});"
+        );
+        sample(&source, 40).unwrap()
+    };
+    let forward = trimmed(&format!(
+        "(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE({trim_end:.17E})),.T.,.PARAMETER."
+    ));
+    let reverse = trimmed(&format!(
+        "(IFCPARAMETERVALUE({trim_end:.17E})),(IFCPARAMETERVALUE(0.)),.F.,.PARAMETER."
+    ));
+    assert!(forward.len() >= 3, "missing interior samples: {forward:?}");
+    assert_eq!(forward.len(), reverse.len(), "sense length mismatch");
+    assert!(forward[0].x.abs() < 1e-12 && (forward.last().unwrap().x - end_x).abs() < 1e-9, "{forward:?}");
+    assert!((reverse[0].x - end_x).abs() < 1e-9 && reverse.last().unwrap().x.abs() < 1e-12, "{reverse:?}");
+    assert!(forward.windows(2).all(|w| w[0].x < w[1].x), "forward must rise: {forward:?}");
+    assert!(reverse.windows(2).all(|w| w[0].x > w[1].x), "reverse must fall: {reverse:?}");
+    for (f, r) in forward.iter().zip(reverse.iter().rev()) {
+        assert!((f - r).norm() < 1e-12 && f.y == 0.0 && f.z == 0.0, "{f:?} vs {r:?}");
+    }
+    assert!(
+        forward[1..forward.len() - 1]
+            .iter()
+            .any(|p| p.x > 0.2 * end_x && p.x < 0.8 * end_x),
+        "no interior progression: {forward:?}"
+    );
+}
+
+/// #14262 / review `PRRT_kwDOQ3UF-87J4lHg`: degree-1 knots spaced 1e-12 apart
+/// keep both polygon corners across knot scales (`1e-12x`, `1x`, `100x`).
+#[test]
+fn degree_one_close_knots_keep_both_corners_across_scales_14262() {
+    for scale in [1e-12, 1.0, 100.0] {
+        let k1 = 0.31 * scale;
+        let k2 = (0.31 + 1e-12) * scale;
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((1.,0.,0.));\
+             #3=IFCCARTESIANPOINT((1.,1.,0.));#4=IFCCARTESIANPOINT((2.,1.,0.));\
+             #10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),(0.,{k1:.17E},{k2:.17E},{scale:.17E}),.UNSPECIFIED.);"
+        );
+        let points = sample(&source, 10).unwrap();
+        for want in [Point3::new(1., 0., 0.), Point3::new(1., 1., 0.)] {
+            assert!(
+                points.iter().any(|p| (p - want).norm() < 1e-9),
+                "scale {scale:e} lost {want:?}: {points:?}"
+            );
+        }
+    }
+}

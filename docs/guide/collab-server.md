@@ -8,15 +8,28 @@ tab-to-tab without one.
 
 ## Quick start (local)
 
-```sh
-# 1. Build the server and its workspace deps, then run it
-#    (anonymous mode — open, fine for local dev)
-pnpm collab:server
-# → [collab-server] listening at ws://0.0.0.0:1234 (data: ./.collab-data, auth: anonymous, registry: off, blob-gc: every 360m)
+From the repository root with workspace dependencies installed, start the
+relay in one terminal. Bind it to loopback for this anonymous example. The
+default host `0.0.0.0` exposes the relay on every IPv4 interface.
 
-# 3. Run the viewer pointed at it
-VITE_COLLAB_ENABLED=true VITE_COLLAB_SERVER_URL=ws://localhost:1234 pnpm --filter viewer dev
+```sh
+COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 pnpm collab:server
 ```
+
+Wait for the listening message. With `COLLAB_TOKEN_SECRET` unset, expect an
+open-access warning and `auth: anonymous`. In a second terminal, check the
+relay, then start the viewer.
+
+```sh
+curl -fsS http://127.0.0.1:1234/healthz
+VITE_COLLAB_ENABLED=true VITE_COLLAB_SERVER_URL=ws://127.0.0.1:1234 pnpm dev
+```
+
+A fresh relay returns `{"ok":true,"rooms":0}`. With `COLLAB_METRICS_TOKEN`
+set, the same unauthenticated probe returns only `{"ok":true}`. If port
+1234 is busy, change `COLLAB_PORT` and both URLs together, then restart
+the relay and viewer. For a viewer on another machine, follow
+[Deploying to production](#deploying-to-production).
 
 There's also a one-command demo that boots the server plus a tiny client:
 `pnpm collab:demo` (see [Testing collaboration](../contributing/collaboration-testing.md)).
@@ -109,16 +122,28 @@ Room tokens are never minted or accepted for the `__layer_registry__` and
 `__blobs__` pseudo-rooms. An existing room with either name can no longer be
 joined after upgrading.
 
+Supply the same signing secret on each start so existing links keep working.
+With the server built and the data directory writable, run
+
 ```sh
-COLLAB_TOKEN_SECRET="$(openssl rand -hex 32)" \
-COLLAB_DATA_DIR=/var/lib/ifc-collab \
-node packages/collab-server/dist/bin.js
-# → … (auth: room-token)
+COLLAB_TOKEN_SECRET="${COLLAB_TOKEN_SECRET:?Set the persistent room signing secret}" \
+  COLLAB_DATA_DIR=/var/lib/ifc-collab node packages/collab-server/dist/bin.js
 ```
 
-The viewer mints links against this server automatically (the Share dialog calls
-`POST /collab/token`). The deny-list is in-memory in the CLI; for multi-instance
-deployments back it with a shared store via the programmatic API.
+Check for `auth: room-token` in the startup log. The viewer's Share dialog
+calls `POST /collab/token` to mint links.
+
+### Restarting a signed relay
+
+The CLI saves room claims and revoked token IDs in
+`COLLAB_DATA_DIR/access-control.json`. Keep that file with the room logs and
+blobs on the persistent volume. Send `SIGTERM` and wait for a clean exit
+before replacing the process so it can finish pending writes.
+
+If startup reports `refusing to start open`, check the volume mount and file
+permissions. Restore corrupted state from a trusted backup. Deleting the
+file loses revocations even though the server marks rooms found on disk
+as claimed.
 
 ## HTTP routes
 

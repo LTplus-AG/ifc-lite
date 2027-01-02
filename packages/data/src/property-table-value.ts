@@ -58,6 +58,10 @@ function isNullNumber(columns: NumberColumns, idx: number): boolean {
  * in `valueString` (#14585). Assigned to `valueInt`, it would wrap around.
  */
 export function writeIntegerColumns(columns: IntegerColumns, idx: number, value: PropertyValue, strings: StringTable): void {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    writeNullNumber(columns, idx);
+    return;
+  }
   const digits = largeIntegerDigits(value);
   if (digits !== null) columns.valueString[idx] = strings.intern(digits);
   else if (Number.isInteger(value) && value !== ((value as number) | 0)) columns.valueReal[idx] = value as number;

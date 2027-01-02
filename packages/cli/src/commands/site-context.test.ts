@@ -344,6 +344,20 @@ describe('ifc-lite site-context buildings', () => {
     expect(r.buildings!.subject!.match.overlap).toBeGreaterThan(0.99);
   });
 
+  it('scales the footprint in the unit of the project the map conversion belongs to (#14634)', async () => {
+    // A genuine scale of 1.05, which a wrong unit turns into a thousandth of it and the footprint then gives up.
+    const alone = (await readFile(p('rotated-mm.ifc'), 'utf8')).replace(/^(#19=IFCMAPCONVERSION\(.*,)1\.\);$/m, '$11.05);');
+    expect(alone).toContain('1.05);');
+    const metres = ["#9001=IFCPROJECT('0metreproject00000000',$,'A',$,$,$,$,$,#9002);", '#9002=IFCUNITASSIGNMENT((#9003));', '#9003=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);'];
+    await writeFile(p('scaled.ifc'), alone);
+    await writeFile(p('scaled-second.ifc'), alone.replace(/^DATA;$/m, ['DATA;', ...metres].join('\n')));
+    const run = (file: string) => siteContext([p(file), '--radius', '40', '--layers', 'buildings', '--out', p(`${file}.glb`)], stub(), reader([]));
+    const [own, joined] = [await run('scaled.ifc'), await run('scaled-second.ifc')];
+    const side = (r: typeof own) => Math.hypot(r.buildings!.subjectFootprint!.ring[1].x - r.buildings!.subjectFootprint!.ring[0].x, r.buildings!.subjectFootprint!.ring[1].y - r.buildings!.subjectFootprint!.ring[0].y);
+    expect(side(own) / side(await run('rotated-mm.ifc'))).toBeCloseTo(1.05, 6);
+    expect(joined.buildings!.subjectFootprint).toEqual(own.buildings!.subjectFootprint);
+  });
+
   it('reprojects every footprint corner of a UTM 32N model to EPSG:2056, not just its origin (#10480 review)', async () => {
     // The same rotated millimetre sample, georeferenced in UTM 32N at the same ground point as rotated-mm.ifc.
     const lv95 = (await resolveCrs({ epsg: 2056 }))!;

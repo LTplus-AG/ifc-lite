@@ -22,14 +22,14 @@
 
 import type { BcfCommentDto, BcfTopicDto } from '@ifc-lite/bcf-api';
 import { parseDraftFooter } from '../bcf-drafts/draft-footer.js';
-import { clipOutboxText, isValidOutboxGuid, MAX_OUTBOX_CANDIDATE_TEXT, MAX_OUTBOX_DATE } from './outbox-codec.js';
+import { clipOutboxText, isValidOutboxGuid, MAX_OUTBOX_CANDIDATE_TEXT, MAX_OUTBOX_DATE, outboxIssueNumber } from './outbox-codec.js';
 import { checkNote, ownFailure } from './outbox-text.js';
 import { commentMarker, ownedFields, sameOwnedFields, statedOwnedFields } from './outbox-plan.js';
 import { markDone, replaceEntry, requeue } from './outbox-state.js';
 import { mutatePublication, readPublication } from './outbox-store.js';
 import { sameTarget, type PublicationConnection } from './outbox-dispatch.js';
 import { publicationRules } from './outbox-server-rules.js';
-import type { BcfPublication, OutboxCandidate, OutboxCheck, OutboxEntry } from './outbox-types.js';
+import type { BcfPublication, OutboxCandidate, OutboxCheck, OutboxEntry, OutboxReceipt } from './outbox-types.js';
 
 /**
  * Uncorrelated (Flow) candidates must also fall in the attempt's time window.
@@ -120,6 +120,8 @@ const candidateOf = (item: BcfTopicDto | BcfCommentDto): OutboxCandidate | null 
     ...(title ? { title } : {}),
     ...(author ? { author } : {}),
     ...(date ? { date } : {}),
+    ...('index' in item || 'server_assigned_id' in item
+      ? outboxIssueNumber({ index: item.index, serverAssignedId: item.server_assigned_id }) : {}),
   };
 };
 const candidatesOf = (items: ReadonlyArray<BcfTopicDto | BcfCommentDto>): OutboxCandidate[] =>
@@ -147,6 +149,12 @@ function safeVerdict(
     return { at, result: 'unavailable', candidates: [] };
   }
   return verdict(candidatesOf(strongItems), candidatesOf(weakItems), at, noteCode);
+}
+
+/** Servers may trim a comment or change its line ends. */
+function sameCommentText(left: string | null | undefined, right: string): boolean {
+  const plain = (value: string) => value.replace(/\r\n?/g, '\n').trim();
+  return plain(left ?? '') === plain(right);
 }
 
 export async function lookupEntry(connection: PublicationConnection, record: BcfPublication, entry: OutboxEntry,
@@ -209,6 +217,13 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
   }
   const comments = await connection.client.getComments(projectId, topicGuid);
   const text = String(entry.payload.comment ?? '');
+  // Like panel topics, panel comments carry no marker: equal text needs human confirmation,
+  // and neither clock nor author rules a comment out. One already confirmed for another write does.
+  if (record.origin === 'panel') {
+    const taken = new Set(record.entries.flatMap(item => item.id !== entry.id && item.receipt ? [item.receipt.remoteGuid] : []));
+    const matches = comments.filter(comment => !taken.has(comment.guid) && sameCommentText(comment.comment, text));
+    return safeVerdict([], matches, at, matches.length > MAX_CANDIDATES ? 'list-incomplete' : undefined);
+  }
   if (record.origin === 'draft' && entry.subject) {
     const ours = comments.filter(comment => comment.comment?.includes(commentMarker(entry.subject ?? '')));
     return safeVerdict(ours.filter(comment => author(comment.author)), ours.filter(comment => !author(comment.author)), at);
@@ -225,9 +240,9 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
  * server's whole copy, so a field it leaves out is not stored, unlike a
  * write response, which may echo less than it keeps; no sent value fills in.
  */
-function recoveredFields(entry: OutboxEntry, candidate: OutboxCandidate | undefined): { fields?: Record<string, unknown> } {
+function recoveredFields(entry: OutboxEntry, candidate: OutboxCandidate | undefined): Pick<OutboxReceipt, 'fields' | 'index' | 'serverAssignedId'> {
   if (!candidate?.fields || (entry.operation !== 'createTopic' && entry.operation !== 'updateTopic')) return {};
-  return { fields: ownedFields(candidate.fields) };
+  return { fields: ownedFields(candidate.fields), ...outboxIssueNumber(candidate) };
 }
 
 export type CheckOutcome = { ok: true; check: OutboxCheck; record: BcfPublication } | { ok: false; reason: 'unknown' | 'target' | 'state' | 'storage' };

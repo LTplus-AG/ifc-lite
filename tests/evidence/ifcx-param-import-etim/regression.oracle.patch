@@ -1,0 +1,8 @@
+diff --git a/packages/cli/src/param-etim/import.ts b/packages/cli/src/param-etim/import.ts
+--- a/packages/cli/src/param-etim/import.ts
++++ b/packages/cli/src/param-etim/import.ts
+@@ -209,3 +209,3 @@
+   const answers = open.map((r): Answer => ({ manufacturer: maker, class: profile.modelling.code, version: profile.modelling.version, id: r.id, reading: r.reading }))
+-    .filter((a) => request.accept.includes(a.id) || request.answers.some((b) => a.id === b.id));
++    .filter((a) => request.accept.includes(a.id) || request.answers.some((b) => canonicalStringify(a) === canonicalStringify(b)));
+   return { accepted: new Set(answers.map((a) => a.id)), answers };

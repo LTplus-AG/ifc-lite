@@ -12,7 +12,6 @@ import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
 import { apportionmentDrainStateKey, isApportionmentDrainStale, validFreshEntry } from '@/lib/zones/scene-drain-state';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import {
-  assertNoDisplacedStoredModels,
   assertZoneInputsCurrent,
   captureZoneInputsSnapshot,
   captureZoneWaitPin,
@@ -162,7 +161,7 @@ export const zoneOperations = [
     try {
       const waited = await waitZoneReads(pin, c.signal);
       assertToolActive(c);
-      finalizeZoneExecution(pin, undefined, waited, { checkDisplaced: true, requireScene: true });
+      finalizeZoneExecution(pin, undefined, waited, { requireScene: true });
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
@@ -172,7 +171,6 @@ export const zoneOperations = [
     assertToolActive(c);
     return out(c.commit(() => {
       if (!getGlobalRenderer()?.getScene()) throw unavailable('A mounted native renderer is required for zone evaluation.');
-      assertNoDisplacedStoredModels(useViewerStore.getState());
       recomputeZoneAssignmentsNow();
       const s = useViewerStore.getState();
       return { element_count: s.zoneAssignments.size, timing: s.zoneAssignmentTiming };
@@ -198,7 +196,6 @@ export const zoneOperations = [
       const targetSet = initialSet ?? set(i.set_id);
       const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, {
         requireLiveSet: Boolean(initialSet),
-        checkDisplaced: true,
         requireScene: true,
       });
       const activeSet = settled.zoneSet ?? targetSet;
@@ -237,7 +234,6 @@ export const zoneOperations = [
       const targetSet = initialSet ?? set(i.set_id);
       const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, {
         requireLiveSet: Boolean(initialSet),
-        checkDisplaced: true,
         requireScene: true,
       });
       zoneSet = settled.zoneSet ?? targetSet;

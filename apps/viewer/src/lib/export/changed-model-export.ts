@@ -98,7 +98,7 @@ export async function exportChangedModelToIfcx(
   // An empty pset has no IFCX wire representation (#5201); the exporter
   // counts it instead of dropping it silently, and the count travels with
   // the artifact so the success toast can say so.
-  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount, elementNotes: ifcxElementNotes(result.stats, false) };
+  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount, elementNotes: ifcxElementNotes(result.stats, false), warnings: result.stats.warnings ?? [] };
 }
 
 /**
@@ -169,11 +169,12 @@ const QUANTITY_REASONS = [
  */
 export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[] {
   const note = (key: 'notices.export.quantitiesUnnamed' | 'notices.export.quantitiesLeftOut', reason: Ifc5LeftOutQuantity['reason'], more: Record<string, string>): string[] => {
-    const rows = leftOut.filter((quantity) => quantity.reason === reason);
+    const rows = leftOut.filter((quantity) => !quantity.warning && quantity.reason === reason);
     if (!rows.length) return [];
     return [translate(key, { count: rows.length, names: distinctNames(rows.map(({ quantityName }) => quantityName)), ...more })];
   };
   return [
+    ...leftOut.flatMap(({ warning }) => warning ? [warning] : []),
     ...note('notices.export.quantitiesUnnamed', 'no-official-name', { option: translate('exportDialog.onlyKnownPropertiesLabel') }),
     ...QUANTITY_REASONS.flatMap(([reason, key]) => note('notices.export.quantitiesLeftOut', reason, { reason: translate(key) })),
   ];

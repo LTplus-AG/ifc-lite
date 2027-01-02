@@ -153,6 +153,12 @@ export function upperKeywordByte(b: number): number {
   return b >= 0x61 ? b - 0x20 : b;
 }
 
+export function decodeAsciiUpper(buf: Uint8Array, start: number, end: number): string {
+  let out = '';
+  for (let i = start; i < end; i += 4096) out += String.fromCharCode(...buf.subarray(i, Math.min(i + 4096, end)));
+  return out.toUpperCase();
+}
+
 // ASCII whitespace per ISO 10303-21. Not /\s/: that also matches U+00A0 and the
 // other Unicode space separators, which the byte scanners and the Rust half do
 // not treat as whitespace.

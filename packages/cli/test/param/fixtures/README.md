@@ -1,6 +1,6 @@
 # Reference definitions for the tests of the `param` commands
 
-Copies of `reference/*.json` of [LTplus-AG/ifcx-param](https://github.com/LTplus-AG/ifcx-param), version 0.5.0,
+Copies of `reference/*.json` of [LTplus-AG/ifcx-param](https://github.com/LTplus-AG/ifcx-param), version 0.6.0,
 under the Apache-2.0 licence that each file names. Change them there and copy them again. The products and makers
 in them, and in the tests, are invented.
 

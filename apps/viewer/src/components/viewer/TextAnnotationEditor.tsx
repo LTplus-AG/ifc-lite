@@ -10,6 +10,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { TextAnnotation2D } from '@/store/slices/drawing2DSlice';
 import { useTranslation } from '@/i18n';
+import { PRINT_INK, PRINT_PAPER } from '@/lib/print-colors';
 import { Textarea } from '@/components/ui/textarea';
 
 interface TextAnnotationEditorProps {
@@ -105,9 +106,9 @@ export function TextAnnotationEditor({
         rows={2}
         style={{
           fontSize: annotation.fontSize,
-          backgroundColor: '#ffffff',
-          color: '#000000',
-          caretColor: '#000000',
+          backgroundColor: PRINT_PAPER,
+          color: PRINT_INK,
+          caretColor: PRINT_INK,
         }}
       />
       <div className="text-2xs text-muted-foreground mt-0.5 bg-popover/80 px-1 rounded">

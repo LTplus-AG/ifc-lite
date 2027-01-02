@@ -13,12 +13,13 @@ use crate::router::voids::geom::{
     infer_box_penetration_dir, is_axis_aligned_direction, mesh_point, point_inside_mesh_agreed,
 };
 use crate::router::voids::malformed_opening_repair::opening_obb_if_malformed;
+use crate::router::voids::prism_cut::pocket_seams;
 use crate::router::voids::strategy::inner::HostPose;
 use crate::router::voids::{CutterKind, VoidContext};
 use crate::{GeometryRouter, Mesh, Point3, Vector3};
 
 /// Subdivide an opening-dense host before the exact passes.
-pub(in crate::router::voids) fn refine_dense_host(mut result: Mesh, ctx: &VoidContext) -> Mesh {
+pub(in crate::router::voids) fn refine_dense_host(mut result: Mesh, ctx: &VoidContext, pocket_host: bool) -> Mesh {
     // OPENING-DENSE HOST REFINEMENT: when many openings target the same host
     // (a window wall is usually 2 big face-triangles per side), every cut's
     // intersection segments pile onto those few triangles — the exact
@@ -31,6 +32,9 @@ pub(in crate::router::voids) fn refine_dense_host(mut result: Mesh, ctx: &VoidCo
     // bloat the final mesh. Levels are scaled to opening count and capped.
     let n_openings = ctx.merged_openings.len();
     if n_openings >= 8 {
+        if let Some(closed) = pocket_host.then(|| pocket_seams::repair_host(&result, ctx)).flatten() {
+            result = closed;
+        }
         // Just enough subdivision that each host triangle carries only a few
         // intersection segments, so the batched N-ary subtract RECOVERS rather
         // than degrading to the O(N²) sequential path — that recovery is the
@@ -117,7 +121,7 @@ pub(in crate::router::voids) fn cutters<'a>(
                 // through-host extension, not the box bounds).
                 let mut bounds = if extrusion_dir.is_some() {
                     execution.extend_opening_along_direction(
-                        *open_min, *open_max, wall_min, wall_max, dir, || pose.lies_flat(),
+                        (*open_min, *open_max), (wall_min, wall_max), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
                     )
                 } else {
                     (*open_min, *open_max)
@@ -177,8 +181,9 @@ fn weld_changes_rectangle_extension(
     pose: &HostPose<'_>,
 ) -> bool {
     let (host_min, host_max) = host.bounds();
-    execution.extend_opening_along_direction(min, max, host_min.cast(), host_max.cast(), dir, || pose.lies_flat())
-        == (min, max)
+    execution.extend_opening_along_direction(
+        (min, max), (host_min.cast(), host_max.cast()), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
+    ) == (min, max)
 }
 
 /// Look for a recess in the source host (#10528). Include axial offsets
@@ -226,7 +231,8 @@ pub(in crate::router::voids) fn host_face_inside_opening(
     })
 }
 
-fn triangle_intersects_inset_box(
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::router::voids) fn triangle_intersects_inset_box(
     points: [Point3<f64>; 3],
     lower: Point3<f64>,
     upper: Point3<f64>,

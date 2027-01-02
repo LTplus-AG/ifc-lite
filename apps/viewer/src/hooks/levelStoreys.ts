@@ -87,10 +87,8 @@ function storeyName(
  * present (covering edited `Elevation`/`Name`, overlay-created storeys on
  * parsed or cache-reopened models, and tombstones) while keeping the
  * placement-derived line height (`world Z - shift + displacement`) separate
- * from the model-relative label `Elevation`. The label is in the units of the
- * storey's own project; the line height stays in the scale the model is drawn
- * in, which is the first project's (#14634). A storey whose placement chain
- * does not resolve is left out rather than drawn at a guess.
+ * from the model-relative label `Elevation`. Both use the storey's own
+ * project units (#14634). Skip storeys with an unresolved placement.
  */
 export function levelStoreys(
   source: LevelSource,
@@ -101,7 +99,7 @@ export function levelStoreys(
   const out: LevelStorey[] = [];
   if (typeof source.getEntity !== 'function') return out;
   const fromHierarchy = source.spatialHierarchy?.storeyElevations;
-  const drawnScale = getIfcLengthUnitScale(source as IfcDataStore);
+  const fileScale = getIfcLengthUnitScale(source as IfcDataStore);
   const effectiveSource = view
     ? { ...source, getEntity: (id: number) => readEffectiveEntity(source, id, view) }
     : source;
@@ -122,14 +120,14 @@ export function levelStoreys(
     // A null Elevation reads the live placement Z: the hierarchy holds only its
     // parse-time copy, which a placement edit leaves behind.
     const rawElevation = parseElevationValue(entity?.attributes?.[9]);
-    const unitScale = entityLengthScale(source, storeyId, drawnScale);
     let elevation: number;
     if (rawElevation === null) {
-      elevation = unitScale === drawnScale ? placement.localZ : placement.localZ / drawnScale * unitScale;
+      // The placement is already in metres in the owning project.
+      elevation = placement.localZ;
     } else if (!hasElevationOverride && fromHierarchy?.has(storeyId)) {
       elevation = fromHierarchy.get(storeyId)!;
     } else {
-      elevation = rawElevation * unitScale;
+      elevation = rawElevation * entityLengthScale(source, storeyId, fileScale);
     }
     if (!Number.isFinite(elevation)) continue;
     out.push({

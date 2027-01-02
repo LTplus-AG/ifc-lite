@@ -15,10 +15,11 @@ export function composeInheritance(
     maxDepth,
     compose() {
       const visited = new Set<string>();
+      const visiting = new Set<string>();
       let inheritanceResolutions = 0;
       let crossLayerReferences = 0;
       for (const [path, pre] of nodes) {
-        const result = resolveInheritance(path, pre, nodes, visited, new Set(), maxDepth);
+        const result = resolveInheritance(path, pre, nodes, visited, visiting, maxDepth);
         inheritanceResolutions += result.resolutions;
         crossLayerReferences += result.crossLayer;
       }
@@ -63,6 +64,18 @@ function resolveInheritance(
     return { resolutions: 0, crossLayer: 0 };
   }
 
+  let hasInherits = false;
+  for (const key in pre.inherits) {
+    if (Object.hasOwn(pre.inherits, key) && pre.inherits[key]) {
+      hasInherits = true;
+      break;
+    }
+  }
+  if (!hasInherits) {
+    resolved.add(path);
+    return { resolutions: 0, crossLayer: 0 };
+  }
+
   visiting.add(path);
 
   let resolutions = 0;
@@ -92,9 +105,13 @@ function resolveInheritance(
 
     // Check if cross-layer reference
     const inheritedLayers = inherited.definedInLayers;
-    const hasCommonLayer = [...pre.definedInLayers].some((l) =>
-      inheritedLayers.has(l)
-    );
+    let hasCommonLayer = false;
+    for (const l of pre.definedInLayers) {
+      if (inheritedLayers.has(l)) {
+        hasCommonLayer = true;
+        break;
+      }
+    }
     if (!hasCommonLayer) {
       crossLayer++;
     }

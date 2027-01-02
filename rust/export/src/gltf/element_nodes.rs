@@ -43,9 +43,13 @@ pub(super) enum SceneNodes {
 
 impl SceneNodes {
     pub(super) fn new(name_by_global_id: bool) -> Self {
+        Self::with_capacity(name_by_global_id, 0)
+    }
+
+    pub(super) fn with_capacity(name_by_global_id: bool, capacity: usize) -> Self {
         match name_by_global_id {
             true => SceneNodes::Elements { elements: Vec::new(), by_id: FxHashMap::default() },
-            false => SceneNodes::Root(Vec::new()),
+            false => SceneNodes::Root(Vec::with_capacity(capacity)),
         }
     }
 

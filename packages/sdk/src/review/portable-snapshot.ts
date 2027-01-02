@@ -74,11 +74,15 @@ export async function readPortableReview(captures: NativeReviewCaptures, liveMod
   const present = (source: string) => source === 'clash' ? analyses.some(saved => saved.kind === 'clash')
     : source === 'validation' ? analyses.some(saved => saved.kind === 'validation') || frozen.savedValidationReports !== undefined : false;
   const project = (owners: readonly PortableOwner[], unavailable: ReadonlyMap<string, 'model-edited' | 'identity-unavailable'> = new Map()) => {
+    const ownerHashByModelId = new Map<string, string>();
+    for (const owner of owners) {
+      if (!ownerHashByModelId.has(owner.model.id)) ownerHashByModelId.set(owner.model.id, owner.sourceSHA256);
+    }
     const findings: ReviewFinding[] = [], runs: FindingRun[] = [], bindings: Array<{ id: string; format: string; state: string; refusal: string | null }> = [];
     const append = (result: FindingSourceResult, format: string, id: string, refusal: string | null) => {
       for (const run of result.runs) runs.push(run);
       for (const finding of result.findings) {
-        const identities = finding.elements.map(element => [owners.find(owner => owner.model.id === element.modelId)?.sourceSHA256 ?? null, element.globalId]);
+        const identities = finding.elements.map(element => [(element.modelId !== null ? ownerHashByModelId.get(element.modelId) : undefined) ?? null, element.globalId]);
         finding.lineage = JSON.stringify([refusal ? ['unbound-record', format, id] : ['verified-source-elements', identities], finding.lineage]);
         findings.push(finding);
       }

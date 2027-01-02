@@ -2,157 +2,143 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! ParamRect (stage A, after partitioning): the analytic box-minus-boxes cut in the host's
-//! own placement frame, when the parametrics were captured and reconcile.
+//! ParamRect (stage A, after partitioning): analytic box-minus-boxes cut in the
+//! host's placement frame when the parametrics were captured and reconcile.
 
 use super::super::geom::{
     rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, signed_permutation_map, thin_axis,
 };
-use super::super::hygiene;
+use super::super::{hygiene, RectParam};
 use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
 use crate::math::winding::rewind_if_mirrored;
 use crate::program::openings::execute::Execution;
-use crate::{Mesh, Point3};
+use crate::{Mesh, Point3, Vector3};
 
-/// Flag-gated. ORIGIN-AWARE: it handles both the world mesh (origin 0, native
-/// default) AND a per-element local-frame mesh (origin != 0, the wasm default —
-/// the precision-critical case this path is FOR), since it builds its own frame
-/// from the parametrics. Any miss falls through unchanged.
+#[path = "param_rect_boxes.rs"]
+mod boxes;
+use boxes::{f64_max, f64_min, overlaps, padded_boxes_in_place, Cutter};
+
+/// Flag-gated, origin-aware (handles both world and local-frame meshes).
 pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> Option<Cut> {
     if !crate::rect_fast::param_enabled() {
         return None;
     }
     let mesh = execution.try_param_rect_cut(host, ctx)?;
-    Some(Cut::Whole { mesh, residual: None })
+    Some(Cut::Whole {
+        mesh,
+        residual: None,
+    })
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn host_axis_matches(hmn: f64, hmx: f64, half: f64, center: f64) -> bool {
+    if !(half.is_finite() && half > 0.0 && center.is_finite()) {
+        return false;
+    }
+    let ext = hmx - hmn;
+    let span = 2.0 * half;
+    let lo = f64_min(ext, span);
+    let hi = f64_max(f64_max(ext, span), 1.0e-9);
+    let tol = 0.01 * hi;
+    lo / hi >= 0.99 && (hmn + half).abs() <= tol && (hmx - half).abs() <= tol
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn opening_span(
+    c: f64,
+    oh: f64,
+    hh: f64,
+    bounded: bool,
+    overhang: &mut bool,
+) -> Option<(f64, f64)> {
+    let (lo, hi) = (c - oh, c + oh);
+    if !lo.is_finite() || !hi.is_finite() {
+        return None;
+    }
+    if bounded {
+        let tol = hh * 0.01 + 1.0e-4;
+        if lo < -hh - tol || hi > hh + tol {
+            if hi <= -hh || lo >= hh {
+                return None;
+            }
+            *overhang = true;
+        }
+    }
+    Some((lo, hi))
 }
 
 impl Execution {
-    /// PARAMETRIC analytic fast path: subtract the openings as EXACT parametric boxes
-    /// in the host's own placement frame (where the rotated wall + windows are
-    /// axis-aligned), using the watertight cellular `rect_fast` cut, then rotate the
-    /// result back to world. Frame + extents come from the IFC parametrics (not the
-    /// mesh), so the cut is the analytic box-minus-boxes solid — ground-truth exact and
-    /// MORE correct than the exact kernel on engulfing-opening walls. Fires only on the
-    /// gated subset (`ctx.param` captured; host/opening reconciliation, shared-frame,
-    /// in-bounds, no-overlap, watertight self-check); any miss returns `None` → exact
-    /// kernel. Deterministic f64 → byte-identical native==wasm.
-    pub(in crate::router::voids) fn try_param_rect_cut(&self, mesh: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
+    /// Analytic parametric box-minus-boxes cut in the host's placement frame;
+    /// any reconciliation, overlap, or watertightness miss defers to the exact kernel.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(in crate::router::voids) fn try_param_rect_cut(
+        &self,
+        mesh: &Mesh,
+        ctx: &VoidContext,
+    ) -> Option<Mesh> {
         let param = ctx.param.as_ref()?;
         let host = &param.host;
         let rt = host.r.transpose();
-
-        // Host expressed in F (small coords) + reconciliation against the real mesh.
-        // ORIGIN-AWARE: the mesh may already be in a per-element local frame (wasm
-        // defaults `local_frame_enabled()` ON), where positions are relative to
-        // `mesh.origin` (world = origin + position). Frame the cut around
-        // `center - origin` so host_f = Rᵀ·(world_vertex - center) either way.
-        let o = mesh.origin;
-        let eff_center = Point3::new(
-            host.center.x - o[0],
-            host.center.y - o[1],
-            host.center.z - o[2],
-        );
+        // Origin-aware framing: host_f = Rᵀ·(world_vertex - center).
+        let (o, c) = (mesh.origin, host.center);
+        let eff_center = Point3::new(c.x - o[0], c.y - o[1], c.z - o[2]);
         let host_f = rotate_mesh_into_frame(mesh, &rt, &eff_center);
         if host_f.positions.is_empty() {
             return None;
         }
-        // NaN passes every `<` and `>` below, and `rect_fast` clamps a NaN
-        // bound to the host's edge: one NaN half-extent cut a full-wall slot.
-        if !(host.half.iter().all(|h| h.is_finite() && *h > 0.0) && host.center.coords.iter().all(|c| c.is_finite())) {
-            return None;
-        }
         let bounds = Aabb3::from_f32_positions(&host_f.positions);
-        let (hmn, hmx) = (bounds.min, bounds.max);
         for k in 0..3 {
-            let ext = hmx[k] - hmn[k];
-            let lo = ext.min(2.0 * host.half[k]);
-            let hi = ext.max(2.0 * host.half[k]).max(1.0e-9);
-            // Equal extents are not the same box: the mesh must also sit on
-            // the parametric box, or an opening checked in bounds against
-            // `±half` lands off the mesh and is clamped into an edge notch.
-            let tol = 0.01 * hi;
-            if !(lo / hi >= 0.99 && (hmn[k] + host.half[k]).abs() <= tol && (hmx[k] - host.half[k]).abs() <= tol) {
+            if !host_axis_matches(bounds.min[k], bounds.max[k], host.half[k], c.coords[k]) {
                 return None;
             }
         }
-
-        // Opening boxes in F with the in-bounds + through-cut handling.
-        // Bound the pair search by the same limit as the cellular cut.
-        if param.openings.len() > crate::rect_fast::MAX_FAST_OPENINGS {
+        let opening_count = param.openings.len();
+        if opening_count > crate::rect_fast::MAX_FAST_OPENINGS {
             return None;
         }
-        let mut authored = Vec::with_capacity(param.openings.len());
-        for op in &param.openings {
+        let mut authored = [([0.0; 3], [0.0; 3], 0usize); crate::rect_fast::MAX_FAST_OPENINGS];
+        let mut overhang = false;
+        for (slot, op) in authored.iter_mut().zip(&param.openings) {
             let map = signed_permutation_map(&(rt * op.r), 1.0e-3)?;
-            let cf = rotate_point(
-                &rt,
-                op.center.x - host.center.x,
-                op.center.y - host.center.y,
-                op.center.z - host.center.z,
-            );
-            // The opening must penetrate along the wall's THIN (thickness) axis. If its
-            // extrude axis maps to a length/height axis, extending it across the host
-            // would wipe out a full slab — defer that case to the exact kernel.
+            let cf = rotate_point(&rt, op.center.x - c.x, op.center.y - c.y, op.center.z - c.z);
+            // Opening must penetrate along the wall's thin (thickness) axis.
             let pen = (0..3).find(|&i| map[i].0 == 2)?;
-            if host.half[pen] > host.half[thin_axis(&host.half)] * 1.05 {
+            if host.half[pen] > *host.half.get(thin_axis(&host.half))? * 1.05 {
                 return None;
             }
-            let mut half_f = [0.0f64; 3];
+            let (mut min, mut max) = ([0.0f64; 3], [0.0f64; 3]);
             for i in 0..3 {
-                half_f[i] = op.half[map[i].0];
+                let h = *op.half.get(map[i].0)?;
+                (min[i], max[i]) = opening_span(cf[i], h, host.half[i], i != pen, &mut overhang)?;
             }
-            // In-bounds: the opening must lie within the wall on the in-face axes; an
-            // overrun is a partial intersection where box-clamp ≠ exact mesh-intersect.
-            for i in 0..3 {
-                if i == pen {
-                    continue;
-                }
-                let tol = host.half[i] * 0.01 + 1.0e-4;
-                if cf[i] - half_f[i] < -host.half[i] - tol
-                    || cf[i] + half_f[i] > host.half[i] + tol
-                {
-                    return None;
-                }
-            }
-            let min: [f64; 3] = std::array::from_fn(|i| cf[i] - half_f[i]);
-            let max: [f64; 3] = std::array::from_fn(|i| cf[i] + half_f[i]);
-            if min.iter().chain(&max).any(|v| !v.is_finite()) {
-                return None;
-            }
-            authored.push((min, max, pen));
+            *slot = (min, max, pen);
         }
-
-        let boxes = padded_boxes(authored, host.half);
+        if overhang
+            && !self.extend_overhanging_through_openings(mesh, host, &mut authored[..opening_count])
+        {
+            return None;
+        }
+        let boxes = padded_boxes_in_place(&mut authored[..opening_count], host.half)?;
         // No-overlap: overlapping cutter boxes can diverge from the union-subtract.
-        for a in 0..boxes.len() {
-            for b in (a + 1)..boxes.len() {
-                let (amn, amx) = boxes[a];
-                let (bmn, bmx) = boxes[b];
-                if (0..3).all(|i| amn[i] < bmx[i] - 1.0e-4 && bmn[i] < amx[i] - 1.0e-4) {
+        for (a, box_a) in boxes.iter().enumerate() {
+            for box_b in &boxes[a + 1..] {
+                if overlaps(&box_a.0, &box_a.1, &box_b.0, &box_b.1, 3, 1.0e-4) {
                     return None;
                 }
             }
         }
-
         let mut stats = crate::rect_fast::RectFastStats::default();
         let cut_f = crate::rect_fast::subtract_rect_openings(&host_f, &boxes, &mut stats)?;
-        let merged = if boxes.len() < param.openings.len() {
-            // Keep the conforming grid if merging the shared jamb would tear it.
+        let merged = if overhang || boxes.len() < opening_count {
+            // Keep the conforming grid if merging a thin web or shared jamb would tear it.
             crate::rect_fast::consolidate_keeping_closed(cut_f)
         } else {
             crate::csg::ClippingProcessor::consolidate_coplanar(cut_f)
         };
-        // Emit as a local-frame mesh (small positions + origin), then run the SAME
-        // hygiene the production output applies — in the small frame, where it is
-        // precise — so the self-check sees exactly what downstream will keep.
         let mut out = rotate_mesh_from_frame(&merged, &host.r, &host.center);
-        hygiene::clean_void_output(&mut out);
-        // The cellular cut is outward in F. F's third axis is the sweep, so F is
-        // left-handed for a downward sweep or a mirrored map (not for both).
+        hygiene::clean_cut_candidate(&mut out);
         rewind_if_mirrored(&mut out.indices, &host.r.to_homogeneous());
-
-        // Self-check: never emit a non-watertight cut; defer to the exact kernel.
         if !crate::exact_topology::strict_closed_mesh(&out) {
             return None;
         }
@@ -160,46 +146,45 @@ impl Execution {
         crate::rect_fast::param_record_fire();
         Some(out)
     }
-}
 
-type Bounds = ([f64; 3], [f64; 3]);
-
-/// #14697: adding a margin to both sides of a shared cap makes an artificial
-/// overlap twice as wide as the overlap guard permits. Join matching halves
-/// in the authored frame first, before any f32 conversion or cap extension.
-/// Only a pair spanning the thickness can lose its internal plane.
-fn padded_boxes(
-    mut authored: Vec<([f64; 3], [f64; 3], usize)>,
-    half: [f64; 3],
-) -> Vec<Bounds> {
-    let tol = crate::math::tol::OPENING_JOIN_EPS_M;
-    let mut boxes = Vec::with_capacity(authored.len());
-    let mut i = 0;
-    while i < authored.len() {
-        let (mut lo, mut hi, axis) = authored[i];
-        let mut j = i + 1;
-        while j < authored.len() {
-            let (a, b, other) = authored[j];
-            let joint = hi[axis].min(b[axis]);
-            if axis == other
-                && joint.abs() < half[axis]
-                && (joint - lo[axis].max(a[axis])).abs() <= tol
-                && lo[axis].min(a[axis]) <= -half[axis] + tol
-                && hi[axis].max(b[axis]) >= half[axis] - tol
-                && (0..3).all(|k| k == axis || ((lo[k] - a[k]).abs() <= tol && (hi[k] - b[k]).abs() <= tol))
+    /// #14570: a window past the wall top can reach the prism cut before
+    /// the wall's short-opening rule runs. A prism preserves interior caps.
+    /// Test the unpadded f64 bounds in the common placement frame first.
+    /// Only a full through cut of aligned boxes can be clipped to the face
+    /// here. Recesses, mixed sets and plates keep their previous route.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn extend_overhanging_through_openings(
+        &self,
+        mesh: &Mesh,
+        host: &RectParam,
+        authored: &mut [Cutter],
+    ) -> bool {
+        let pose = super::inner::HostPose::new(mesh, false);
+        let wall = (Point3::from(host.half.map(|h| -h)), Point3::from(host.half));
+        for (lo, hi, axis) in authored {
+            let k = *axis;
+            if host.r[(2, k)].abs() > 0.2
+                || lo[k] <= -host.half[k] + 1.0e-9
+                || hi[k] >= host.half[k] - 1.0e-9
             {
-                lo = std::array::from_fn(|k| lo[k].min(a[k]));
-                hi = std::array::from_fn(|k| hi[k].max(b[k]));
-                authored.remove(j);
-                break;
+                return false;
             }
-            j += 1;
+            let mut dir = Vector3::zeros();
+            dir[k] = 1.0;
+            let (start, end) = self.extend_opening_along_direction(
+                (Point3::from(*lo), Point3::from(*hi)),
+                wall,
+                dir,
+                0.0,
+                &|| pose.lies_flat(),
+            );
+            if start[k] >= -host.half[k] || end[k] <= host.half[k] {
+                return false;
+            }
+            // padded_boxes supplies the crossing margin once.
+            lo[k] = -host.half[k];
+            hi[k] = host.half[k];
         }
-        let margin = 1.0e-4;
-        lo[axis] -= margin;
-        hi[axis] += margin;
-        boxes.push((lo, hi));
-        i += 1;
+        true
     }
-    boxes
 }

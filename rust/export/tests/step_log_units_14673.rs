@@ -271,7 +271,9 @@ fn edited_property_set_preserves_description_session_edits_and_agreement_rules()
         }"#,
     );
     assert!(out_twins.contains("'Pset_SameDesc','Shared description',("), "agreeing descriptions should be kept:\n{out_twins}");
-    assert!(out_twins.contains("'Pset_DiffDesc',$,("), "disagreeing descriptions must drop to $:\n{out_twins}");
+    for description in ["First description", "Second description"] {
+        assert!(out_twins.contains(&format!("'Pset_DiffDesc','{description}',(")), "each set keeps its own description:\n{out_twins}");
+    }
 }
 
 #[test]

@@ -16,7 +16,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { PARAMETER_VALUES_SET, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { MeshData, GeometryResult } from '@ifc-lite/geometry';
 import { IFCX_VERSION } from '@ifc-lite/data';
 import { convertEntityType, type IfcSchemaVersion } from './schema-converter.js';
@@ -32,7 +32,7 @@ import { removedValues } from './ifc5-removed-values.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 import {
-  createIfc5RootAttributeReader, effectiveIfc5Name, ifc5EntityRows, ifc5RootAttributeSchemas, writeIfc5RootAttributes, type Ifc5EntityRow,
+  createIfc5RootAttributeReader, effectiveIfc5Name, ifc5EntityRows, ifc5RootAttributeSchemas, resolveIfc5Predefined, writeIfc5RootAttributes, type Ifc5EntityRow,
 } from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
 import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePaths } from './ifc5-changes-only.js';
@@ -53,6 +53,7 @@ import {
   getIfc5ChildrenForEntity,
 } from './ifc5-entity-maps.js';
 import { writeIfc5Geometry } from './ifc5-mesh-pieces.js';
+import { Ifc5ParametricData } from './ifc5-parametric.js';
 export { exportIfcxToStep } from './ifcx-to-step.js';
 export type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-types.js';
 
@@ -100,13 +101,9 @@ export class Ifc5Exporter {
     // asks this instead of `this.dataStore` directly, so a deleted entity
     // cannot reappear either as its own node or as another node's child
     // reference (#2046).
-    const effective = getEffectiveEntityIndex(
-      this.dataStore,
-      this.mutationView,
-      options.applyMutations !== false,
-    );
-
-    const rows = ifc5EntityRows(this.dataStore, this.mutationView, options.applyMutations !== false);
+    const effective = getEffectiveEntityIndex(this.dataStore, this.mutationView, options.applyMutations !== false);
+    const warnings: string[] = [];
+    const rows = ifc5EntityRows(this.dataStore, this.mutationView, options.applyMutations !== false, warnings);
     const { visibleIds, excludedWithHost } = buildIfc5VisibleSet(options, rows, this.dataStore, effective);
 
     // One effective graph drives membership and parent selection, including overlay endpoint edits.
@@ -154,6 +151,10 @@ export class Ifc5Exporter {
 
     // Build mesh lookup by expressId
     const meshByEntity = this.buildMeshLookup(options);
+    const parametric = new Ifc5ParametricData({
+      dataStore: this.dataStore, view: options.applyMutations !== false ? this.mutationView : null, maps, meshes: meshByEntity,
+      coordinateInfo: this.geometryResult?.coordinateInfo, options,
+    });
     const appearance = new Ifc5AppearanceWriter(new Set(this.entityUuids.values()), options.textureSources);
 
     // Collect nodes
@@ -185,11 +186,7 @@ export class Ifc5Exporter {
       const typeName = row.type === 'IFCUNCLASSIFIED' ? 'IfcElement' : row.type;
 
       // Convert entity type to IFC5 (aligned with IFC4X3)
-      const ifc5Type = convertEntityType(
-        typeName.toUpperCase(),
-        sourceSchema,
-        'IFC5',
-      );
+      const ifc5Type = convertEntityType(typeName.toUpperCase(), sourceSchema, 'IFC5');
       // Convert back to PascalCase for IFCX
       // A class in no schema keeps the spelling of the source; the rows have it in capitals.
       const stated = this.dataStore.entities.getTypeName(expressId);
@@ -223,12 +220,13 @@ export class Ifc5Exporter {
         attributes['bsi::ifc::prop::Name'] = name ?? '';
       }
 
-      // Description, ObjectType, Tag, LongName → bsi::ifc::prop::* (#15115)
-      writeIfc5RootAttributes(attributes, root);
+      // Root text and the effective class choice (#15115, #15380)
+      const effectivePredefined = resolveIfc5Predefined(row, root, options.applyMutations !== false ? this.mutationView : null, sourceSchema, ifcxNode, warnings);
+      writeIfc5RootAttributes(attributes, root, effectivePredefined, options.changesOnly === true, Boolean(ifcxNode), row.classLabel);
 
       // Properties
       if (options.includeProperties !== false) {
-        propertyCount += this.writePropertiesForEntity(attributes, expressId, options, units, sinks, rootAttributes.ifcxNode);
+        propertyCount += this.writePropertiesForEntity(attributes, expressId, options, units, sinks, rootAttributes.ifcxNode, parametric.has(expressId));
         quantities.write(attributes, expressId);
       }
 
@@ -241,7 +239,7 @@ export class Ifc5Exporter {
       }
 
       addClassificationAttribute(this.dataStore, expressId, attributes);
-      addRemovals(attributes, expressId, { name: editedName, ...root });
+      addRemovals(attributes, expressId, { name: editedName, ...root, predefinedType: effectivePredefined });
 
       // Build node
       const node: IfcxNodeOutput = { path };
@@ -250,7 +248,8 @@ export class Ifc5Exporter {
       const children = options.changesOnly ? {} : getIfc5ChildrenForEntity(maps, expressId);
       if (Object.keys(children).length > 0) node.children = children;
 
-      meshCount += writeIfc5Geometry(nodes, node, attributes, meshByEntity.get(expressId), appearance, this.geometryResult?.coordinateInfo);
+      if (parametric.has(expressId)) parametric.write(expressId, node, attributes);
+      else meshCount += writeIfc5Geometry(nodes, node, attributes, meshByEntity.get(expressId), appearance, this.geometryResult?.coordinateInfo);
 
       if (Object.keys(attributes).length > 0) node.attributes = attributes;
 
@@ -295,11 +294,7 @@ export class Ifc5Exporter {
       rootChildren[maps.childNames.get(id) || `e${id}`] = uuid;
     }
     if (Object.keys(rootChildren).length > 0) {
-      nodes.unshift({
-        path: maps.rootPath,
-        children: rootChildren,
-        attributes: {},
-      });
+      nodes.unshift({ path: maps.rootPath, children: rootChildren, attributes: {} });
     }
 
     if (options.changesOnly && options.applyMutations !== false && this.mutationView) {
@@ -307,6 +302,8 @@ export class Ifc5Exporter {
     }
     nodes.push(...appearance.images);
     const georeference = writeIfc5Georeference(this.dataStore, this.mutationView, options, rows, maps, nodes);
+    const carried = parametric.finish(nodes, emittedNodes);
+    meshCount += carried.meshCount;
     const stepSchemas = options.preserveStep
       ? attachStepRoundtrip(this.dataStore, this.mutationView, sourceSchema, options.applyMutations !== false, options.visibleOnly, nodes, emittedNodes, options.georefMutations) : {};
 
@@ -323,7 +320,7 @@ export class Ifc5Exporter {
         timestamp: new Date().toISOString(),
       },
       imports,
-      schemas: { ...ifc5RootAttributeSchemas(nodes), ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...georeference.schemas, ...stepSchemas },
+      schemas: { ...carried.schemas, ...ifc5RootAttributeSchemas(nodes), ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...georeference.schemas, ...stepSchemas },
       data: nodes,
     };
 
@@ -341,12 +338,13 @@ export class Ifc5Exporter {
         propertyCollisions: sinks.propertyCollisions,
         roundedIntegers: sinks.roundedIntegers,
         leftOutElements,
-        parametricDataLeftOut: parametricDataLeftOut(this.dataStore, emittedRows),
+        parametricDataLeftOut: parametricDataLeftOut(this.dataStore, emittedRows.filter(({ expressId }) => !parametric.has(expressId))),
         groupMembersLeftOut,
         georeferencingLeftOut: georeference.leftOut,
         globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
         quantitiesLeftOut: quantities.leftOut,
         propertiesLeftOut: sinks.propertiesLeftOut,
+        ...(warnings.length ? { warnings } : {}),
         ...(quantities.serverLengthUnitNote ? { serverLengthUnitNote: quantities.serverLengthUnitNote } : {}),
       },
     };
@@ -369,12 +367,11 @@ export class Ifc5Exporter {
 
   private writePropertiesForEntity(
     attributes: Record<string, unknown>, entityId: number, options: Ifc5ExportOptions, units: Ifc5PropertyUnits, sinks: PsetPropertySinks,
-    ifcxNodeOf?: (id: number) => ComposedNode | undefined,
+    ifcxNodeOf: (id: number) => ComposedNode | undefined, isParametric: boolean,
   ): number {
-    return writePsetProperties(
-      attributes, entityId, readPsetsForIfc5(this.dataStore, this.mutationView, entityId, options.applyMutations !== false, ifcxNodeOf),
-      options.onlyKnownProperties !== false, units, sinks,
-    );
+    const psets = readPsetsForIfc5(this.dataStore, this.mutationView, entityId, options.applyMutations !== false, ifcxNodeOf);
+    // With its parametric data in the file, a reader gets the set of stored inputs from there.
+    return writePsetProperties(attributes, entityId, isParametric ? psets.filter(({ name }) => name !== PARAMETER_VALUES_SET) : psets, options.onlyKnownProperties !== false, units, sinks);
   }
 
   /**
@@ -388,13 +385,10 @@ export class Ifc5Exporter {
       // Convert global expressId back to original local expressId
       const localId = mesh.expressId - this.idOffset;
       const id = localId > 0 ? localId : mesh.expressId;
-
-      if (!lookup.has(id)) {
-        lookup.set(id, []);
-      }
-      lookup.get(id)!.push(mesh);
+      const meshes = lookup.get(id);
+      if (meshes) meshes.push(mesh);
+      else lookup.set(id, [mesh]);
     }
-
     return lookup;
   }
 }

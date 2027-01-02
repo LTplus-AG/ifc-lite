@@ -11,11 +11,13 @@
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import { gpuParametricGlobalRevision, subscribeGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { diffEntityLevelOffsets, type StoreyOffsets } from '@/lib/level-offsets';
 import { readStoredForExploded } from '@/lib/geometry-backing/exploded-residency';
 import { ensureLevelTargetsLoaded, useLevelTargetsModule } from '@/lib/level-targets.entry';
+import { useMeshPreviews } from '@/lib/mesh-preview';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
 
 type LevelEntry = AppliedEntityLevelOffsets extends Map<string, infer E> ? E : never;
@@ -63,6 +65,8 @@ export function useLevelDisplayEffect(): void {
   const setLevelDisplayMode = useViewerStore((s) => s.setLevelDisplayMode);
   const gpuParametricRev = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
   const levelTargets = useLevelTargetsModule();
+  /** Entities the view draws a preview for and the file draws nothing for. */
+  const previewed = useMeshPreviews(useShallow((s) => [...s.previews].filter(([, preview]) => preview.added).map(([id]) => id)));
 
   useEffect(() => {
     // Compute the target Exploded offsets per model. `target` is empty unless
@@ -78,7 +82,7 @@ export function useLevelDisplayEffect(): void {
     if (levelDisplayMode === 'exploded' && levelTargets) {
       for (const [modelId, { ifcDataStore }] of models) {
         const applied = appliedEntityLevelOffsets.get(modelId), storeys = appliedStoreyOffsets.get(modelId);
-        const next = levelTargets.levelTargetOf(modelId, models, explodedGap, mutationViews.get(modelId), applied);
+        const next = levelTargets.levelTargetOf(modelId, models, explodedGap, mutationViews.get(modelId), applied, previewed);
         if (next?.liftsStored) {
           // Lifting what is in memory alone would tear the model apart: it stands as it does until the rest is read (#14770).
           unread.add(modelId);
@@ -130,7 +134,7 @@ export function useLevelDisplayEffect(): void {
     // snapshots itself. The mutation revision does belong here, since views
     // are mutable and can retain their identity across edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [levelDisplayMode, explodedGap, models, mutationViews, mutationVersion, gpuParametricRev,
+  }, [levelDisplayMode, explodedGap, models, mutationViews, mutationVersion, gpuParametricRev, previewed,
     queueLevelMoves, setAppliedStoreyOffsets, setAppliedEntityLevelOffsets, levelTargets]);
 
   // Guard: Solo is "a storey isolated via selectedStoreys". If that isolation

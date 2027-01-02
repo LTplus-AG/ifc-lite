@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef } from 'react';
+import { useState, useRef, useCallback, useEffect, useEffectEvent, useLayoutEffect, useImperativeHandle, forwardRef } from 'react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { VIEW_CUBE_EDGE_BAND_PX, VIEW_CUBE_PERSPECTIVE_PER_EDGE, VIEW_CUBE_SIZE_PX } from './viewcube-box';
@@ -77,13 +77,9 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
     const dragStartRef = useRef<{ x: number; y: number } | null>(null);
     const didDragRef = useRef(false);
     const isDraggingRef = useRef(false);
-    const onDragRef = useRef(onDrag);
     const rotationContainerRef = useRef<HTMLDivElement>(null);
 
-    // Keep onDrag ref up to date
-    useEffect(() => {
-      onDragRef.current = onDrag;
-    }, [onDrag]);
+    const drag = useEffectEvent((dx: number, dy: number) => onDrag?.(dx, dy));
 
     // Expose updateRotation for direct updates (no React re-renders). Applied
     // synchronously: the caller already runs once per camera change (pointer
@@ -142,7 +138,7 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
         }
 
         if (isDraggingRef.current) {
-          onDragRef.current?.(deltaX * 2, deltaY * 2);
+          drag(deltaX * 2, deltaY * 2);
           dragStartRef.current = { x: e.clientX, y: e.clientY };
         }
       };

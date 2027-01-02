@@ -12,7 +12,8 @@
 //! authored face order, exactly as the single-pass walk produced it.
 
 use super::super::advanced_face::{bounded::is_bounded_surface, note_face_refused};
-use super::super::advanced_face::{lower_face, FacePlan};
+use super::super::advanced_face::shared_steps::{self, ShellFace};
+use super::super::advanced_face::{conform, lower_face, step_bare_strip, FacePlan};
 use super::super::diagnostic_capture;
 use super::super::helpers::FaceData;
 use super::faceted::FacetedBrepProcessor;
@@ -40,9 +41,20 @@ struct FaceEntry {
     source_reports: ConstructionReports,
 }
 
+impl FaceEntry {
+    fn seen(&mut self) -> Option<ShellFace<'_>> {
+        match self.face.as_mut()? {
+            SurfaceFace::Advanced { plan, .. } => Some(ShellFace::Planned(plan)),
+            SurfaceFace::Simple { outer, holes, .. } => Some(ShellFace::Plain { outer, holes }),
+            SurfaceFace::RefusedAdvanced { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SurfaceModelPlan {
     faces: Vec<FaceEntry>,
+    shells: Vec<conform::Shell>,
     rtc_file_units: Option<(f64, f64, f64)>,
     // An invalid later collection must still return the original error after
     // earlier admitted faces have had their refusal diagnostics.
@@ -67,6 +79,7 @@ pub(super) fn lower(
         .ok_or_else(|| Error::geometry(format!("Expected {collection_noun} list")))?;
     let mut plan = SurfaceModelPlan {
         faces: Vec::new(),
+        shells: Vec::new(),
         rtc_file_units,
         terminal_collection_error: None,
     };
@@ -83,13 +96,39 @@ pub(super) fn lower(
         let Some(face_ids) = decoder.get_entity_ref_list_fast(collection_id) else {
             continue;
         };
-        for face_id in face_ids {
-            let (face, source_reports) =
-                diagnostic_capture::capture(|| lower_entry(face_id, decoder, quality, rtc_file_units, &mut points));
-            plan.faces.push(FaceEntry {
-                face,
-                source_reports,
-            });
+        let first = plan.faces.len();
+        let round = face_ids.iter().any(|&id| shared_steps::is_on_round_surface(id, decoder));
+        let (faces, even) = shared_steps::lower_shell(
+            round,
+            quality,
+            || {
+                let mut lower = |&face_id: &u32| {
+                    let (face, source_reports) = diagnostic_capture::capture(|| {
+                        lower_entry(face_id, decoder, quality, rtc_file_units, &mut points)
+                    });
+                    FaceEntry { face, source_reports }
+                };
+                face_ids.iter().map(&mut lower).collect()
+            },
+            FaceEntry::seen,
+        );
+        plan.faces.extend(faces);
+        if even {
+            continue;
+        }
+        for entry in &mut plan.faces[first..] {
+            if let Some(SurfaceFace::Advanced { plan, .. }) = &mut entry.face {
+                step_bare_strip(plan, quality);
+            }
+        }
+        let mut advanced = Vec::new();
+        for (index, entry) in plan.faces.iter().enumerate().skip(first) {
+            if let Some(SurfaceFace::Advanced { face_id, plan }) = &entry.face {
+                advanced.push((index, *face_id, plan));
+            }
+        }
+        if let Some(shell) = conform::prepare(&advanced, decoder) {
+            plan.shells.push(shell);
         }
     }
     Ok(plan)
@@ -151,7 +190,19 @@ impl SurfaceModelPlan {
     pub(crate) fn evaluate(self) -> Result<Mesh> {
         let mut all_positions = Vec::new();
         let mut all_indices = Vec::new();
-        for entry in self.faces {
+        // Only shells with shared sloping cylinder trims need per-face buffers.
+        let mut staged = Vec::new();
+        if !self.shells.is_empty() {
+            staged.resize_with(self.faces.len(), || None);
+        }
+        let mut append = |positions: Vec<f32>, indices: Vec<u32>| {
+            if !positions.is_empty() {
+                let base_idx = (all_positions.len() / 3) as u32;
+                all_positions.extend(positions);
+                all_indices.extend(indices.into_iter().map(|index| base_idx + index));
+            }
+        };
+        for (index, entry) in self.faces.into_iter().enumerate() {
             diagnostic_capture::restore(&entry.source_reports);
             let Some(face) = entry.face else { continue };
             let (positions, indices) = match face {
@@ -188,13 +239,16 @@ impl SurfaceModelPlan {
                     }
                 },
             };
-            if !positions.is_empty() {
-                let base_idx = (all_positions.len() / 3) as u32;
-                all_positions.extend(positions);
-                for index in indices {
-                    all_indices.push(base_idx + index);
-                }
+            match staged.get_mut(index) {
+                Some(held) => *held = Some((positions, indices)),
+                None => append(positions, indices),
             }
+        }
+        for shell in self.shells {
+            shell.apply(&mut staged);
+        }
+        for (positions, indices) in staged.into_iter().flatten() {
+            append(positions, indices);
         }
         if let Some(error) = self.terminal_collection_error {
             return Err(Error::geometry(error));

@@ -268,11 +268,46 @@ describe('outputGroupBy', () => {
     expect(text.indexOf('IfcWall: 2')).toBeLessThan(text.indexOf('IfcDoor: 1'));
   });
 
-  /**
-   * Kills widening `entries.slice(0, groupLimit)` to `slice(0, groupLimit +
-   * 1)` in the json branch: `--limit 1 --group-by type --json` would then
-   * return 2 groups instead of the requested 1.
-   */
+  // #15259: the JSON limit selects groups in first-seen order. Later
+  // members of a selected group still contribute, even after many other keys.
+  it.each([64, 1024, 16384])('reads quantities only for returned JSON groups among %i rows', size => {
+    const rows = Array.from({ length: size }, (_, ref) => ({ ref }));
+    let reads = 0;
+    const model = {
+      ...fakeBim(),
+      storey(ref: number) {
+        return { name: `Level ${ref >= size - 2 ? ref - size + 2 : ref}` };
+      },
+      quantities(ref: number) {
+        reads++;
+        if (ref === 1) return [];
+        return [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'NetVolume', value: ref }] }];
+      },
+    };
+    const out = captureStdout();
+    outputGroupBy(rows, 'storey', 'NetVolume', model, true, 2, 'avg');
+    out.spy.mockRestore();
+    expect(JSON.parse(out.chunks.join(''))).toEqual({
+      'Level 0': { count: 2, NetVolume: (size - 2) / 2, matchedEntities: 2, aggregation: 'avg' },
+      'Level 1': { count: 2, NetVolume: size - 1, matchedEntities: 1, aggregation: 'avg' },
+    });
+    expect(reads).toBe(4);
+  });
+
+  it('#15259 keeps the full table ranking and the existing zero-limit JSON behavior', () => {
+    const rows = [{ ref: 3, type: 'IfcDoor' }, ...entities.slice(0, 2)];
+    const table = captureStdout();
+    outputGroupBy(rows, 'type', undefined, bim, false, 1);
+    table.spy.mockRestore();
+    expect(table.chunks.join('')).toContain('IfcWall: 2');
+    expect(table.chunks.join('')).toContain('3 entities in 2 groups');
+
+    const json = captureStdout();
+    outputGroupBy(rows, 'type', undefined, bim, true, 0);
+    json.spy.mockRestore();
+    expect(JSON.parse(json.chunks.join(''))).toEqual({ IfcDoor: { count: 1 }, IfcWall: { count: 2 } });
+  });
+
   it('limits the number of groups, not entities, under --limit', () => {
     const json = captureStdout();
     outputGroupBy(entities, 'type', undefined, bim, true, 1);

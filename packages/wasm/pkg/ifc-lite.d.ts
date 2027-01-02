@@ -53,6 +53,10 @@ export interface UnboundedScanChunk {
     spatialContainIds: Uint32Array;
     spatialContainCounts: Uint32Array;
     prodWorldXyz: Float32Array;
+    /** Nine per product: the first point of its point list, then the box of the list. NaN when it draws none or none is known. */
+    prodPoints: Float32Array;
+    /** Sparse unresolved rows: product row, partial 3x4 affine, local first point, min and max. */
+    pendingPoints: Float64Array;
     sharedPlaceMats: Float64Array;
     spatialNodeKinds: Uint8Array;
     spatialNodeElevations: Float64Array;
@@ -1983,6 +1987,12 @@ export class UnboundedStreamScanner {
     constructor(start_in_data: boolean);
     pushChunk(chunk: Uint8Array | number[], offset_lo: number, offset_hi: number): UnboundedScanChunk;
     /**
+     * Resume up to 16,384 placements using records in the most recent push.
+     * A request is [parent id, 12 affine entries, 9 local point entries].
+     * Returns [origin, first point, min, max] per request, NaN when unknown.
+     */
+    resolveLateProducts(requests: Float64Array | number[]): Float32Array;
+    /**
      * A successful seed overrides any previously scanned placement with the
      * same ID until a later STEP definition or successful seed replaces it.
      */
@@ -2283,6 +2293,7 @@ export interface InitOutput {
     readonly unboundedstreamscanner_finish: (a: number) => any;
     readonly unboundedstreamscanner_new: (a: number) => number;
     readonly unboundedstreamscanner_pushChunk: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly unboundedstreamscanner_resolveLateProducts: (a: number, b: number, c: number, d: number) => void;
     readonly unboundedstreamscanner_seedSharedPlacements: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly version: (a: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;

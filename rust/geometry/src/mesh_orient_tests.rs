@@ -10,7 +10,7 @@ use super::*;
 use std::cell::Cell;
 
 thread_local! {
-    /// Test-only probe: coordinates the orienter's weld grid quantised with the
+    /// Test-only probe: coordinates the range check quantised with the
     /// inline rounding (bumped from the key closure under `cfg(test)` only).
     static INLINE_ROUNDS: Cell<u64> = const { Cell::new(0) };
 }
@@ -823,7 +823,7 @@ fn a_small_mesh_after_a_large_one_resets_a_small_vertex_table() {
     ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = Some(OrientScratch::default()));
 }
 
-/// The work, not the verdict: the orienter's weld-grid key quantises every
+/// The work, not the verdict: the orienter's range check quantises every
 /// coordinate with the inline half-away rounding, not a libm `round` call. A
 /// tetrahedron given as an indexed mesh of 4 vertices keys each vertex once,
 /// three coordinates each, and still orients to a single closed solid.
@@ -891,8 +891,8 @@ fn collapsed_and_needle_components_are_not_closed_14048() {
     assert!(v.is_single_closed_solid(), "{v:?}");
 }
 
-/// A NaN corner keys to 0 on the weld grid, so the welded topology is not the
-/// mesh's. Here the copies of one cube corner are all NaN and still weld to one
+/// A NaN corner is outside the supported coordinate range. Here all copies
+/// of one cube corner share the same NaN bits and still weld to one
 /// vertex, so the adjacency closes; the verdict must not certify a solid.
 #[test]
 fn a_non_finite_corner_proves_nothing_14048() {
@@ -971,4 +971,435 @@ fn orienter_refuses_partial_triangles_before_flipping_14122() {
         assert_eq!(orient_mesh_outward_verdict(&mut mesh), OrientVerdict::INDETERMINATE);
         assert_eq!(mesh.indices, before);
     }
+}
+
+// #15035. Displace one complete face of a triangle soup before placement,
+// then round once into Mesh storage as a placed polygonal face set would.
+fn placed_cube_15035(gap_um: f64, angle: f64, shift: [f64; 3]) -> Mesh {
+    let mut mesh = cube(&[]);
+    let (sin, cos) = angle.sin_cos();
+    for (i, point) in mesh.positions.chunks_exact_mut(3).enumerate() {
+        let x = f64::from(point[0]);
+        let y = f64::from(point[1]);
+        let z = f64::from(point[2]) - if i < 6 { gap_um / 1_000_000.0 } else { 0.0 };
+        point[0] = (shift[0] + x * cos - z * sin) as f32;
+        point[1] = (shift[1] + y) as f32;
+        point[2] = (shift[2] + x * sin + z * cos) as f32;
+    }
+    mesh
+}
+
+#[test]
+fn split_corners_face_outward_across_placements_15035() {
+    for step in -20..=20 {
+        let phase = f64::from(step) / 2_000_000.0;
+        for shift in [
+            [phase, -phase, phase],
+            [0.0319 + phase, 0.0, 0.0319 - phase],
+            [497.321 + phase, -503.117, 489.654 - phase],
+        ] {
+            for angle in [0.0, 0.65, 2.41] {
+                for gap in [2.0, 4.0, 5.0] {
+                    let mut mesh = placed_cube_15035(gap, angle, shift);
+                    let outward = mesh.indices.clone();
+                    for triangle in mesh.indices.chunks_exact_mut(3) {
+                        triangle.swap(1, 2);
+                    }
+                    let v = orient_mesh_outward_verdict(&mut mesh);
+                    assert!(v.is_single_closed_solid() && v.flipped, "{shift:?} {angle} {gap} {v:?}");
+                    assert_eq!(mesh.indices, outward);
+                    assert!(!orient_mesh_outward(&mut mesh));
+                    assert_eq!(mesh.indices, outward);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_open_seam_or_missing_face_keeps_authored_winding_15035() {
+    for step in -10..=10 {
+        let phase = f64::from(step) / 1_000_000.0;
+        for mut mesh in [
+            placed_cube_15035(6.0, 0.0, [0.0, 0.0, phase]),
+            placed_cube_15035(100.0, 0.65, [500.0, 500.0, 500.0 + phase]),
+            {
+                let mut partial = placed_cube_15035(2.0, 0.65, [phase, 0.0, phase]);
+                partial.indices.truncate(30);
+                partial
+            },
+        ] {
+            for triangle in mesh.indices.chunks_exact_mut(3) {
+                triangle.swap(1, 2);
+            }
+            let authored = mesh.indices.clone();
+            let v = orient_mesh_outward_verdict(&mut mesh);
+            assert!(!v.all_closed && !v.flipped, "{phase} {v:?}");
+            assert_eq!(mesh.indices, authored);
+        }
+    }
+}
+
+#[test]
+fn a_short_edge_on_a_sheet_does_not_veto_an_unrelated_shell_15035() {
+    for (shift, width_um) in [(0.0_f32, 3.0_f32), (0.0, 30.0), (500.0, 30.0)] {
+        let mut body = placed_cube_15035(2.0, 0.0, [f64::from(shift), 0.0, 0.0]);
+        let outward = body.indices.clone();
+        for tri in body.indices.chunks_exact_mut(3) {
+            tri.swap(1, 2);
+        }
+        let x = shift + 3.0;
+        let sheet = soup(
+            &[[x, 0.0, 0.0], [x + width_um / 1_000_000.0, 0.0, 0.0], [x, 1.0, 0.0]],
+            &[[0, 1, 2]],
+        );
+        let mut mesh = merged(&[body, sheet]);
+        let authored_sheet = mesh.indices[outward.len()..].to_vec();
+        let v = orient_mesh_outward_verdict(&mut mesh);
+        assert!(v.flipped && !v.all_closed, "{shift} {width_um} {v:?}");
+        assert_eq!(v.components, 2);
+        assert_eq!(&mesh.indices[..outward.len()], outward.as_slice());
+        assert_eq!(&mesh.indices[outward.len()..], authored_sheet.as_slice());
+    }
+}
+
+#[test]
+fn rounding_intervals_use_the_step_toward_the_other_corner_15035() {
+    for z in [300.0_f32, 500.0, 512.0] {
+        // One step can be separate roundings of the same corner. A 60 µm
+        // slit spans two steps below all three heights, even at 512 m.
+        for (gap_um, closed) in [(32.0, true), (60.0, false)] {
+            let mut mesh = placed_cube_15035(gap_um, 0.0, [0.0, 0.0, f64::from(z)]);
+            let lower = z.next_down();
+            assert_eq!(mesh.positions[2], if closed { lower } else { lower.next_down() });
+            for tri in mesh.indices.chunks_exact_mut(3) {
+                tri.swap(1, 2);
+            }
+            let authored = mesh.indices.clone();
+            let v = orient_mesh_outward_verdict(&mut mesh);
+            assert_eq!(v.is_single_closed_solid(), closed, "{z} {gap_um} {v:?}");
+            assert_eq!(v.flipped, closed);
+            if !closed {
+                assert_eq!(mesh.indices, authored);
+            }
+        }
+    }
+}
+
+// #15035: welding the rims of two sheets can pair every edge without
+// enclosing a solid.
+fn facing_sheets_15035(quads: bool, opposite: bool, levels: [f32; 2]) -> Mesh {
+    let sheet = |z, upper| {
+        let mut faces = if quads && upper {
+            vec![[0, 1, 3], [1, 2, 3]]
+        } else if quads {
+            vec![[0, 1, 2], [0, 2, 3]]
+        } else {
+            vec![[0, 1, 3]]
+        };
+        if upper && opposite {
+            for face in &mut faces {
+                face.swap(1, 2);
+            }
+        }
+        soup(
+            &[[0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z], [0.0, 1.0, z]],
+            &faces,
+        )
+    };
+    merged(&[sheet(levels[0], false), sheet(levels[1], true)])
+}
+
+fn assert_open_pair_15035(mut mesh: Mesh) {
+    let authored = mesh.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut mesh);
+    assert!(
+        !v.flipped && !v.all_closed && !v.is_single_closed_solid(),
+        "{v:?}"
+    );
+    assert!(v.all_orientable);
+    assert_eq!(v.components, 2);
+    assert_eq!(mesh.indices, authored);
+}
+
+#[test]
+fn parallel_open_triangles_keep_both_windings_15035() {
+    for opposite in [false, true] {
+        assert_open_pair_15035(facing_sheets_15035(false, opposite, [4e-6, 6e-6]));
+    }
+}
+
+#[test]
+fn opposite_diagonal_quads_do_not_enclose_a_solid_15035() {
+    for opposite in [false, true] {
+        for levels in [[4e-6, 6e-6], [0.0, 2e-6]] {
+            let mut pair = facing_sheets_15035(true, opposite, levels);
+            assert_open_pair_15035(pair.clone());
+            // Tilt the common plane so no axis of the bounding box is flat.
+            for p in pair.positions.chunks_exact_mut(3) {
+                p[2] = p[0] + p[1] + (p[2] - levels[0]);
+            }
+            assert_open_pair_15035(pair);
+        }
+    }
+}
+
+#[test]
+fn coplanar_indexed_quads_stay_separate_15035() {
+    let mut mesh = Mesh::new();
+    for x in [0.0_f32, 2e-6] {
+        let base = (mesh.positions.len() / 3) as u32;
+        mesh.positions.extend_from_slice(&[
+            x, 0.0, 0.0,
+            x + 1.0, 0.0, 0.0,
+            x + 1.0, 1.0, 0.0,
+            x, 1.0, 0.0,
+        ]);
+        mesh.indices.extend_from_slice(&[
+            base, base + 1, base + 2,
+            base, base + 2, base + 3,
+        ]);
+    }
+    assert_open_pair_15035(mesh);
+}
+
+fn square_fan_15035(pts: [[f32; 3]; 5]) -> Mesh {
+    soup(&pts, &[[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+}
+
+fn assert_touching_sheets_15035(first: &Mesh, second: &Mesh) {
+    for reversed in [false, true] {
+        let mut other = second.clone();
+        if reversed {
+            for face in other.indices.chunks_exact_mut(3) {
+                face.swap(1, 2);
+            }
+        }
+        for mut mesh in [
+            merged(&[first.clone(), other.clone()]),
+            merged(&[other.clone(), first.clone()]),
+        ] {
+            let authored = mesh.indices.clone();
+            let verdict = orient_mesh_outward_verdict(&mut mesh);
+            assert!(
+                !verdict.all_closed && !verdict.flipped && verdict.all_orientable,
+                "{verdict:?}"
+            );
+            assert_eq!(verdict.components, 1);
+            assert_eq!(mesh.indices, authored);
+        }
+    }
+}
+
+#[test]
+fn touching_quad_and_fan_keep_their_shared_rim_open_15035() {
+    for z in [0.0_f32, 256.0] {
+        let a = [0.0, 0.0, z];
+        let b = [1.0, 0.0, z];
+        let c = [1.0, 1.0, z];
+        let d = [0.0, 1.0, z];
+        let (split, centre) = if z == 0.0 {
+            ([0.0, 1.0, 2e-6], 2e-6)
+        } else {
+            ([2e-6, 1.0, z], z.next_up())
+        };
+        let fan = square_fan_15035([a, b, c, split, [0.5, 0.5, centre]]);
+        let quad = soup(&[a, b, c, d], &[[0, 1, 2], [0, 2, 3]]);
+        assert_touching_sheets_15035(&quad, &fan);
+
+        let divided = soup(
+            &[a, b, c, d, [0.75, 0.25, z]],
+            &[[0, 1, 4], [1, 2, 4], [2, 0, 4], [0, 2, 3]],
+        );
+        assert_touching_sheets_15035(&divided, &fan);
+    }
+}
+
+#[test]
+fn both_split_representatives_must_enclose_volume_15035() {
+    let e = 2.0_f32.powi(-18);
+    let a = [0.0, 0.0, 0.0];
+    let b = [1.0, 0.0, 0.0];
+    let c = [0.0, 1.0, 0.0];
+    let p = [0.0, 0.0, e];
+    let d = [0.25, 0.25, e / 2.0];
+    let triangle = soup(&[a, b, c], &[[0, 1, 2]]);
+    let fan = soup(&[p, b, c, d], &[[0, 1, 3], [1, 2, 3], [2, 0, 3]]);
+    assert_touching_sheets_15035(&triangle, &fan);
+}
+
+#[test]
+fn rounding_a_planar_fan_across_a_binade_keeps_it_open_15035() {
+    let u = 2.0_f32.powi(-20);
+    let z = 16.0 - 3.0 * u;
+    let a = [0.0, 0.0, z];
+    let b = [1.0, 0.0, z];
+    let c = [0.0, 1.0, z];
+    let p = [0.0, 0.0, z + 4.0 * u];
+    let d = [0.25, 0.25, z + 2.0 * u];
+    let triangle = soup(&[a, b, c], &[[0, 1, 2]]);
+    let fan = soup(&[p, b, c, d], &[[0, 1, 3], [1, 2, 3], [2, 0, 3]]);
+    assert_touching_sheets_15035(&triangle, &fan);
+}
+
+#[test]
+fn a_loose_corner_on_a_fan_triangle_keeps_the_sheet_open_15035() {
+    let u = 2.0_f32.powi(-20);
+    let z = 16.0 - 3.0 * u;
+    let a = [0.0, 0.0, z];
+    let b = [0.25, 0.25, z + 2.0 * u];
+    let c = [1.0, 0.0, z];
+    let d = [0.0, 1.0, z];
+    let p = [0.0, 0.0, z + 4.0 * u];
+    let triangle = soup(&[p, c, d], &[[0, 1, 2]]);
+    let fan = soup(&[a, b, c, p, d], &[[0, 1, 2], [3, 4, 1], [1, 4, 2]]);
+    assert_touching_sheets_15035(&triangle, &fan);
+}
+
+#[test]
+fn a_split_interior_fan_centre_keeps_the_sheet_open_15035() {
+    for z in [0.0_f64, 16.0, 256.0, 512.0] {
+        let point = |x: f64, y: f64| [x as f32, y as f32, (z + 0.3 * x + 0.2 * y) as f32];
+        let b = point(0.0, 0.0);
+        let c = point(1.0, 0.0);
+        let d = point(0.0, 1.0);
+        let p = point(0.3, 0.4);
+        let a = point(0.3 + 1e-6, 0.4);
+        let loose = soup(&[a, b, c], &[[0, 1, 2]]);
+        let rest = soup(&[p, b, c, d], &[[0, 2, 3], [0, 3, 1], [1, 3, 2]]);
+        assert_touching_sheets_15035(&loose, &rest);
+    }
+}
+
+#[test]
+fn two_step_thick_box_with_two_split_corners_faces_outward_15035() {
+    let mut body = cube(&[]);
+    for p in body.positions.chunks_exact_mut(3) {
+        p[2] = 512.0 + p[2] * 2.0_f32.powi(-13);
+    }
+    for i in [2, 4] {
+        body.positions[3 * i] += 2.0_f32.powi(-19);
+    }
+    let outward = body.indices.clone();
+    for tri in body.indices.chunks_exact_mut(3) {
+        tri.swap(1, 2);
+    }
+    let v = orient_mesh_outward_verdict(&mut body);
+    assert!(v.is_single_closed_solid() && v.flipped, "{v:?}");
+    assert_eq!(body.indices, outward);
+}
+
+#[test]
+fn closed_solid_alongside_facing_sheets_still_orients_outward_15035() {
+    let mut body = cube(&[]);
+    for p in body.positions.chunks_exact_mut(3) {
+        p[0] += 5.0;
+    }
+    let outward = body.indices.clone();
+    for tri in body.indices.chunks_exact_mut(3) {
+        tri.swap(1, 2);
+    }
+    let sheets = facing_sheets_15035(true, false, [0.0, 2e-6]);
+    let mut mesh = merged(&[body, sheets]);
+    let authored_sheets = mesh.indices[outward.len()..].to_vec();
+    let v = orient_mesh_outward_verdict(&mut mesh);
+    assert!(v.flipped && !v.all_closed && v.all_orientable, "{v:?}");
+    assert_eq!(v.components, 3);
+    assert_eq!(&mesh.indices[..outward.len()], outward.as_slice());
+    assert_eq!(&mesh.indices[outward.len()..], authored_sheets.as_slice());
+}
+
+#[test]
+fn a_split_corner_straddling_its_opposite_face_keeps_the_shell_open_15035() {
+    let b = [0.0, 0.0, 0.0];
+    let c = [1.0, 0.0, 0.0];
+    let d = [0.0, 1.0, 0.0];
+    let above = [0.25, 0.25, 2e-6];
+    let below = [0.25, 0.25, -2e-6];
+    for reversed in [false, true] {
+        let mut mesh = soup(
+            &[b, c, d, above, below],
+            &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 4]],
+        );
+        if reversed {
+            for face in mesh.indices.chunks_exact_mut(3) {
+                face.swap(1, 2);
+            }
+        }
+        let authored = mesh.indices.clone();
+        let verdict = orient_mesh_outward_verdict(&mut mesh);
+        assert!(
+            !verdict.all_closed && !verdict.flipped && verdict.all_orientable,
+            "reversed={reversed}: {verdict:?}"
+        );
+        assert_eq!(verdict.components, 1);
+        assert_eq!(mesh.indices, authored);
+    }
+}
+
+#[test]
+fn boundary_discovery_order_does_not_choose_the_weld_representative_15657() {
+    // The cube gives A the first source ID, but its edges are all paired.
+    // The three sheets expose A, B, C as boundary vertices in different orders.
+    // A-B and B-C each fit the 5 µm radius. A-C does not, so letting B go
+    // first would join all three corners through a non-transitive match.
+    let body = cube(&[]);
+    let start = body.indices.len();
+    let points = [
+        [0.0, 0.0, 0.0], [-2.0, 2.0, 0.0], [-2.0, 2.0, 1.0],
+        [-4e-6, 0.0, 0.0], [-2.0, 3.0, 0.0], [-2.0, 3.0, 1.0],
+        [-8e-6, 0.0, 0.0], [-2.0, 4.0, 0.0], [-2.0, 4.0, 1.0],
+    ];
+    for order in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
+        let faces = order.map(|i| [3 * i, 3 * i + 1, 3 * i + 2]);
+        let mut mesh = merged(&[body.clone(), soup(&points, &faces)]);
+        let authored = mesh.indices.clone();
+        let verdict = orient_mesh_outward_verdict(&mut mesh);
+        assert_eq!(verdict.components, 4);
+        assert!(!verdict.all_closed);
+        assert_eq!(mesh.indices, authored);
+        // In soup, each corner slot holds its final representative ID.
+        ORIENT_SCRATCH.with(|slot| {
+            let scratch = slot.borrow();
+            let corner = &scratch.as_ref().unwrap().corner;
+            assert_eq!(corner[0], 0);
+            for (face, sheet) in order.into_iter().enumerate() {
+                assert_eq!(corner[start + 3 * face] == corner[0], sheet != 2, "{order:?}");
+            }
+        });
+    }
+}
+
+#[test]
+fn boundary_marks_do_not_survive_the_previous_mesh_15657() {
+    for edge_tris in [EdgeAdjacency::default(), EdgeAdjacency::wide_for_test()] {
+        ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = Some(OrientScratch {
+            edge_tris, ..OrientScratch::default()
+        }));
+        // 30 µm survives the sweep but fails the distance test. At 2 µm
+        // the collapse veto marks ID 0. Neither search reaches a joined pass.
+        for width in [30e-6, 2e-6] {
+            let mut sheets = soup(
+                &[
+                    [0.0, 0.0, 0.0], [width, 0.0, 0.0], [0.0, 1.0, 0.0],
+                    [4.0, 0.0, 0.0], [5.0, 0.0, 0.0], [4.0, 1.0, 0.0],
+                ],
+                &[[0, 1, 2], [3, 4, 5]],
+            );
+            let authored = sheets.indices.clone();
+            let open = orient_mesh_outward_verdict(&mut sheets);
+            assert!(!open.all_closed && !open.flipped);
+            assert_eq!(sheets.indices, authored);
+
+            // Same worker, different vertex count. The split face must weld
+            // all four corners, including ID 0, and recover the exact winding.
+            let mut body = placed_cube_15035(2.0, 0.0, [0.0; 3]);
+            let outward = body.indices.clone();
+            body.indices.swap(4, 5);
+            let closed = orient_mesh_outward_verdict(&mut body);
+            assert!(closed.is_single_closed_solid() && closed.flipped, "{width} {closed:?}");
+            assert_eq!(body.indices, outward);
+        }
+    }
+    ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = None);
 }

@@ -279,6 +279,36 @@ describe('DropboxProvider', () => {
       expect(requestedPaths.filter((p) => p === 'files/get_metadata')).toHaveLength(1);
     });
 
+    it('only resolves parents for retained search hits, even across a filtered-out page (#15259)', async () => {
+      const world: DropboxMockWorld = {
+        ...WORLD,
+        items: [
+          ...WORLD.items,
+          { id: 'id:file-pdf', name: 'coordination.pdf', parentId: 'id:f-beta', kind: 'file', rev: 'r-pdf', size: 1 },
+          { id: 'id:file-ifc', name: 'coordination.ifc', parentId: 'id:f-alpha', kind: 'file', rev: 'r-ifc', size: 1 },
+        ],
+      };
+      const requestedPaths: string[] = [];
+      const ctx = createDropboxMockContext(world, { defaultPageSize: 1, onRequest: (path) => requestedPaths.push(path) });
+      const signal = new AbortController().signal;
+      const filter = { namePatterns: ['*.ifc'] };
+      const first = await provider.searchFiles(ctx, 'me', 'coordination', filter, { limit: 1, signal });
+      expect(first.items).toEqual([]);
+      expect(first.cursor).toBeTruthy();
+      const next = await provider.searchFiles(ctx, 'me', 'coordination', filter, { cursor: first.cursor, signal });
+      expect(next.items).toMatchObject([{ id: 'id:file-ifc', containerId: 'id:f-alpha' }]);
+      expect(next.cursor).toBeUndefined();
+      expect(requestedPaths).toEqual(['files/search_v2', 'files/search/continue_v2', 'files/get_metadata']);
+    });
+
+    it('uses mapped MIME availability before resolving parents (#15259)', async () => {
+      const requestedPaths: string[] = [];
+      const ctx = createDropboxMockContext(WORLD, { onRequest: (path) => requestedPaths.push(path) });
+      const page = await provider.searchFiles(ctx, 'me', 'model', { mimeTypes: ['application/x-ifc'] });
+      expect(page.items).toEqual([]);
+      expect(requestedPaths).toEqual(['files/search_v2']);
+    });
+
     // A file sitting directly at the account root has no parent folder to
     // look up — `searchResultParentPath` returns `undefined` for it, and the
     // caller must map that straight to `ROOT_CONTAINER_ID` without spending a

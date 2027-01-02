@@ -29,6 +29,7 @@ DATA;
 #41=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
 #42=IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.5555555555555556),#41);
 #43=IFCCONVERSIONBASEDUNITWITHOFFSET(#40,.THERMODYNAMICTEMPERATUREUNIT.,'Fahrenheit',#42,-459.67);
+#44=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,.MILLI.,.DEGREE_CELSIUS.);
 #7=IFCWALL('2nJrDaLQfJ1QPhdJR0o97J',$,$,$,$,$,$,$,$);
 #11=IFCPROPERTYSET('0aF8zX9mT1Hx2V3cP4kL5n',$,'Temps',$,(#20,#21));
 #12=IFCRELDEFINESBYPROPERTIES('1xdwj8qGXK4hzoNbvMdXJW',$,$,$,(#7),#11);
@@ -54,6 +55,10 @@ async function value(projectTemperatureUnit: string, name: string) {
 describe('temperature in a unit with an offset (#7395)', () => {
   it('converts 68 in a Fahrenheit project unit to 293.15 K', async () => {
     expect(Number(await value('43', 'Project'))).toBeCloseTo(293.15, 9);
+  });
+
+  it('converts degrees Celsius with a prefix', async () => {
+    expect(Number(await value('44', 'Project'))).toBeCloseTo(273.218, 9);
   });
 
   it('converts 68 in a property own Fahrenheit unit to 293.15 K', async () => {

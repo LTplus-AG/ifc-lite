@@ -309,8 +309,8 @@ fn nodes(json: &str) -> Option<BTreeMap<String, Node>> {
 }
 
 fn composition_error(error: CompositionError) -> Diagnostic {
-    let code = match error {
-        CompositionError::Unsupported(_) => Some("unsupported"),
+    let code = match &error {
+        CompositionError::Invalid(errors) => errors.first().map(|first| first.code),
         _ => None,
     };
     Diagnostic {

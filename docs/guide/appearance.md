@@ -44,18 +44,32 @@ validation and publication.
 
 ## PDF page projection
 
-1. Upload a PDF in the same source picker. Enter its password if prompted.
+1. Choose **Apply to IFC** if you want the drawing on the surfaces of the
+   chosen objects. Use **Place as reference** for a separate drawing you can
+   move later. For this example, stay in **Apply to IFC** and upload a PDF in
+   the source picker. Enter its password if prompted.
 2. Choose the page and rotation. Drag a crop on the full-page preview, or enter
    its paper margins. Image quality changes raster resolution, not drawing scale.
-3. Under **Drawing scale**, choose two known points A and B on the cropped image
-   and enter their measured building distance in metres. Keyboard users can
-   focus the image, move the cursor with arrow keys, and press Enter to place
-   each point.
+3. Under **Drawing scale**, click two grid intersections on the cropped page.
+   The first click places A and the second places B. For a dimension marked
+   6,000 mm, enter `6` in **Distance A–B (m)**. To fix one point, choose
+   **Point A** or **Point B** and click its new position. The points must be
+   distinct and the distance positive.
+   With the page focused, use the arrow keys to move the cursor by 1% of the
+   image width or height. Hold `Shift` for 10% steps. Press `Enter` to place
+   the active point.
 4. Choose a horizontal or vertical projection plane. Under alignment, enter the
    model coordinates of point A and the rotation of the A–B direction. These
    coordinates use the IFC model's Z-up axes.
-5. Review the shared projection across the selected objects, compare the
-   original, and Apply.
+5. Check that both grid intersections line up with the model and that a
+   line crossing two objects continues across their boundary. Choose
+   **Compare original**, then **Show preview** to switch back. Select **Apply**
+   when the alignment is correct.
+
+If A lines up but B misses, check the distance in metres and the direction
+from A to B. If both points are displaced by the same amount, check the
+model coordinates of A. If the model changed during setup, refresh the
+preview and check the alignment again before applying.
 
 The page has finite bounds. It does not repeat or stretch separately to each
 object. The bake combines the page with the existing surface colour or texture

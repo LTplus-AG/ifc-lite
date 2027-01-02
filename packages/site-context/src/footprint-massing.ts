@@ -139,6 +139,15 @@ export function mergeExtrudedParts(
   };
 }
 
+/** What a footprint preview shows and what it does not establish. It is stored with the snapshot, so it stays English. */
+export function describePreview({ extruded, measured, estimated, grounded }: { extruded: number; measured: number; estimated: number; grounded: number }): string {
+  const accuracy = 'horizontal conversion accuracy is unestablished.';
+  if (!extruded) return 'VISUALIZATION PLANE ONLY: Z=0 is not ground height or measured elevation. Vertical CRS and source heights are unknown; no extrusion or trusted analysis placement. Horizontal conversion accuracy is unestablished.';
+  if (measured) return `OPT-IN MASSING PREVIEW (${extruded} extruded, ${measured} with a measured height, ${estimated} visibly estimated, ${grounded} seated on sampled terrain): Estimated heights remain unmeasured; ${accuracy}`;
+  if (grounded) return `OPT-IN MASSING PREVIEW (${extruded} extruded, ${estimated} visibly estimated, ${grounded} seated on sampled terrain): Missing heights remain unmeasured; ${accuracy}`;
+  return `OPT-IN MASSING PREVIEW (${extruded} extruded, ${estimated} visibly estimated): Z=0 base plane is not measured ground elevation. Missing heights remain unmeasured; ${accuracy}`;
+}
+
 export const MAX_MASSING_INPUT_BYTES = 16 * 1024 * 1024;
 export const MAX_MASSING_FALLBACK_CALLS = 256;
 export const MAX_MASSING_FALLBACK_BYTES = 32 * 1024 * 1024;

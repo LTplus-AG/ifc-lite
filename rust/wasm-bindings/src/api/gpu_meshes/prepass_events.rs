@@ -50,3 +50,21 @@ pub(super) fn emit_jobs_chunk(
     crate::js_catch::call1(on_event, &JsValue::NULL, &event.into())?;
     Ok(())
 }
+
+/// Serialize `ProjectUnitWire` into the JS wire object shared by streaming
+/// (`project-units` event) and one-shot (`projectUnits` property) pre-passes.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn project_units_to_js(
+    units: &ifc_lite_processing::project_units::ProjectUnitWire,
+    event_type: Option<&str>,
+) -> js_sys::Object {
+    let obj = js_sys::Object::new();
+    if let Some(ty) = event_type {
+        crate::api::set_js_prop(&obj, "type", &JsValue::from_str(ty));
+    }
+    crate::api::set_js_prop(&obj, "jobIds", &js_sys::Uint32Array::from(units.job_ids.as_slice()));
+    crate::api::set_js_prop(&obj, "jobClasses", &js_sys::Uint32Array::from(units.job_classes.as_slice()));
+    crate::api::set_js_prop(&obj, "lengthScales", &js_sys::Float64Array::from(units.length_scales.as_slice()));
+    crate::api::set_js_prop(&obj, "planeAngles", &js_sys::Float64Array::from(units.plane_angles.as_slice()));
+    obj
+}

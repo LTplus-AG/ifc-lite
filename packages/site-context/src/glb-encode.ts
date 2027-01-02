@@ -27,6 +27,8 @@ import type { SiteContextDocument, SiteContextLayerKind, SiteContextMesh } from 
 import type { SiteContextFeature, SiteContextLayer } from './types.js';
 import type { ContextSnapshotFeature, ContextSnapshotLayer } from './snapshot-types.js';
 
+const textEncoder = new TextEncoder();
+
 /** Site frame (east, north, up) → glTF (east, up, −north). Exact. */
 function toGltfAxes(src: Float32Array): Float32Array {
   const out = new Float32Array(src.length);
@@ -38,13 +40,44 @@ function toGltfAxes(src: Float32Array): Float32Array {
   return out;
 }
 
+/** Site frame → glTF axes with min/max computed in the same pass. Exact. */
+function toGltfAxesWithBounds(src: Float32Array): {
+  data: Float32Array;
+  min: [number, number, number];
+  max: [number, number, number];
+} {
+  const out = new Float32Array(src.length);
+  let min0 = Infinity, min1 = Infinity, min2 = Infinity;
+  let max0 = -Infinity, max1 = -Infinity, max2 = -Infinity;
+  for (let i = 0; i < src.length; i += 3) {
+    const x = src[i];
+    const y = src[i + 2];
+    const z = -src[i + 1];
+    out[i] = x;
+    out[i + 1] = y;
+    out[i + 2] = z;
+    if (x < min0) min0 = x;
+    if (x > max0) max0 = x;
+    if (y < min1) min1 = y;
+    if (y > max1) max1 = y;
+    if (z < min2) min2 = z;
+    if (z > max2) max2 = z;
+  }
+  return { data: out, min: [min0, min1, min2], max: [max0, max1, max2] };
+}
+
 class BinWriter {
   readonly parts: Uint8Array[] = [];
   length = 0;
   readonly views: NonNullable<GltfContainerJson['bufferViews']> = [];
   readonly accessors: GltfAccessor[] = [];
 
-  add(data: Float32Array | Uint32Array, target: number, type: GltfAccessor['type'], minMax: boolean): number {
+  add(
+    data: Float32Array | Uint32Array,
+    target: number,
+    type: GltfAccessor['type'],
+    bounds?: { min: [number, number, number]; max: [number, number, number] },
+  ): number {
     const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     this.views.push({ buffer: 0, byteOffset: this.length, byteLength: bytes.byteLength, target });
     this.parts.push(bytes);
@@ -56,16 +89,9 @@ class BinWriter {
       count: data.length / width,
       type,
     };
-    if (minMax) {
-      const min = new Array<number>(width).fill(Infinity);
-      const max = new Array<number>(width).fill(-Infinity);
-      for (let i = 0; i < data.length; i++) {
-        const k = i % width;
-        if (data[i] < min[k]) min[k] = data[i];
-        if (data[i] > max[k]) max[k] = data[i];
-      }
-      accessor.min = min;
-      accessor.max = max;
+    if (bounds) {
+      accessor.min = bounds.min;
+      accessor.max = bounds.max;
     }
     this.accessors.push(accessor);
     return this.accessors.length - 1;
@@ -73,22 +99,17 @@ class BinWriter {
 }
 
 function addMesh(bin: BinWriter, mesh: SiteContextMesh, material: number) {
+  const pos = toGltfAxesWithBounds(mesh.positions);
   const attributes: { POSITION: number; NORMAL: number; TEXCOORD_0?: number } = {
-    POSITION: bin.add(toGltfAxes(mesh.positions), ARRAY_BUFFER, 'VEC3', true),
-    NORMAL: bin.add(toGltfAxes(mesh.normals), ARRAY_BUFFER, 'VEC3', false),
+    POSITION: bin.add(pos.data, ARRAY_BUFFER, 'VEC3', pos),
+    NORMAL: bin.add(toGltfAxes(mesh.normals), ARRAY_BUFFER, 'VEC3'),
   };
-  if (mesh.uvs) attributes.TEXCOORD_0 = bin.add(mesh.uvs, ARRAY_BUFFER, 'VEC2', false);
-  const indices = bin.add(mesh.indices, ELEMENT_ARRAY_BUFFER, 'SCALAR', false);
+  if (mesh.uvs) attributes.TEXCOORD_0 = bin.add(mesh.uvs, ARRAY_BUFFER, 'VEC2');
+  const indices = bin.add(mesh.indices, ELEMENT_ARRAY_BUFFER, 'SCALAR');
   const out: NonNullable<GltfContainerJson['meshes']>[number] = { primitives: [{ attributes, indices, material, mode: 4 }] };
   // Parts stay index ranges of the one primitive, so a reader that ignores them still gets the whole mesh.
   if (mesh.parts) out.extras = { [EXTRAS_KEY]: { parts: mesh.parts.map((p) => ({ name: p.name, firstIndex: p.firstIndex, indexCount: p.indexCount })) } };
   return out;
-}
-
-function pad(bytes: Uint8Array, fill: number): Uint8Array {
-  const padded = new Uint8Array(Math.ceil(bytes.byteLength / 4) * 4).fill(fill);
-  padded.set(bytes);
-  return padded;
 }
 
 export function encodeSiteContextGlb(doc: SiteContextDocument): Uint8Array {
@@ -187,33 +208,30 @@ export function encodeContextGlb(origin: [number, number, number], layers: Seria
   if (json.meshes?.length === 0) delete json.meshes;
   if (json.materials?.length === 0) delete json.materials;
   for (const node of json.nodes ?? []) if (node.children?.length === 0) delete node.children;
-  const jsonBytes = pad(new TextEncoder().encode(JSON.stringify(json)), 0x20);
-  const binBytes = bin.length > 0 ? pad(concat(bin.parts, bin.length), 0) : null;
-  const total = 12 + 8 + jsonBytes.byteLength + (binBytes ? 8 + binBytes.byteLength : 0);
+  const jsonRaw = textEncoder.encode(JSON.stringify(json));
+  const jsonPaddedLen = Math.ceil(jsonRaw.byteLength / 4) * 4;
+  const binPaddedLen = bin.length > 0 ? Math.ceil(bin.length / 4) * 4 : 0;
+  const total = 12 + 8 + jsonPaddedLen + (binPaddedLen > 0 ? 8 + binPaddedLen : 0);
   if (total > maxBytes) throw new SiteContextFormatError('snapshot exceeds the encoded byte limit');
   const out = new Uint8Array(total);
   const dv = new DataView(out.buffer);
   dv.setUint32(0, GLB_MAGIC, true);
   dv.setUint32(4, 2, true);
   dv.setUint32(8, total, true);
-  dv.setUint32(12, jsonBytes.byteLength, true);
+  dv.setUint32(12, jsonPaddedLen, true);
   dv.setUint32(16, CHUNK_JSON, true);
-  out.set(jsonBytes, 20);
-  if (binBytes) {
-    const at = 20 + jsonBytes.byteLength;
-    dv.setUint32(at, binBytes.byteLength, true);
+  out.set(jsonRaw, 20);
+  for (let i = jsonRaw.byteLength; i < jsonPaddedLen; i++) out[20 + i] = 0x20;
+  if (binPaddedLen > 0) {
+    const at = 20 + jsonPaddedLen;
+    dv.setUint32(at, binPaddedLen, true);
     dv.setUint32(at + 4, CHUNK_BIN, true);
-    out.set(binBytes, at + 8);
-  }
-  return out;
-}
-
-function concat(parts: Uint8Array[], length: number): Uint8Array {
-  const out = new Uint8Array(length);
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.byteLength;
+    let offset = at + 8;
+    for (let i = 0; i < bin.parts.length; i++) {
+      const part = bin.parts[i];
+      out.set(part, offset);
+      offset += part.byteLength;
+    }
   }
   return out;
 }

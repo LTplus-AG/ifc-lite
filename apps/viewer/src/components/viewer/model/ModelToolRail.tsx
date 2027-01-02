@@ -195,12 +195,12 @@ function RailButton({ id, labelKey, Icon, shortcut, detail, active, disabledReas
       className={cn(
         'relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors',
         active
-          ? 'bg-overlay-accent-soft text-overlay-accent'
+          ? 'bg-active-surface text-active'
           : 'text-muted-foreground hover:bg-muted hover:text-foreground',
         disabled && 'pointer-events-none opacity-40',
       )}
     >
-      {active && <span aria-hidden className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-r bg-overlay-accent" />}
+      {active && <span aria-hidden className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-r bg-active" />}
       <Icon className="h-4 w-4" />
     </PlainButton>
   );

@@ -105,9 +105,26 @@ pub(crate) fn compose(
     budget.charge((count as u64).checked_mul(count as u64).and_then(|n|n.checked_mul(16))
         .ok_or("PDF page lattice work overflow")?)?;
     let mut groups:Vec<_>=paths.into_iter().map(|p|p.rings).collect();
-    let clip_id=groups.len(); groups.push(clip);
-    let empty_id=groups.len();
-    let mut context=FixedGridComposition::new(&groups,grid)?;
+    let clip_id = groups.len();
+    groups.push(clip);
+    let mut context = FixedGridComposition::new(&groups, grid)?;
+    let shapes = visible_shapes(&mut context, &paints, clip_id, &mut budget)?;
+    Ok(FillGeometry {
+        shapes,
+        grid_metres: grid,
+        work: super::limits::PAGE_WORK_BUDGET - budget.remaining,
+    })
+}
+
+/// Composite topmost paint first so each lower layer loses exactly the ink
+/// already covered above it. The clip is the final input group.
+fn visible_shapes(
+    context: &mut FixedGridComposition,
+    paints: &[(u32, [f64; 3], bool)],
+    clip_id: usize,
+    budget: &mut Budget,
+) -> Result<Vec<FillShape>, String> {
+    let empty_id = clip_id + 1;
     let mut occluded = empty_id;
     let mut shapes = vec![];
     for (input, (ordinal, rgb, even_odd)) in paints.iter().enumerate().rev() {
@@ -116,14 +133,14 @@ pub(crate) fn compose(
         } else {
             ContourFillRule::NonZero
         };
-        let classified = budget.overlay(&mut context, input, empty_id, BooleanOp2D::Union, rule)?;
+        let classified = budget.overlay(context, input, empty_id, BooleanOp2D::Union, rule)?;
         let clipped = budget.overlay(
-            &mut context, classified, clip_id,
+            context, classified, clip_id,
             BooleanOp2D::Intersection,
             ContourFillRule::NonZero,
         )?;
         let visible = budget.overlay(
-            &mut context, clipped, occluded,
+            context, clipped, occluded,
             BooleanOp2D::Difference,
             ContourFillRule::NonZero,
         )?;
@@ -146,7 +163,7 @@ pub(crate) fn compose(
         // it reads the occlusion, so its union would be charged for nothing.
         if input > 0 {
             occluded = budget.overlay(
-                &mut context, occluded, clipped,
+                context, occluded, clipped,
                 BooleanOp2D::Union,
                 ContourFillRule::NonZero,
             )?;
@@ -157,9 +174,5 @@ pub(crate) fn compose(
             "PDF page has no visible fill area after clipping and paint composition".into(),
         );
     }
-    Ok(FillGeometry {
-        shapes,
-        grid_metres: grid,
-        work: super::limits::PAGE_WORK_BUDGET - budget.remaining,
-    })
+    Ok(shapes)
 }

@@ -1,0 +1,801 @@
+{
+ "about": "Property sets of one name on one element or type (#15377). Read by packages/export/src/same-name-sets.test.ts and rust/export/tests/same_name_sets_15377.rs. Both writers must keep the sets apart: `expected` lists them in file order, with <new> for a GlobalId the source does not have, and `kept` lists source records that must be written as they are.",
+ "schemas": [
+  "IFC2X3",
+  "IFC4"
+ ],
+ "sources": {
+  "type, both in HasPropertySets": [
+   "#1=IFCPROJECT('0project00000000000001',$,'Example',$,$,$,$,$,#2);",
+   "#2=IFCUNITASSIGNMENT((#3));",
+   "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#10=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$);",
+   "#11=IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#12=IFCPROPERTYSET('0psets1000000000000001',$,'Pset_Same','first',(#10,#11));",
+   "#13=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$);",
+   "#14=IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$);",
+   "#15=IFCPROPERTYSET('0psets2000000000000002',$,'Pset_Same','second',(#13,#14));",
+   "#20=IFCWALLTYPE('0walltype0000000000001',$,'Wall Type',$,$,(#12,#15),$,$,$,.STANDARD.);"
+  ],
+  "type, first in HasPropertySets and second by relationship": [
+   "#1=IFCPROJECT('0project00000000000001',$,'Example',$,$,$,$,$,#2);",
+   "#2=IFCUNITASSIGNMENT((#3));",
+   "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#10=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$);",
+   "#11=IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#12=IFCPROPERTYSET('0psets1000000000000001',$,'Pset_Same','first',(#10,#11));",
+   "#13=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$);",
+   "#14=IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$);",
+   "#15=IFCPROPERTYSET('0psets2000000000000002',$,'Pset_Same','second',(#13,#14));",
+   "#20=IFCWALLTYPE('0walltype0000000000001',$,'Wall Type',$,$,(#12),$,$,$,.STANDARD.);",
+   "#21=IFCRELDEFINESBYPROPERTIES('0relprops0000000000021',$,$,$,(#20),#15);"
+  ],
+  "type, both by relationship": [
+   "#1=IFCPROJECT('0project00000000000001',$,'Example',$,$,$,$,$,#2);",
+   "#2=IFCUNITASSIGNMENT((#3));",
+   "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#10=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$);",
+   "#11=IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#12=IFCPROPERTYSET('0psets1000000000000001',$,'Pset_Same','first',(#10,#11));",
+   "#13=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$);",
+   "#14=IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$);",
+   "#15=IFCPROPERTYSET('0psets2000000000000002',$,'Pset_Same','second',(#13,#14));",
+   "#20=IFCWALLTYPE('0walltype0000000000001',$,'Wall Type',$,$,$,$,$,$,.STANDARD.);",
+   "#21=IFCRELDEFINESBYPROPERTIES('0relprops0000000000021',$,$,$,(#20),#12);",
+   "#22=IFCRELDEFINESBYPROPERTIES('0relprops0000000000022',$,$,$,(#20),#15);"
+  ],
+  "element, both by relationship": [
+   "#1=IFCPROJECT('0project00000000000001',$,'Example',$,$,$,$,$,#2);",
+   "#2=IFCUNITASSIGNMENT((#3));",
+   "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#10=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$);",
+   "#11=IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#12=IFCPROPERTYSET('0psets1000000000000001',$,'Pset_Same','first',(#10,#11));",
+   "#13=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$);",
+   "#14=IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$);",
+   "#15=IFCPROPERTYSET('0psets2000000000000002',$,'Pset_Same','second',(#13,#14));",
+   "#20=IFCWALL('0wall00000000000000001',$,'Wall',$,$,$,$,$);",
+   "#21=IFCRELDEFINESBYPROPERTIES('0relprops0000000000021',$,$,$,(#20),#12);",
+   "#22=IFCRELDEFINESBYPROPERTIES('0relprops0000000000022',$,$,$,(#20),#15);"
+  ],
+  "type sharing its second set with another type": [
+   "#1=IFCPROJECT('0project00000000000001',$,'Example',$,$,$,$,$,#2);",
+   "#2=IFCUNITASSIGNMENT((#3));",
+   "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#10=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$);",
+   "#11=IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#12=IFCPROPERTYSET('0psets1000000000000001',$,'Pset_Same','first',(#10,#11));",
+   "#13=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$);",
+   "#14=IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$);",
+   "#15=IFCPROPERTYSET('0psets2000000000000002',$,'Pset_Same','second',(#13,#14));",
+   "#20=IFCWALLTYPE('0walltype0000000000001',$,'Wall Type',$,$,(#12),$,$,$,.STANDARD.);",
+   "#21=IFCRELDEFINESBYPROPERTIES('0relprops0000000000021',$,$,$,(#20),#15);",
+   "#30=IFCWALLTYPE('0walltype0000000000002',$,'Second type',$,$,$,$,$,$,.STANDARD.);",
+   "#31=IFCRELDEFINESBYPROPERTIES('0relprops0000000000031',$,$,$,(#30),#15);"
+  ],
+  "element, both sets with one GlobalId": [
+   "#1=IFCPROJECT('0project00000000000001',$,'Example',$,$,$,$,$,#2);",
+   "#2=IFCUNITASSIGNMENT((#3));",
+   "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#10=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$);",
+   "#12=IFCPROPERTYSET('0psets1000000000000001',$,'Pset_Same','first',(#10));",
+   "#13=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$);",
+   "#14=IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$);",
+   "#15=IFCPROPERTYSET('0psets1000000000000001',$,'Pset_Same','second',(#13,#14));",
+   "#20=IFCWALL('0wall00000000000000001',$,'Wall',$,$,$,$,$);",
+   "#21=IFCRELDEFINESBYPROPERTIES('0relprops0000000000021',$,$,$,(#20),#12);",
+   "#22=IFCRELDEFINESBYPROPERTIES('0relprops0000000000022',$,$,$,(#20),#15);"
+  ]
+ },
+ "cases": [
+  {
+   "name": "type, both in HasPropertySets: a new property",
+   "source": "type, both in HasPropertySets",
+   "mutations": [
+    {
+     "type": "CREATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "New",
+     "newValue": "n",
+     "valueType": 0
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('New',$,IFCLABEL('n'),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "own",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, both in HasPropertySets: a property of the first set",
+   "source": "type, both in HasPropertySets",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropA",
+     "newValue": "a2",
+     "valueType": 0,
+     "oldValue": "a"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a2'),$)"
+     ]
+    },
+    {
+     "attached": "own",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, both in HasPropertySets: a property of the second set",
+   "source": "type, both in HasPropertySets",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "newValue": "b2",
+     "valueType": 0,
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "own",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b2'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, both in HasPropertySets: a property deleted from the second set",
+   "source": "type, both in HasPropertySets",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "own",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, both in HasPropertySets: the whole name deleted",
+   "source": "type, both in HasPropertySets",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 20,
+     "psetName": "Pset_Same"
+    }
+   ],
+   "expected": []
+  },
+  {
+   "name": "type, first in HasPropertySets and second by relationship: a new property",
+   "source": "type, first in HasPropertySets and second by relationship",
+   "mutations": [
+    {
+     "type": "CREATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "New",
+     "newValue": "n",
+     "valueType": 0
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('New',$,IFCLABEL('n'),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, first in HasPropertySets and second by relationship: a property of the first set",
+   "source": "type, first in HasPropertySets and second by relationship",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropA",
+     "newValue": "a2",
+     "valueType": 0,
+     "oldValue": "a"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a2'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, first in HasPropertySets and second by relationship: a property of the second set",
+   "source": "type, first in HasPropertySets and second by relationship",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "newValue": "b2",
+     "valueType": 0,
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b2'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, first in HasPropertySets and second by relationship: a property deleted from the second set",
+   "source": "type, first in HasPropertySets and second by relationship",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, first in HasPropertySets and second by relationship: the whole name deleted",
+   "source": "type, first in HasPropertySets and second by relationship",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 20,
+     "psetName": "Pset_Same"
+    }
+   ],
+   "expected": []
+  },
+  {
+   "name": "type, both by relationship: a new property",
+   "source": "type, both by relationship",
+   "mutations": [
+    {
+     "type": "CREATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "New",
+     "newValue": "n",
+     "valueType": 0
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('New',$,IFCLABEL('n'),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, both by relationship: a property of the first set",
+   "source": "type, both by relationship",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropA",
+     "newValue": "a2",
+     "valueType": 0,
+     "oldValue": "a"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a2'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, both by relationship: a property of the second set",
+   "source": "type, both by relationship",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "newValue": "b2",
+     "valueType": 0,
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b2'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, both by relationship: a property deleted from the second set",
+   "source": "type, both by relationship",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type, both by relationship: the whole name deleted",
+   "source": "type, both by relationship",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 20,
+     "psetName": "Pset_Same"
+    }
+   ],
+   "expected": []
+  },
+  {
+   "name": "element, both by relationship: a new property",
+   "source": "element, both by relationship",
+   "mutations": [
+    {
+     "type": "CREATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "New",
+     "newValue": "n",
+     "valueType": 0
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('New',$,IFCLABEL('n'),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "element, both by relationship: a property of the first set",
+   "source": "element, both by relationship",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropA",
+     "newValue": "a2",
+     "valueType": 0,
+     "oldValue": "a"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a2'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "element, both by relationship: a property of the second set",
+   "source": "element, both by relationship",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "newValue": "b2",
+     "valueType": 0,
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b2'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "element, both by relationship: a property deleted from the second set",
+   "source": "element, both by relationship",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "0psets2000000000000002",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "element, both by relationship: the whole name deleted",
+   "source": "element, both by relationship",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 20,
+     "psetName": "Pset_Same"
+    }
+   ],
+   "expected": []
+  },
+  {
+   "name": "type sharing its second set with another type: a property deleted from the second set",
+   "source": "type sharing its second set with another type",
+   "mutations": [
+    {
+     "type": "DELETE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropB",
+     "oldValue": "b"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "own",
+     "globalId": "0psets1000000000000001",
+     "description": "'first'",
+     "members": [
+      "IFCPROPERTYLISTVALUE('Shared',$,(IFCLABEL('x'),IFCLABEL('y')),$)",
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "<new>",
+     "description": "'second'",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ],
+   "kept": [
+    "#13=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$);",
+    "#14=IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$);",
+    "#15=IFCPROPERTYSET('0psets2000000000000002',$,'Pset_Same','second',(#13,#14));",
+    "#30=IFCWALLTYPE('0walltype0000000000002',$,'Second type',$,$,$,$,$,$,.STANDARD.);",
+    "#31=IFCRELDEFINESBYPROPERTIES('0relprops0000000000031',$,$,$,(#30),#15);"
+   ]
+  },
+  {
+   "name": "element, both sets with one GlobalId: a property of the first set",
+   "source": "element, both sets with one GlobalId",
+   "mutations": [
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropA",
+     "newValue": "a2",
+     "valueType": 0,
+     "oldValue": "a"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "<new>",
+     "description": "$",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a2'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "<new>",
+     "description": "$",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "element, both sets with one GlobalId, second set GlobalId edited: a property of the first set",
+   "source": "element, both sets with one GlobalId",
+   "mutations": [
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 15,
+     "attributeName": "GlobalId",
+     "newValue": "0psets2000000000000002"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropA",
+     "newValue": "a2",
+     "valueType": 0,
+     "oldValue": "a"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "<new>",
+     "description": "$",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a2'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "<new>",
+     "description": "$",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
+  }
+ ]
+}

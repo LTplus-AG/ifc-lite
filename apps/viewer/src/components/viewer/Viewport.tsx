@@ -88,6 +88,7 @@ export function Viewport({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<Renderer | null>(null);
   const annotationLineVertexCountRef = useRef(0);
+  const gridLineVertexCountRef = useRef(0);
   const [isInitialized, setIsInitialized] = useState(false);
   const [gpuRecoveryEpoch, setGpuRecoveryEpoch] = useState(0);
   const [initError, setInitError] = useState<Refusal | null>(null);
@@ -224,6 +225,7 @@ export function Viewport({
         hiddenEntitiesRef: refs.hiddenEntitiesRef,
         isolatedEntitiesRef: refs.isolatedEntitiesRef,
         annotationLineVertexCountRef,
+        gridLineVertexCountRef,
       });
       setIsInitialized(true);
       reportRendererReady();
@@ -321,7 +323,7 @@ export function Viewport({
         ref={canvasRef}
         data-viewport="main"
         tabIndex={-1}
-        className={`w-full h-full block ${cesiumActive ? 'relative z-[1]' : ''}`}
+        className={`w-full h-full block ${cesiumActive ? 'relative z-1' : ''}`}
         style={{ touchAction: 'none', ...canvasStyle }}
         onPointerDown={focusViewportForKeyboardShortcuts}
       />
@@ -352,6 +354,7 @@ export function Viewport({
         hiddenEntities={hiddenEntities}
         isolatedEntities={isolatedEntities}
         annotationLineVertexCountRef={annotationLineVertexCountRef}
+        gridLineVertexCountRef={gridLineVertexCountRef}
       />
       <ViewportModelAssetsHost
         rendererRef={rendererRef}

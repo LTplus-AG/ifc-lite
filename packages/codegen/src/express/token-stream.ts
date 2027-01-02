@@ -79,7 +79,7 @@ export class TokenStream {
 
   /** Throw at token `t`, by default the next unconsumed one. */
   fail(message: string, t: Token = this.peek()): never {
-    const line = this.source.slice(0, t.start).split('\n').length;
+    const line = this.source.slice(0, t.start).split(/\r\n?|\n/).length;
     throw new ExpressSyntaxError(`${message} at line ${line}, found ${t.kind === 'eof' ? 'end of input' : `'${this.source.slice(t.start, t.end)}'`}`, t.start);
   }
 }

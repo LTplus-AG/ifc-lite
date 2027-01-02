@@ -3,6 +3,7 @@
 import { asSourceBytes, parseSourceHeader, STEP_TRIVIA, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { changedValueDetails } from './changed-integer-values.js';
+import { getCompleteEntityIndex, replacedRecords } from './entity-iteration.js';
 import { patchSourceProperty } from './step-source-property.js';
 import { hasGeorefEdits } from './step-coordinate-options.js';
 import type { StepExportOptions, StepExportResult } from './step-export-types.js';
@@ -44,6 +45,7 @@ export function trySourceSave(
   const source = asSourceBytes(store.source);
   if (source.byteLength === 0 || !(store.sourceHeader ?? parseSourceHeader(source))?.schemaIdentifiers.length
     || !hasStepEnd(source.decodeUtf8(Math.max(0, source.byteLength - 16_384), source.byteLength))) return undefined;
+  if (replacedRecords(getCompleteEntityIndex(store)).size > 0) return undefined;
 
   // A returned buffer belongs to the caller. In the resident case slice()
   // is a source view, so copy it before returning a writable byte array.

@@ -49,13 +49,9 @@ function onGround(plan: StreetscapePlan): { roads: StreetscapeFeature[]; offGrou
   return { roads, offGround, unstated };
 }
 
-/**
- * Lays the plan's roads on `terrain`, whose meshes are in the renderer's frame. `frame` says where that frame is on the map.
- * Heights come from the terrain alone, so its height system does not matter.
- */
-export async function layRoadsOnTerrain(plan: StreetscapePlan, terrain: readonly DrapeMesh[], frame: ModelSpatialPlacement,
-  signal: AbortSignal, options: Pick<DrapeOptions, 'maxPieces'> = {}): Promise<TerrainRoads> {
-  const { roads, offGround, unstated } = onGround(plan);
+/** Map the plan to the terrain's unrotated renderer frame in metres. Never use a source height. */
+export async function terrainProjection(frame: ModelSpatialPlacement, signal: AbortSignal) {
+  signal.throwIfAborted();
   const { spatialReference, coordinateInfo } = canonicalRendererPlacement(frame);
   const crs = spatialReference.horizontal?.id;
   const projection = crs ? await resolveProjectionId(crs) : null;
@@ -64,7 +60,7 @@ export async function layRoadsOnTerrain(plan: StreetscapePlan, terrain: readonly
   const toViewer = (point: PlanPoint): DrapePoint => {
     const [east, north] = project.forward([point[0], point[1]]);
     const local = projectedToLocalViewer(spatialReference, [east, north, 0], offset);
-    if (!local) throw new Error(`The roads could not be placed in ${crs}.`);
+    if (!local) throw new Error(`The plan could not be placed in ${crs}.`);
     return [local[0], local[2]];
   };
   let sliceEnds = performance.now() + SLICE_MS;
@@ -75,6 +71,19 @@ export async function layRoadsOnTerrain(plan: StreetscapePlan, terrain: readonly
     signal.throwIfAborted();
     sliceEnds = performance.now() + SLICE_MS;
   };
+  return { toViewer, pause };
+}
+
+export type TerrainProjection = Awaited<ReturnType<typeof terrainProjection>>;
+
+/**
+ * Lays the plan's roads on `terrain`, whose meshes are in the renderer's frame. `frame` says where that frame is on the map.
+ * Heights come from the terrain alone, so its height system does not matter.
+ */
+export async function layRoadsOnTerrain(plan: StreetscapePlan, terrain: readonly DrapeMesh[], frame: ModelSpatialPlacement,
+  signal: AbortSignal, options: Pick<DrapeOptions, 'maxPieces'> & { projection?: TerrainProjection } = {}): Promise<TerrainRoads> {
+  const { roads, offGround, unstated } = onGround(plan);
+  const { toViewer, pause } = options.projection ?? await terrainProjection(frame, signal);
   const placed: [DrapePoint, DrapePoint][] = [];
   for (const [i, line] of (await roadOutline(roads, plan.bounds, pause)).entries()) {
     if (i % 512 === 0) await pause();
@@ -83,5 +92,5 @@ export async function layRoadsOnTerrain(plan: StreetscapePlan, terrain: readonly
   }
   const [west, south, east, north] = plan.bounds;
   const centre = toViewer([(west + east) / 2, (south + north) / 2]);
-  return { ...await drapeLines(terrain, placed, centre, { ...options, pause }), offGround, unstated };
+  return { ...await drapeLines(terrain, placed, centre, { maxPieces: options.maxPieces, pause }), offGround, unstated };
 }

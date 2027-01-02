@@ -149,11 +149,16 @@ export function createPresence(doc: Y.Doc, opts: PresenceOptions = {}): Presence
     }
   };
 
-  const onAwareness = () => {
+  const getPeers = (): PresenceMap => {
     const peers: PresenceMap = {};
     awareness.getStates().forEach((value, clientId) => {
       peers[clientId] = value as PresenceState;
     });
+    return peers;
+  };
+  const onAwareness = () => {
+    if (listeners.size === 0) return;
+    const peers = getPeers();
     const self = (awareness.getLocalState() as PresenceState | null) ?? null;
     listeners.forEach((l) => l(peers, self));
   };
@@ -196,13 +201,7 @@ export function createPresence(doc: Y.Doc, opts: PresenceOptions = {}): Presence
     setModelId(modelId) { enqueue({ modelId: modelId ?? undefined }); },
     patch(partial) { enqueue(partial); },
     getSelf() { return (awareness.getLocalState() as PresenceState | null) ?? null; },
-    getPeers() {
-      const peers: PresenceMap = {};
-      awareness.getStates().forEach((value, clientId) => {
-        peers[clientId] = value as PresenceState;
-      });
-      return peers;
-    },
+    getPeers,
     onUpdate(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

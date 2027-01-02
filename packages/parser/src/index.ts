@@ -37,6 +37,7 @@ export {
   sourceBytesFromTransferable,
   compressSourceInPlace,
   sourceBlockStats,
+  sourceCandidateRefBlocks,
   EMPTY_SOURCE_BYTES,
 } from './source-bytes.js';
 export {
@@ -73,10 +74,12 @@ export {
   resolveLengthUnit,
   resolveOwningIfcProjectId,
   type LengthUnitSource,
+  type RelatedLookup,
   type ResolvedLengthUnit,
 } from './unit-extractor.js';
+export { extractRelFast } from './columnar-parser-relationships.js';
 export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
-export { measureUnitTypes } from './project-units-symbols.js';
+export { measureUnitTypes, unitSiOffset } from './project-units-symbols.js';
 export { declaredPlaneAngleToRadians } from './plane-angle-unit.js';
 export {
   extractProjectUnits,
@@ -87,7 +90,7 @@ export {
 } from './project-units.js';
 export { fileUnitByName } from './unit-by-name.js';
 export { projectUnitSiScale, quantitySiScale } from './quantity-scale.js';
-export { scaleMeasureValue, scaledPropertyValue, scaledQuantityValue, roundToScale } from './measure-unit-scale.js';
+export { propertyDimension, scaleMeasureValue, scaledPropertyValue, scaledQuantityValue, roundToScale } from './measure-unit-scale.js';
 export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropertiesOnDemand, extractPredefinedPropertySetNames, extractPredefinedPropertySetRefs, type PredefinedPropertySetRef, extractQuantitiesOnDemand, extractEntityAttributesOnDemand, extractAllEntityAttributes, getRawNamedAttributes, extractRootAttributesFromEntity, extractClassificationsOnDemand, extractClassificationSystemsOnDemand, extractMaterialsOnDemand, extractAllMaterialsOnDemand, extractMaterialPropertiesOnDemand, extractMaterialPropertiesForMaterialId, resolveMaterialDefId, resolveAllMaterialDefIds, collectMaterialLeaves, buildMaterialUsageIndex, getMaterialDisplay, extractTypePropertiesOnDemand, extractTypeEntityOwnProperties, extractTypeQuantitiesOnDemand, extractTypeEntityOwnQuantities, extractPsetMemberRows, mergeInheritedPropertySets, mergeInheritedQuantitySets, extractDocumentsOnDemand, extractRelationshipsOnDemand, extractExactRelatedIds, extractGroupMembersOnDemand, extractGroupAssignmentFactorOnDemand, extractGeoreferencingOnDemand, type ClassificationInfo, type ClassificationSystemNames, type MaterialInfo, type MaterialLayerInfo, type MaterialProfileInfo, type MaterialConstituentInfo, type MaterialPsetGroup, type MaterialLeaf, type MaterialUsage, type TypePropertyInfo, type TypeQuantityInfo, type DocumentInfo, type EntityRelationships, type GroupMember } from './columnar-parser.js';
 export { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 export { extractMaterialVolumes, type MaterialVolumeShare, type MaterialVolumeAssociation, type ElementMaterialVolumes } from './material-volumes.js';
@@ -139,7 +142,8 @@ export { isUnrepresentableNumericValue } from './attribute-helpers.js';
 export { relatingValue } from './relation-members.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
 export { inferMapUnitScaleFromLabel, normalizeMapUnitName } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
-export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
+export { extractGeoreferenceCandidatesOnDemand, laterGeoreferenceProject } from './on-demand-georeferencing.js';
+export { contextOwnerProject, georeferenceLengthUnitScale, hasFileLengthUnit, hasUnreadableLengthUnit, projectLengthUnitScale, propertySetOwnerProject } from './georef-owner.js';
 export { extractGeoreferencing, mapAxisPair, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
 export { buildClassificationUsageTree, type ClassificationEdition, type ClassificationUsageNode } from './classification-usage-tree.js';

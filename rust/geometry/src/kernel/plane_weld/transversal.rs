@@ -5,7 +5,7 @@
 //! Preserve an original finite transversal source carrier during NEW refused-Q20
 //! axis rescue's INITIAL foot. Existing secondary-axis completion is unchanged.
 //! This is an admission restriction, not a Boolean closure proof.
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashSet;
 use super::{selection::Face, NearBand, Tri};
 use crate::kernel::{budget, near_band::vertex_bits, predicates::orient3d_explicit,
@@ -67,7 +67,7 @@ pub(super) fn rejected_keys(source: &[Tri], proposals: &[Proposal<'_>], band: &N
             if indices.last()!=Some(&i) { indices.push(i); }
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = FxHashSet::default();
     let mut rejected = HashSet::new();
     // Hash lookup only: predicates follow original proposal and source order.
     for p in proposals {

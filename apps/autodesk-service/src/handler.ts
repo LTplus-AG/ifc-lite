@@ -106,7 +106,12 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         if (request.method === 'GET' && !action) return json(jobs.status(id, session));
         if (request.method === 'GET' && action === 'artifact') {
           const { artifact, controller, release } = jobs.take(id, session);
-          return ownedStream(new Response(new Uint8Array(artifact.bytes), { headers: {
+          const { buffer, byteOffset, byteLength } = artifact.bytes;
+          // Response snapshots the view. A shared buffer needs a regular backing buffer first.
+          const body = buffer instanceof ArrayBuffer
+            ? new Uint8Array(buffer, byteOffset, byteLength)
+            : new Uint8Array(artifact.bytes);
+          return ownedStream(new Response(body, { headers: {
             'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store',
             'X-IFClite-Revision': encodeURIComponent(artifact.revisionId), 'X-IFClite-Format': artifact.format,
           } }), session, controller, release);

@@ -117,6 +117,21 @@ Only the person who shared the file can place openings in the planes of a
 roof. Editors can assign materials and types to their new elements even after
 the room refreshes.
 
+A wall that a joiner draws joins the walls it meets, as it does for the owner.
+A join never changes a wall of the shared file for a joiner. A new wall can
+still end on the side of one, if the file has an axis for it. At a corner with
+one both walls would change, so the new wall or offset copy stays unjoined and
+a notice says why. The owner can join them. A door, window or opening in a wall
+stays when a join moves the ends of that wall and the opening is still between
+them.
+
+A joiner can copy the elements that were drawn in the room with Duplicate,
+Paste, Array, Copy to storeys and Offset. A copy has its own shape and brings
+its doors, windows, openings, properties and quantities along. Elements of the
+shared file cannot be copied by a joiner, because the room does not have all of
+their data. An element that was moved or turned in the room cannot be copied
+either: the copy would stand at the old place. A notice says so in both cases.
+
 If a colleague deletes the wall or slab, replaces its placement or changes its body
 (even by editing the existing solid), the room keeps the opening and its door
 or window under their original paths. A notice names the hidden item. The IFC

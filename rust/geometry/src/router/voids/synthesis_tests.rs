@@ -156,6 +156,206 @@ fn pre_cut_wall_with_slot(w: f64) -> Mesh {
     m
 }
 
+/// #14980: a 4 mm inset can miss 2 mm of backing or 2 mm of clearance.
+/// A step beyond the cutter must still allow a genuine exit.
+#[test]
+fn the_nearest_cap_edge_detects_a_narrow_step_14980() {
+    let cutter =
+        GeometryRouter::make_box_mesh(Point3::new(-0.5, -0.5, 0.0), Point3::new(0.5, 0.5, 0.5));
+    for (step, deep_left) in [(0.498, false), (0.498, true), (0.502, false)] {
+        // Extrude a stepped XZ outline along Y. Split the front and back
+        // into three quads with matching edges and no internal membrane.
+        let (shallow, deep) = if deep_left { (3., -1.) } else { (-1., 3.) };
+        let outline = [
+            (shallow, 0.),
+            (step, 0.),
+            (step, -0.2),
+            (deep, -0.2),
+            (deep, 0.),
+            (deep, 0.4),
+            (step, 0.4),
+            (shallow, 0.4),
+        ];
+        let at = |i: usize, y: f64| Point3::new(outline[i].0, y, outline[i].1);
+        let mut host = Mesh::new();
+        for y in [-1., 1.] {
+            for face in [[0, 1, 6, 7], [1, 4, 5, 6], [2, 3, 4, 1]] {
+                push_quad(&mut host, face.map(|i| at(i, y)), Vector3::new(0., y, 0.));
+            }
+        }
+        // Exchanging the deep and shallow ends reverses the outline.
+        let winding = if deep_left { -1.0 } else { 1.0 };
+        for i in 0..outline.len() {
+            let j = (i + 1) % outline.len();
+            let edge = at(j, 0.) - at(i, 0.);
+            push_quad(
+                &mut host,
+                [at(i, -1.), at(j, -1.), at(j, 1.), at(i, 1.)],
+                Vector3::new(edge.z, 0., -edge.x) * winding,
+            );
+        }
+        assert!(mesh_is_closed_exact(&host));
+        let expected = 2. * (1.6 + 0.2 * (deep - step).abs());
+        assert!((mesh_signed_volume(&host) - expected).abs() < 1e-6);
+        let cut = GeometryRouter::extend_opening_mesh_through_host(&cutter, &host, Vector3::z());
+        let (min, max) = cut.bounds();
+        assert_eq!(max.z, 0.5);
+        if step < 0.5 {
+            assert_eq!(
+                min.z, 0.0,
+                "partial backing must neither overcut nor seal the exit (deep_left={deep_left})"
+            );
+        } else {
+            assert!(
+                min.z < -0.05,
+                "the step outside the cutter blocked the exit"
+            );
+        }
+    }
+}
+
+/// #14980 and #14571. The centre column ends at a jamb. On one side of
+/// it a 100 mm strip must open, on the other a pocket must stop at z = 0.
+/// Mirror the step so neither the first exit nor the first crossing decides.
+#[test]
+fn a_central_jamb_does_not_seal_the_exit_beside_a_pocket_14980() {
+    let cutter =
+        GeometryRouter::make_box_mesh(Point3::new(-0.5, -0.5, 0.0), Point3::new(0.5, 0.5, 0.5));
+    // Subdivide the XZ outline where the six end panels meet. Adjacent
+    // quads share whole edges, with no internal wall across the step.
+    let outline = [
+        (-2., 0.), (-0.4, 0.), (-0.4, -0.2), (-0.2, -0.2),
+        (0.2, -0.2), (2., -0.2), (2., 0.), (2., 0.4),
+        (0.2, 0.4), (0.2, 0.), (-0.2, 0.), (-0.2, 0.4),
+        (-0.4, 0.4), (-2., 0.4),
+    ];
+    for sign in [1.0, -1.0] {
+        let at = |i: usize, y: f64| Point3::new(sign * outline[i].0, y, outline[i].1);
+        let mut host = Mesh::new();
+        for y in [-1., 1.] {
+            for face in [
+                [0, 1, 12, 13], [1, 10, 11, 12], [2, 3, 10, 1],
+                [3, 4, 9, 10], [4, 5, 6, 9], [9, 6, 7, 8],
+            ] {
+                push_quad(&mut host, face.map(|i| at(i, y)), Vector3::new(0., y, 0.));
+            }
+        }
+        for i in 0..outline.len() {
+            let j = (i + 1) % outline.len();
+            let edge = at(j, 0.) - at(i, 0.);
+            push_quad(
+                &mut host,
+                [at(i, -1.), at(j, -1.), at(j, 1.), at(i, 1.)],
+                Vector3::new(edge.z, 0., -edge.x) * sign,
+            );
+        }
+        assert!(mesh_is_closed_exact(&host));
+        assert!((mesh_signed_volume(&host) - 3.84).abs() < 1e-6);
+        let cut = GeometryRouter::extend_opening_mesh_through_host(&cutter, &host, Vector3::z());
+        let (min, max) = cut.bounds();
+        assert_eq!(min.z, 0.0, "jamb displaced the stepped floor, sign {sign}");
+        assert_eq!(max.z, 0.5);
+    }
+}
+
+/// Extrude the same annulus along Y, with control over both subdivisions
+/// and the order in which the side panels and their cap triangles are emitted.
+fn hollow_cutter<const N: usize>(
+    outer: [(f64, f64); N],
+    inner: [(f64, f64); N],
+    order: [usize; N],
+) -> Mesh {
+    let at = |(x, z), y| Point3::new(x, y, z);
+    let mut cutter = Mesh::new();
+    for i in order {
+        let j = (i + 1) % N;
+        for (y, sign) in [(0., -1.), (0.4, 1.)] {
+            let face = [outer[i], outer[j], inner[j], inner[i]];
+            push_quad(&mut cutter, face.map(|p| at(p, y)), Vector3::new(0., sign, 0.));
+        }
+        for (ring, sign) in [(outer, 1.), (inner, -1.)] {
+            let (a, b) = (ring[i], ring[j]);
+            let side = [at(a, 0.), at(b, 0.), at(b, 0.4), at(a, 0.4)];
+            push_quad(&mut cutter, side, Vector3::new(b.1 - a.1, 0., a.0 - b.0) * sign);
+        }
+    }
+    assert!(mesh_is_closed_exact(&cutter));
+    assert!((mesh_signed_volume(&cutter) - (18. - 5.8 * 2.9) * 0.4).abs() < 1e-6);
+    cutter
+}
+
+/// #14980: a body behind a hole in the cap cannot veto clearance. Exercise
+/// both the average and the ten-percent chord from the lower left corner.
+#[test]
+fn a_hollow_cap_samples_only_its_material_14980() {
+    // Four trapezoids form each cap. Neither its centre nor (0.3, 0.15)
+    // belongs to the thin ring that actually enters the host.
+    let outer = [(0., 0.), (6., 0.), (6., 3.), (0., 3.)];
+    let inner = [(0.1, 0.05), (5.9, 0.05), (5.9, 2.95), (0.1, 2.95)];
+    let cutter = hollow_cutter(outer, inner, [0, 1, 2, 3]);
+    for (x, z) in [(3., 1.5), (0.3, 0.15)] {
+        let mut host = GeometryRouter::make_box_mesh(Point3::origin(), Point3::new(6., 0.3, 3.));
+        host.merge(&GeometryRouter::make_box_mesh(
+            Point3::new(x - 0.06, -0.09, z - 0.06),
+            Point3::new(x + 0.06, -0.02, z + 0.06),
+        ));
+        let cut = GeometryRouter::extend_opening_mesh_through_host(&cutter, &host, Vector3::y());
+        let (min, max) = cut.bounds();
+        assert!(
+            min.y < -0.04,
+            "body in cap hole at ({x}, {z}) blocked the exit"
+        );
+        assert_eq!(max.y, 0.4);
+    }
+
+    // A corner sample catches the lower rail but misses backing confined
+    // to the middle metre of either side rail. Only the rail overlaps the cutter.
+    for (x0, z0, x1, z1) in [
+        (0.1, 0.0, 5.9, 0.04),
+        (0.0, 1.0, 3.5, 2.0),
+        (2.5, 1.0, 6.0, 2.0),
+    ] {
+        let mut host = GeometryRouter::make_box_mesh(Point3::origin(), Point3::new(6., 0.3, 3.));
+        host.merge(&GeometryRouter::make_box_mesh(
+            Point3::new(x0, -0.09, z0),
+            Point3::new(x1, -0.02, z1),
+        ));
+        let cut = GeometryRouter::extend_opening_mesh_through_host(&cutter, &host, Vector3::y());
+        assert_eq!(cut.bounds().0.y, 0.0, "rail backing at ({x0}, {z0})");
+    }
+}
+
+/// #14980: splitting the vertical rails leaves their segment midpoints at
+/// z = 0.75 and 2.25. The backing overlaps only the middle metre on the left.
+/// Starting with the last panel used to change whether the cutter ate 7 L.
+#[test]
+fn split_rail_backing_survives_cap_face_reordering_14980() {
+    let mut host = GeometryRouter::make_box_mesh(Point3::origin(), Point3::new(6., 0.3, 3.));
+    host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(0., -0.09, 1.),
+        Point3::new(3.5, -0.02, 2.),
+    ));
+    let check = |cutter: Mesh| {
+        let cut = GeometryRouter::extend_opening_mesh_through_host(&cutter, &host, Vector3::y());
+        let (min, max) = cut.bounds();
+        assert_eq!(min.y, 0.0, "partial backing under the left rail");
+        assert_eq!(max.y, 0.4);
+    };
+    let outer = [(0., 0.), (6., 0.), (6., 1.5), (6., 3.), (0., 3.), (0., 1.5)];
+    let inner = [(0.1, 0.05), (5.9, 0.05), (5.9, 1.5), (5.9, 2.95), (0.1, 2.95), (0.1, 1.5)];
+    for order in [[0, 1, 2, 3, 4, 5], [5, 0, 1, 2, 3, 4]] {
+        check(hollow_cutter(outer, inner, order));
+    }
+
+    // Move both seams outside the backing. No corner or end segment can
+    // witness the overlap, even if a deterministic ordering favours one.
+    check(hollow_cutter(
+        [(0., 0.), (6., 0.), (6., 0.75), (6., 2.25), (6., 3.), (0., 3.), (0., 2.25), (0., 0.75)],
+        [(0.1, 0.05), (5.9, 0.05), (5.9, 0.75), (5.9, 2.25), (5.9, 2.95), (0.1, 2.95), (0.1, 2.25), (0.1, 0.75)],
+        [0, 1, 2, 3, 4, 5, 6, 7],
+    ));
+}
+
 /// A jamb pull-in must stay inside the cutter it is moving within.
 ///
 /// Why the bound exists is stated once, on [`CutterFrame::shrink`]; repeating

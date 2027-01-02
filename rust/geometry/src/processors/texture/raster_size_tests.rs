@@ -85,3 +85,43 @@ fn a_size_without_memory_gives_no_buffer_13373() {
     assert!(reserve(isize::MAX as usize).is_none());
     assert!(reserve(64).is_some_and(|buffer| buffer.is_empty() && buffer.capacity() >= 64));
 }
+
+/// A grey JPEG with `scan` as its data. Both Huffman tables hold one code, a
+/// single zero bit: "no difference" for DC, "end of block" for AC.
+fn grey_jpeg(width: u16, height: u16, progressive: bool, scan: &[u8]) -> Vec<u8> {
+    let ([h1, h0], [w1, w0]) = (height.to_be_bytes(), width.to_be_bytes());
+    let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+    bytes.extend([1; 64]);
+    bytes.extend([0xFF, if progressive { 0xC2 } else { 0xC0 }, 0, 11, 8, h1, h0, w1, w0, 1, 1, 0x11, 0]);
+    for table in [0x00, 0x10] {
+        bytes.extend([0xFF, 0xC4, 0, 20, table, 1]);
+        bytes.extend([0; 16]);
+    }
+    // The first progressive scan carries the DC coefficients alone.
+    bytes.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, if progressive { 0 } else { 63 }, 0]);
+    bytes.extend(scan);
+    bytes.extend([0xFF, 0xD9]);
+    bytes
+}
+
+#[test]
+fn a_jpeg_its_data_cannot_hold_is_refused_before_memory_is_reserved_13373() {
+    // One byte of data under a header of 65,536 blocks. The decoder reads the
+    // rest as zeros and would return a whole grey image.
+    for progressive in [false, true] {
+        assert!(decode_raster_image(&grey_jpeg(2048, 2048, progressive, &[0])).is_none());
+    }
+}
+
+#[test]
+fn a_large_plain_jpeg_still_loads_13373() {
+    // The least data these images can have: one bit for the DC value of each
+    // block and, unless progressive, one for its end.
+    for (progressive, bits) in [(false, 2), (true, 1)] {
+        let scan = vec![0; 256 * 256 * bits / 8];
+        let (rgba, width, height) =
+            decode_raster_image(&grey_jpeg(2048, 2048, progressive, &scan)).expect("a valid image");
+        assert_eq!((width, height, rgba.len()), (2048, 2048, 2048 * 2048 * 4));
+        assert!(rgba.chunks_exact(4).all(|pixel| pixel == [128, 128, 128, 255]));
+    }
+}

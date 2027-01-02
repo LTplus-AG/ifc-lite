@@ -45,4 +45,5 @@ export const editRefusalsRu = {
   'editRefusal.element': '{id} — {reason}',
   'editRefusal.nothingWritten': 'Ничего не записано',
   'editRefusal.noValuesChanged': 'Значения не изменились',
+  'editRefusal.setRenameConflict': 'Не удалось переименовать «{oldName}» в «{newName}»: у #{entityId} уже есть «{memberName}» в другом наборе «{newName}». Выберите другое имя или сначала отмените изменение «{memberName}».',
 } as const;

@@ -55,6 +55,7 @@ export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteAppl
   return {
     isLocallyDeleted: (modelId, entityId) => handlers.isLocallyDeleted(modelId, entityId),
     onRejectedWrite: (reason) => handlers.onRejectedWrite(reason),
+    viewForModel: handlers.viewForModel?.bind(handlers),
     onProperty: (modelId, entityId, ...rest) => {
       if (!refused(modelId, entityId)) handlers.onProperty(modelId, entityId, ...rest);
     },

@@ -27,7 +27,14 @@ export function streetscapeTiles([west, south, east, north]: ContextBounds): Til
   return tiles;
 }
 
-function classify(layer: string, cls: string, brunnel: string): [StreetscapeKind, StreetscapeMeshRole] | null {
+// OpenMapTiles groups trams, metros and light rail under transit. Skip platforms
+// and other non-track features even when they share a transport layer.
+const URBAN_RAIL = new Set(['tram', 'subway', 'light_rail', 'monorail', 'funicular']);
+
+function classify(layer: string, cls: string, brunnel: string, subclass: string, type: number): [StreetscapeKind, StreetscapeMeshRole] | null {
+  if (layer === 'transportation' && type === 2 && (cls === 'rail' || (cls === 'transit' && URBAN_RAIL.has(subclass)))) {
+    return ['rail', null];
+  }
   if (layer === 'transportation' && ROAD_CLASSES.has(cls)) {
     return brunnel === 'bridge' ? ['bridge', 'bridge'] : ['road', 'road'];
   }
@@ -50,7 +57,7 @@ const LAYERS = ['transportation', 'water', 'waterway', 'landcover', 'poi'];
 // Validate recursive protobuf message boundaries before invoking the vector
 // decoder, whose length-delimited loops otherwise trust declared lengths.
 // Layers that no class reads are skipped, however large their features are.
-function readLayers(bytes: Uint8Array): { layer: VectorTileLayer; refused: ReadonlySet<number> }[] {
+function readLayers(bytes: Uint8Array, names: readonly string[] = LAYERS): { layer: VectorTileLayer; refused: ReadonlySet<number> }[] {
   const layers: { layer: VectorTileLayer; refused: ReadonlySet<number> }[] = [];
   let offset = 0, features = 0;
   function scalar(end: number, count: number): number {
@@ -92,7 +99,7 @@ function readLayers(bytes: Uint8Array): { layer: VectorTileLayer; refused: Reado
     let index = 0;
     let name = '';
     fields(end, (part, limit) => { if (part === 1) name = new TextDecoder().decode(bytes.subarray(offset, limit)); });
-    if (!LAYERS.includes(name)) return;
+    if (!names.includes(name)) return;
     offset = start;
     fields(end, (part, limit) => {
       if (part === 4) fields(limit);
@@ -127,7 +134,7 @@ export function decodeStreetscapeTile(bytes: Uint8Array, tile: Tile, release: st
         const item = layer.feature(i);
         const cls = item.properties.class;
         const brunnel = String(item.properties.brunnel ?? '');
-        const role = classify(name, String(cls ?? ''), brunnel);
+        const role = classify(name, String(cls ?? ''), brunnel, String(item.properties.subclass ?? ''), item.type);
         if (!role || !kinds.has(role[0])) continue;
         // Refuse unreasonable geometry before it is read, projected and clipped.
         if (refused.has(i)) throw new Error('Invalid or oversized tile feature');
@@ -154,4 +161,37 @@ export function decodeStreetscapeTile(bytes: Uint8Array, tile: Tile, release: st
     }
   }
   return { features, rejected, expired: false };
+}
+
+const MAP_LAYERS = ['landcover', 'landuse', 'park', 'water', 'waterway', 'transportation', 'building'];
+
+export interface StreetMapShape {
+  layer: string;
+  class: string;
+  area: boolean;
+  tunnel: boolean;
+  /** Rings of an area or parts of a line, in fractions of the tile from its north-west corner. */
+  parts: Array<Array<[x: number, y: number]>>;
+}
+
+/** Ground cover, water, streets and building outlines of one tile, for drawing. Malformed features are left out. */
+export function decodeStreetMapTile(bytes: Uint8Array): StreetMapShape[] {
+  const shapes: StreetMapShape[] = [];
+  for (const { layer, refused } of readLayers(bytes, MAP_LAYERS)) {
+    for (let i = 0; i < layer.length; i++) {
+      if (refused.has(i)) continue;
+      try {
+        const item = layer.feature(i);
+        if (item.type !== 2 && item.type !== 3 || !(item.extent >= 1 && item.extent <= 65536)) continue;
+        shapes.push({
+          layer: layer.name, class: String(item.properties.class ?? ''), area: item.type === 3, tunnel: item.properties.brunnel === 'tunnel',
+          parts: item.loadGeometry().map(part => part.map(point => [point.x / item.extent, point.y / item.extent])),
+        });
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        // swallow-ok: malformed vector tile features are skipped per feature so remaining shapes still render
+      }
+    }
+  }
+  return shapes;
 }

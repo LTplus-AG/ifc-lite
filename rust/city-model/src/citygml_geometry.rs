@@ -4,8 +4,9 @@
 
 use crate::citygml::{building, city_namespace, report};
 use crate::citygml_lookup::{follow, node_lod, selected_lod};
+use crate::decimals::Decimals;
 use crate::limits::{check, Budget};
-use crate::tessellate::append_surface;
+use crate::tessellate::{append_surface, Rounding};
 use crate::xml_tree::{invalid, Tree, GML, XLINK};
 use crate::{CityError, CityFeature, CityMeshPart, CityModel, ParseOptions};
 use serde_json::{json, Value};
@@ -97,9 +98,10 @@ fn polygon(
     tree: &Tree,
     root: usize,
     budget: &mut Budget<'_>,
-) -> Result<(Value, Vec<[f64; 3]>), CityError> {
+) -> Result<(Value, Vec<[f64; 3]>, Rounding), CityError> {
     let mut rings = Vec::new();
     let mut vertices = Vec::new();
+    let mut decimals = Decimals::default();
     let node = &tree.nodes[root];
     for boundary in &node.children {
         let b = &tree.nodes[*boundary];
@@ -123,6 +125,7 @@ fn polygon(
                 return Err(invalid("unsupported LinearRing coordinate representation"));
             }
             coordinates.extend(positions(tree, child, budget)?);
+            decimals.read(&n.text);
             check(
                 coordinates.len(),
                 budget.limits.max_polygon_vertices,
@@ -158,7 +161,7 @@ fn polygon(
         budget.limits.max_vertices,
         "source vertices",
     )?;
-    Ok((json!(rings), vertices))
+    Ok((json!(rings), vertices, decimals.rounding()))
 }
 
 pub(crate) fn mesh(
@@ -313,11 +316,16 @@ fn emit_polygon(
 ) -> Result<(), CityError> {
     budget.surface()?;
     match polygon(tree, i, budget) {
-        Ok((boundaries, vertices)) => {
+        Ok((boundaries, vertices, rounding)) => {
             budget.source_vertices(vertices.len())?;
             let first_index = feature.mesh.indices.len();
-            match append_surface(&boundaries, &vertices, origin, &mut feature.mesh, budget, None) {
+            match append_surface(&boundaries, &vertices, origin, &mut feature.mesh, budget, rounding) {
                 Ok(surface) => {
+                    if let Some(band) = surface.accepted_band {
+                        let message = format!("XML polygon node {i}: {band}");
+                        budget.note(out, Some(&feature.id), "surface_quantization_accepted", message)?;
+                        budget.noted += 1;
+                    }
                     let mut semantic = semantic(tree, i);
                     semantic["polygonId"] = json!(tree.nodes[i].attr(GML, "id"));
                     let name = semantic["type"].as_str().unwrap_or("Surface");

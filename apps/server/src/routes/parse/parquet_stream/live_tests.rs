@@ -5,6 +5,7 @@
 //! The streamed parse's background cache writes keep its admission.
 
 use super::*;
+use crate::services::parquet_replay_batches::split_into_batches;
 use std::time::Duration;
 
 /// #13710 review (Astra 3, then Astra on 5bbd0bb7e0): the geometry and
@@ -166,4 +167,52 @@ async fn the_cache_finish_stays_within_the_fill_share() {
     let batches = (1..=2000).map(|id| vec![surface(id, 24)]);
     let cached = stream_through("live-cache-finish", limit, batches, |_| {}).await;
     assert!(cached.is_none_or(|len| len <= fill), "cached {cached:?} against {fill}");
+}
+
+/// #15259: live finalization publishes the exact frame, including batch
+/// boundaries needed by the cache-hit reader.
+#[tokio::test]
+async fn finalized_stream_is_readable_and_replayable_from_disk() {
+    let key = "live-cache-sections";
+    let state = crate::parity_tests::test_state(key).await;
+    let layout = ParquetLayout::Flat;
+    let triangle = |id| MeshData::new(
+        id,
+        "IfcSlab".into(),
+        vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0].repeat(3),
+        vec![0, 1, 2],
+        [0.5; 4],
+    );
+    let batches = [vec![triangle(1)], vec![triangle(2), triangle(3)]];
+    let mut writer = StreamingParquetCacheWriter::new(layout).unwrap();
+    let mut reference = StreamingParquetCacheWriter::new(layout).unwrap();
+    for batch in &batches {
+        writer.append(batch).unwrap();
+        reference.append(batch).unwrap();
+    }
+    let inner = reference.finish().unwrap();
+    let geometry_len = (inner.len() as u32).to_le_bytes();
+    let expected = [geometry_len.as_slice(), &inner, &[0; 4]].concat();
+
+    let geometry_key = parquet_geometry_key(key, layout);
+    finalize_stream_cache(CompleteCacheJob {
+        cache: state.cache.clone(),
+        cache_key: key.into(),
+        layout,
+        writer: Arc::new(Mutex::new(Some(writer))),
+        stats: Default::default(),
+        metadata: Default::default(),
+        recorded_progress: StreamProgressRecorder::default().take(),
+        mesh_coordinate_space: None,
+        site_transform: None,
+        building_transform: None,
+        _admission: Arc::new(state.admission.acquire(0).await.unwrap()),
+    }).await;
+
+    let (bytes, entry) = state.cache.read_usable_entry(&geometry_key).await.unwrap().unwrap();
+    assert_eq!(entry.size(), expected.len() as u64);
+    assert!(bytes == expected, "the published cache frame changed");
+    let batches = split_into_batches(&bytes[4..4 + inner.len()]).unwrap();
+    assert_eq!(batches.iter().map(|batch| batch.mesh_count).collect::<Vec<_>>(), [1, 2]);
 }

@@ -42,6 +42,8 @@ export interface BCFSliceState {
   bcfAuthor: string;
   /** Whether 3D overlay markers are shown in the viewport */
   bcfOverlayVisible: boolean;
+  /** Someone outside the panel asked for the form of a new topic; the panel opens it and takes this back. */
+  bcfTopicFormRequested: boolean;
 }
 
 export interface BCFSlice extends BCFSliceState {
@@ -55,6 +57,8 @@ export interface BCFSlice extends BCFSliceState {
   setActiveTopic: (topicId: string | null) => void;
   addTopic: (topic: BCFTopic) => void;
   updateTopic: (topicId: string, updates: Partial<BCFTopic>) => void;
+  /** Set the numbers a server assigned. Not an edit by the user, so the modification dates stay (#15994). */
+  numberTopics: (numbers: ReadonlyMap<string, Pick<BCFTopic, 'index' | 'serverAssignedId'>>) => void;
   deleteTopic: (topicId: string) => void;
 
   // Comment actions
@@ -125,6 +129,7 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
     bcfError: null,
     bcfAuthor: getDefaultBcfAuthor(),
     bcfOverlayVisible: false,
+    bcfTopicFormRequested: false,
 
     // Project actions
     setBcfProject,
@@ -172,6 +177,16 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
           topics: newTopics,
         },
       };
+    }),
+
+    numberTopics: (numbers) => editProject((state) => {
+      if (!state.bcfProject) return state;
+      const topics = new Map(state.bcfProject.topics);
+      for (const [guid, number] of numbers) {
+        const topic = topics.get(guid);
+        if (topic) topics.set(guid, { ...topic, ...number });
+      }
+      return { bcfProject: { ...state.bcfProject, topics } };
     }),
 
     deleteTopic: (topicId) => editProject((state) => {

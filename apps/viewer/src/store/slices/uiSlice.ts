@@ -30,7 +30,7 @@ import { getInitialHierarchyMode, getInitialNavigationPreset, getInitialWheelZoo
 export type ThemeMode = ResolvedTheme;
 export type { GeometryReloadReason } from './geometryLoadSettings.js';
 
-export type HierarchyMode = 'spatial' | 'type' | 'ifc-type' | 'material' | 'groups' | 'presentation-layers';
+export type HierarchyMode = 'spatial' | 'type' | 'ifc-type' | 'material' | 'groups' | 'classifications' | 'presentation-layers';
 
 /**
  * One-shot target for "jump to a property and edit it" flows (issue #1107).

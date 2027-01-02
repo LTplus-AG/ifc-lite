@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::math::tol;
-use crate::placement::Axis2Placement;
+use crate::placement::{note_substitution, Axis2Placement};
 use super::ProfileProcessor;
 use crate::profile::Profile2D;
 use crate::router::transforms::operator::parse_transformation_operator;
@@ -109,12 +109,18 @@ impl ProfileProcessor {
     ) -> Result<(Point2<f64>, f64, f64)> {
         let placement_attr = match entity.attr(slot::IfcConic::POSITION) {
             Some(attr) if !attr.is_null() => attr,
-            _ => return Ok((Point2::new(0.0, 0.0), 0.0, 1.0)),
+            _ => {
+                note_substitution();
+                return Ok((Point2::new(0.0, 0.0), 0.0, 1.0));
+            }
         };
 
         let placement = match decoder.resolve_ref(placement_attr)? {
             Some(p) => p,
-            None => return Ok((Point2::new(0.0, 0.0), 0.0, 1.0)),
+            None => {
+                note_substitution();
+                return Ok((Point2::new(0.0, 0.0), 0.0, 1.0));
+            }
         };
 
         // 2D and 3D alike through the one reader. The 3D frame's local Y is

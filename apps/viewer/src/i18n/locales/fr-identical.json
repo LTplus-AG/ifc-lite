@@ -283,6 +283,10 @@
     "value": "https://…/licence",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
+  "cesiumGeo.google.logo": {
+    "value": "Google Maps",
+    "reason": "Google Maps is the product name that the logo shows."
+  },
   "cesiumGeo.basemap.urlPlaceholder": {
     "value": "https://example.org/tiles/{z}/{x}/{y}.png",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
@@ -1799,10 +1803,6 @@
     "value": "Surface",
     "reason": "French uses the same spelling « Surface » for this contextual label; reviewed against its feature meaning."
   },
-  "ribbon.commandsShortcut": {
-    "value": "Ctrl+K",
-    "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
-  },
   "ribbon.elements.type": {
     "value": "Type",
     "reason": "French uses the same spelling « Type » for this contextual label; reviewed against its feature meaning."
@@ -1962,6 +1962,10 @@
   "section2d.cutNamed": {
     "value": "{name} · {cut}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
+  },
+  "ifcClass.plural.IfcAnnotation": {
+    "value": "Annotations",
+    "reason": "French uses the same spelling « Annotations » for this class name in the plural; reviewed against its feature meaning."
   },
   "section2d.display.ifcAnnotations": {
     "value": "Annotations",

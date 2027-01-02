@@ -6,7 +6,7 @@
 //! host continues as, and the stray-shard sweep against the original (pre-cut)
 //! host.
 
-use super::geom::{mesh_is_closed_exact, mesh_point, point_outside_mesh_agreed};
+use super::geom::{mesh_is_closed_exact, mesh_point, point_outside_mesh_agreed, retessellation_degrades_multiplicity};
 use crate::csg::GroupCut;
 use crate::math::aabb::Aabb3f32;
 use crate::{Mesh, Point3};
@@ -30,7 +30,9 @@ use crate::{Mesh, Point3};
 pub(super) fn mesh_to_keep(outcome: GroupCut, host: &Mesh) -> Option<Mesh> {
     match outcome {
         GroupCut::Cut(cut) => Some(cut),
-        GroupCut::Retessellated(m) if m.triangle_count() != host.triangle_count() => Some(m),
+        GroupCut::Retessellated(m)
+            if m.triangle_count() != host.triangle_count()
+                && !retessellation_degrades_multiplicity(&m, host) => Some(m),
         GroupCut::Retessellated(_) | GroupCut::Rejected(_) => None,
     }
 }
@@ -50,7 +52,7 @@ const SWEEP_COST_BUDGET: usize = 2_000_000;
 /// `true` iff `p` is farther than `tol` from EVERY triangle of `mesh`
 /// (point-to-triangle distance, plain f64). Early-outs on the first triangle
 /// within `tol`.
-fn point_mesh_distance_exceeds(mesh: &Mesh, p: &Point3<f64>, tol: f64) -> bool {
+pub(super) fn point_mesh_distance_exceeds(mesh: &Mesh, p: &Point3<f64>, tol: f64) -> bool {
     let tol2 = tol * tol;
     for tri in mesh.indices.chunks_exact(3) {
         let (Some(a), Some(b), Some(c)) = (
@@ -117,7 +119,7 @@ fn point_mesh_distance_exceeds(mesh: &Mesh, p: &Point3<f64>, tol: f64) -> bool {
 /// parity sound (a point is interior to at most one shell) and stay eligible.
 /// Components by bit-exact vertex position (the mesh is pre-welded).
 fn overlapping_components(mesh: &Mesh) -> bool {
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap;
     let nverts = mesh.positions.len() / 3;
     let mut parent: Vec<u32> = (0..nverts as u32).collect();
     fn find(parent: &mut [u32], mut x: u32) -> u32 {
@@ -129,7 +131,7 @@ fn overlapping_components(mesh: &Mesh) -> bool {
     }
     // Merge bit-identical positions (welded mesh; belt-and-braces), then
     // merge each triangle's vertices.
-    let mut by_pos: HashMap<(u32, u32, u32), u32> = HashMap::new();
+    let mut by_pos: FxHashMap<(u32, u32, u32), u32> = FxHashMap::default();
     for i in 0..nverts {
         let b = i * 3;
         let key = (
@@ -156,7 +158,7 @@ fn overlapping_components(mesh: &Mesh) -> bool {
         parent[b as usize] = c;
     }
     // Per-component AABB over triangle vertices.
-    let mut boxes: HashMap<u32, ([f32; 3], [f32; 3])> = HashMap::new();
+    let mut boxes: FxHashMap<u32, ([f32; 3], [f32; 3])> = FxHashMap::default();
     for tri in mesh.indices.chunks_exact(3) {
         let root = find(&mut parent, tri[0]);
         let entry = boxes

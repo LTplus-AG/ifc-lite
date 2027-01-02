@@ -30,6 +30,7 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { inflateSync } from 'fflate';
+import { matchingBloomBlocks, usableRefBloom, type RefBloom } from './block-ref-bloom.js';
 import { decompressLz4Block } from './lz4-block.js';
 
 /**
@@ -135,6 +136,8 @@ export interface BlockedPayload {
   blockSize: number;
   /** Logical length of the original source. */
   totalLength: number;
+  /** Which blocks name which `#id` (#15459). */
+  refBloom?: RefBloom;
 }
 
 /**
@@ -152,6 +155,7 @@ export class BlockStore {
   readonly #blocks: Uint8Array;
   readonly #index: Uint32Array;
   readonly #storedMask: Uint8Array;
+  readonly #refBloom: RefBloom | undefined;
 
   /** Inflated blocks. A `Map` is insertion-ordered, which is the LRU order. */
   readonly #cache = new Map<number, Uint8Array>();
@@ -178,6 +182,7 @@ export class BlockStore {
     this.#index = payload.index;
     this.#storedMask = payload.storedMask;
     this.blockCount = Math.max(0, payload.index.length - 1);
+    this.#refBloom = usableRefBloom(payload.refBloom, this.blockCount);
     // At least one block, or a read on a tiny source could never be served.
     this.#maxCachedBlocks = Math.max(1, Math.floor(cacheBytes / payload.blockSize));
   }
@@ -225,8 +230,8 @@ export class BlockStore {
       this.counters.inflates++;
       this.counters.bytesInflated += decoded;
     } else if (mode === 0) {
-      const reused = this.#takeExact(length);
-      out = reused !== null ? inflateSync(compressed, { out: reused }) : inflateSync(compressed);
+      const target = this.#take(length + 1);
+      out = inflateSync(compressed, { out: target });
       if (out.byteLength !== length) throw new Error(`BlockStore corrupt deflate block ${i}: expected ${length}, got ${out.byteLength}`);
       this.counters.inflates++;
       this.counters.bytesInflated += out.byteLength;
@@ -243,11 +248,11 @@ export class BlockStore {
   /** A pooled buffer of exactly `length`, or null when none fits. */
   #takeExact(length: number): Uint8Array | null {
     for (let i = this.#pool.length - 1; i >= 0; i--) {
-      if (this.#pool[i].byteLength === length) {
-        const buf = this.#pool[i];
+      const buf = this.#pool[i];
+      if (buf.byteLength === length || (buf.byteOffset === 0 && buf.buffer.byteLength === length)) {
         this.#pool.splice(i, 1);
         this.counters.poolReuses++;
-        return buf;
+        return buf.byteLength === length ? buf : new Uint8Array(buf.buffer);
       }
     }
     return null;
@@ -376,6 +381,11 @@ export class BlockStore {
     this.#lastBlock = null;
   }
 
+  /** Ascending indices of the blocks that may name `targetId`, or null without a usable filter (#15459). */
+  candidateRefBlocks(targetId: number): number[] | null {
+    return this.#refBloom ? matchingBloomBlocks(this.#refBloom, this.blockCount, targetId) : null;
+  }
+
   /** The payload, for handing this store to a worker without inflating. */
   toPayload(): BlockedPayload {
     return {
@@ -384,6 +394,7 @@ export class BlockStore {
       storedMask: this.#storedMask,
       blockSize: this.blockSize,
       totalLength: this.totalLength,
+      ...(this.#refBloom ? { refBloom: this.#refBloom } : {}),
     };
   }
 }

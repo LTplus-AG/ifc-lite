@@ -26,8 +26,77 @@
 //! `scalar_adjoint_tests.rs`).
 
 use nalgebra::{Matrix4, Point3, Vector3};
+use std::cell::Cell;
 use std::fmt::Debug;
 use std::ops::{Add, Div, Mul, Neg, Sub};
+
+thread_local! {
+    /// Vertices written via tracked `f64 -> f32` builders on this thread.
+    static NARROWED_ADDED: Cell<usize> = const { Cell::new(0) };
+    /// Per-axis count of `f64 -> f32` casts that changed the value on this thread.
+    static NARROWED_ROUNDED: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
+}
+
+/// Bitmask of all three axes (`1 << 0` = X, `1 << 1` = Y, `1 << 2` = Z)
+/// narrowed from `f64` to `f32` without rounding.
+pub(crate) const EXACT_ALL: u8 = 0b111;
+
+/// Snapshot of the thread-local `f64 -> f32` narrowing counters around one read.
+#[derive(Clone, Copy)]
+pub(crate) struct NarrowingMark {
+    added: usize,
+    rounded: [usize; 3],
+}
+
+/// Read the current `f64 -> f32` narrowing counters on this thread.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn narrowing_mark() -> NarrowingMark {
+    NarrowingMark { added: NARROWED_ADDED.get(), rounded: NARROWED_ROUNDED.get() }
+}
+
+/// Per-axis bitmask (`1 << k`): set only when every vertex of the mesh was
+/// written through a tracked `f64 -> f32` path since `mark` and no cast on
+/// that axis rounded.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn exact_axes_since(mark: NarrowingMark, vertex_count: usize) -> u8 {
+    let now = narrowing_mark();
+    if vertex_count == 0 || now.added.wrapping_sub(mark.added) < vertex_count {
+        return 0;
+    }
+    u8::from(now.rounded[0] == mark.rounded[0])
+        | (u8::from(now.rounded[1] == mark.rounded[1]) << 1)
+        | (u8::from(now.rounded[2] == mark.rounded[2]) << 2)
+}
+
+/// Narrow three `f64` coordinates to `f32`, recording any axis that rounded.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn narrow_coords(coords: [f64; 3]) -> [f32; 3] {
+    let out = [coords[0] as f32, coords[1] as f32, coords[2] as f32];
+    let r0 = f64::from(out[0]) != coords[0];
+    let r1 = f64::from(out[1]) != coords[1];
+    let r2 = f64::from(out[2]) != coords[2];
+    if r0 || r1 || r2 {
+        let rounded = NARROWED_ROUNDED.get();
+        NARROWED_ROUNDED.set([
+            rounded[0].wrapping_add(usize::from(r0)),
+            rounded[1].wrapping_add(usize::from(r1)),
+            rounded[2].wrapping_add(usize::from(r2)),
+        ]);
+    }
+    out
+}
+
+/// Narrow a newly added vertex position to `f32`, counting the vertex and any
+/// axis that rounded.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn narrow_added(point: Point3<f64>) -> [f32; 3] {
+    NARROWED_ADDED.set(NARROWED_ADDED.get().wrapping_add(1));
+    narrow_coords([point.x, point.y, point.z])
+}
 
 /// The scalar the mesher is generic over.
 ///
@@ -164,9 +233,10 @@ impl MeshSink<f64> for crate::mesh::Mesh {
     }
     #[inline]
     fn set_position(&mut self, index: usize, position: Point3<f64>) {
-        self.positions[index * 3] = position.x as f32;
-        self.positions[index * 3 + 1] = position.y as f32;
-        self.positions[index * 3 + 2] = position.z as f32;
+        let [x, y, z] = narrow_coords([position.x, position.y, position.z]);
+        self.positions[index * 3] = x;
+        self.positions[index * 3 + 1] = y;
+        self.positions[index * 3 + 2] = z;
     }
     #[inline]
     fn transform_normals(&mut self, transform: &Matrix4<f64>) {

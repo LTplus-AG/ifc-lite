@@ -259,7 +259,7 @@ export function assertGeorefWritten(warnings: readonly string[] | undefined, sch
 /** A positive entity for the history marker: the anchor the write concerns. */
 function historyEntity(facts: GeorefModelFacts, plan: GeorefWritePlan): number {
   const id = plan.storage === 'propertySets'
-    ? facts.sites[0] ?? facts.ePSetMapConversion?.hostId ?? facts.ePSetProjectedCRS?.hostId
+    ? facts.anchorSites[0] ?? facts.sites[0] ?? facts.ePSetMapConversion?.hostId ?? facts.ePSetProjectedCRS?.hostId
     : facts.contexts[0] ?? plan.tombstone[0];
   if (id === undefined) throw new Error('georef: no entity to record the write against');
   return id;

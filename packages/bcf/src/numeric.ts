@@ -131,6 +131,11 @@ export function xsdPointElement(
   );
 }
 
+/** Whether `xs:int` can hold the value: a whole number within 32 bits, zero included. */
+export function isXsdInt(value: number | undefined): value is number {
+  return value !== undefined && Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
+}
+
 /**
  * A number on its way into an `xs:int` element (`Topic/Index` is the only one
  * the writer emits).
@@ -143,7 +148,7 @@ export function xsdPointElement(
  * branch.
  */
 export function xsdInt(value: number, element: string, where: string): string {
-  if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647) {
+  if (!isXsdInt(value)) {
     throw new Error(
       `BCF requires a 32-bit integer for ${element} (${where} has ${value}). ` +
         `xs:int admits neither a fractional value, a non-finite one, nor one ` +

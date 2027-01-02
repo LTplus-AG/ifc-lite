@@ -4,6 +4,7 @@
 
 /** The one visibility-aware context-menu pick shared by mouse and touch. */
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
+import { pickSolidFirst } from './solidFirstPick.js';
 import { refuseCaptureHeldPick } from '@/lib/viewport-capture';
 import { isGeometryRestoreHeld } from '@/lib/pick-gating';
 import { useViewerStore } from '@/store';
@@ -19,7 +20,8 @@ export async function openContextMenuAt(
   if (isGeometryRestoreHeld(useViewerStore.getState())) return;
   if (refuseCaptureHeldPick(renderer)) return; // not for an entity a capture's frame shows (#9137)
   const rect = canvas.getBoundingClientRect();
-  const picked = await renderer.pick(clientX - rect.left, clientY - rect.top, getPickOptions());
+  const picked = await pickSolidFirst(renderer, clientX - rect.left, clientY - rect.top, getPickOptions(),
+    (_solid, annotation) => annotation === useViewerStore.getState().selectedEntityId);
   if (isGeometryRestoreHeld(useViewerStore.getState())) return;
   openContextMenu(picked?.expressId ?? null, clientX, clientY);
 }

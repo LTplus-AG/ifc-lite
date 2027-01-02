@@ -70,6 +70,7 @@ pub(crate) struct Prop {
 pub(crate) struct PSet {
     pub(crate) name: String,
     pub(crate) global_id: String,
+    pub(crate) source: Option<u32>,
     pub(crate) properties: Vec<Prop>,
 }
 

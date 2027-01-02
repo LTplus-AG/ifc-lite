@@ -3,9 +3,10 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # Keeps one open issue while `Test` is red on main, naming the first bad commit,
-# and closes it when main is green again. PRs run a fast lane, so some failures
-# can first appear on main, and a red push run otherwise notifies nobody.
-# Runs from the default branch's copy of this file, and checks out no code.
+# and closes it once every job that failed has passed again. PRs run a fast lane,
+# so some failures can first appear on main, and a red push run otherwise
+# notifies nobody. Runs from the default branch's copy of this file, and checks
+# out no code: the script is inline, and scripts/test-red-on-main.test.mjs runs it.
 name: Test red on main
 
 on:
@@ -18,13 +19,15 @@ permissions:
   actions: read
   issues: write
 
-# One writer at a time, so two finishing runs cannot open two issues.
-concurrency:
-  group: test-red-on-main
-
 jobs:
   report:
-    if: github.event.workflow_run.event == 'push' && contains(fromJSON('["success","failure","timed_out"]'), github.event.workflow_run.conclusion)
+    if: github.event.workflow_run.event == 'push' && contains(fromJSON('["success","failure","timed_out","cancelled"]'), github.event.workflow_run.conclusion)
+    # One writer at a time, so two finishing runs cannot open two issues. On the
+    # job, not the workflow, so a run the `if` skips never takes the one pending
+    # slot. GitHub still drops a pending report when a third arrives; the script
+    # picks up whatever the dropped one would have reported.
+    concurrency:
+      group: test-red-on-main
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -32,40 +35,375 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
-          set -euo pipefail
-          # Runs can finish out of order: only the newest finished run speaks for
-          # main, so an older run cannot close or reopen a newer run's verdict.
-          newest=$(gh api "repos/$REPO/actions/workflows/test.yml/runs?branch=main&event=push&status=completed&per_page=30" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out")][0].id')
-          if [ "$newest" != "$RUN_ID" ]; then
-            echo "run $RUN_ID is not the newest finished main run ($newest); leaving the issue alone"
-            exit 0
-          fi
-          title="ci: Test is red on main"
-          existing=$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number,title \
-            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
-          if [ "$CONCLUSION" = "success" ]; then
-            if [ -n "$existing" ]; then
-              gh issue close "$existing" --repo "$REPO" --comment "Green again at ${SHA}: ${RUN_URL}"
-            fi
-            exit 0
-          fi
-          failed=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | "- " + .name')
-          body="\`Test\` ended \`${CONCLUSION}\` on main at ${SHA}: ${RUN_URL}
+          node --input-type=module <<'NODE'
+          // Every pass compares the recent finished main runs with what the issue
+          // already records, so it does not matter in which order runs finish or
+          // which of them started this pass. Most main pushes skip most jobs, so a
+          // green run proves nothing about a job it skipped: recovery is per job.
+          import { execFileSync } from 'node:child_process';
 
-          Failed jobs:
-          ${failed:-(none reported)}"
-          if [ -n "$existing" ]; then
-            gh issue comment "$existing" --repo "$REPO" --body "Still red. ${body}"
-          else
-            gh issue create --repo "$REPO" --title "$title" --body "First bad commit seen: ${body}"
-          fi
+          const { REPO, RUN_ID, RUN_ATTEMPT, CONCLUSION } = process.env;
+          const SERVER = process.env.GITHUB_SERVER_URL || 'https://github.com';
+          const TITLE = 'ci: Test is red on main';
+          // Anyone can open an issue with this title or paste a run link, so only
+          // this workflow's own issues and comments count as a record.
+          const BOT = 'github-actions[bot]';
+          const LOOKBACK_MS = 6 * 60 * 60 * 1000;
+          // GitHub ends a job that hits its timeout-minutes as `cancelled`, and often
+          // the run too; isTimeoutJob tells that from a run someone stopped.
+          const RED = ['failure', 'timed_out', 'cancelled'];
+          // Stands in for the job when a red run lists no failed job. It recovers
+          // when a newer run is green as a whole.
+          const WHOLE_RUN = '(none reported)';
+          const GATE = 'Build + WASM + Rust + Node';
+          const UNREADABLE = '(the earlier report could not be read: close this issue by hand)';
+          const STATE = /<!-- test-red-on-main-state: (\{.*\}) -->/;
+          const REPORT = /ended `(failure|timed_out|cancelled)` on main at ([0-9a-f]{40}): \S+\/actions\/runs\/(\d+)(?:\/attempts\/(\d+))?/;
+
+          const gh = (...args) =>
+            execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'inherit'] });
+          const get = (path) => JSON.parse(gh('api', `repos/${REPO}/${path}`));
+          const getPages = (path) => JSON.parse(gh('api', '--paginate', '--slurp', `repos/${REPO}/${path}`));
+          // A re-run keeps the run's id and number, so its link names the attempt.
+          const url = (runId, attempt = 1) =>
+            `${SERVER}/${REPO}/actions/runs/${runId}${attempt > 1 ? `/attempts/${attempt}` : ''}`;
+          const attemptOf = (run) => run.run_attempt ?? 1;
+          const attemptKey = (runId, attempt) => `${runId}#${attempt}`;
+          const ref = (run) => ({ runId: run.id, runNumber: run.run_number, sha: run.head_sha });
+          const ended = (bad) => `\`Test\` ended \`${bad.conclusion}\` on main at ${bad.sha}: ${url(bad.runId, bad.attempt)}`;
+          const bullets = (names) => names.map((name) => `- ${name}`).join('\n');
+
+          // --- Runs and their jobs ---
+
+          const trigger = get(`actions/runs/${RUN_ID}`);
+          const since = Date.parse(trigger.updated_at) - LOOKBACK_MS;
+
+          /** Finished main runs of the lookback window plus the trigger, oldest first. */
+          function finishedRuns() {
+            const found = new Map();
+            for (let page = 1; page <= 10; page++) {
+              const { workflow_runs: batch } = get(
+                `actions/workflows/test.yml/runs?branch=main&event=push&status=completed&per_page=100&page=${page}`);
+              for (const run of batch) {
+                if (Date.parse(run.updated_at) >= since) found.set(run.id, run);
+              }
+              // Listed by creation, filtered by completion: leave room for slow runs.
+              if (batch.length < 100 || Date.parse(batch.at(-1).created_at) < since - LOOKBACK_MS) break;
+            }
+            if (trigger.run_attempt > Number(RUN_ATTEMPT) && trigger.status !== 'completed') {
+              console.log(`run ${RUN_ID} is being re-run; its next attempt reports for it`);
+            } else {
+              // The API can lag behind the event that started this pass.
+              found.set(trigger.id, { ...trigger, conclusion: trigger.conclusion ?? CONCLUSION });
+            }
+            return [...found.values()]
+              .filter((run) => run.conclusion === 'success' || RED.includes(run.conclusion))
+              .sort((a, b) => a.run_number - b.run_number);
+          }
+
+          const jobCache = new Map();
+          function jobsOf(run) {
+            for (let tries = 1; !jobCache.has(run.id); tries++) {
+              const jobs = getPages(`actions/runs/${run.id}/jobs?per_page=100`).flatMap((page) => page.jobs);
+              if (tries < 3 && jobs.some((job) => job.conclusion === null)) {
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+              } else {
+                jobCache.set(run.id, jobs);
+              }
+            }
+            return jobCache.get(run.id);
+          }
+
+          const ranSteps = (job) => (job.steps?.length ?? 0) > 0;
+
+          // `actions: read` shows no timeout flag (that needs `checks: read`), so, as
+          // test.yml says at its viewer-tests job, only the duration tells them apart.
+          function isTimeoutJob(job, allJobs) {
+            // Stopping a run also cancels the jobs that had not started.
+            const runStopped = allJobs.some((other) => !ranSteps(other)
+              && (other.conclusion === 'cancelled' || (other.name === GATE && other.conclusion === 'skipped')));
+            if (job.conclusion !== 'cancelled' || runStopped || !ranSteps(job)) return false;
+            const ended = Date.parse(job.completed_at);
+            const seconds = (ended - Date.parse(job.started_at)) / 1000;
+            // Limits are whole minutes, plus a few seconds for GitHub to end the job.
+            const nearMinute = seconds % 60 <= 35 || seconds % 60 >= 59;
+            // A job that started afterwards proves the run itself was not stopped. The
+            // gate settles it even if GitHub took longer to end the job.
+            const after = allJobs.filter((other) =>
+              other.id !== job.id && ranSteps(other) && Date.parse(other.started_at) >= ended);
+            return (nearMinute || after.some((other) => other.name === GATE)) && seconds >= (after.length > 0 ? 115 : 295);
+          }
+
+          /** The jobs that make this run red; none for a run that was only stopped. */
+          function failedJobs(run) {
+            const all = jobsOf(run);
+            const names = all.filter((job) => (job.conclusion === 'cancelled' ? isTimeoutJob(job, all) : RED.includes(job.conclusion)))
+              .map((job) => job.name);
+            if (names.length === 0 && run.conclusion !== 'cancelled') return [WHOLE_RUN];
+            return [...new Set(names)];
+          }
+
+          /** Skipped, cancelled and absent are not passed. */
+          function passed(run, name) {
+            if (name === WHOLE_RUN) return run.conclusion === 'success';
+            const same = jobsOf(run).filter((job) => job.name === name);
+            return same.length > 0 && same.every((job) => job.conclusion === 'success');
+          }
+
+          // --- The issue and the state in its body ---
+
+          const issuesOf = (state) =>
+            get(`issues?state=${state}&creator=${encodeURIComponent(BOT)}&sort=created&direction=desc&per_page=100`)
+              .filter((issue) => issue.title === TITLE && issue.user.login === BOT && !issue.pull_request);
+
+          const ownComments = (issue) =>
+            getPages(`issues/${issue.number}/comments?per_page=100`).flat()
+              .filter((comment) => comment.user?.login === BOT).map((comment) => comment.body);
+
+          /** The red runs these issue or comment texts report, with their failed jobs. */
+          function reportsIn(texts) {
+            return texts.flatMap((text) => {
+              const match = REPORT.exec(text ?? '');
+              if (!match) return [];
+              const list = /Failed jobs:\s*\n((?:- .*(?:\n|$))*)/.exec(text)?.[1] ?? '';
+              const names = list.split('\n').filter(Boolean).map((line) => line.slice(2).trim());
+              return [{
+                conclusion: match[1], sha: match[2], runId: Number(match[3]), attempt: Number(match[4] ?? 1),
+                names: names.length > 0 ? names : [WHOLE_RUN],
+              }];
+            });
+          }
+
+          function readState(issue) {
+            const match = STATE.exec(issue.body ?? '');
+            if (!match) return null;
+            try {
+              const state = JSON.parse(match[1]);
+              const jobs = Object.values(state.jobs);
+              const sound = jobs.length > 0 && Array.isArray(state.reportedRuns) && Array.isArray(state.checkedRuns)
+                && jobs.every((job) => Number.isInteger(job.firstBad.runNumber) && Number.isInteger(job.lastBad.runNumber));
+              const tail = issue.body.slice(match.index + match[0].length).trim();
+              if (sound) return { ...state, reportedAttempts: state.reportedAttempts ?? [], tail };
+            } catch (err) {
+              console.log(`::warning title=test-red-on-main::unreadable state in #${issue.number}: ${err.message}`);
+            }
+            return null;
+          }
+
+          const emptyState = () =>
+            ({ firstBad: null, reportedRuns: [], reportedAttempts: [], checkedRuns: [], jobs: {}, tail: '' });
+
+          /** Adds a red run to the state. `bad` is a ref plus the run's conclusion and attempt. */
+          function record(state, bad, names) {
+            const { conclusion, attempt, ...run } = bad;
+            if (!state.reportedRuns.includes(run.runId)) state.reportedRuns.push(run.runId);
+            state.reportedAttempts.push(attemptKey(run.runId, attempt));
+            // A new failure can have recovered in a run that was already looked at.
+            state.checkedRuns = [];
+            for (const name of names) {
+              const job = (state.jobs[name] ??= { firstBad: run, lastBad: run, recovered: null });
+              if (run.runNumber < job.firstBad.runNumber) job.firstBad = run;
+              if (run.runNumber > job.lastBad.runNumber) job.lastBad = run;
+              if (job.recovered && job.recovered.runNumber <= job.lastBad.runNumber) job.recovered = null;
+            }
+            if (!state.firstBad || run.runNumber < state.firstBad.runNumber) state.firstBad = { ...run, conclusion, attempt };
+          }
+
+          /** State for an open issue without one: rebuilt from its own reports. */
+          function adopt(issue) {
+            const state = emptyState();
+            for (const { names, ...bad } of reportsIn([issue.body, ...ownComments(issue)])) {
+              if (state.reportedAttempts.includes(attemptKey(bad.runId, bad.attempt))) continue;
+              try {
+                record(state, { ...bad, runNumber: get(`actions/runs/${bad.runId}`).run_number }, names);
+              } catch (err) {
+                // Number unknown: only a run newer than this pass can clear it.
+                console.log(`::warning title=test-red-on-main::cannot read run ${bad.runId} of #${issue.number}: ${err.message}`);
+                record(state, { ...bad, runNumber: trigger.run_number }, names);
+              }
+            }
+            // Reports of that time did not name the attempt: the run counts as a whole.
+            state.reportedAttempts = state.reportedAttempts.filter((key) => !key.endsWith('#1'));
+            if (state.reportedRuns.length === 0) {
+              const never = { runId: null, runNumber: Number.MAX_SAFE_INTEGER, sha: null };
+              state.jobs[UNREADABLE] = { firstBad: never, lastBad: never, recovered: null };
+              state.tail = (issue.body ?? '').replace(STATE, '').trim();
+            }
+            return state;
+          }
+
+          function render({ tail, ...state }) {
+            const names = Object.keys(state.jobs);
+            const red = names.filter((name) => !state.jobs[name].recovered);
+            const green = names.filter((name) => state.jobs[name].recovered);
+            // Escaped so that no job name can end the HTML comment.
+            const json = JSON.stringify(state).replace(/[<>]/g, (c) => (c === '<' ? '\\u003c' : '\\u003e'));
+            return [
+              state.firstBad && `First bad commit seen: ${ended(state.firstBad)}`,
+              red.length > 0 && `Failed jobs:\n${bullets(red)}`,
+              green.length > 0 && `Passed again in a newer run:\n${bullets(green)}`,
+              'This issue closes by itself once every failed job has passed in a newer main push run. '
+                + 'A skipped job does not count. A job that hit its time limit ends as `cancelled` '
+                + 'and counts as failed. If a job was renamed or removed, close the issue by hand.',
+              `<!-- test-red-on-main-state: ${json} -->`,
+              tail,
+            ].filter(Boolean).join('\n\n');
+          }
+
+          function save(issue) {
+            const body = render(issue.state);
+            if (body === issue.body) return;
+            gh('api', '-X', 'PATCH', `repos/${REPO}/issues/${issue.number}`, '-f', `body=${body}`, '--silent');
+            issue.body = body;
+          }
+
+          // --- Report, then recover ---
+
+          let closedCache;
+          const closedIssues = () =>
+            (closedCache ??= issuesOf('closed').slice(0, 20).map((issue) => ({ ...issue, state: readState(issue) })));
+
+          /** Red run attempts that no open or recently closed issue records, oldest first. */
+          function unreported(runs, open) {
+            const known = new Set();
+            // A record that names no attempt of a run stands for all of them.
+            const learn = ({ reportedRuns, reportedAttempts }) => {
+              const named = new Set(reportedAttempts.map((key) => Number(key.split('#')[0])));
+              for (const key of [...reportedAttempts, ...reportedRuns.filter((id) => !named.has(id))]) known.add(key);
+            };
+            const left = () => runs.filter((run) =>
+              RED.includes(run.conclusion) && !known.has(run.id) && !known.has(attemptKey(run.id, attemptOf(run))));
+            for (const issue of open) learn(issue.state);
+            if (left().length === 0) return [];
+            for (const issue of closedIssues()) {
+              learn(issue.state ?? {
+                reportedAttempts: [],
+                reportedRuns: reportsIn([issue.body, ...(Date.parse(issue.closed_at) >= since ? ownComments(issue) : [])])
+                  .map((r) => r.runId),
+              });
+            }
+            return left().filter((run) => {
+              if (failedJobs(run).length > 0) return true;
+              console.log(`run ${run.id} was stopped, and no job failed or timed out; ignored`);
+              return false;
+            });
+          }
+
+          /** The newest run that cleared a job of this issue, 0 if none did. */
+          const clearedAt = ({ state }) => Math.max(0, ...Object.values(state?.jobs ?? {}).map((job) => job.recovered?.runNumber ?? 0));
+
+          /** Whether all that this run failed passed again before the issue's first bad commit: another incident. */
+          const fixedBefore = ({ firstBad }, run, runs) => Boolean(firstBad) && failedJobs(run).every((name) =>
+            runs.some((other) => other.run_number > run.run_number && other.run_number < firstBad.runNumber && passed(other, name)));
+
+          /**
+           * Records a late red run in the closed issue of its time, if every job it
+           * failed has passed since. Returns false when it belongs elsewhere.
+           */
+          function reportToClosed(run, runs) {
+            const issue = closedIssues().filter((closed) => clearedAt(closed) > run.run_number)
+              .sort((a, b) => clearedAt(a) - clearedAt(b))[0];
+            if (!issue || fixedBefore(issue.state, run, runs)) return false;
+            const passes = failedJobs(run).map((name) => {
+              const known = issue.state.jobs[name]?.recovered;
+              if (known && known.runNumber > run.run_number) return [name, known];
+              const newer = runs.find((other) => other.run_number > run.run_number && passed(other, name));
+              return [name, newer && ref(newer)];
+            });
+            if (passes.some(([, pass]) => !pass)) return false;
+            const list = passes.map(([name, pass]) => `- ${name}: ${url(pass.runId)}`).join('\n');
+            report(issue, run, runs, `\n\nThis issue stays closed, passed again:\n${list}`);
+            recover(issue.state, runs);
+            save(issue);
+            return true;
+          }
+
+          /** Comments on the issue, or opens it. Returns the issue, not saved yet. */
+          function report(issue, run, runs, closedNote = '') {
+            const names = failedJobs(run);
+            const bad = { ...ref(run), conclusion: run.conclusion, attempt: attemptOf(run) };
+            const text = `${ended(bad)}\n\nFailed jobs:\n${bullets(names)}`;
+            if (!issue) {
+              const state = emptyState();
+              record(state, bad, names);
+              const body = render(state);
+              const created = gh('issue', 'create', '--repo', REPO, '--title', TITLE, '--body', body);
+              console.log(`run ${run.id}: opened ${created.trim()}`);
+              return { number: Number(/\/issues\/(\d+)/.exec(created)[1]), body, state, commented: new Set() };
+            }
+            const { state } = issue;
+            const newestBad = Math.max(...Object.values(state.jobs).map((job) => job.lastBad.runNumber));
+            const keptFirstBad = fixedBefore(state, run, runs) ? state.firstBad : null;
+            let lead = 'Still red.';
+            if (!keptFirstBad && state.firstBad && run.run_number < state.firstBad.runNumber) {
+              lead = 'An earlier run was red too, so the first bad commit changes.';
+            } else if (closedNote || run.run_number < newestBad) {
+              lead = 'An older run that finished late was red too.';
+            }
+            // Already commented: an earlier pass died before it saved the state.
+            issue.commented ??= new Set(reportsIn(ownComments(issue)).map((r) => attemptKey(r.runId, r.attempt)));
+            if (!issue.commented.has(attemptKey(run.id, bad.attempt))) {
+              gh('issue', 'comment', String(issue.number), '--repo', REPO, '--body', `${lead} ${text}${closedNote}`);
+            }
+            record(state, bad, names);
+            if (keptFirstBad) state.firstBad = keptFirstBad;
+            console.log(`run ${run.id}: recorded in #${issue.number}`);
+            return issue;
+          }
+
+          /** Marks each red job that passed in a run newer than its last failure. */
+          function recover(state, runs) {
+            for (const run of runs) {
+              // A re-run can change a result that was already looked at.
+              if (state.checkedRuns.includes(run.id) && run.id !== trigger.id) continue;
+              const open = Object.entries(state.jobs)
+                .filter(([, job]) => !job.recovered && run.run_number > job.lastBad.runNumber);
+              if (open.length === 0) continue;
+              for (const [name, job] of open) {
+                if (passed(run, name)) job.recovered = ref(run);
+              }
+              if (!state.checkedRuns.includes(run.id)) state.checkedRuns.push(run.id);
+            }
+            const recent = new Set(runs.map((run) => run.id));
+            state.checkedRuns = state.checkedRuns.filter((id) => recent.has(id));
+          }
+
+          const runs = finishedRuns();
+          const open = issuesOf('open').map((issue) => ({ ...issue, state: readState(issue) ?? adopt(issue) }));
+          let issue = open[0];
+          const red = unreported(runs, open);
+          let reported = false;
+          for (const run of red) {
+            // Also while an unrelated newer issue is open.
+            if (reportToClosed(run, runs)) continue;
+            issue = report(issue, run, runs);
+            save(issue);
+            reported = true;
+          }
+
+          if (!issue) {
+            console.log('no open issue, and no red run left that needs one');
+          } else {
+            recover(issue.state, runs);
+            save(issue);
+            const jobs = Object.entries(issue.state.jobs);
+            const waiting = jobs.filter(([, job]) => !job.recovered).map(([name]) => name);
+            if (waiting.length > 0) {
+              console.log(`#${issue.number} stays open, not passed since they failed: ${waiting.join(', ')}`);
+            } else {
+              const newest = jobs.map(([, job]) => job.recovered).reduce((a, b) => (b.runNumber > a.runNumber ? b : a));
+              const lead = reported ? 'Already green again' : 'Green again';
+              const list = jobs.map(([name, job]) => `- ${name}: ${url(job.recovered.runId)}`).join('\n');
+              gh('issue', 'close', String(issue.number), '--repo', REPO, '--comment',
+                `${lead} at ${newest.sha}: ${url(newest.runId)}\n\nPassed again:\n${list}`);
+              console.log(`#${issue.number} closed`);
+            }
+          }
+          NODE
 
       # The scripts-tests shards are split by a pinned list
       # (scripts/ci-scripts-test-shards.mjs) and every new test file lands on

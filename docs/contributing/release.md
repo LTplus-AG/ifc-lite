@@ -22,9 +22,9 @@ On each release, the following are published automatically:
 
 **crates.io (9 crates, `scripts/lib/crates-io.mjs`):** `ifc-lite-core`, `ifc-lite-clash`, `ifc-lite-geometry`, `ifc-lite-processing`, `ifc-lite-landxml`, `ifc-lite-export`, `ifc-lite-ffi`, `ifc-lite-wasm`, `ifc-lite-geometry-runtime`
 
-**GitHub Releases:** the root `v<version>` release, and a separate `server-v<server-bin version>` release for `@ifc-lite/server-bin` that carries the server binaries for 6 platforms (`.github/workflows/server-binaries.yml` builds them only for `server-v*` releases)
+**GitHub Releases:** the root `v<version>` release, and a separate `server-v<server-bin version>` release for `@ifc-lite/server-bin` that carries the server binaries for 6 platforms (`.github/workflows/server-binaries.yml` builds them only for `server-v*` releases). The same release publishes the multi-arch (`linux/amd64`, `linux/arm64`) server Docker image; only the newest `server-v*` release moves the `latest` tag (`.github/workflows/docker.yml`), while builds from `main` only move the tag `main`.
 
-**PyPI:** the `ifclite-geom` wheel is not part of this release. It publishes from `.github/workflows/python-wheels.yml` on an `ifclite-geom-v*` tag.
+**PyPI:** the `ifclite-geom` wheel is not part of this release. To publish it, bump `rust/python/Cargo.toml` and `rust/python/Cargo.lock` on `main`, push an annotated `ifclite-geom-v<version>` tag, and approve the `pypi` environment in `.github/workflows/python-wheels.yml`.
 
 ### How Publishing Authenticates
 

@@ -20,7 +20,7 @@ import type { ModelDataWriters } from './modelDataWriters.js';
 import { toast } from '../../components/ui/toast.js';
 import { memoryAccounting } from '../../lib/perf/memoryAccounting.js';
 import { calculateStoreyHeights } from '../../utils/localParsingUtils.js';
-import { createSourceFingerprintCell, forwardEntityIndexTo, type EntityIndexSink } from '../entityIndexHandoff.js';
+import { createSourceFingerprintCell, forwardEntityIndexTo, handOverEntityIndex, type EntityIndexSink } from '../entityIndexHandoff.js';
 import type { LoadTarget } from '../useIfcLoader.js';
 import { claimFastGeometry, type GeometryKernelLoad } from './geometryEventSource.js';
 import type { GeometryProcessorDisposer } from './geometryHandleDisposal.js';
@@ -142,6 +142,10 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
       const worker = new parserBrowser.WorkerParser();
       workerParserInstance = worker;
       if (streamingFileOoc) parserEntityIndexHandoff.release();
+      // A fast run has usually built the index by now. Sent ahead of the parse, it saves the parser its own scan.
+      // `waitForEntityIndex` stays off for these loads, so without an index the parser scans at once.
+      const fastIndex = fastRun?.takeEntityIndex();
+      if (fastIndex) handOverEntityIndex(worker, fastIndex);
       return worker.parseColumnar(parserSource, {
         signal: metadataAbort.signal,
         trace,

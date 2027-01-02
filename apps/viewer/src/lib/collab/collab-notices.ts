@@ -29,6 +29,10 @@ export const collabNotice = {
   elementHistoryCleared: () => resolve('notices.collab.elementHistoryCleared'),
   historyNotShared: (direction: 'undo' | 'redo') =>
     resolve(direction === 'undo' ? 'notices.collab.undoNotShared' : 'notices.collab.redoNotShared'),
+  /** `rebuilt`: the step had no way back in the model that was built again, whatever others did. */
+  stepGone: (direction: 'undo' | 'redo', reason: 'changed' | 'rebuilt' = 'changed') => reason === 'rebuilt'
+    ? resolve(direction === 'undo' ? 'notices.collab.undoStepRebuilt' : 'notices.collab.redoStepRebuilt')
+    : resolve(direction === 'undo' ? 'notices.collab.undoStepGone' : 'notices.collab.redoStepGone'),
   editNotShared: () => resolve('notices.collab.editNotShared'),
   newElementNotShared: () => resolve('notices.collab.newElementNotShared'),
   updatedGeometryNotShared: () => resolve('notices.collab.updatedGeometryNotShared'),

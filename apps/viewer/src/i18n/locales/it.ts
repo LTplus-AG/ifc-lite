@@ -6,6 +6,7 @@ import { solarReviewIt } from './it/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionIt } from './it/param-definition';
 import { siteLayersIt } from './it/site-layers';
+import { siteIssuesIt } from './it/site-issues';
 import { noticesIt } from './it/notices';
 import { editRefusalsIt } from './it/edit-refusals';
 import { featureRefusalsIt } from './it/feature-refusals';
@@ -17,6 +18,7 @@ import { terrainRefusalsIt } from './it/terrain-refusals';
 import { exportWarningsIt } from './it/export-warnings';
 import { fileOpeningIt } from './it/file-opening';
 import { captureValidationRefusalsIt } from './it/capture-validation-refusals';
+import { paramPanelIt } from './it/param-panel';
 import { productEditorIt } from './it/product-editor';
 import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
@@ -73,6 +75,7 @@ import { pack47It } from './it/pack-47';
 import { viewportLightingIt } from './it/viewport-lighting';
 import { pack48It } from './it/pack-48';
 import { pack49It } from './it/pack-49';
+import { commandWordsIt } from './it/command-words';
 import { storeyManagerIt } from './it/storey-manager';
 import { lcaPanelIt } from './it/lca-panel';
 
@@ -134,10 +137,12 @@ export default {
   ...viewportLightingIt,
   ...pack48It,
   ...pack49It,
+  ...commandWordsIt,
   ...storeyManagerIt,
   ...lcaPanelIt,
   ...paramDefinitionIt,
   ...siteLayersIt,
+  ...siteIssuesIt,
   ...noticesIt,
   ...editRefusalsIt,
   ...featureRefusalsIt,
@@ -149,4 +154,5 @@ export default {
   ...exportWarningsIt,
   ...fileOpeningIt,
   ...captureValidationRefusalsIt,
+  ...paramPanelIt,
 } satisfies Catalogue;

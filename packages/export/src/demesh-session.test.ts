@@ -348,3 +348,36 @@ it('#15540 keeps shared geometry for a pending duplicate wall and preserves IFC4
   expect(read((wallShape?.entity?.attributes?.[3] as number[])[0])?.ref.type.toUpperCase()).toBe('IFCTRIANGULATEDFACESET');
   expect(simplify).toHaveBeenCalledTimes(1);
 });
+
+it('#14634 simplifies each element in the length unit of its own project', async () => {
+  const merged = new TextEncoder().encode(new TextDecoder().decode(source).replace("#10=IFCWALL", `#50=IFCSITE('0site10000000000000000',$,'A',$,$,$,$,$,$,$,$,$,$,$);
+#51=IFCRELAGGREGATES('0agg100000000000000000',$,$,$,#1,(#50));
+#52=IFCRELCONTAINEDINSPATIALSTRUCTURE('0cont10000000000000000',$,$,$,(#10),#50);
+#101=IFCPROJECT('1proj00000000000000000',$,'Q',$,$,$,$,(#7),#109);
+#109=IFCUNITASSIGNMENT((#191));
+#191=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#150=IFCSITE('1site10000000000000000',$,'B',$,$,$,$,$,$,$,$,$,$,$);
+#151=IFCRELAGGREGATES('1agg100000000000000000',$,$,$,#101,(#150));
+#152=IFCRELCONTAINEDINSPATIALSTRUCTURE('1cont10000000000000000',$,$,$,(#11),#150);
+#10=IFCWALL`));
+  const mesh = (expressId: number): MeshData => ({
+    expressId, positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1],
+  });
+  const processor = new GeometryProcessor();
+  vi.spyOn(processor, 'ensureExtras').mockResolvedValue(undefined);
+  const calls: Array<{ ids: number[]; levels: number[]; unitScale?: number }> = [];
+  vi.spyOn(processor, 'simplifyMeshes').mockImplementation((records, levels, options) => {
+    calls.push({ ids: records.map((r) => r.expressId), levels: [...levels.keys()], unitScale: options?.unitScale });
+    return {
+      elements: [],
+      skipped: records.map((r) => ({ expressId: r.expressId, reason: 'stub' })),
+    };
+  });
+  const session = new DemeshSession(merged, { meshes: [mesh(10), mesh(11)], geometryProcessor: processor });
+  const { skipped } = await session.simplify([10, 11]);
+  expect(calls).toEqual([
+    { ids: [10], levels: [10], unitScale: 1 },
+    { ids: [11], levels: [11], unitScale: 0.001 },
+  ]);
+  expect(skipped.map((s) => s.expressId)).toEqual([10, 11]);
+});

@@ -36,6 +36,71 @@ version a manifest's `api` caret range is checked against),
 (case-insensitive `*` and `?`, the shared `FileFilter` name rule) and
 `readWithProgress` (below).
 
+## Try a read-only provider with one IFC file
+
+Save this example as `src/provider.ts`. It exposes a browser `File` under
+**Local project → Models**. You can check registration, folder navigation
+and downloads before connecting a remote service. Pass a revision ID that
+changes when the bytes change, such as a content hash from your application.
+
+```ts
+import { matchesGlob, type FileSourceProvider } from '@ifc-lite/plugin-api';
+
+export function localProvider(file: File, revision: string): FileSourceProvider {
+  const project = { id: 'local', name: 'Local project' };
+  const folder = { id: 'models', name: 'Models', hasChildren: false };
+  const model = {
+    id: 'model', name: file.name, containerId: folder.id,
+    currentRevisionId: revision, sizeBytes: file.size,
+  };
+
+  return {
+    manifest: {
+      name: 'local-example', title: 'Local example', api: '^2.0.0',
+      auth: 'preferences', preferences: [], permissions: { network: [] },
+      contributes: { fileSources: ['./src/provider.ts'] },
+      capabilities: {
+        containerListing: 'direct-children', listFilesIsRecursive: false,
+        revisionHistory: false, downloadHistoricalRevisions: false,
+        changeDetection: false, search: false,
+      },
+    },
+    async listProjects() {
+      return { items: [project] };
+    },
+    async listContainers(_ctx, projectId, parentId) {
+      const root = projectId === project.id && parentId === undefined;
+      return { items: root ? [folder] : [] };
+    },
+    async listFiles(_ctx, projectId, containerId, filter) {
+      const patterns = filter?.namePatterns;
+      const matches = !patterns?.length || patterns.some(p => matchesGlob(file.name, p));
+      const here = projectId === project.id && containerId === folder.id;
+      return { items: here && matches ? [model] : [] };
+    },
+    async download(_ctx, ref, options) {
+      if (ref.projectId !== project.id || ref.containerId !== folder.id ||
+          ref.fileId !== model.id ||
+          (ref.revisionId !== undefined && ref.revisionId !== revision)) {
+        throw new Error('Unknown file or revision');
+      }
+      options?.signal?.throwIfAborted();
+      options?.onProgress?.(0, file.size);
+      const bytes = await file.arrayBuffer();
+      options?.signal?.throwIfAborted();
+      options?.onProgress?.(bytes.byteLength, bytes.byteLength);
+      return bytes;
+    },
+  };
+}
+```
+
+Each list fits on one page, so the result omits `cursor`. For a multi-page
+source, return the next cursor and accept it in `options.cursor`. Keep the
+file's own `containerId` when returning files from descendant folders. A
+download receives the project, container and file IDs together. An omitted
+`revisionId` requests the latest bytes.
+
 ## Registering your own provider in a viewer build
 
 The viewer registers its built-in providers itself. A host application that
@@ -47,14 +112,24 @@ source: point the build's entry at a file of your own that calls the viewer's
 
 <!-- docs-check: skip -->
 ```ts
-// Your entry, used in place of apps/viewer/src/main.tsx.
+// In your viewer entry, alongside bootstrap.tsx and provider.ts.
 import { mountViewer } from './bootstrap';
-import { AcmeProvider } from '@acme/ifc-lite-source';
+import { localProvider } from './provider';
 
-mountViewer(document.getElementById('root')!, {
-  sourceProviders: [() => new AcmeProvider()],
-});
+export function openViewer(file: File, revision: string) {
+  return mountViewer(document.getElementById('root')!, {
+    sourceProviders: [() => localProvider(file, revision)],
+  });
+}
 ```
+
+Call `openViewer` once with a selected `.ifc` file and its revision ID.
+In **Sources**, choose **Local example**, then **Local project** and
+**Models**. The file should appear by name. If the folder is empty, check
+the filename against the requested patterns. If registration fails, check
+the displayed reason and compare `manifest.api` with `PLUGIN_API_VERSION`.
+The API range describes the host contract, which is versioned independently
+of the npm package.
 
 Each entry is a factory. The viewer constructs and registers each one on its
 own, after the built-ins, through the same `SourceHost.register()` path the
@@ -81,7 +156,8 @@ The host draws a per-file progress ring from `DownloadOptions.onProgress`.
 `readWithProgress` does the streaming for you: it reads a successful
 `Response` body, reports `(received, total)` about ten times a second, starts
 at `(0, total)` and ends at `(byteLength, byteLength)`. The total is the
-response's `Content-Length`, else the fallback you pass (the file's listed
+response's usable `Content-Length` (ignored for compressed responses),
+else the fallback you pass (the file's listed
 size), else `undefined`, which the host shows as a spinner.
 
 ```ts

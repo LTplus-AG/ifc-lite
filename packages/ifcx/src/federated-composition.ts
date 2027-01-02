@@ -128,10 +128,15 @@ export function composeLayers(layers: IfcxLayer[], options: ComposeOptions): Fed
   // Phase 3: Build composed tree
   const composed = new Map<string, ComposedNodeWithSources>();
   reportLeftOut(composed, leftOut);
+  const layerById = new Map<string, IfcxLayer>();
+  for (const layer of layers) {
+    if (!layerById.has(layer.id)) layerById.set(layer.id, layer);
+  }
+  const visiting = new Set<string>();
 
-  for (const [path] of preComposed) {
+  for (const path of preComposed.keys()) {
     if (!composed.has(path)) {
-      composeNode(path, preComposed, composed, new Set(), layers);
+      composeNode(path, preComposed, composed, visiting, layerById);
     }
   }
 
@@ -232,7 +237,7 @@ function composeNode(
   preComposed: Map<string, PreComposedNode>,
   composed: Map<string, ComposedNodeWithSources>,
   visiting: Set<string>,
-  layers: IfcxLayer[]
+  layerById: ReadonlyMap<string, IfcxLayer>
 ): ComposedNodeWithSources {
   // Already composed?
   const existing = composed.get(path);
@@ -272,7 +277,7 @@ function composeNode(
       // Track source
       const sourceLayerId = pre.attributeSources.get(key);
       if (sourceLayerId) {
-        const layer = layers.find((l) => l.id === sourceLayerId);
+        const layer = layerById.get(sourceLayerId);
         if (layer) {
           node.attributeSources.set(key, {
             layerId: layer.id,
@@ -289,7 +294,7 @@ function composeNode(
       if (!childPath) continue;
 
       if (preComposed.has(childPath)) {
-        const child = composeNode(childPath, preComposed, composed, visiting, layers);
+        const child = composeNode(childPath, preComposed, composed, visiting, layerById);
         node.children.set(name, child);
       }
     }

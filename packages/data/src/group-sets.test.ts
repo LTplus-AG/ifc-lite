@@ -18,14 +18,20 @@ function checkGrouping(
   ids: Uint32Array,
   rows: number[],
 ) {
-  const expected = new Map<string, { name: string; globalId: string; values: number[] }>();
+  const byPair = new Map<string, Map<string, { name: string; globalId: string; values: number[] }>>();
+  const expected: Array<{ name: string; globalId: string; values: number[] }> = [];
   for (const row of rows) {
     const name = strings.get(names[row]), globalId = strings.get(ids[row]);
-    const key = name + '\0' + globalId;
-    let group = expected.get(key);
+    let byId = byPair.get(name);
+    if (!byId) {
+      byId = new Map();
+      byPair.set(name, byId);
+    }
+    let group = byId.get(globalId);
     if (!group) {
       group = { name, globalId, values: [] };
-      expected.set(key, group);
+      byId.set(globalId, group);
+      expected.push(group);
     }
     group.values.push(row);
   }
@@ -43,10 +49,10 @@ function checkGrouping(
     types.fill(QuantityType.Length), Float64Array.from(members, (_, i) => i), members, strings);
   expect(properties.map(({ name, globalId, properties }) => ({
     name, globalId, values: properties.map(p => p.value),
-  }))).toStrictEqual([...expected.values()]);
+  }))).toStrictEqual(expected);
   expect(quantities.map(({ name, globalId, quantities }) => ({
     name, globalId, values: quantities.map(q => q.value),
-  }))).toStrictEqual([...expected.values()]);
+  }))).toStrictEqual(expected);
 }
 
 describe('property and quantity set grouping', () => {
@@ -126,7 +132,7 @@ describe('property and quantity set grouping', () => {
     expect(sets.map(s => [s.name, s.properties.map(p => p.value)])).toEqual([['', [0]], ['Added', [1]]]);
   });
 
-  it('retains the first spelling when embedded separators yield the same original key', () => {
+  it('keeps distinct (name, globalId) pairs separate even with embedded NUL characters', () => {
     const strings = StringTable.fromArray(['', 'A\0B', 'C', 'A', 'B\0C', 'D', 'E']);
     const names = new Uint32Array([1, 3, 5, 6]);
     const ids = new Uint32Array([2, 4, 0, 0]);

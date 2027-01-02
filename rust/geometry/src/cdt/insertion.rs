@@ -15,7 +15,8 @@ use crate::terrain_cdt::TerrainCdtError;
 pub(super) struct InsertScratch {
     bad: Vec<usize>,
     queue: Vec<usize>,
-    boundary: Vec<(usize, usize, usize)>,
+    /// Sorted by start, end and outside triangle, with NONE last.
+    boundary: Vec<Spoke>,
     new_tris: Vec<usize>,
     stack: Vec<(usize, usize)>,
     /// Even `epoch` = visited in this call, `epoch + 1` = in bad cavity.
@@ -24,6 +25,33 @@ pub(super) struct InsertScratch {
     /// Packed `(tri_idx << 2) | edge_idx` for cavity spoke pairing.
     owner_te: Vec<usize>,
     epoch: u32,
+}
+
+// Three 32-bit indices fit in u128. Wider targets keep the tuple so that
+// even an outside triangle at u32::MAX stays distinct from usize::MAX (NONE).
+#[cfg(target_pointer_width = "32")]
+type Spoke = u128;
+#[cfg(not(target_pointer_width = "32"))]
+type Spoke = (usize, usize, usize);
+
+#[cfg(target_pointer_width = "32")]
+fn pack_spoke(a: usize, b: usize, outside: usize) -> Spoke {
+    (a as u128) << 64 | (b as u128) << 32 | outside as u128
+}
+
+#[cfg(target_pointer_width = "32")]
+fn unpack_spoke(&spoke: &Spoke) -> (usize, usize, usize) {
+    ((spoke >> 64) as usize, (spoke >> 32) as usize, spoke as usize)
+}
+
+#[cfg(not(target_pointer_width = "32"))]
+fn pack_spoke(a: usize, b: usize, outside: usize) -> Spoke {
+    (a, b, outside)
+}
+
+#[cfg(not(target_pointer_width = "32"))]
+fn unpack_spoke(&spoke: &Spoke) -> (usize, usize, usize) {
+    spoke
 }
 
 impl InsertScratch {
@@ -144,7 +172,7 @@ impl Cdt {
                 progress()?;
                 let nb = self.tris[ti].n[e];
                 if nb == NONE || sc.tri_gen[nb] != bad_mark {
-                    sc.boundary.push((v[e], v[(e + 1) % 3], nb));
+                    sc.boundary.push(pack_spoke(v[e], v[(e + 1) % 3], nb));
                 }
             }
         }
@@ -154,7 +182,7 @@ impl Cdt {
         }
         sc.boundary.sort_unstable();
 
-        if let Some(&(a, b, _)) = sc.boundary.iter().find(|&&(a, b, _)| orient(self.points[a], self.points[b], p) == 0) {
+        if let Some((a, b, _)) = sc.boundary.iter().map(unpack_spoke).find(|&(a, b, _)| orient(self.points[a], self.points[b], p) == 0) {
             if strictly_between(self.points[a], self.points[b], p) {
                 let mut on = None;
                 for &ti in &sc.bad {
@@ -176,7 +204,7 @@ impl Cdt {
             progress()?;
             self.tris[ti].alive = false;
         }
-        for &(a, b, outside) in &sc.boundary {
+        for (a, b, outside) in sc.boundary.iter().map(unpack_spoke) {
             progress()?;
             let ti = self.tris.len();
             self.tris.push(super::Tri { v: [a, b, vi], n: [NONE; 3], alive: true });
@@ -208,5 +236,29 @@ impl Cdt {
         }
         self.last_loc = self.tris.len() - 1;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pack_spoke, unpack_spoke, NONE};
+
+    #[test]
+    fn packed_spokes_round_trip_and_sort_as_their_tuples() {
+        // #13918. Include indices that used to collide with the adjacent field or NONE.
+        #[cfg(target_pointer_width = "64")]
+        let ids = [0, 1, 70_000, u32::MAX as usize - 1, u32::MAX as usize, 1 << 32, usize::MAX - 1];
+        #[cfg(not(target_pointer_width = "64"))]
+        let ids = [0, 1, 70_000, u32::MAX as usize - 1];
+        let mut spokes = Vec::new();
+        for a in ids.into_iter().rev() {
+            for b in ids {
+                spokes.extend(ids.into_iter().chain([NONE]).map(|outside| (a, b, outside)));
+            }
+        }
+        let mut packed: Vec<_> = spokes.iter().map(|&(a, b, outside)| pack_spoke(a, b, outside)).collect();
+        packed.sort_unstable();
+        spokes.sort_unstable();
+        assert_eq!(packed.iter().map(unpack_spoke).collect::<Vec<_>>(), spokes);
     }
 }

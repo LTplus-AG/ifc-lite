@@ -6,7 +6,8 @@
 //! entity-resolution half (`texture`) so each stays within the module-size
 //! house rule; no behaviour differences.
 
-use super::raster_size::{data_can_hold_pixels, reserve};
+#[cfg(any(not(target_arch = "wasm32"), feature = "raster-decode"))]
+use super::raster_size::{data_can_hold_pixels, jpeg_can_hold_pixels, reserve};
 use ifc_lite_core::step_encoding::hex_val;
 
 /// Upper bound on a decoded texture's width/height. 16384² RGBA ≈ 1 GiB — a
@@ -16,6 +17,7 @@ use ifc_lite_core::step_encoding::hex_val;
 pub const MAX_TEX_DIM: u32 = 16384;
 
 /// Decode a PNG byte buffer to RGBA8. Returns `(rgba, width, height)`.
+#[cfg(any(not(target_arch = "wasm32"), feature = "raster-decode"))]
 fn decode_png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     // png 0.18 requires the reader to be `BufRead + Seek`. `&[u8]` is `BufRead`
     // but not `Seek`, so wrap it in a `Cursor`, which satisfies both.
@@ -70,6 +72,7 @@ fn decode_png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 /// Decode a JPEG byte buffer to RGBA8. Returns `(rgba, width, height)`.
+#[cfg(any(not(target_arch = "wasm32"), feature = "raster-decode"))]
 fn decode_jpeg(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     let mut decoder = jpeg_decoder::Decoder::new(bytes);
     // Read just the headers first so an oversized image is rejected before the
@@ -80,13 +83,14 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
         || info.height == 0
         || info.width as u32 > MAX_TEX_DIM
         || info.height as u32 > MAX_TEX_DIM
+        || !jpeg_can_hold_pixels(info.width, info.height, bytes.len())
     {
         return None;
     }
     let pixels = decoder.decode().ok()?;
     let (w, h) = (info.width as usize, info.height as usize);
     let px = w * h;
-    let mut rgba = Vec::with_capacity(px * 4);
+    let mut rgba = reserve(px * 4)?;
     match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => {
             for c in pixels.chunks_exact(3) {
@@ -109,7 +113,8 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
 
 /// Decode raster image bytes to RGBA8 by sniffing the magic bytes (PNG or
 /// JPEG), so any `RasterFormat` string spelling resolves correctly.
-pub(super) fn decode_raster_image(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+#[cfg(any(not(target_arch = "wasm32"), feature = "raster-decode"))]
+pub(crate) fn decode_raster_builtin(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     const PNG_MAGIC: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     if bytes.len() >= 8 && bytes[..8] == PNG_MAGIC {
         return decode_png(bytes);
@@ -119,6 +124,12 @@ pub(super) fn decode_raster_image(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
         return decode_jpeg(bytes);
     }
     None
+}
+
+/// Decode raster image bytes via the built-in Rust decoder when compiled in,
+/// or via the lazy `pkg-extras` hook on the wasm core bundle.
+pub(super) fn decode_raster_image(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    crate::raster_decoder::decode(bytes)
 }
 
 /// Inspect supported raster headers without decoding pixel buffers. Hosts that
@@ -141,6 +152,6 @@ fn raster_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     super::raster_header::dimensions(bytes.len(), |i| bytes.get(i).copied())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(target_arch = "wasm32"), feature = "raster-decode")))]
 #[path = "raster_budget_tests.rs"]
 mod budget_tests;

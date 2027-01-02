@@ -203,8 +203,20 @@ pub(crate) fn body_representation(
 /// shape holding it declares.
 pub(crate) fn mesh_item(emit: &mut Emit, m: &TriangleMesh) -> Result<(u32, &'static str), String> {
     let closed = is_closed(m);
+    mesh_item_as(emit, m, closed, closed)
+}
+
+/// Whether `schema` has tessellated geometry; without it a mesh is faces.
+pub(crate) fn is_tessellated(schema: &str) -> bool {
+    ifc_lite_core::attribute_names_for_schema(schema, "IFCTRIANGULATEDFACESET").is_some()
+}
+
+/// [`mesh_item`], declared closed or open as the caller says. Without
+/// tessellated geometry it is a brep when `solid`, which takes a closed mesh,
+/// and a surface model of its one shell otherwise.
+pub(crate) fn mesh_item_as(emit: &mut Emit, m: &TriangleMesh, closed: bool, solid: bool) -> Result<(u32, &'static str), String> {
     let triangles = &m.triangles;
-    if ifc_lite_core::attribute_names_for_schema(emit.schema, "IFCTRIANGULATEDFACESET").is_some() {
+    if is_tessellated(emit.schema) {
         let coords = m
             .positions
             .iter()
@@ -245,11 +257,10 @@ pub(crate) fn mesh_item(emit: &mut Emit, m: &TriangleMesh) -> Result<(u32, &'sta
         let bound = emit.record("IFCFACEOUTERBOUND", &[("Bound", format!("#{lp}")), ("Orientation", ".T.".into())])?;
         faces.push(emit.record("IFCFACE", &[("Bounds", ref_list(&[bound]))])?);
     }
-    if closed {
-        let shell = emit.record("IFCCLOSEDSHELL", &[("CfsFaces", ref_list(&faces))])?;
+    let shell = emit.record(if closed { "IFCCLOSEDSHELL" } else { "IFCOPENSHELL" }, &[("CfsFaces", ref_list(&faces))])?;
+    if solid {
         Ok((emit.record("IFCFACETEDBREP", &[("Outer", format!("#{shell}"))])?, "Brep"))
     } else {
-        let shell = emit.record("IFCOPENSHELL", &[("CfsFaces", ref_list(&faces))])?;
         Ok((emit.record("IFCSHELLBASEDSURFACEMODEL", &[("SbsmBoundary", ref_list(&[shell]))])?, "SurfaceModel"))
     }
 }
@@ -260,7 +271,7 @@ pub(crate) fn mesh_item(emit: &mut Emit, m: &TriangleMesh) -> Result<(u32, &'sta
 /// opposite ways, pass the edge test and enclose nothing; a surface wound
 /// inward encloses a negative volume and is written open rather than as an
 /// inside-out solid.
-fn is_closed(m: &TriangleMesh) -> bool {
+pub(crate) fn is_closed(m: &TriangleMesh) -> bool {
     let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
     for t in &m.triangles {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {

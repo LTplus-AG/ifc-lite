@@ -180,7 +180,8 @@ export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, param
     if (refusal) throw new Error(refusal);
     const reference = requested ?? nearest(inventory, params.Elevation, parentId);
     const placementId = emitStoreyPlacement(draft, inventory, reference, parentId, params.Elevation, options);
-    const elevationAttribute = reference?.elevationAttribute !== null && reference?.elevationAttribute !== undefined
+    // Joined rooms hydrate storey Elevation from spatialHierarchy in metres, not native file units.
+    const elevationAttribute = !store.sharedFile && reference?.elevationAttribute !== null && reference?.elevationAttribute !== undefined
       ? reference.elevationAttribute + (params.Elevation - reference.elevation) / inventory.scale
       : params.Elevation / inventory.scale;
 

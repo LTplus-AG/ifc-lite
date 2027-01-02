@@ -5,7 +5,8 @@
 mod indexed;
 
 use super::{ProfileProcessor, TrimSelect};
-use crate::{Error, Point2, Result};
+use crate::placement::note_substitution;
+use crate::{Error, Point2, Result, TessellationQuality};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::PI;
 
@@ -58,6 +59,26 @@ impl ProfileProcessor {
         })
     }
 
+    /// An untrimmed `IfcBSplineCurveWithKnots` /
+    /// `IfcRationalBSplineCurveWithKnots` segment of an area profile, such as
+    /// an arc authored as a NURBS inside an `IfcCompositeCurve` (#14115).
+    /// Like every profile arc it gets no finer above `Medium` (#976).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn process_bspline_curve(
+        &self,
+        curve: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+    ) -> Result<Vec<Point2<f64>>> {
+        let quality = match self.quality() {
+            TessellationQuality::High | TessellationQuality::Highest => TessellationQuality::Medium,
+            coarser => coarser,
+        };
+        Ok(crate::processors::sample_bspline_profile_curve(curve, decoder, quality, |visits| self.spend_curve_nodes(visits))?
+            .into_iter()
+            .map(|p| Point2::new(p.x, p.y))
+            .collect())
+    }
+
     /// Process trimmed conic (circle or ellipse arc)
     pub(super) fn process_trimmed_conic(
         &self,
@@ -68,10 +89,24 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
         let (radius, radius2) = if basis.ifc_type == IfcType::IfcEllipse {
-            let major = basis.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(1.0);
-            (major, basis.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(major))
+            let major = basis
+                .real_at(slot::IfcEllipse::SEMI_AXIS1)
+                .unwrap_or_else(|| {
+                    note_substitution();
+                    1.0
+                });
+            let minor = basis
+                .real_at(slot::IfcEllipse::SEMI_AXIS2)
+                .unwrap_or_else(|| {
+                    note_substitution();
+                    major
+                });
+            (major, minor)
         } else {
-            let radius = basis.real_at(slot::IfcCircle::RADIUS).unwrap_or(1.0);
+            let radius = basis.real_at(slot::IfcCircle::RADIUS).unwrap_or_else(|| {
+                note_substitution();
+                1.0
+            });
             (radius, radius)
         };
 
@@ -101,11 +136,14 @@ impl ProfileProcessor {
                 }
             }
         };
-        let start_angle = trim1.as_ref().map(&to_angle).unwrap_or(0.0);
-        let mut end_angle = trim2
-            .as_ref()
-            .map(&to_angle)
-            .unwrap_or(2.0 * std::f64::consts::PI);
+        let start_angle = trim1.as_ref().map(&to_angle).unwrap_or_else(|| {
+            note_substitution();
+            0.0
+        });
+        let mut end_angle = trim2.as_ref().map(&to_angle).unwrap_or_else(|| {
+            note_substitution();
+            2.0 * std::f64::consts::PI
+        });
 
         // Handle angle wrapping for arcs that cross the 0°/360° boundary.
         // Example: start=359.98°, end=0° with sense=T should be a tiny arc (~0.02°),
@@ -189,7 +227,10 @@ impl ProfileProcessor {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
-        let radius = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or(1.0);
+        let radius = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or_else(|| {
+            note_substitution();
+            1.0
+        });
         let (center, rotation, _) = self.get_placement_2d(curve, decoder)?;
 
         let segments = self.quality().circle_profile_segments(36);
@@ -215,8 +256,18 @@ impl ProfileProcessor {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
-        let semi_axis1 = curve.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(1.0);
-        let semi_axis2 = curve.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(1.0);
+        let semi_axis1 = curve
+            .real_at(slot::IfcEllipse::SEMI_AXIS1)
+            .unwrap_or_else(|| {
+                note_substitution();
+                1.0
+            });
+        let semi_axis2 = curve
+            .real_at(slot::IfcEllipse::SEMI_AXIS2)
+            .unwrap_or_else(|| {
+                note_substitution();
+                1.0
+            });
         let (center, rotation, _) = self.get_placement_2d(curve, decoder)?;
 
         let segments = self.quality().circle_profile_segments(36);

@@ -7,7 +7,9 @@
 //!
 //! - A, whole-host strategies on the host as it arrived, first acceptance
 //!   wins (`strategy::HOST_STAGES`). VerticalRecess sees the original host.
-//!   Retries and residuals start at Partition, then ParamRect, Bool2d and Prism.
+//!   Retries start at Partition, then ParamRect, Bool2d, Idle, Sealed and
+//!   Prism. A residual a strategy leaves runs Partition then Prism on its
+//!   result.
 //! - The origin/frame step: the host's world bounds are captured and host and
 //!   cutters are moved into one origin-0 frame.
 //! - B, frame-local: WallLocalFrame (with its snapped retry), the facet weld,
@@ -57,6 +59,8 @@ mod flat_contact;
 mod flush;
 pub(crate) mod geom;
 mod malformed_opening_repair;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use malformed_opening_repair::compact_sort_by;
 mod local_frame;
 mod frame_snap;
 pub(crate) mod hygiene;
@@ -64,8 +68,10 @@ pub(crate) mod prism_cut;
 pub(crate) mod probe;
 mod representation;
 mod post;
+pub(crate) mod small_parts;
 mod staged;
 mod strategy;
+pub(crate) mod volume;
 #[cfg(test)]
 mod execution_tests_adapter;
 mod synthesis;
@@ -82,7 +88,7 @@ use malformed_opening_repair::{opening_obb_if_malformed, recut_malformed_opening
 mod sweep;
 
 /// Epsilon for normalizing direction vectors (guards against zero-length).
-const NORMALIZE_EPSILON: f64 = 1e-12;
+const NORMALIZE_EPSILON: f64 = crate::math::tol::DIRECTION_MIN_LEN;
 /// |cos| above which an authored cutter depth counts as the wall normal itself
 /// (matches the vertical selector's 0.98 axis tolerance in `local_frame.rs`).
 const WALL_NORMAL_DEPTH_COS: f64 = 0.98;

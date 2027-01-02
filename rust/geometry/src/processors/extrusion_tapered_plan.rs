@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned production tapered extrusion over admitted sampled profile regions.
 //! Start/end correspondence and uniform-extrusion substitution retain current
-//! production admission. Lengths and Position remain in IFC file units; an RTC
-//! frame and the anchor of a profile drawn far out are folded into Position.
+//! production admission. Lengths and Position remain in IFC file units, with an
+//! RTC frame folded into Position.
 
-use crate::processors::swept_frame::{anchor_far_profile, rebase_position, shift_regions};
 use crate::{
     extrusion::{apply_transform, extrude_profile_lofted, extrude_regions},
-    processors::extrusion::extrusion_local_transform,
+    processors::{
+        extrusion::extrusion_local_transform,
+        extrusion_frame::{center_returned_profiles, compose_extrusion_transform},
+        swept_frame::rebase_position,
+    },
     profile::Profile2D,
     profiles::{is_walk_refusal, ProfileProcessor},
     Error, Mesh, Result, TessellationQuality, Vector3,
@@ -26,6 +29,7 @@ pub(crate) enum TaperedExtrusionPlan {
         position: Option<Matrix4<f64>>,
         /// `position` holds the RTC offset (`Mesh::rtc_applied`).
         rtc_applied: bool,
+        recentered: bool,
     },
 }
 
@@ -83,18 +87,19 @@ pub(super) fn lower(
             _ => None,
         };
 
-    // One anchor for both ends: the taper is the offset between them.
-    let anchor = anchor_far_profile(&mut start_regions, decoder);
-    if let Some(anchor) = anchor {
-        shift_regions(end_regions_opt.as_deref_mut().unwrap_or_default(), anchor);
-    }
+    let mut position = rebase_position(position, None, rtc_file_units);
+    let recentered = position.as_mut().is_some_and(|frame| {
+        let ends = end_regions_opt.as_deref_mut().unwrap_or_default();
+        center_returned_profiles(&mut start_regions, ends, frame)
+    });
     Ok(TaperedExtrusionPlan::Regions {
         start_regions,
         end_regions: end_regions_opt,
         direction,
         depth,
-        position: rebase_position(position, anchor, rtc_file_units),
+        position,
         rtc_applied: rtc_file_units.is_some(),
+        recentered,
     })
 }
 
@@ -107,6 +112,7 @@ impl TaperedExtrusionPlan {
             depth,
             position,
             rtc_applied,
+            recentered,
         } = self
         else {
             return Ok(Mesh::new());
@@ -120,6 +126,8 @@ impl TaperedExtrusionPlan {
         // at the far end, the right way up.
         let transform = extrusion_local_transform(direction, *depth);
         let downward = direction.z < 0.0;
+        let (extrude_transform, apply_position) =
+            compose_extrusion_transform(*recentered, position.as_ref(), transform);
 
         let mut mesh = match end_regions {
             Some(end_regions) => {
@@ -128,15 +136,18 @@ impl TaperedExtrusionPlan {
                     // The loft's Z = 0 profile, then its Z = depth one.
                     let (swept_from, swept_to) = if downward { (end, start) } else { (start, end) };
                     mesh.merge(&extrude_profile_lofted(
-                        swept_from, swept_to, *depth, transform,
+                        swept_from,
+                        swept_to,
+                        *depth,
+                        extrude_transform,
                     )?);
                 }
                 mesh
             }
-            None => extrude_regions(start_regions, *depth, transform)?,
+            None => extrude_regions(start_regions, *depth, extrude_transform)?,
         };
 
-        if let Some(pos) = position {
+        if let Some(pos) = position.as_ref().filter(|_| apply_position) {
             apply_transform(&mut mesh, pos);
         }
         mesh.rtc_applied = *rtc_applied;

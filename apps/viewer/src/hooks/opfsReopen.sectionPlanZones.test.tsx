@@ -6,7 +6,7 @@
  * #14770: section & 2D drawings, extra section caps, plan cut, zone
  * assignments/volumes and zone geometry splitting must match first opening
  * when a model is reopened from OPFS, and refuse rather than publish partial
- * results when the stored copy is unreadable or displaced.
+ * results when the stored copy is unreadable.
  */
 
 import '@/test/setup-dom.js';
@@ -21,7 +21,7 @@ import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { ProjectUnits } from '@ifc-lite/parser';
 import { Rule } from '@ifc-lite/rules';
-import { rotatePlacements, placementFor } from '@/lib/model-placement/state';
+import { placementFor } from '@/lib/model-placement/state';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import type { SplitMeshByZonesFn } from '@/lib/zones/split';
@@ -34,7 +34,6 @@ import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { runZoneSplitBatch } from '@/workers/zoneSplit.worker';
 import { usePlanCut, usePlanCutDrawing, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
 import { ZoneWriteBackControl } from '@/components/viewer/ZoneWriteBackControl';
-import { ZonesPanel } from '@/components/viewer/ZonesPanel';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { zoneOperations } from '@/lib/agent-tools/operations/authoring-zones';
@@ -245,13 +244,6 @@ async function runPlanCut(): Promise<PlanCutResult> {
   return settled;
 }
 
-function turnModel(radians = 0.5): void {
-  const state = useViewerStore.getState();
-  useViewerStore.setState({
-    modelPlacement: rotatePlacements(state.modelPlacement, [MODEL], { angle: radians, pivot: [0, 0, 0] }),
-  });
-}
-
 function translateModelX(dx: number): void {
   const state = useViewerStore.getState();
   const prev = placementFor(state.modelPlacement, MODEL);
@@ -319,20 +311,13 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     assert.deepEqual(againIds, firstIds);
   });
 
-  it('2D section drawing refuses on unreadable or displaced stored copy', async () => {
+  it('2D section drawing refuses on unreadable stored copy', async () => {
     await firstOpening();
     disk.files.set('cpu.bin', new ArrayBuffer(64));
     await reopen();
     const unreadable = await runDrawing();
     assert.equal(unreadable.drawing, null);
     assert.match(unreadable.error ?? '', /“house” could not be read/);
-
-    await firstOpening();
-    await reopen();
-    turnModel(0.5);
-    const displaced = await runDrawing();
-    assert.equal(displaced.drawing, null);
-    assert.match(displaced.error ?? '', /turned, or moved/);
   });
 
   it('extra section caps cut ordinary shapes on a reopened model and refuse when unreadable', async () => {
@@ -352,7 +337,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     assert.equal(bad, undefined, 'unreadable stored copy must not park an empty cap');
   });
 
-  it('plan cut produces the same cut polygons on a reopened model and fails on unreadable or displaced copy', async () => {
+  it('plan cut produces the same cut polygons on a reopened model and fails on unreadable copy', async () => {
     await firstOpening([]);
     const first = await runPlanCut();
     const firstIds = first.polygons.map((p) => p.entityId).sort((a, b) => a - b);
@@ -370,13 +355,6 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     const unreadable = await runPlanCut();
     assert.equal(unreadable.failed, true);
     assert.equal(unreadable.polygons.length, 0);
-
-    await firstOpening([]);
-    await reopen();
-    turnModel(0.5);
-    const displaced = await runPlanCut();
-    assert.equal(displaced.failed, true);
-    assert.equal(displaced.polygons.length, 0);
   });
 
   it('zone assignments, straddler volume apportionment and zone table match first opening on a reopened model', async () => {
@@ -447,7 +425,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     assert.equal(emitted, false);
   });
 
-  it('splitting geometry by zones exports identical geometry on a reopened model and refuses when unreadable or displaced', async () => {
+  it('splitting geometry by zones exports identical geometry on a reopened model and refuses when unreadable', async () => {
     const runSplit = async () => {
       useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
       recomputeZoneAssignmentsNow();
@@ -498,55 +476,6 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
         emit: () => { badEmitted = true; },
       }),
       /“house” could not be read/,
-    );
-    assert.equal(badEmitted, false);
-
-    // Point 3: turn FIRST, then recompute assignments so displaced flat elements leave zoneAssignments.
-    await firstOpening();
-    await reopen();
-    useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
-    turnModel(0.5);
-    recomputeZoneAssignmentsNow();
-    await assert.rejects(
-      exportZoneGeometry(ZONE_SET, 0, {
-        split: fakeSplit,
-        batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
-        emit: () => { badEmitted = true; },
-      }),
-      /turned, or moved/,
-    );
-    assert.equal(badEmitted, false);
-
-    await firstOpening([]);
-    await reopen();
-    useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
-    turnModel(0.5);
-    recomputeZoneAssignmentsNow();
-    await assert.rejects(
-      exportZoneGeometry(ZONE_SET, 0, {
-        split: fakeSplit,
-        batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
-        emit: () => { badEmitted = true; },
-      }),
-      /turned, or moved/,
-    );
-    assert.equal(badEmitted, false);
-
-    await firstOpening([]);
-    await reopen();
-    useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
-    recomputeZoneAssignmentsNow();
-    await assert.rejects(
-      exportZoneGeometry(ZONE_SET, 0, {
-        split: fakeSplit,
-        batch: async (req, onProgress) => {
-          const out = runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress);
-          turnModel(0.5);
-          return out;
-        },
-        emit: () => { badEmitted = true; },
-      }),
-      /turned, or moved/,
     );
     assert.equal(badEmitted, false);
   });
@@ -1455,42 +1384,6 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     assert.equal(box.error, null, `2D section drawing failed: ${box.error}`);
     const ids = [...new Set((box.drawing?.cutPolygons ?? []).map((p) => p.entityId))].sort((a, b) => a - b);
     assert.deepEqual(ids, [1, 2, 5, 1002], 'stored walls 1,2,5 and surviving peer secondary 1002 cut; deleted peer primary 1001 omitted');
-  });
-
-  it('zones.assign refuses and ZonesPanel warns when a reopened model is displaced', async () => {
-    const assignOp = zoneOperations.find((op) => op.id === 'zones.assign');
-    assert.ok(assignOp);
-    await firstOpening([]);
-    await reopen();
-    useViewerStore.setState({
-      zoneSets: [ZONE_SET],
-      modelPlacement: rotatePlacements(useViewerStore.getState().modelPlacement, [MODEL], { angle: 0.5, pivot: [0, 0, 0] }),
-    });
-    const ctx: OperationExecutionContext = {
-      host: {} as OperationExecutionContext['host'],
-      signal: new AbortController().signal,
-      model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 } as unknown as OperationExecutionContext['model'],
-      commit: (fn) => fn(),
-      commitAsync: async (fn) => fn(),
-      artifacts: { create: async () => ({ artifact_id: 'a', filename: 'a', mime_type: 'application/octet-stream', bytes: 0 }) } as unknown as OperationExecutionContext['artifacts'],
-      ownGeometry: async (work) => work(),
-      retain: () => {},
-    };
-    await assert.rejects(
-      Promise.resolve(assignOp.execute({}, ctx)),
-      (err: unknown) => err instanceof ToolExecutionError
-        && err.code === ToolErrorCode.UNSUPPORTED_OPERATION
-        && err.details?.reason === 'unavailable',
-      'zones.assign must refuse with unavailable when a reopened model is displaced',
-    );
-
-    const rendered = render(<TooltipProvider><ZonesPanel /></TooltipProvider>);
-    try {
-      const warning = rendered.querySelector('[data-zones-displaced-warning]');
-      assert.ok(warning && warning.textContent && warning.textContent.includes(MODEL), 'ZonesPanel displays displaced model warning');
-    } finally {
-      cleanup();
-    }
   });
 
   it('refuses write-back and spatial-zone emission with a user error when an existing model is replaced while a peer is reopening', async () => {

@@ -33,6 +33,7 @@ import type {
 } from './merged-exporter-types.js';
 import { buildSpatialLookup, unifySpatialEntities } from './merged-spatial-unify.js';
 import { readDeclaredUnits } from './merged-declared-units.js';
+import { inOtherUnits } from './merged-first-model-units.js';
 import { differingUnits, droppedUnits } from './merged-unit-verdict.js';
 import { holdsValueIn, type ValueUnit } from './merged-unit-values.js';
 
@@ -113,7 +114,8 @@ export function buildMergeSetup(
     applications: new Map(),
     minted: new MintedRecords(nextAvailableId),
     firstProjectIds: access.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
-    spatialLookup: buildSpatialLookup(firstModel.dataStore, access, primaryScale),
+    spatialLookup: buildSpatialLookup(firstModel.dataStore, access, primaryScale,
+      options.unitReconciliation === 'assume-shared' ? undefined : inOtherUnits(firstModel.dataStore, primaryScale)),
     parentClaims: new InverseClaims(targetFamily),
     primaryScale,
     primaryUnits,

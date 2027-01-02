@@ -65,11 +65,28 @@ describe('streaming cache boundary (#13165)', () => {
     });
   }
 
-  it('rebuilds an index from before the lookup of placements', () => {
+  it('rejects cached indexes that predate placement lookup or drawn bounds (#14545)', () => {
     const { manifest } = warmRecord();
     assert.equal(isValidUnboundedManifest(manifest, manifest.fileSize, manifest.lastModified), true);
     // Version 3, in viewer 18.0.0, has a tile at the origin for each product whose placement the scanner could not follow.
-    assert.equal(isValidUnboundedManifest({ ...manifest, version: 3 }, manifest.fileSize, manifest.lastModified), false);
+    // Version 10 fixed length-unit lookup but still lacks drawn bounds for displaced face sets.
+    for (const version of [3, 5, 6, 7, 8, 9, 10]) {
+      assert.equal(isValidUnboundedManifest({ ...manifest, version }, manifest.fileSize, manifest.lastModified), false, `version ${version}`);
+    }
+  });
+
+  it('refuses an index with one unit for all projects, and one whose units are damaged (#14634)', () => {
+    const warm = warmRecord(), { manifest } = warm;
+    assert.equal(isValidUnboundedManifest({ ...manifest, version: 12 }, manifest.fileSize, manifest.lastModified), false);
+    const { lengthScale, planeAngleToRadians } = manifest;
+    const projectUnits = { scales: [{ lengthScale, planeAngleToRadians }, { lengthScale: 1, planeAngleToRadians: 1 }], starts: [20], classes: [1] };
+    const open = (units: unknown) => decodeWarmIndex({ ...warm, manifest: { ...manifest, projectUnits: units } as UnboundedManifest }, 'key');
+    assert.deepEqual(open(projectUnits)?.frame, { ...decodeWarmIndex(warm, 'key')!.frame,
+      projectUnits: { ...projectUnits, starts: Uint32Array.of(20), classes: Uint16Array.of(1) } });
+    for (const damaged of [null, 7, { ...projectUnits, classes: [2] }]) assert.equal(open(damaged), null);
+    const projects = (projectIds: unknown) => decodeWarmIndex({ ...warm, manifest: { ...manifest, projectIds } as UnboundedManifest }, 'key');
+    assert.deepEqual(projects([5, 7])?.result.projectIds, [5, 7]);
+    for (const damaged of [7, ['5'], [-1]]) assert.equal(projects(damaged), null);
   });
 
   it('repeats what the scan reported about the units, which a saved index does not read again (#14664)', () => {

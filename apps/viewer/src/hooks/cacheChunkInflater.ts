@@ -48,7 +48,7 @@ export function createCacheChunkInflater(load: () => Promise<PoolModule> = loadP
     // The first compressed chunk opens the pool when `prepare` did not.
     inflate: async (stored, rawLength) => {
       const ready = closed ? null : await open();
-      return ready ? ready.inflate(stored, rawLength) : inflateRaw(stored);
+      return ready ? ready.inflate(stored, rawLength) : inflateRaw(stored, rawLength);
     },
     close() {
       closed = true;

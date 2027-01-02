@@ -11,6 +11,7 @@
  */
 
 import type { BatchSizingConfig } from './batch-sizing.js';
+import type { ProjectUnitColumns } from './project-unit-batches.js';
 import type { CompactPayload } from './compact-geometry.js';
 import type { GeometryDiagnostics } from './diagnostics.js';
 import type { PackedFlatVertices, PackedMesh } from './flat-batch-pack.js';
@@ -211,12 +212,24 @@ export interface GeometryWorkerFinalizeStylesMessage {
   planeAngleToRadians: number;
 }
 
+export interface GeometryWorkerSetProjectUnitsMessage {
+  type: 'set-project-units';
+  projectUnits: ProjectUnitColumns;
+}
+
+/** Load optional lazy `pkg-extras` raster decoder before meshing `IfcBlobTexture` records. */
+export interface GeometryWorkerEnsureBlobRasterMessage {
+  type: 'ensure-blob-raster';
+}
+
 export type GeometryWorkerRequest =
   | GeometryWorkerInitMessage
   | GeometryWorkerStreamStartMessage
   | GeometryWorkerStreamChunkMessage
   | GeometryWorkerStreamEndMessage
   | GeometryWorkerSetStylesMessage
+  | GeometryWorkerEnsureBlobRasterMessage
+  | GeometryWorkerSetProjectUnitsMessage
   | GeometryWorkerSetEntityIndexMessage
   | GeometryWorkerSetPrepassColumnsMessage
   | GeometryWorkerAddKeyPlanMessage

@@ -38,7 +38,30 @@ impl Error {
     }
 
     /// Create a geometry processing error
+    #[cold]
+    #[inline(never)]
     pub fn geometry(msg: impl Into<String>) -> Self {
         Self::GeometryError(msg.into())
+    }
+
+    /// Create a formatted geometry error through one out-of-line cold site so
+    /// callers do not inline `alloc::fmt::format` and `String` construction.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn geometry_fmt(args: std::fmt::Arguments<'_>) -> Self {
+        Self::GeometryError(std::fmt::format(args))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn geometry_fmt_matches_geometry_format() {
+        let id = 42u32;
+        let expected = Error::geometry(format!("bad entity #{id}: invalid"));
+        let actual = Error::geometry_fmt(format_args!("bad entity #{id}: invalid"));
+        assert_eq!(actual.to_string(), expected.to_string());
     }
 }

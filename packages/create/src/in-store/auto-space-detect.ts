@@ -27,12 +27,12 @@
 
 import {
   AUTO_SPACE_EPS,
-  closestPointOnSegment,
   segmentIntersectionParam,
   snapCornersToIntersections,
   type Segment,
   type Vec2,
 } from './auto-space-geometry.js';
+import { isSafeGridRange, snapTJunctionsIndexed } from './auto-space-grid.js';
 import {
   extractEnclosedFaces,
   type DetectedSpace,
@@ -148,97 +148,97 @@ export function detectEnclosedAreasWithStats(
   log(`after snap: ${vertices.length} vertices, ${indexedSegs.length} segments`);
 
   // ── 1b. Snap dangling endpoints onto nearby edge interiors ──
-  // Walls extracted from real IFC files often DON'T share corner
-  // vertices: each wall's axis runs centreline-to-centreline, but
-  // adjacent perpendicular walls have axes ending at the inside
-  // face of the partner wall — so the endpoints land on each
-  // other's interior, not at the same point. A pure endpoint snap
-  // misses this; we project each unique endpoint onto every nearby
-  // segment and, when within snap tolerance, mark the projection
-  // as the canonical vertex (and queue the host segment to be
-  // split there).
-  const splitSegs: Array<[number, number]> = [];
-  for (let i = 0; i < indexedSegs.length; i++) {
-    splitSegs.push([...indexedSegs[i]]);
-  }
-  const snapSq = snap * snap;
-  let tjunctionPasses = 0;
-  let tjunctionsApplied = false;
-  do {
-    tjunctionsApplied = false;
-    tjunctionPasses++;
-    // Snapshot endpoints we need to test — segs grow during the loop,
-    // but the new pieces share endpoints with the originals so we
-    // don't have to re-scan them.
-    const endpointIds = new Set<number>();
-    for (const [a, b] of splitSegs) { endpointIds.add(a); endpointIds.add(b); }
-    for (const vid of endpointIds) {
-      const p = vertices[vid].pt;
-      for (let s = 0; s < splitSegs.length; s++) {
-        const [a, b] = splitSegs[s];
-        if (a === vid || b === vid) continue;
-        const proj = closestPointOnSegment(p, vertices[a].pt, vertices[b].pt);
-        if (!proj) continue;
-        const dx = proj.point[0] - p[0];
-        const dy = proj.point[1] - p[1];
-        if (dx * dx + dy * dy > snapSq) continue;
-        // Strictly interior — skip projections that land on the
-        // segment endpoints (those are handled by the regular vertex
-        // snap and would degenerate the split).
-        if (proj.t < 1e-6 || proj.t > 1 - 1e-6) continue;
-        // Insert the dangling endpoint as the split vertex (its
-        // coords are already in `vertices[vid]`); split the host edge.
-        splitSegs[s] = [a, vid];
-        splitSegs.push([vid, b]);
-        tjunctionsApplied = true;
-        break;
-      }
-      if (tjunctionsApplied) break;
-    }
-  } while (tjunctionsApplied && tjunctionPasses < Math.max(50, indexedSegs.length * 5));
-  log(`T-junction snap: ${tjunctionPasses} pass(es)`);
+  const { splitSegs, splits: tjunctionSplits, spatialCell } = snapTJunctionsIndexed(vertices, indexedSegs, snap);
+  log(`T-junction snap: ${tjunctionSplits} split(s)`);
 
-  // Collect every interior crossing in a single O(N²) pass, recording
-  // the parametric position along each host segment, then split each
-  // segment at all of its collected crossings in one go. Splits don't
-  // alter geometry — they only subdivide — so further passes are
-  // unnecessary. Replaces the previous "split one pair, restart the
-  // whole scan" loop, which was O(N³) on dense wall sets.
-  //
-  // For each original segment we keep a sorted list of (t, vertexId).
-  // Endpoints (t=0 and t=1) are the existing endpoint vertex ids.
+  // Collect every interior crossing in a single spatially-indexed pass,
+  // recording the parametric position along each host segment, then split each
+  // segment at all of its collected crossings in one go.
   const seedSegs = splitSegs.slice();
+  const segCount = seedSegs.length;
   const segSplits: Array<Array<{ t: number; v: number }>> = seedSegs.map(([a, b]) => [
     { t: 0, v: a },
     { t: 1, v: b },
   ]);
 
-  // Optional bbox-based pruning: skip pair checks whose AABBs miss.
-  // Keep simple — cost is dominated by segmentIntersection which already
-  // returns null for non-crossings; the bbox pre-check is just to avoid
-  // the math in the easy 90% case.
-  const segBBoxes = seedSegs.map(([a, b]) => {
+  const invCell = 1 / spatialCell;
+  const minXs = new Float64Array(segCount);
+  const maxXs = new Float64Array(segCount);
+  const minYs = new Float64Array(segCount);
+  const maxYs = new Float64Array(segCount);
+  const segGrid = new Map<string, number[]>();
+  const largeSegs: number[] = [];
+  const segCellRanges: Array<[number, number, number, number] | null> = new Array(segCount);
+
+  for (let i = 0; i < segCount; i++) {
+    const [a, b] = seedSegs[i];
     const ax = vertices[a].pt[0], ay = vertices[a].pt[1];
     const bx = vertices[b].pt[0], by = vertices[b].pt[1];
-    return {
-      minX: Math.min(ax, bx),
-      maxX: Math.max(ax, bx),
-      minY: Math.min(ay, by),
-      maxY: Math.max(ay, by),
-    };
-  });
+    const lx = ax < bx ? ax : bx, hx = ax > bx ? ax : bx;
+    const ly = ay < by ? ay : by, hy = ay > by ? ay : by;
+    minXs[i] = lx; maxXs[i] = hx; minYs[i] = ly; maxYs[i] = hy;
+    const x0 = Math.floor(lx * invCell);
+    const x1 = Math.floor(hx * invCell);
+    const y0 = Math.floor(ly * invCell);
+    const y1 = Math.floor(hy * invCell);
+    if (!isSafeGridRange(x0, x1, y0, y1)) {
+      largeSegs.push(i);
+      segCellRanges[i] = null;
+      continue;
+    }
+    segCellRanges[i] = [x0, x1, y0, y1];
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const key = `${cx},${cy}`;
+        const bucket = segGrid.get(key);
+        if (bucket) bucket.push(i);
+        else segGrid.set(key, [i]);
+      }
+    }
+  }
 
-  for (let i = 0; i < seedSegs.length; i++) {
+  const seenPartner = new Int32Array(segCount).fill(-1);
+  const candidates: number[] = [];
+
+  for (let i = 0; i < segCount; i++) {
     const [ai, bi] = seedSegs[i];
-    const bi_box = segBBoxes[i];
-    for (let j = i + 1; j < seedSegs.length; j++) {
+    const iMinX = minXs[i], iMaxX = maxXs[i], iMinY = minYs[i], iMaxY = maxYs[i];
+    candidates.length = 0;
+    const range = segCellRanges[i];
+    if (range === null) {
+      for (let j = i + 1; j < segCount; j++) {
+        if (iMaxX < minXs[j] || maxXs[j] < iMinX || iMaxY < minYs[j] || maxYs[j] < iMinY) continue;
+        candidates.push(j);
+      }
+    } else {
+      const [x0, x1, y0, y1] = range;
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cy = y0; cy <= y1; cy++) {
+          const bucket = segGrid.get(`${cx},${cy}`);
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k++) {
+            const j = bucket[k];
+            if (j <= i || seenPartner[j] === i) continue;
+            seenPartner[j] = i;
+            if (iMaxX < minXs[j] || maxXs[j] < iMinX || iMaxY < minYs[j] || maxYs[j] < iMinY) continue;
+            candidates.push(j);
+          }
+        }
+      }
+      for (let k = 0; k < largeSegs.length; k++) {
+        const j = largeSegs[k];
+        if (j <= i || seenPartner[j] === i) continue;
+        seenPartner[j] = i;
+        if (iMaxX < minXs[j] || maxXs[j] < iMinX || iMaxY < minYs[j] || maxYs[j] < iMinY) continue;
+        candidates.push(j);
+      }
+      if (candidates.length > 1) candidates.sort((x, y) => x - y);
+    }
+
+    for (let c = 0; c < candidates.length; c++) {
+      const j = candidates[c];
       const [aj, bj] = seedSegs[j];
       if (ai === aj || ai === bj || bi === aj || bi === bj) continue;
-      const bj_box = segBBoxes[j];
-      if (
-        bi_box.maxX < bj_box.minX || bj_box.maxX < bi_box.minX ||
-        bi_box.maxY < bj_box.minY || bj_box.maxY < bi_box.minY
-      ) continue;
 
       const ip = segmentIntersectionParam(
         vertices[ai].pt, vertices[bi].pt,

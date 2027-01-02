@@ -195,7 +195,7 @@ pub(super) fn cap_cdt_impl(
             chain(ridx[e], ridx[(e + 1) % n], &mut seg_list);
         }
     }
-    seg_list.sort();
+    seg_list.sort_unstable();
     seg_list.dedup();
     resolve_crossings(&mut pool, lift3, &mut seg_list);
 
@@ -315,7 +315,7 @@ pub(super) fn resolve_crossings(
             out.push((prev, b));
         }
     }
-    out.sort();
+    out.sort_unstable();
     out.dedup();
     *segs = out;
 }

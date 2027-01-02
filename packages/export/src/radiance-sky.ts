@@ -11,7 +11,7 @@
  */
 
 import { sunPosition } from '@ifc-lite/solar';
-import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, resolveEntityLengthUnitScale, type IfcDataStore } from '@ifc-lite/parser';
 import {
   RADIANCE_DEFAULTS,
   RadianceExportError,
@@ -138,13 +138,18 @@ function decodeCompoundPlaneAngle(value: unknown): number | undefined {
   return sign * (Math.abs(d) + Math.abs(m) / 60 + (Math.abs(s) + Math.abs(u) / 1_000_000) / 3600);
 }
 
+/** Metres per length unit of the project that owns the site (#14634). */
+function siteLengthScale(store: IfcDataStore, siteId: number): number {
+  const { source, entityIndex, relationships, lengthUnitScale } = store;
+  // @raw-entity-enumeration-ok the unit assignments belong to the projects of the parsed file; a session creates no project
+  const own = relationships && (entityIndex.byType.get('IFCPROJECT')?.length ?? 0) > 1
+    ? resolveEntityLengthUnitScale(source, entityIndex, relationships, siteId) : lengthUnitScale;
+  return typeof own === 'number' && Number.isFinite(own) && own > 0 ? own : 1;
+}
+
 function extractSiteMetadata(store: IfcDataStore | undefined): ExtractedSiteMetadata {
   if (!store) return {};
   const result: ExtractedSiteMetadata = {};
-  const lengthScale =
-    typeof store.lengthUnitScale === 'number' && Number.isFinite(store.lengthUnitScale) && store.lengthUnitScale > 0
-      ? store.lengthUnitScale
-      : 1;
 
   if (store.source && store.source.length > 0 && store.entityIndex) {
     const extractor = new EntityExtractor(store.source);
@@ -163,7 +168,7 @@ function extractSiteMetadata(store: IfcDataStore | undefined): ExtractedSiteMeta
       result.latitude = lat;
       result.longitude = lon;
       const rawElev = unwrapStepNumber(site.attributes[11]);
-      if (rawElev !== undefined) result.elevation = rawElev * lengthScale;
+      if (rawElev !== undefined) result.elevation = rawElev * siteLengthScale(store, siteId);
       break;
     }
 

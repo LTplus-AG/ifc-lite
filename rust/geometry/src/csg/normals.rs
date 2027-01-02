@@ -20,7 +20,8 @@ use nalgebra::{Point3, Vector3};
 /// so poisoned the normals of its healthy neighbours too. The plain pass is
 /// unchanged; only when its norms do not sum to a finite value are the
 /// affected vertices recomputed, from their finite faces.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn calculate_normals(mesh: &mut Mesh) {
     let vertex_count = mesh.vertex_count();
     if vertex_count == 0 {

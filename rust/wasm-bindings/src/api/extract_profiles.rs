@@ -183,7 +183,7 @@ impl IfcAPI {
     /// ```
     #[wasm_bindgen(js_name = extractProfiles)]
     pub fn extract_profiles(&self, content: String, model_index: u32) -> ProfileCollection {
-        let (raw, skipped) = ifc_lite_geometry::extract_profiles_with_diagnostics(&content, model_index);
+        let (raw, skipped) = ifc_lite_processing::extract_profiles_with_diagnostics(content.as_bytes(), model_index);
         ProfileCollection {
             entries: raw.into_iter().map(ProfileEntryJs::from).collect(),
             skipped_express_ids: skipped.into_iter().map(|s| s.express_id).collect(),

@@ -36,12 +36,22 @@ interface PreComposedNode {
  * 6. Drop children whose every lost edge was removed with `null` (see removed-children.ts)
  */
 export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
+  return composeNodes(file.data);
+}
+
+// A writer must not make decisions from the stubs that a tolerant read returns at a cycle.
+type DepthLimit = { maxDepth: number; heights: Map<string, number> };
+
+export function composeNodes(data: readonly IfcxNode[], maxDepth?: number): Map<string, ComposedNode> {
   // Phase 1: Group nodes by path
   const nodesByPath = new Map<string, IfcxNode[]>();
-  for (const node of file.data) {
-    const existing = nodesByPath.get(node.path) || [];
+  for (const node of data) {
+    let existing = nodesByPath.get(node.path);
+    if (!existing) {
+      existing = [];
+      nodesByPath.set(node.path, existing);
+    }
     existing.push(node);
-    nodesByPath.set(node.path, existing);
   }
 
   // Phase 2: Flatten to pre-composition nodes
@@ -58,9 +68,11 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
 
   // Phase 3: Resolve inherits and build tree
   const composed = new Map<string, ComposedNode>();
-  for (const [path] of preComposed) {
+  const visited = new Set<string>();
+  const limit = maxDepth === undefined ? undefined : { maxDepth, heights: new Map<string, number>() };
+  for (const path of preComposed.keys()) {
     if (!composed.has(path)) {
-      composeNode(path, preComposed, composed, new Set());
+      composeNode(path, preComposed, composed, visited, limit);
     }
   }
 
@@ -114,11 +126,18 @@ function composeNode(
   path: string,
   preComposed: Map<string, PreComposedNode>,
   composed: Map<string, ComposedNode>,
-  visited: Set<string>
+  visited: Set<string>,
+  limit?: DepthLimit,
 ): ComposedNode {
+  // Count the entire suffix on a cache hit, even when the file lists a child
+  // before its parents. A missing reference contributes one leaf.
+  if (limit && (visited.has(path) || visited.size + (limit.heights.get(path) ?? 1) > limit.maxDepth)) {
+    throw new RangeError(`Cannot edit a cyclic or deeply nested scene at ${path}`);
+  }
   // Already composed?
-  if (composed.has(path)) {
-    return composed.get(path)!;
+  const existing = composed.get(path);
+  if (existing) {
+    return existing;
   }
 
   // Cycle detection: break the cycle gracefully instead of aborting the parse.
@@ -131,84 +150,92 @@ function composeNode(
   }
   visited.add(path);
 
-  const pre = preComposed.get(path);
-  const node: ComposedNode = {
-    path,
-    attributes: new Map(),
-    children: new Map(),
-  };
+  try {
+    const pre = preComposed.get(path);
+    const node: ComposedNode = {
+      path,
+      attributes: new Map(),
+      children: new Map(),
+    };
 
-  if (!pre) {
-    missingReferences.add(node);
-    composed.set(path, node);
-    return node;
-  }
+    if (!pre) {
+      missingReferences.add(node);
+      composed.set(path, node);
+      return node;
+    }
 
-  const links = inheritsField(pre.inherits);
-  for (const inheritPath of Object.values(links.inherits ?? {})) {
-    if (inheritPath) {
-      const inherited = composeNode(inheritPath, preComposed, composed, new Set(visited));
-      // Composed maps omit removals. Carry them across templates so a later
-      // inherit can mask an earlier value and a stronger value can restore it.
-      // A deletion is about the template's own path and is never inherited (#15570).
-      const parent = preComposed.get(inheritPath);
-      if (parent?.removedAttributes) {
-        for (const key of parent.removedAttributes) {
+    let height = 1;
+    const links = inheritsField(pre.inherits);
+    for (const inheritPath of Object.values(links.inherits ?? {})) {
+      if (inheritPath) {
+        const inherited = composeNode(inheritPath, preComposed, composed, visited, limit);
+        if (limit) height = Math.max(height, 1 + (limit.heights.get(inheritPath) ?? 1));
+        // Composed maps omit removals. Carry them across templates so a later
+        // inherit can mask an earlier value and a stronger value can restore it.
+        // A deletion is about the template's own path and is never inherited (#15570).
+        const parent = preComposed.get(inheritPath);
+        if (parent?.removedAttributes) {
+          for (const key of parent.removedAttributes) {
+            if (key === IFCLITE_ATTR.DELETED) continue;
+            node.attributes.delete(key);
+            (pre.removedAttributes ??= new Set()).add(key);
+          }
+        }
+        for (const [key, value] of inherited.attributes) {
           if (key === IFCLITE_ATTR.DELETED) continue;
-          node.attributes.delete(key);
-          (pre.removedAttributes ??= new Set()).add(key);
+          pre.removedAttributes?.delete(key);
+          node.attributes.set(key, value);
+        }
+        const removed = parent?.removedChildren;
+        if (removed) {
+          for (const key of removed) {
+            node.children.delete(key);
+            (pre.removedChildren ??= new Set()).add(key);
+          }
+        }
+        for (const [key, child] of inherited.children) {
+          pre.removedChildren?.delete(key);
+          node.children.set(key, child);
         }
       }
-      for (const [key, value] of inherited.attributes) {
-        if (key === IFCLITE_ATTR.DELETED) continue;
+    }
+
+    // Apply own attributes (override inherited). Null opinions are removal
+    // masks: they delete the (possibly inherited) attribute and never
+    // appear in composed output.
+    for (const [key, value] of Object.entries(pre.attributes)) {
+      if (value === null) {
+        (pre.removedAttributes ??= new Set()).add(key);
+        node.attributes.delete(key);
+      } else {
         pre.removedAttributes?.delete(key);
         node.attributes.set(key, value);
       }
-      const removed = parent?.removedChildren;
-      if (removed) {
-        for (const key of removed) {
-          node.children.delete(key);
-          (pre.removedChildren ??= new Set()).add(key);
-        }
+    }
+
+    // Resolve children. A null opinion is a removal mask: it deletes the
+    // (possibly inherited) child and never appears in composed output.
+    for (const [name, childPath] of Object.entries(pre.children)) {
+      if (childPath === null || (typeof childPath === 'string' && childPath.includes('/') && !preComposed.has(childPath))) {
+        (pre.removedChildren ??= new Set()).add(name);
+        node.children.delete(name);
+      } else if (childPath) {
+        pre.removedChildren?.delete(name);
+        const child = composeNode(childPath, preComposed, composed, visited, limit);
+        if (limit) height = Math.max(height, 1 + (limit.heights.get(childPath) ?? 1));
+        node.children.set(name, child);
       }
-      for (const [key, child] of inherited.children) {
-        pre.removedChildren?.delete(key);
-        node.children.set(key, child);
-      }
     }
+
+    transferOwn(pre, node, pre.removedAttributes);
+    Object.assign(node, links);
+
+    limit?.heights.set(path, height);
+    composed.set(path, node);
+    return node;
+  } finally {
+    visited.delete(path);
   }
-
-  // Apply own attributes (override inherited). Null opinions are removal
-  // masks: they delete the (possibly inherited) attribute and never
-  // appear in composed output.
-  for (const [key, value] of Object.entries(pre.attributes)) {
-    if (value === null) {
-      (pre.removedAttributes ??= new Set()).add(key);
-      node.attributes.delete(key);
-    } else {
-      pre.removedAttributes?.delete(key);
-      node.attributes.set(key, value);
-    }
-  }
-
-  // Resolve children. A null opinion is a removal mask: it deletes the
-  // (possibly inherited) child and never appears in composed output.
-  for (const [name, childPath] of Object.entries(pre.children)) {
-    if (childPath === null || (typeof childPath === 'string' && childPath.includes('/') && !preComposed.has(childPath))) {
-      (pre.removedChildren ??= new Set()).add(name);
-      node.children.delete(name);
-    } else if (childPath) {
-      pre.removedChildren?.delete(name);
-      const child = composeNode(childPath, preComposed, composed, new Set(visited));
-      node.children.set(name, child);
-    }
-  }
-
-  transferOwn(pre, node, pre.removedAttributes);
-  Object.assign(node, links);
-
-  composed.set(path, node);
-  return node;
 }
 
 /**

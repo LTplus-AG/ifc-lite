@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-11-27",
+ "generatedAt": "2027-01-01",
  "oracle": {
   "engine": "ifcopenshell.validate (express_rules=True)",
   "version": "0.9.0.post1"
@@ -98,7 +98,7 @@
  ],
  "totals": {
   "files": 132,
-  "tp": 315,
+  "tp": 313,
   "fp": 3,
   "fn": 0,
   "craftedFn": 0
@@ -574,14 +574,7 @@
    },
    {
     "rule": "header:file_name.author",
-    "tp": 3,
-    "fp": 0,
-    "fn": 0,
-    "tnFiles": null
-   },
-   {
-    "rule": "header:file_name.organization",
-    "tp": 1,
+    "tp": 2,
     "fp": 0,
     "fn": 0,
     "tnFiles": null
@@ -1626,7 +1619,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 39,
+   "milliseconds": 144,
    "tp": [],
    "fp": [],
    "fn": []
@@ -1637,7 +1630,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 36,
+   "milliseconds": 131,
    "tp": [],
    "fp": [],
    "fn": []
@@ -1648,7 +1641,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 2,
+   "milliseconds": 4,
    "tp": [
     "ifcwall.correctpredefinedtype|42"
    ],
@@ -1662,7 +1655,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 2,
+   "milliseconds": 5,
    "tp": [
     "ifcdoor.correctstyleassigned|62"
    ],
@@ -1676,7 +1669,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 3,
    "tp": [
     "ifcwindow.correctstyleassigned|73"
    ],
@@ -1690,7 +1683,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 3,
    "tp": [
     "ifcslab.correctpredefinedtype|88"
    ],
@@ -1718,7 +1711,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcwall.correcttypeassigned|42",
     "ifcwall.correcttypeassigned|60"
@@ -1733,7 +1726,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifctypeobject.namerequired|48"
    ],
@@ -1747,7 +1740,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 3,
    "tp": [
     "ifcspatialstructureelement.wr41|26"
    ],
@@ -1777,7 +1770,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcrelcontainedinspatialstructure.wr31|120"
    ],
@@ -1791,7 +1784,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcproject.hasname|20"
    ],
@@ -1805,7 +1798,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 2,
+   "milliseconds": 1,
    "tp": [
     "ifcproject.correctcontext|20"
    ],
@@ -1833,7 +1826,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 2,
+   "milliseconds": 1,
    "tp": [
     "ifcaxis2placement3d.axisandrefdirprovision|14"
    ],
@@ -1847,7 +1840,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifclocalplacement.wr21|71",
     "ifcaxis2placement3d.locationis3d|92"
@@ -1862,7 +1855,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 3,
    "oracle": 3,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcaxis2placement3d.axistorefdirposition|14",
     "evaluation-error:ifcgeometricrepresentationcontext.north2d|16",
@@ -1892,7 +1885,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 1,
+   "milliseconds": 3,
    "tp": [
     "ifcaxis2placement2d.locationis2d|54",
     "ifccartesianpoint.cp2dor3d|55"
@@ -1907,7 +1900,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcextrudedareasolid.validextrusiondirection|35"
    ],
@@ -1921,7 +1914,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcpositivelengthmeasure.wr1|34|xdim",
     "ifcpositivelengthmeasure.wr1|34|ydim"
@@ -1979,7 +1972,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "abstract|138",
     "ifcshaperepresentation.correctcontext|85"
@@ -1994,7 +1987,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcshapemodel.wr11|36",
     "ifcshapemodel.wr11|95"
@@ -2009,7 +2002,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifclocalplacement.wr21|63"
    ],
@@ -2023,7 +2016,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcgeometricrepresentationsubcontext.usertargetprovided|16"
    ],
@@ -2037,7 +2030,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 0,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [],
    "fp": [
     "derived-in-subtype:coordinatespacedimension|17"
@@ -2051,7 +2044,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "evaluation-error:ifcobject.uniquepropertysetnames|42",
     "ifcpropertyset.existsname|132"
@@ -2094,7 +2087,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcquantitylength.wr22|134"
    ],
@@ -2108,7 +2101,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "ifcnamedunit.wr1|7"
    ],
@@ -2122,7 +2115,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 2,
+   "milliseconds": 1,
    "tp": [
     "ifcunitassignment.wr01|10"
    ],
@@ -2136,7 +2129,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 2,
    "tp": [
     "ifcownerhistory.correctchangeaction|5"
    ],
@@ -2150,7 +2143,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 2,
    "tp": [
     "ifcperson.identifiableperson|1"
    ],
@@ -2277,7 +2270,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "inverse-cardinality:containedinstructure|42"
    ],
@@ -2291,7 +2284,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 2,
+   "milliseconds": 1,
    "tp": [
     "ifcreldefinesbyproperties.norelatedtypeobject|133"
    ],
@@ -2333,7 +2326,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "not-optional:globalid|42"
    ],
@@ -2347,7 +2340,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "invalid-type:name|42"
    ],
@@ -2375,7 +2368,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "invalid-type:coordinates|52"
    ],
@@ -2403,7 +2396,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "attribute-count|42"
    ],
@@ -2417,7 +2410,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "abstract|138"
    ],
@@ -2473,7 +2466,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcwall.correctpredefinedtype|42"
    ],
@@ -2487,7 +2480,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcdoor.correcttypeassigned|62"
    ],
@@ -2500,7 +2493,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcwindow.correcttypeassigned|73"
    ],
@@ -2513,7 +2506,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcslab.correctpredefinedtype|88"
    ],
@@ -2527,7 +2520,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 2,
    "tp": [
     "ifcspace.correctpredefinedtype|101"
    ],
@@ -2570,7 +2563,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "ifcspatialstructureelement.wr41|26"
    ],
@@ -2584,7 +2577,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 3,
    "oracle": 3,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "inverse-cardinality:decomposes|26",
     "ifcspatialstructureelement.wr41|26",
@@ -2656,7 +2649,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "ifcaxis2placement3d.axisandrefdirprovision|14"
    ],
@@ -2685,7 +2678,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 3,
    "oracle": 3,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "ifcaxis2placement3d.axistorefdirposition|14",
     "evaluation-error:ifcgeometricrepresentationcontext.north2d|16",
@@ -2758,7 +2751,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "evaluation-error:ifcshaperepresentation.correctitemsfortype|85",
     "ifcshaperepresentation.hasrepresentationtype|85"
@@ -2787,7 +2780,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 2,
    "oracle": 2,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "abstract|138",
     "ifcshaperepresentation.correctcontext|85"
@@ -2817,7 +2810,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "ifclocalplacement.wr21|63"
    ],
@@ -2874,7 +2867,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "ifcpropertyset.uniquepropertynames|132"
    ],
@@ -2888,7 +2881,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "ifcobject.uniquepropertysetnames|42"
    ],
@@ -3027,7 +3020,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "ifcmateriallayer.normalizedpriority|44"
    ],
@@ -3084,7 +3077,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "inverse-cardinality:containedinstructure|42"
    ],
@@ -3140,7 +3133,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "not-optional:globalid|42"
    ],
@@ -3154,7 +3147,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "invalid-type:name|42"
    ],
@@ -3182,7 +3175,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 2,
    "tp": [
     "invalid-type:coordinates|52"
    ],
@@ -3224,7 +3217,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "abstract|138"
    ],
@@ -3238,7 +3231,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [
     "invalid-type:nominalvalue|130"
    ],
@@ -3266,7 +3259,7 @@
    "schema": "IFC4X3_DEV_923b0514",
    "ours": 1,
    "oracle": 1,
-   "milliseconds": 0,
+   "milliseconds": 1,
    "tp": [
     "header:file_name.author|"
    ],
@@ -3280,7 +3273,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 170,
    "oracle": 170,
-   "milliseconds": 239,
+   "milliseconds": 382,
    "tp": [
     "ifcpositiveratiomeasure.wr1|15065|nominalvalue",
     "ifcpositiveratiomeasure.wr1|15066|nominalvalue",
@@ -3462,7 +3455,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 11,
+   "milliseconds": 17,
    "tp": [],
    "fp": [],
    "fn": []
@@ -3473,7 +3466,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 11,
+   "milliseconds": 17,
    "tp": [],
    "fp": [],
    "fn": []
@@ -3484,7 +3477,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 13,
+   "milliseconds": 18,
    "tp": [],
    "fp": [],
    "fn": []
@@ -3495,7 +3488,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 1,
+   "milliseconds": 2,
    "tp": [],
    "fp": [],
    "fn": []
@@ -3506,7 +3499,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 27,
+   "milliseconds": 32,
    "tp": [],
    "fp": [],
    "fn": []
@@ -3517,7 +3510,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 69,
+   "milliseconds": 89,
    "tp": [],
    "fp": [],
    "fn": []
@@ -3528,7 +3521,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 2,
+   "milliseconds": 3,
    "tp": [],
    "fp": [],
    "fn": []
@@ -3539,7 +3532,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 4,
    "oracle": 4,
-   "milliseconds": 11,
+   "milliseconds": 17,
    "tp": [
     "ifcarbitraryopenprofiledef.wr12|190",
     "ifcarbitraryopenprofiledef.wr12|203",
@@ -3555,7 +3548,7 @@
    "schema": "IFC2X3",
    "ours": 0,
    "oracle": 0,
-   "milliseconds": 199,
+   "milliseconds": 336,
    "tp": [],
    "fp": [],
    "fn": []
@@ -3597,13 +3590,10 @@
    "path": "apps/viewer/public/samples/hello-wall.ifc",
    "kind": "real",
    "schema": "IFC4_ADD2_TC1",
-   "ours": 2,
-   "oracle": 2,
-   "milliseconds": 5,
-   "tp": [
-    "header:file_name.author|",
-    "header:file_name.organization|"
-   ],
+   "ours": 0,
+   "oracle": 0,
+   "milliseconds": 12,
+   "tp": [],
    "fp": [],
    "fn": []
   },
@@ -3613,7 +3603,7 @@
    "schema": "IFC4_ADD2_TC1",
    "ours": 2,
    "oracle": 1,
-   "milliseconds": 11,
+   "milliseconds": 14,
    "tp": [
     "inverse-cardinality:shapeofproduct|192"
    ],

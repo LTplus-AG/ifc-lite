@@ -59,7 +59,7 @@ use ifc_lite_processing::{MeshCoordinateSpace, MeshFrame};
 ///
 /// Used at BOTH sites that need it — `build_gltf` hands it to
 /// `collate_refs_in_basis` as the `baked_basis`, and
-/// [`occurrence_node_matrix_composed`] conjugates `rel` by it to build the
+/// [`OccurrenceMatrixBasis::matrix_composed`] conjugates `rel` by it to build the
 /// shipped node matrix — so the frame the check verifies in is the frame the
 /// export actually places in, by construction rather than by two copies agreeing.
 pub(super) fn baked_basis_yup(
@@ -114,11 +114,91 @@ pub(super) fn compose_world_meta(meta: &InstanceMeta) -> [f64; 16] {
     mat4::mul(&meta.transform, &mat4::mul(&local, &canonical))
 }
 
+/// Precomputed model-wide conjugation basis and scene-centre translation shared
+/// across every instanced occurrence in an export. Computing `B`, `B⁻¹`, and
+/// `T(-scene_center)` once avoids redundant matrix products on every occurrence
+/// while keeping the exact per-occurrence multiplication order bit-identical.
+pub(super) struct OccurrenceMatrixBasis {
+    basis: [f64; 16],
+    basis_inv: [f64; 16],
+    neg_center: [f64; 16],
+}
+
+impl OccurrenceMatrixBasis {
+    pub(super) fn new(
+        space: MeshCoordinateSpace,
+        rtc_zup: [f64; 3],
+        site_zup: Option<&[f64]>,
+        scene_center: [f64; 3],
+    ) -> Self {
+        Self {
+            basis: baked_basis_yup(space, rtc_zup, site_zup),
+            basis_inv: baked_basis_yup_inverse(space, rtc_zup, site_zup),
+            neg_center: mat4::translation([-scene_center[0], -scene_center[1], -scene_center[2]]),
+        }
+    }
+
+    /// Build the column-major glTF node matrix placing a shared template
+    /// (Y-up local geometry, relative to `template_origin_yup`) at one
+    /// occurrence's BAKED pose, from its already-composed world placement `m_k`.
+    ///
+    /// The result is NOT guaranteed finite: a non-finite `m_k`, or a
+    /// translation past `f32::MAX`, comes out as a non-finite entry and is
+    /// never masked. The node carries it into the document, where the
+    /// assembler's `schema::non_finite_part` check refuses the export
+    /// (#14048, #14185).
+    pub(super) fn matrix_composed(
+        &self,
+        m_k: [f64; 16],
+        m_ref_inv: &[f64; 16],
+        template_origin_yup: [f64; 3],
+    ) -> [f32; 16] {
+        // rel maps the template's PRE-RTC world geometry onto occurrence k's.
+        let rel_pre = mat4::mul(&m_k, m_ref_inv);
+        // Conjugate `rel` into the frame the BAKED template geometry lives in:
+        // POST-RTC (the offset the baker subtracted), site-local-rotated where the
+        // baker rotated it, and Y-up (the conversion the assembler applied).
+        // `B · rel · B⁻¹` with `B = S_YUP · Rᵀ · T(-rtc)`, which is the same `B` the
+        // collator is handed as its `baked_basis` — shared through
+        // [`baked_basis_yup`] so the two cannot drift apart.
+        //
+        // This is NOT bit-identical to computing the conjugations separately
+        // (`S · (Rᵀ · (T(-rtc) · rel · T(rtc)) · R) · S⁻¹`), and the earlier claim
+        // that it was is wrong. Folding `S` in is exact — `S_YUP` is a signed
+        // permutation, so multiplying by it only moves and negates entries — but
+        // folding the TRANSLATIONS re-associates real additions, and f64 addition is
+        // not associative: a reviewer measured a max delta of 9.3e-10 m across
+        // 20,000 georeferenced cases. `Rᵀ` is a third factor of the same kind and
+        // does not change the argument: it is an orthonormal 3x3, so it neither
+        // grows the magnitudes being added nor introduces a new cancellation, and
+        // the re-association delta stays at that scale. It IS harmless here for two
+        // independent reasons, both worth stating because neither is obvious: the
+        // result is cast to f32 below (a ~1e-9 m difference at building scale is far
+        // under one f32 ULP, so the emitted bytes are unchanged), and the collator
+        // tolerance this basis feeds floors at 1e-6 m, a thousand times wider.
+        // Anything that changes either — an f64 node matrix, a tighter tolerance —
+        // makes the delta visible and this note is the warning.
+        let rel_yup = mat4::mul(&mat4::mul(&self.basis, &rel_pre), &self.basis_inv);
+        let n = mat4::mul(
+            &self.neg_center,
+            &mat4::mul(&rel_yup, &mat4::translation(template_origin_yup)),
+        );
+        mat4::to_col_major_f32(&n)
+    }
+
+    pub(super) fn matrix(
+        &self,
+        occ: &InstanceMeta,
+        m_ref_inv: &[f64; 16],
+        template_origin_yup: [f64; 3],
+    ) -> [f32; 16] {
+        self.matrix_composed(compose_world_meta(occ), m_ref_inv, template_origin_yup)
+    }
+}
+
 /// Build the column-major glTF node matrix placing a shared template (Y-up local
 /// geometry, relative to `template_origin_yup`) at one occurrence's BAKED pose.
-/// Recomputed in f64 from the occurrence's `InstanceMeta`, the precomputed template
-/// inverse `m_ref_inv` (`affine_inverse(compose_world_meta(template))`, computed once
-/// per group), and the model `rtc` offset (Z-up) the baker subtracted.
+#[cfg(test)]
 pub(super) fn occurrence_node_matrix(
     occ: &InstanceMeta,
     m_ref_inv: &[f64; 16],
@@ -128,28 +208,12 @@ pub(super) fn occurrence_node_matrix(
     template_origin_yup: [f64; 3],
     scene_center: [f64; 3],
 ) -> [f32; 16] {
-    occurrence_node_matrix_composed(
-        compose_world_meta(occ),
-        m_ref_inv,
-        space,
-        rtc_zup,
-        site_zup,
-        template_origin_yup,
-        scene_center,
-    )
+    OccurrenceMatrixBasis::new(space, rtc_zup, site_zup, scene_center)
+        .matrix(occ, m_ref_inv, template_origin_yup)
 }
 
 /// The same, from a world placement already composed.
-///
-/// `compose_world_meta` is the only thing this derivation reads out of an
-/// `InstanceMeta`, so a caller that has to keep one record per mesh can keep the
-/// 128-byte product instead of the 424-byte struct. That is what lets the
-/// bounded assembler afford instancing at all.
-///
-/// The result is NOT guaranteed finite: a non-finite `m_k`, or a translation
-/// past `f32::MAX`, comes out as a non-finite entry and is never masked. The
-/// node carries it into the document, where the assembler's
-/// `schema::non_finite_part` check refuses the export (#14048, #14185).
+#[cfg(test)]
 pub(super) fn occurrence_node_matrix_composed(
     m_k: [f64; 16],
     m_ref_inv: &[f64; 16],
@@ -159,40 +223,8 @@ pub(super) fn occurrence_node_matrix_composed(
     template_origin_yup: [f64; 3],
     scene_center: [f64; 3],
 ) -> [f32; 16] {
-    // rel maps the template's PRE-RTC world geometry onto occurrence k's.
-    let rel_pre = mat4::mul(&m_k, m_ref_inv);
-    // Conjugate `rel` into the frame the BAKED template geometry lives in:
-    // POST-RTC (the offset the baker subtracted), site-local-rotated where the
-    // baker rotated it, and Y-up (the conversion the assembler applied).
-    // `B · rel · B⁻¹` with `B = S_YUP · Rᵀ · T(-rtc)`, which is the same `B` the
-    // collator is handed as its `baked_basis` — shared through
-    // [`baked_basis_yup`] so the two cannot drift apart.
-    //
-    // This is NOT bit-identical to computing the conjugations separately
-    // (`S · (Rᵀ · (T(-rtc) · rel · T(rtc)) · R) · S⁻¹`), and the earlier claim
-    // that it was is wrong. Folding `S` in is exact — `S_YUP` is a signed
-    // permutation, so multiplying by it only moves and negates entries — but
-    // folding the TRANSLATIONS re-associates real additions, and f64 addition is
-    // not associative: a reviewer measured a max delta of 9.3e-10 m across
-    // 20,000 georeferenced cases. `Rᵀ` is a third factor of the same kind and
-    // does not change the argument: it is an orthonormal 3x3, so it neither
-    // grows the magnitudes being added nor introduces a new cancellation, and
-    // the re-association delta stays at that scale. It IS harmless here for two
-    // independent reasons, both worth stating because neither is obvious: the
-    // result is cast to f32 below (a ~1e-9 m difference at building scale is far
-    // under one f32 ULP, so the emitted bytes are unchanged), and the collator
-    // tolerance this basis feeds floors at 1e-6 m, a thousand times wider.
-    // Anything that changes either — an f64 node matrix, a tighter tolerance —
-    // makes the delta visible and this note is the warning.
-    let rel_yup = mat4::mul(
-        &mat4::mul(&baked_basis_yup(space, rtc_zup, site_zup), &rel_pre),
-        &baked_basis_yup_inverse(space, rtc_zup, site_zup),
-    );
-    let n = mat4::mul(
-        &mat4::translation([-scene_center[0], -scene_center[1], -scene_center[2]]),
-        &mat4::mul(&rel_yup, &mat4::translation(template_origin_yup)),
-    );
-    mat4::to_col_major_f32(&n)
+    OccurrenceMatrixBasis::new(space, rtc_zup, site_zup, scene_center)
+        .matrix_composed(m_k, m_ref_inv, template_origin_yup)
 }
 
 #[cfg(test)]

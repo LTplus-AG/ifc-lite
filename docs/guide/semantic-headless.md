@@ -2,6 +2,8 @@
 
 The `semantic` command uses `@ifc-lite/semantic`, the same portable providers, technology-neutral profiles, and validators as the viewer's Linked records panel. It does not require GPU geometry or a running viewer. The reference profile and demonstration data use original `example.org` identifiers; they do not claim compliance with a CEN, ISO, DPP, or bSDD exchange specification.
 
+The examples call `ifc-lite`, the executable of `@ifc-lite/cli`. A repository checkout does not put it on `PATH`: run `pnpm install` and `pnpm build --filter='@ifc-lite/cli...'`, then use `node packages/cli/dist/index.js` in place of `ifc-lite`.
+
 ## Generate and validate profile artifacts
 
 ```bash
@@ -79,6 +81,8 @@ An exact allowed HTTPS origin receives CORS headers; a different origin is denie
 For embedding in an existing Node HTTPS host, `@ifc-lite/semantic/server` exports `createSemanticRelay` (Fetch Request/Response handler) and `createSemanticRelayServer` (Node HTTPS adapter). Provider credentials can be resolved at request time through `bearerToken: () => string | undefined`. Deploy the handler behind HTTPS and configure explicit origins and provider grants; imported workspace files do not authorize new relay destinations.
 
 ## Reproduce the original demonstration
+
+Run these from the repository root after `pnpm install` and `pnpm build`. The `semantic-pilot.ts` script also needs the WASM runtime; without it, it stops with `ERR_MODULE_NOT_FOUND` for `packages/wasm/pkg/ifc-lite.js`. Build it with `pnpm build:wasm` (Rust toolchain and `wasm-pack`), or use `pnpm build:wasm:fetch` when a published runtime matches your checkout.
 
 ```bash
 pnpm exec tsx --tsconfig apps/viewer/tsconfig.json apps/viewer/scripts/semantic-pilot.ts /tmp/ifc-lite-semantic

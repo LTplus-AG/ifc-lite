@@ -8,6 +8,7 @@
 1 apps/viewer/src/components/viewer/useViewportFileIngestion.ts  # loads the model again for a geometry setting, inside askBeforeReplacing
 1 apps/viewer/src/components/viewer/reloadActiveModel.ts  # calls the loader it is given, which the row above has guarded
 1 apps/viewer/src/components/viewer/ViewportWelcomeCard.tsx  # its loadFile property is loadWelcomeFile, which opens through useOpenModels
+1 apps/viewer/src/components/viewer/welcome/param-sample.ts  # rechecks isViewerEmpty after download, then uses the card's loadWelcomeFile through useOpenModels
 1 apps/viewer/src/hooks/startBlankModel.ts  # inside askBeforeReplacing
 1 apps/viewer/src/components/sources/RegistrySource.tsx  # asks itself when a model is open or unexported edits would go, checks for later edits at the reset, and asks again on Retry
 1 apps/viewer/src/components/viewer/layers/useLoadMergedRef.ts  # asks itself, with the same count and the same check for later edits

@@ -361,14 +361,21 @@ sequenceDiagram
 ### Streaming Example
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { Renderer } from '@ifc-lite/renderer';
 
-const geometry = new GeometryProcessor();
+const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
 await geometry.init();
 
 const renderer = new Renderer(canvas);
 await renderer.init();
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
 // Stream geometry progressively
 for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
@@ -379,7 +386,7 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
 
     case 'batch':
       // Upload meshes to GPU as they arrive
-      renderer.addMeshes(event.meshes, true);  // isStreaming = true
+      renderer.addMeshes(event.meshes.filter(isBuilt), true);  // isStreaming = true
 
       // Render current state
       renderer.render();
@@ -389,11 +396,20 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
     case 'complete':
       // Finalize rendering
       renderer.fitToView();
+      renderer.render();
       console.log(`Complete: ${event.totalMeshes} meshes`);
       break;
   }
 }
 ```
+
+Three details in this example decide what you see:
+
+- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `isBuilt` leaves these shapes out of every batch. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
+- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
+
+The examples below use the same `geometry` and the same filter.
 
 ## Parallel and Adaptive Processing
 
@@ -402,27 +418,47 @@ Workers. Each runs its own WASM instance on a disjoint slice of the element
 list. Batches arrive as each worker completes them.
 
 ```typescript
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
 // Explicit worker-pool streaming
 for await (const event of geometry.processParallel(new Uint8Array(buffer))) {
-  if (event.type === 'batch') renderer.addMeshes(event.meshes, true);
+  if (event.type !== 'batch') continue;
+  const placed = event.meshes.filter(
+    (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+  );
+  renderer.addMeshes(placed, true);
 }
 ```
 
 `processAdaptive()` is the recommended entry point: it picks the best path
 automatically. Small files (below a 2 MB threshold by default) are processed
 in one shot for instant display; larger files use the parallel worker pool
-when available, falling back to single-worker streaming otherwise:
+when available, falling back to main-thread streaming otherwise:
 
 ```typescript
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   switch (event.type) {
     case 'batch':
       // Note: multiple meshes may share an expressId (one per material/part);
       // group by expressId for per-element rendering or picking.
-      renderer.addMeshes(event.meshes, true);
+      renderer.addMeshes(
+        event.meshes.filter(
+          (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+        ),
+        true,
+      );
       break;
     case 'complete':
       renderer.fitToView();
+      renderer.render();
       break;
   }
 }
@@ -580,13 +616,22 @@ or a newer load):
 
 ```typescript
 import { DEFAULT_HUNG_JOB_TIMEOUT_MS } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
 const controller = new AbortController();
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer), {
   signal: controller.signal,
   hungJobTimeoutMs: DEFAULT_HUNG_JOB_TIMEOUT_MS,
 })) {
-  if (event.type === 'batch') renderer.addMeshes(event.meshes, true);
+  if (event.type === 'batch') {
+    const placed = event.meshes.filter(
+      (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+    );
+    renderer.addMeshes(placed, true);
+  }
   if (event.type === 'complete' && event.skippedHungElements) {
     const { expressIds, byType } = event.skippedHungElements;
     console.warn(`${expressIds.length} element(s) skipped`, byType);
@@ -801,10 +846,10 @@ renderer.loadGeometry(result);
 In addition, repeated opaque geometry (e.g. Tekla-style bolt/part repetition)
 can be routed to a GPU-instancing path: the streaming batch events carry
 packed instanced shards when the processor's `enableInstancing` option is on
-(the default). Federated multi-model loads should pass
-`enableInstancing: false`, since the renderer's instanced path is
-primary-model only. See the [Rendering Guide](rendering.md) for how shards are
-uploaded.
+(the default). Both primary and federated multi-model loads support GPU
+instancing: pass the owning `modelIndex` (and offset express IDs) to
+`scene.addInstancedShard(device, shard, modelIndex)`. See the
+[Rendering Guide](rendering.md#gpu-instancing) for how shards are uploaded.
 
 ### Item Ids on Instanced Occurrences
 
@@ -855,16 +900,17 @@ here has one", not "this build cannot see them".
     decoders read such a shard rather than refusing it, so a host with a warm
     cache can see absence caused by the cache rather than by the geometry.
 
-    In this release those entries are invalidated anyway: the cache
-    `FORMAT_VERSION` moves 15 → 16, so every entry misses once and re-meshes.
-    That bump is not about reading old shards — it is about not handing NEW ones
-    to an OLD bundle. The cache key carries `FORMAT_VERSION`, and a build from
-    before this change refuses any shard version but 1 while the streaming
-    loader swallows the error, which would silently drop every instanced
-    occurrence under deploy skew or a rollback. After the one re-mesh, a warm
-    cache holds v2 shards wherever an occurrence actually names an item. A
-    batch where none does is still written at the base stride as version 1,
-    so re-meshing does not turn every shard into a v2 one.
+    Older entries from before item ids shipped were invalidated when the cache
+    `FORMAT_VERSION` moved from 15 to 16 (current `FORMAT_VERSION` is 31 in
+    `packages/cache/src/types.ts`), so every legacy entry misses once and
+    re-meshes. That bump is not about reading old shards — it is about not
+    handing NEW ones to an OLD bundle. The cache key carries `FORMAT_VERSION`,
+    and a build from before v2 shards refuses any shard version but 1 while the
+    streaming loader swallows the error, which would silently drop every
+    instanced occurrence under deploy skew or a rollback. After the one
+    re-mesh, a warm cache holds v2 shards wherever an occurrence actually names
+    an item. A batch where none does is still written at the base stride as
+    version 1, so re-meshing does not turn every shard into a v2 one.
 
 ## Performance Optimization
 
@@ -921,15 +967,22 @@ statically, but no page fetches it.
 Use streaming for large files:
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 const geometry = new GeometryProcessor();
 await geometry.init();
 
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
+
 // Stream geometry in batches
 for await (const event of geometry.processStreaming(new Uint8Array(buffer), undefined, 50)) {
   if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes, true);
+    renderer.addMeshes(event.meshes.filter(isBuilt), true);
     console.log(`Meshes so far: ${event.totalSoFar}`);
   }
 }
@@ -1037,12 +1090,6 @@ solid only (no openings, enclosing Booleans, styles or persistent face
 identity), so it is not final product geometry. `executor.cancellation()`
 returns a handle whose `retire()` stays callable while an execution is pending;
 a retired or replaced Worker invalidates everything it produced.
-
-## Next Steps
-
-- [Rendering Guide](rendering.md) - Display geometry with WebGPU
-- [Parsing Guide](parsing.md) - Parse options and streaming
-- [API Reference](../api/typescript.md) - Complete API docs
 
 ### Sharing the source fingerprint with a parser worker
 
@@ -1193,6 +1240,26 @@ matching native admission-refusal semantics. Repeated reads and batches do not a
 record twice. These counters are separate from owned-producer refusal warnings
 and CSG failure diagnostics. They do not change which geometry is emitted.
 
+An opening cut can leave a closed surface with the wrong volume. The engine
+keeps the result and reports `OpeningVolumeOutOfRange` against the host in
+`failuresByReason` if the body grows or the missing volume exceeds what the
+openings could remove. The tolerance grows with the surface area and the
+magnitude of the stored coordinates. Rust callers can drain the separate
+count of parts without a reliable volume, including open surfaces, with
+`GeometryRouter::take_unchecked_opening_volumes()`.
+
+The native warning counts these retained cuts separately from dropped cuts
+and accepted results with open surfaces.
+
+The check clips merged opening boxes to the host bounds, allows for
+intentionally lengthened windows and deducts the largest overlap with any
+of the previous eight boxes. If a cut looks excessive, it also checks the
+wall frame used for turned windows and accepts the larger allowance. For
+unextended closed cutters with other shapes, the sum of their
+volumes can tighten that bound. Overlaps farther apart in the list, several
+overlaps on one opening and gaps inside the host bounds can hide smaller
+errors.
+
 Pipeline diagnostics schema 2 counts `silentNoOps` using measured area and
 volume for clean rectangular cuts, matching geometry diagnostics schema 6.
 Both measurements must stay within 0.1% of the original. Pipeline schema 1
@@ -1278,3 +1345,10 @@ element. The refusal identifies the host as both product and source, and the
 cut also counts as a CSG failure.
 
 Representation work-budget diagnostics carry `totalBudgetRefusals` and at most sixteen `budgetRefusals` details. Each detail names its budget, limit, reached demand, source id and owning product (including type products and GlobalId where available). Identical refusals are counted once per router drain; suppressed representation policies remain suppressed. Retained transactions return their refusal directly rather than adding a second model-lifetime log. The Load Report marks budget-only loads as incomplete and lists known affected products.
+
+## Next Steps
+
+- [Rendering Guide](rendering.md) - Display geometry with WebGPU
+- [Parsing Guide](parsing.md) - Parse options and streaming
+- [Error Handling & Integration Contract](error-handling.md) - Lifecycle, memory, and recovery
+- [API Reference](../api/typescript.md) - Complete API docs

@@ -12,7 +12,7 @@
  * store, then the real viewer store's `recordMutationBatch` / `undo` / `redo`.
  */
 
-import { beforeEach, describe, it } from 'node:test';
+import { beforeEach, describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -278,5 +278,294 @@ describe('bulk writers are one undo step (#5861)', () => {
     assert.deepEqual([status()?.value, status()?.dataType], ['EXISTING', 'IfcText']);
     useViewerStore.getState().redo('m');
     assert.deepEqual([status()?.value, status()?.dataType], ['NEW', 'IfcLabel']);
+  });
+});
+
+describe('split batch runs and history gaps (#14874)', () => {
+  const PLACE = { group: 'property', set: 'Pset_Bulk', name: 'Code' } as const;
+  const reset = (t: TestContext, withStore?: IfcDataStore) => {
+    const initial = useViewerStore.getState();
+    t.after(() => useViewerStore.setState(initial));
+    const view = install(['m']).get('m')!;
+    useViewerStore.setState({
+      ...(withStore ? fixtureModels({ ...fixtureModel('m'), ifcDataStore: withStore }) : {}),
+      collabGeometryNotice: null,
+      removedNewEntities: new Map(),
+      removedMeshes: new Map(),
+      editEnabled: true,
+      collabRoomId: null,
+    });
+    return view;
+  };
+  const setCode = (view: MutablePropertyView, id: number, code: string) =>
+    view.setProperty(id, 'Pset_Bulk', 'Code', code, PropertyValueType.Label);
+
+  it('marks a gap beneath an ended batch run even when another run of the same batch stays', (t) => {
+    const view = reset(t);
+    const batchA = useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[0], 'A1')])!;
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[1], 'B')]);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[2], 'A2')], batchA);
+
+    useViewerStore.getState().invalidateHistoryForEntity('m', WALLS[2], PLACE);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
+
+    useViewerStore.getState().undo('m');
+    assert.match(String(useViewerStore.getState().collabGeometryNotice), /can no longer be undone/);
+    assert.equal(value(view, WALLS[1]), 'B', 'interleaved edit stays on the first undo');
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
+
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[1]), null);
+    assert.equal(value(view, WALLS[0]), 'A1');
+
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[0]), null);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 0);
+  });
+
+  it('marks a gap beneath an older ended batch run even when a newer run of the same batch stays', (t) => {
+    const view = reset(t);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[3], 'X')]);
+    const batchA = useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[0], 'A1')])!;
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[1], 'B')]);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[2], 'A2')], batchA);
+
+    useViewerStore.getState().invalidateHistoryForEntity('m', WALLS[0], PLACE);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 3);
+
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[2]), null);
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[1]), null);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().undo('m');
+    assert.match(String(useViewerStore.getState().collabGeometryNotice), /can no longer be undone/);
+    assert.equal(value(view, WALLS[3]), 'X', 'older step stays until the gap is reported');
+
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[3]), null);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 0);
+  });
+
+  it('does not mark a gap when part of the same contiguous batch run stays', (t) => {
+    const view = reset(t);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[3], 'X')]);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[0], 'A1'), setCode(view, WALLS[1], 'A2')]);
+
+    useViewerStore.getState().invalidateHistoryForEntity('m', WALLS[1], PLACE);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().undo('m');
+    assert.equal(useViewerStore.getState().collabGeometryNotice, null);
+    assert.equal(value(view, WALLS[0]), null);
+    assert.equal(value(view, WALLS[3]), 'X');
+  });
+
+  it('stops undo batch replay at a gap between same-tag runs', (t) => {
+    const view = reset(t);
+    const batchA = useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[0], 'A1')])!;
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[1], 'B')]);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[2], 'A2')], batchA);
+
+    useViewerStore.getState().invalidateHistoryForEntity('m', WALLS[1], PLACE);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
+
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[2]), null, 'top run undone');
+    assert.equal(value(view, WALLS[0]), 'A1', 'older run beneath the gap stays');
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 1);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().undo('m');
+    assert.match(String(useViewerStore.getState().collabGeometryNotice), /can no longer be undone/);
+    assert.equal(value(view, WALLS[0]), 'A1');
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 1);
+
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[0]), null);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 0);
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 2);
+
+    // Round trip: after the one-shot gap notice was consumed, redo still keeps the separated runs apart.
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().redo('m');
+    assert.equal(useViewerStore.getState().collabGeometryNotice, null);
+    assert.equal(value(view, WALLS[0]), 'A1', 'first redo replays only the older run');
+    assert.equal(value(view, WALLS[2]), null, 'later run stays undone across the durable boundary');
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 1);
+
+    useViewerStore.getState().redo('m');
+    assert.equal(useViewerStore.getState().collabGeometryNotice, null);
+    assert.equal(value(view, WALLS[0]), 'A1');
+    assert.equal(value(view, WALLS[2]), 'A2', 'second redo replays the later run');
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 0);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
+
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[2]), null, 'undo after round trip still stops between runs');
+    assert.equal(value(view, WALLS[0]), 'A1');
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 1);
+  });
+
+  it('stops redo batch replay at a gap between same-tag runs', (t) => {
+    const view = reset(t);
+    const batchA = useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[0], 'A1')])!;
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[1], 'B')]);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[2], 'A2')], batchA);
+    useViewerStore.getState().undo('m');
+    useViewerStore.getState().undo('m');
+    useViewerStore.getState().undo('m');
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 3);
+
+    useViewerStore.getState().invalidateHistoryForEntity('m', WALLS[1], PLACE);
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 2);
+
+    useViewerStore.getState().redo('m');
+    assert.equal(value(view, WALLS[0]), 'A1', 'top redo run applied');
+    assert.equal(value(view, WALLS[2]), null, 'older redo run beneath the gap stays undone');
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 1);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().redo('m');
+    assert.match(String(useViewerStore.getState().collabGeometryNotice), /can no longer be redone/);
+    assert.equal(value(view, WALLS[2]), null);
+
+    useViewerStore.getState().redo('m');
+    assert.equal(value(view, WALLS[2]), 'A2');
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 0);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
+
+    // Round trip: after the one-shot gap notice was consumed, undo still keeps the separated runs apart.
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().undo('m');
+    assert.equal(useViewerStore.getState().collabGeometryNotice, null);
+    assert.equal(value(view, WALLS[2]), null, 'first undo replays only the later run');
+    assert.equal(value(view, WALLS[0]), 'A1', 'older run stays applied across the durable boundary');
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 1);
+
+    useViewerStore.getState().undo('m');
+    assert.equal(useViewerStore.getState().collabGeometryNotice, null);
+    assert.equal(value(view, WALLS[0]), null, 'second undo replays the older run');
+    assert.equal(value(view, WALLS[2]), null);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 0);
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 2);
+
+    useViewerStore.getState().redo('m');
+    assert.equal(value(view, WALLS[0]), 'A1', 'redo after round trip still stops between runs');
+    assert.equal(value(view, WALLS[2]), null);
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 1);
+  });
+
+  it('preserves multi-mutation runs across undo and redo round trips after a consumed gap', (t) => {
+    const view = reset(t);
+    const batchA = useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[0], 'A1a'), setCode(view, WALLS[1], 'A1b')])!;
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[2], 'B')]);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[3], 'A2a'), setCode(view, WALLS[4], 'A2b')], batchA);
+
+    useViewerStore.getState().invalidateHistoryForEntity('m', WALLS[2], PLACE);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 4);
+
+    useViewerStore.getState().undo('m');
+    assert.deepEqual([value(view, WALLS[0]), value(view, WALLS[1]), value(view, WALLS[3]), value(view, WALLS[4])], ['A1a', 'A1b', null, null]);
+    useViewerStore.getState().undo('m');
+    assert.match(String(useViewerStore.getState().collabGeometryNotice), /can no longer be undone/);
+    useViewerStore.getState().undo('m');
+    assert.deepEqual([value(view, WALLS[0]), value(view, WALLS[1]), value(view, WALLS[3]), value(view, WALLS[4])], [null, null, null, null]);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().redo('m');
+    assert.deepEqual([value(view, WALLS[0]), value(view, WALLS[1]), value(view, WALLS[3]), value(view, WALLS[4])], ['A1a', 'A1b', null, null]);
+    useViewerStore.getState().redo('m');
+    assert.deepEqual([value(view, WALLS[0]), value(view, WALLS[1]), value(view, WALLS[3]), value(view, WALLS[4])], ['A1a', 'A1b', 'A2a', 'A2b']);
+
+    useViewerStore.getState().undo('m');
+    assert.deepEqual([value(view, WALLS[0]), value(view, WALLS[1]), value(view, WALLS[3]), value(view, WALLS[4])], ['A1a', 'A1b', null, null]);
+    useViewerStore.getState().undo('m');
+    assert.deepEqual([value(view, WALLS[0]), value(view, WALLS[1]), value(view, WALLS[3]), value(view, WALLS[4])], [null, null, null, null]);
+  });
+
+  it('stops top-step creation scans at a gap so parts referenced beneath the gap stay alive', async (t) => {
+    const store = await parse();
+    const view = reset(t, store);
+    view.setExpressIdWatermark(1000);
+    const point = view.createEntity('IfcCartesianPoint', [[0, 0, 0]]);
+    const pointMutation = view.getMutations().at(-1)!;
+    const placement = view.createEntity('IfcAxis2Placement3D', [`#${point.expressId}`, null, null]);
+    const placementMutation = view.getMutations().at(-1)!;
+    // Expose both rows and refresh so PartsInUse scans non-created entities using `createdByTop`.
+    assert.ok(view.getNewEntity(point.expressId)?.attributes);
+    assert.ok(view.getNewEntity(placement.expressId)?.attributes);
+    assert.deepEqual([...view.getNewEntitiesReferencing(point.expressId)].map((row) => row.expressId), [placement.expressId]);
+    assert.ok(view.getReferenceLookupSize() > view.getNewEntityCount());
+
+    const batchA = useViewerStore.getState().recordMutationBatch('m', [placementMutation])!;
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[0], 'B')]);
+    useViewerStore.getState().recordMutationBatch('m', [pointMutation], batchA);
+
+    useViewerStore.getState().invalidateHistoryForEntity('m', WALLS[0], PLACE);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
+
+    useViewerStore.getState().undo('m');
+    assert.equal(view.hasNewEntity(point.expressId), true, 'part referenced beneath the gap stays in the view');
+    assert.equal(view.hasNewEntity(placement.expressId), true);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 1);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().undo('m');
+    assert.match(String(useViewerStore.getState().collabGeometryNotice), /can no longer be undone/);
+    assert.equal(view.hasNewEntity(placement.expressId), true);
+
+    useViewerStore.getState().undo('m');
+    assert.equal(view.hasNewEntity(placement.expressId), false);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 0);
+  });
+
+  it('does not redo an already-undone same-tag run when rollback fails before first flush', async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    const store = await parse();
+    const view = reset(t, store);
+    view.setExpressIdWatermark(1000);
+    const wall = view.createEntity('IfcWall', ['0AddedWall000000000001', null, 'AddedWall', null, null, null, null, null, null]);
+    const wallMutation = view.getMutations().at(-1)!;
+    const rel = view.createEntity('IfcRelVoidsElement', ['0RelVoids0000000000001', null, null, null, `#${wall.expressId}`, `#${WALLS[0]}`]);
+    const relMutation = view.getMutations().at(-1)!;
+
+    const batchA = useViewerStore.getState().recordMutationBatch('m', [wallMutation])!;
+    useViewerStore.getState().recordMutationBatch('m', [relMutation]);
+    useViewerStore.getState().recordMutationBatch('m', [setCode(view, WALLS[2], 'A2')], batchA);
+
+    useViewerStore.getState().invalidateHistoryForEntity('m', rel.expressId);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
+
+    // Undo A2: stops at the gap above A1, leaving A2 on the redo stack.
+    useViewerStore.getState().undo('m');
+    assert.equal(value(view, WALLS[2]), null, 'A2 undone');
+    assert.equal(view.hasNewEntity(wall.expressId), true, 'A1 stays applied beneath the gap');
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 1);
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 1);
+
+    // Consume the one-shot gap notice for removed B.
+    useViewerStore.setState({ collabGeometryNotice: null });
+    useViewerStore.getState().undo('m');
+    assert.match(String(useViewerStore.getState().collabGeometryNotice), /can no longer be undone/);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 1);
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 1);
+
+    // Undo A1 throws ElementInUseError before first flush because live `rel` still references `wall`.
+    // Rollback must not restore unrelated already-undone A2 from the redo stack.
+    useViewerStore.getState().undo('m');
+    assert.equal(log.mock.callCount(), 1, 'A1 undo hit rollback');
+    assert.equal(view.hasNewEntity(wall.expressId), true, 'failed A1 undo leaves A1 applied');
+    assert.equal(value(view, WALLS[2]), null, 'A2 stays undone after A1 rollback');
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 1, 'A1 stays on undo stack');
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 1, 'A2 stays on redo stack');
+
+    // A2 remains redoable on its own.
+    useViewerStore.getState().redo('m');
+    assert.equal(value(view, WALLS[2]), 'A2', 'A2 can still be redone');
+    assert.equal(useViewerStore.getState().redoStacks.get('m')!.length, 0);
+    assert.equal(useViewerStore.getState().undoStacks.get('m')!.length, 2);
   });
 });

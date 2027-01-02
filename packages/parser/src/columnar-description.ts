@@ -4,7 +4,7 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString } from '@ifc-lite/encoding';
-import { resolveAttributeNamesForSchema } from './ifc-schema.js';
+import { getDescriptionAttributeIndex } from './worker-schema-facts.js';
 import { skipCommas } from './columnar-parser-attributes.js';
 import { skipStringLiteral, skipTrivia } from './step-lexing.js';
 import { findArgumentListOpen } from './step-record-boundary.js';
@@ -17,7 +17,7 @@ export function createDescriptionReader(schema: string | undefined) {
         let slot = slots.get(type);
         if (slot === undefined) {
             // Only unknown vendor classes inherit the root reader's slot 3 fallback.
-            slot = resolveAttributeNamesForSchema(type, schema)?.indexOf('Description') ?? 3;
+            slot = getDescriptionAttributeIndex(type, schema);
             slots.set(type, slot);
         }
         if (slot < 0) return '';

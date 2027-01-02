@@ -31,6 +31,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import type { OverlayWallReader } from './placement-frame.js';
 import type { Vec2 } from './auto-space-detect.js';
+import { elementLengthUnitScale } from './element-length-unit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import {
   numericAttr,
@@ -119,7 +120,8 @@ export function storeyPlanFrame(
   // thousand times too far out: the origin below is a translation in file
   // units, so a millimetre model read as metres moves the room by
   // kilometres. Refuse.
-  const scale = safeLengthUnitScale(store.source, store.entityIndex, 'storeyPlanFrame');
+  const file = safeLengthUnitScale(store.source, store.entityIndex, 'storeyPlanFrame');
+  const scale = file === null ? null : elementLengthUnitScale(store, storeyExpressId, file);
   if (scale === null) return null;
   return { origin: [frame.origin[0] * scale, frame.origin[1] * scale], axisX: frame.axisX, elevation: (frame.z ?? 0) * scale };
 }

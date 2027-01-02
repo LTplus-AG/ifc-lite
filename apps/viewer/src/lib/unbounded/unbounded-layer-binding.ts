@@ -41,7 +41,7 @@ export interface SessionCallbacks {
   /** Which objects can't be shown, whenever that changes. Nothing is reported while there are none. */
   onUnshown?: (counts: UnshownCounts) => void;
   onIndexComplete: (info: Summary & Bounds & {
-    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
+    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians' | 'projectUnits' | 'rtcZup' | 'needsShift'>;
   }) => void;
   /** The scan found no position for any object. This is the box of the first tile that tells where it is. */
   onFirstPlace?: (bounds: Bounds) => void;
@@ -52,11 +52,11 @@ export interface SessionCallbacks {
 }
 
 export function buildTileFrame(scout: ScoutResult): TileFrame {
-  const { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds } = scout;
+  const { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds, projectUnits } = scout;
   if (![...rtcZup, ...scout.window0BoundsMin, ...scout.window0BoundsMax].every(Number.isFinite)) {
     throw new RangeError('IFC world coordinates exceed the supported range');
   }
-  return { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds };
+  return { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds, ...(projectUnits && { projectUnits }) };
 }
 
 export async function meshPreviewTile(
@@ -186,12 +186,14 @@ export function bindTileLayerIndex(args: {
 }): void {
   const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, onFirstPlace, onPartsMissing, indexProbe } = args;
   const boxes = tiles.filter(tile => !tile.suppressHlod), origin = center(boundsMinYup, boundsMaxYup);
-  layer.setHlodBoxes(boxes, origin);
+  // Not every tile has a box, and Home shows the whole model. Without any known position its place is not known either.
+  const modelBounds = tiles.some(tile => !tile.unplaced) ? { min: boundsMinYup, max: boundsMaxYup } : undefined;
+  layer.setHlodBoxes(boxes, origin, modelBounds);
   const redraw = () => { if (isActiveLayer()) renderer.requestRender(); };
   const report = (error: Error) => (isStorageLost(error) ? onStorageLost : onWarning)(error);
   const demand = new TileDemand(tiles, {
     layer, meshers, cache: opfs, signal, unshown: args.unshown, onWarning: report,
-    onUpload: redraw, hlod: { boxes, origin, redraw },
+    onUpload: redraw, hlod: { boxes, origin, modelBounds, redraw },
     onPartsMissing: missing => { if (isActiveLayer()) onPartsMissing?.(missing); },
     onFirstPlace: ({ boundsMin, boundsMax }) => { if (isActiveLayer()) onFirstPlace?.({ boundsMinYup: [...boundsMin], boundsMaxYup: [...boundsMax] }); },
   });

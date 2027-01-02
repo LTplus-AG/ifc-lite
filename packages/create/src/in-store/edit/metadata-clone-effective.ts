@@ -75,14 +75,26 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     // The inputs of a parametric object are read-only: such a target keeps its own, whatever the source changed in a set of that name.
     const inputs = targetSets.some(set => set.globalId === PARAMETER_VALUES_SET) ? PARAMETER_VALUES_SET : undefined;
     const existingQuantities = new Set(view.getQuantitiesForEntity(target).map(set => set.name));
+    let relatedSets: ReadSets | undefined;
     for (const set of properties) {
       if (set.name === inputs) continue;
       if (existingProperties.has(set.name)) {
         if (readsSameSet(set.name, sourceProperties, targetSets)) carrySharedPropertyEdits(view, source, target, set);
         continue;
       }
+      const edits = editsWithoutRename(view, source, set.name);
+      const related = edits.length > 0 && !view.isPropertySetDeleted(source, set.name)
+        && sharesFileSets(store, set.name, savedProperties, relatedSets ??= extractPropertiesOnDemand(store, view.resolveBaseEntityId(target), view, target));
       const propertyUnits = new Map(set.members.map(property => [property, units.property(property)] as const));
-      const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: propertyUnits.get(property) })));
+      const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: propertyUnits.get(property),
+        ...(related && property.dataType !== undefined && { dataType: property.dataType }) })));
+      existingProperties.add(set.name);
+      if (related) {
+        // The view's reader does not show that the target has the saved sets (#15377). The created set shows
+        // its members until then; as edits they would be saved from the text shown, which has no bounds or lists.
+        keepOnlyEdits(view, mutation, edits);
+        continue;
+      }
       retainDeletedMembers(view, mutation, changes);
       if (view.isPropertySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
       // The constructor preserves empty/null members; typed values also retain
@@ -90,7 +102,6 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
       for (const property of set.members) if (property.dataType !== undefined && !deletedProperties.has(pathOf(set.name, property.name))) {
         view.setProperty(target, set.name, property.name, property.value, property.type, propertyUnits.get(property), false, property.dataType);
       }
-      existingProperties.add(set.name);
     }
     // The source hides a saved set that the copy was not linked to. Once a host
     // reads the copy through its source, only this mask keeps the set away.
@@ -141,6 +152,35 @@ function namedMembers<S extends { name: string }, M extends { name: string }>(
 function readsSameSet(name: string, source: readonly { name: string; globalId?: string }[], target: readonly { name: string; globalId?: string }[]): boolean {
   const saved = new Set(source.filter(set => set.name === name).map(set => set.globalId ?? ''));
   return target.some(set => set.name === name && saved.has(set.globalId ?? ''));
+}
+
+type ReadSets = ReturnType<typeof extractPropertiesOnDemand>;
+type SetEdits = ReturnType<MutablePropertyView['getPropertyMutationsForSet']>;
+
+/** The session's edits in a set of `source`, or none when one is a rename: it can reach another set too. */
+function editsWithoutRename(view: MutablePropertyView, source: number, setName: string): SetEdits {
+  const edits = view.getPropertyMutationsForSet(source, setName);
+  return edits.some(([, edit]) => edit.renamedFrom || edit.renameRemoval || edit.renameDestination) ? [] : edits;
+}
+
+/** Whether every set of this name that the source has is a record of the file that the target is related to as well. */
+function sharesFileSets(store: IfcDataStore, name: string, source: ReadSets, target: ReadSets): boolean {
+  const recordsOf = (sets: ReadSets) => sets.filter(set => set.name === name)
+    .map(set => 'expressId' in set && typeof set.expressId === 'number' ? set.expressId : null);
+  const own = recordsOf(source), related = new Set(recordsOf(target));
+  // @raw-entity-enumeration-ok point lookup: whether the file itself holds a set that was read with the session's edits
+  return own.length > 0 && own.every(id => id !== null && related.has(id) && store.entityIndex.byId.has(id));
+}
+
+/** Leave only `edits` of what `mutation` wrote: export then takes every other member from the saved set. */
+function keepOnlyEdits(view: MutablePropertyView, mutation: Mutation, edits: SetEdits): void {
+  const after = mutation.setOverlay?.after;
+  if (after?.kind !== 'property') throw new Error('Property set creation must journal its set overlay');
+  // An edit that kept the file's unit does not name it, but beside a created member the row must have the same unit.
+  const units = new Map(after.created?.properties.map(({ name, unit }) => [name, unit] as const));
+  after.entries = edits.map(([name, edit]) => [propertyKey(after.entityId, after.setName, name),
+    { ...edit, ...(edit.operation === 'SET' && units.has(name) && { unit: units.get(name) }) }]);
+  view.restoreSetOverlay(after);
 }
 
 /** The target already reads the source's saved set, without the session's edits.

@@ -6,6 +6,7 @@ import { solarReviewRu } from './ru/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionRu } from './ru/param-definition';
 import { siteLayersRu } from './ru/site-layers';
+import { siteIssuesRu } from './ru/site-issues';
 import { noticesRu } from './ru/notices';
 import { editRefusalsRu } from './ru/edit-refusals';
 import { featureRefusalsRu } from './ru/feature-refusals';
@@ -17,6 +18,7 @@ import { terrainRefusalsRu } from './ru/terrain-refusals';
 import { exportWarningsRu } from './ru/export-warnings';
 import { fileOpeningRu } from './ru/file-opening';
 import { captureValidationRefusalsRu } from './ru/capture-validation-refusals';
+import { paramPanelRu } from './ru/param-panel';
 import { productEditorRu } from './ru/product-editor';
 import { ifcrenderRu } from './ru/ifcrender';
 import { pack01Ru } from './ru/pack-01';
@@ -65,6 +67,7 @@ import { pack40Ru } from './ru/pack-40';
 import { pack41Ru } from './ru/pack-41';
 import { pack42Ru } from './ru/pack-42';
 import { pack43Ru } from './ru/pack-43';
+import { commandWordsRu } from './ru/command-words';
 import { storeyManagerRu } from './ru/storey-manager';
 import { pack44Ru } from './ru/pack-44';
 import { sitePlanRu } from './ru/site-plan';
@@ -124,6 +127,7 @@ export default {
   ...pack41Ru,
   ...pack42Ru,
   ...pack43Ru,
+  ...commandWordsRu,
   ...storeyManagerRu,
   ...pack44Ru,
   ...sitePlanRu,
@@ -134,6 +138,7 @@ export default {
   ...pack48Ru,
   ...paramDefinitionRu,
   ...siteLayersRu,
+  ...siteIssuesRu,
   ...noticesRu,
   ...editRefusalsRu,
   ...featureRefusalsRu,
@@ -145,4 +150,5 @@ export default {
   ...exportWarningsRu,
   ...fileOpeningRu,
   ...captureValidationRefusalsRu,
+  ...paramPanelRu,
 } satisfies Catalogue;

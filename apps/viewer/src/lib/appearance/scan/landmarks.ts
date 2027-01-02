@@ -7,7 +7,6 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { resolveEntityRef, resolveGlobalId, useViewerStore } from '@/store';
 import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import { getOpfsAnalysisBacking, hasOpfsSharedFlatOwner } from '@/services/opfs-cache/opfs-analysis-backing';
-import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';
 import { placementFor } from '@/lib/model-placement/state';
 import { placementFrameCoordinateInfo } from '@/lib/model-placement/persistence';
@@ -115,7 +114,7 @@ export async function targetLandmark(
   let raw = target.geometryResult?.meshes.filter(mesh => mesh.expressId === id) ?? [];
   const stored = !raw.length && !!backing;
   if (stored) {
-    if (!backing?.readOwner || storedShapesDisplaced(state, target) || hasOpfsSharedFlatOwner(store, ref.expressId) ||
+    if (!backing?.readOwner || hasOpfsSharedFlatOwner(store, ref.expressId) ||
         state.getMutationView(target.id)?.isDeleted(ref.expressId)) throw new Error('The picked surface changed. Pick again.');
     raw = await backing.readOwner(ref.expressId);
     check();
@@ -174,13 +173,13 @@ export async function targetLandmark(
       // cleanup to succeed before charging the session.
       const storedOrdinal = stored ? hit.meshIndex : undefined;
       check();
-      if (scanTargetGlobalId(id) !== guid || (stored && storedShapesDisplaced(useViewerStore.getState(), target)))
+      if (scanTargetGlobalId(id) !== guid)
         throw new Error('The picked surface changed. Pick again.');
       if (beforeRetain) {
         session.checkRetainTargetMesh(mesh, storedOrdinal);
         beforeRetain();
         session.validate();
-        if (scanTargetGlobalId(id) !== guid || (stored && storedShapesDisplaced(useViewerStore.getState(), target)))
+        if (scanTargetGlobalId(id) !== guid)
           throw new Error('The picked surface changed. Pick again.');
       }
       session.retainTargetMesh(mesh, storedOrdinal);

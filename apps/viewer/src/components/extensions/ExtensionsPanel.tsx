@@ -22,7 +22,7 @@ import { isAiChatAvailable } from '@/components/viewer/surface-command-features'
 import { useBundleReview } from './useBundleReview';
 import { useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
-import { Beaker, FilePlus, FileText, GitFork, Lightbulb, Palette, Puzzle, Trash2, Upload, Wrench, MessageSquare } from 'lucide-react';
+import { Beaker, FilePlus, FileText, GitFork, Lightbulb, Palette, Puzzle, Trash2, Upload, Wrench, Bot } from 'lucide-react';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { PlainButton } from '@/components/ui/plain-button';
 import { toast } from '@/components/ui/toast';
@@ -214,7 +214,7 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
                   openPanelInHome('script', 'programmatic');
                 }}
               >
-                <MessageSquare className="mr-2 h-3.5 w-3.5" />
+                <Bot className="mr-2 h-3.5 w-3.5" />
                 {t('extensionsFlavors.extensionsPanel.emptyState.describeInChat')}
               </Button>}
 

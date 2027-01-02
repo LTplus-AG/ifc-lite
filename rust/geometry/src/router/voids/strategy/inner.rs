@@ -8,7 +8,7 @@ use super::super::admission::{admit_cutter, min_opening_volume, CutterRejection}
 use super::super::{post, CutterKind, VoidContext};
 use super::exact::{self, CutContext, ExactTail};
 use super::rect_fast;
-use crate::csg::ClippingProcessor;
+use crate::csg::{is_level_plate, ClippingProcessor};
 use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3, Vector3};
 
@@ -21,12 +21,16 @@ impl Execution {
     /// statement order below. `allow_local_frame` (#3641) caps the wall-frame
     /// recursion at one level.
     pub(in crate::router::voids) fn cut_in_frame(
-        &self,
-        mesh: Mesh,
-        ctx: &VoidContext,
-        element_id: u32,
+        &self, mesh: Mesh, ctx: &VoidContext, element_id: u32,
+        host_bounds_capture: ((f32, f32, f32), (f32, f32, f32)), allow_local_frame: bool,
+    ) -> Mesh {
+        self.cut_in_frame_with_axes(mesh, ctx, element_id, host_bounds_capture, allow_local_frame, None)
+    }
+
+    pub(super) fn cut_in_frame_with_axes(
+        &self, mesh: Mesh, ctx: &VoidContext, element_id: u32,
         host_bounds_capture: ((f32, f32, f32), (f32, f32, f32)),
-        allow_local_frame: bool,
+        allow_local_frame: bool, wall_axes: Option<[Vector3<f64>; 3]>,
     ) -> Mesh {
         // Capture the input triangle count so the per-host diagnostic can flag
         // the "cuts attempted but produced no change" case — the silent-no-op
@@ -57,7 +61,10 @@ impl Execution {
             }
         }
 
-        let clipper = ClippingProcessor::new();
+        // A turned wall, the only call with `allow_local_frame` off: Z is its thickness.
+        let turned = wall_axes.is_some() || !allow_local_frame;
+        let pocket_host = !turned && is_level_plate(&original_host);
+        let clipper = ClippingProcessor::for_openings(pocket_host);
         // Every exit drains this clipper's reached failures exactly once,
         // including an unwind before the ordinary drain below.
         let kernel_failures = self.capture_failures(&clipper, element_id);
@@ -80,9 +87,8 @@ impl Execution {
         let mut result = crate::facet_weld::weld_near_coplanar_facets(&mesh);
 
         // RectFast: the analytic cut of an axis-aligned box host, on the welded
-        // host and before the dense-host subdivision (see `rect_fast`). Only the
-        // wall-frame call comes with `allow_local_frame` off: a turned wall.
-        let pose = HostPose::new(&mesh, !allow_local_frame);
+        // host and before the dense-host subdivision (see `rect_fast`).
+        let pose = HostPose::with_world_bounds(&mesh, turned, wall_axes, host_bounds_capture);
         if let Some(fast) =
             rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, &pose)
         {
@@ -90,7 +96,7 @@ impl Execution {
         }
 
         let unsplit_triangles = result.triangle_count();
-        result = exact::prepare::refine_dense_host(result, ctx);
+        result = exact::prepare::refine_dense_host(result, ctx, pocket_host);
 
         let (min, max) = result.bounds();
         let (wall_min, wall_max) = (min.cast::<f64>(), max.cast::<f64>());
@@ -134,7 +140,7 @@ impl Execution {
             original_host: &original_host,
             #[cfg(feature = "csg_manifold_gate")]
             unextended_rectangles: &prepared.unextended_rectangles,
-        });
+        }, ctx);
 
         // NOTE (issue #635): the clipping planes from `IfcBooleanClippingResult`
         // are already applied by `BooleanClippingProcessor::process` during
@@ -158,6 +164,7 @@ impl Execution {
                 wall_max,
                 original_host: &original_host,
                 host_mutated,
+                pocket_host,
             },
         )
     }

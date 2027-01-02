@@ -60,15 +60,23 @@ function cachesRelationships(store: IfcDataStore): boolean {
 }
 
 /**
- * Whatever the shares of a model come from besides its edits: the reader, the federated
- * offset, the classes a retype writes over the store's own, and the parts of the store that
- * can be replaced in place (the parser keys its own relationship cache on the same ones).
+ * Parts of a store that can be replaced in place, including the class overrides
+ * and the inputs of the parser's own relationship cache.
  */
-function shareInputs(store: IfcDataStore, read: ReadElementVolumes, offset: number): readonly unknown[] {
+function shareInputs(store: IfcDataStore): readonly unknown[] {
   return [
-    read, offset, store.entities, store.entities.typeRevision, store.source, store.entityIndex, store.deferredEntityIndex,
+    store.entities, store.entities.typeRevision, store.source, store.entityIndex, store.deferredEntityIndex,
     store.relationships, store.selectionRelationshipIndex, store.onDemandQuantityMap, store.onDemandMaterialMap,
   ];
+}
+
+/** Snapshot the parts that can change while the panel yields, including in-place edits. */
+export function lcaShareKey(state: LcaSourceState & Pick<ViewerState, 'mutationVersion'>): unknown[] {
+  const key: unknown[] = [state.mutationVersion];
+  for (const { modelId, store, idOffset, view } of lcaModelInputs(state)) {
+    key.push(modelId, store, idOffset, view, view?.getMutationRevision(), store.relationshipsPending, ...shareInputs(store));
+  }
+  return key;
 }
 
 /** The shares of each model as its file has them, without edits (#15259). Weakly keyed, so they go with the store. */
@@ -87,20 +95,41 @@ export function collectShares(
   mutationVersion: number,
   read: ReadElementVolumes = readElementVolumes,
 ): MaterialQuantity[] {
+  const pass = collectShareSlices(models, mutationVersion, read, Infinity);
+  let result = pass.next();
+  while (!result.done) result = pass.next();
+  return result.value;
+}
+
+/** One pass for both the synchronous callers and the panel's interruptible first assessment. */
+export function* collectShareSlices(
+  models: readonly LcaModelInput[],
+  mutationVersion: number,
+  read: ReadElementVolumes,
+  budgetMs = 12,
+): Generator<void, MaterialQuantity[]> {
+  let start = performance.now();
   const forward = new Map(models.map((m) => [m.modelId, m]));
   const out: MaterialQuantity[] = [];
   for (const { modelId, store, view } of models) {
     const settled = cachesRelationships(store);
-    const sharesOf = (ids: Iterable<number>, from: MutablePropertyView | null): MaterialQuantity[] => {
+    const sharesOf = function* (ids: Iterable<number>, from: MutablePropertyView | null): Generator<void, MaterialQuantity[]> {
       // The parser caches shared relationships per view and never for a null one, so
       // an unedited model would decode a shared material or type once per element.
       // One empty view for the pass keeps the read linear where the parser can
       // cache; elsewhere null keeps its source-only path.
       const readView = from ?? (settled ? new MutablePropertyView(null, modelId) : null);
-      const volumes = Array.from(ids, (id) => read(store, id, readView));
+      const volumes: ReturnType<ReadElementVolumes>[] = [];
+      for (const id of ids) {
+        volumes.push(read(store, id, readView));
+        if (budgetMs !== Infinity && performance.now() - start >= budgetMs) {
+          yield;
+          start = performance.now();
+        }
+      }
       return sharesFromVolumes(volumes, (id) => effectiveListTypeName(store, from ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, modelId, id));
     };
-    const inputs = shareInputs(store, read, toGlobalIdFromModels(forward, modelId, 0));
+    const inputs = [read, toGlobalIdFromModels(forward, modelId, 0), ...shareInputs(store)];
     let file = fileShares.get(store);
     if (file && !(settled && file.inputs.every((input, i) => input === inputs[i]))) {
       fileShares.delete(store);
@@ -109,18 +138,18 @@ export function collectShares(
     const ids = sharedEffectivePhysicalEntityIds(store, view, mutationVersion);
     const editedIds = view?.getEditedEntityIds() ?? new Set<number>();
     if (!settled || (view && (!fewEdited(editedIds.size, ids.size, Boolean(file)) || editsCanReachMaterials(store, view)))) {
-      for (const share of sharesOf(ids, view)) out.push(share);
+      for (const share of yield* sharesOf(ids, view)) out.push(share);
       continue;
     }
     if (!file) {
-      file = { inputs, shares: sharesOf(sharedEffectivePhysicalEntityIds(store, null, mutationVersion), null) };
+      file = { inputs, shares: yield* sharesOf(sharedEffectivePhysicalEntityIds(store, null, mutationVersion), null) };
       fileShares.set(store, file);
     }
     // The edits left reach no other element, but an edited one is read again: the
     // check compares quantities as shown, where a missing volume and one set to
     // zero look the same.
     const edited = new Map<number, MaterialQuantity[]>();
-    for (const share of sharesOf(editedIds, view)) {
+    for (const share of yield* sharesOf(editedIds, view)) {
       const own = edited.get(share.elementId);
       if (own) own.push(share);
       else edited.set(share.elementId, [share]);

@@ -115,8 +115,9 @@ fn cancelled_native_request_stops_without_poisoning_the_source() {
     assert!(fresh.metadata.entity_count > 0);
 }
 
-/// A chunk cancelled while it runs is dropped, so nothing it meshed may reach
-/// the result: its instanced occurrences must not come back as orphan meshes (#13611).
+/// A chunk cancelled while it runs stops meshing remaining elements and is
+/// dropped whole, so nothing it meshed may reach the result: its instanced
+/// occurrences must not come back as orphan meshes (#13611).
 #[test]
 fn a_chunk_cancelled_mid_run_leaves_no_orphan_instances() {
     use ifc_lite_processing::{FrameEvent, MeshData, ProcessingSink, ProductGeometryAudit};
@@ -152,10 +153,20 @@ fn a_chunk_cancelled_mid_run_leaves_no_orphan_instances() {
         canceller.join().unwrap();
         (sink, partial)
     });
-    // A canceller descheduled past the chunk's end loses the race and the
-    // chunk is emitted whole; only a cancel that landed mid-chunk is evidence.
-    let (sink, partial) = (0..50).map(|_| attempt()).find(|(sink, _)| sink.batches == 0)
-        .expect("the cancel never landed mid-chunk in 50 attempts");
+    // A canceller descheduled past the chunk's end loses the race (either the
+    // chunk emits whole, or the cancel lands after the last product #472 has
+    // already been meshed); require an attempt where the pass actually skipped
+    // remaining work mid-chunk rather than merely dropping the chunk at the end.
+    let (sink, partial) = (0..50)
+        .map(|_| attempt())
+        .find(|(sink, _)| {
+            sink.batches == 0
+                && sink
+                    .audit
+                    .require_complete(472)
+                    .is_err_and(|e| e.contains("no completed"))
+        })
+        .expect("the cancel never stopped meshing before product #472 in 50 attempts");
     assert_eq!(sink.frames, 1);
     assert!(partial.meshes.is_empty(), "{} orphan meshes", partial.meshes.len());
     assert!(partial.instances.is_empty());

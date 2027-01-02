@@ -19,6 +19,7 @@ import type { CostUndoMethods } from './mutation-cost-undo.js';
 import type { RemovedMeshStash } from './mutation-mesh-stash.js';
 import type { MutationGeometryActions } from './mutationSlice.geometryTypes.js';
 import type { Refusal } from '@/lib/refusal';
+import type { EditPlace } from '@/lib/collab/sent-edits';
 
 /** Tracks georeferencing field mutations per model */
 export interface GeorefMutationData {
@@ -278,7 +279,7 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
   canUndo: (modelId: string) => boolean;
   /** Check if redo is available */
   canRedo: (modelId: string) => boolean;
-  /** Clears history for a peer-edited entity (#5223). */ invalidateHistoryForEntity: (modelId: string, entityId: number) => void;
+  /** Clears history for a peer-edited entity (#5223): only what wrote the value at `place`, when the peer changed one (#14874). */ invalidateHistoryForEntity: (modelId: string, entityId: number, place?: EditPlace) => void;
 
   // Actions - Change Sets
   /** Create a new change set */

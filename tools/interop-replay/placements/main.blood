@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MPL-2.0
+namespace placements
+
+// Trusted integer fixture stream. Each placement has an earlier parent,
+// three translations and a rotation code. Edges follow in forward order.
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let b = std.sys.Fs.read(args[0])?
+        let rows: Vec<i64> = []
+        let value = 0i64
+        for k: u64 in 0..b.len() {
+            if b[k] == 10 {
+                rows.push(value)
+                value = 0
+            } else {
+                value = value * 10 + b[k].to_i64() - 48
+            }
+        }
+        let scale = 1000000i64
+        if rows[0] == 1 { scale = 10000 }
+        if rows[0] == 2 { scale = 1000 }
+        std.sys.Stdio.write_out("scale ${scale}\n")?
+        // 5^6 retains exact coordinates through six 3-4-5 turns.
+        let q = 15625i64
+        for id: u64 in 1..64 {
+            for corner: u64 in 0..8 {
+                let x = -2i64 * q
+                let y = -3i64 * q
+                let z = 0i64
+                if corner % 2 == 1 { x = 2 * q }
+                if (corner / 2) % 2 == 1 { y = 3 * q }
+                if corner >= 4 { z = 7 * q }
+                let node = id
+                while node > 0 {
+                    let j = 1 + (node - 1) * 5
+                    let r = rows[j + 4]
+                    let a = x
+                    let c = y
+                    if r == 1 {
+                        x = -c
+                        y = a
+                    } else if r == 2 {
+                        x = (3 * a - 4 * c) / 5
+                        y = (4 * a + 3 * c) / 5
+                    } else if r == 3 {
+                        y = -z
+                        z = c
+                    }
+                    x += rows[j + 1] * q
+                    y += rows[j + 2] * q
+                    z += rows[j + 3] * q
+                    node = rows[j].to_u64()
+                }
+                let wx = x * scale
+                let wy = z * scale
+                let wz = -y * scale
+                std.sys.Stdio.write_out("point ${id} ${wx} ${wy} ${wz}\n")?
+            }
+            let edge = 316u64
+            while edge < rows.len() {
+                if rows[edge + 1] == id.to_i64() {
+                    let owner = rows[edge]
+                    std.sys.Stdio.write_out("inverse ${id} ${owner}\n")?
+                }
+                edge += 2
+            }
+        }
+    }
+}

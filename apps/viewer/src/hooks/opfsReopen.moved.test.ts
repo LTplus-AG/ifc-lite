@@ -226,7 +226,7 @@ for (const [name, write] of Object.entries(FILES)) {
     state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); // the one a turn rewrites in place
     place(0);
     assert.deepEqual(await write(), [1, 2, 3, 4, 5], 'without a turn, it is written');
-    await assert.rejects(write(() => place(0, Math.PI / 2)), /The model changed while|was turned, or moved to line up/);
+    await assert.rejects(write(() => place(0, Math.PI / 2)), /The model changed while/);
   });
 
   it(`#14770 a ${name} is refused when an element that is only in the stored copy is deleted while the file is made`, async () => {

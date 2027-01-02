@@ -16,6 +16,7 @@ import {
 } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
+import { effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { effectiveEntityCount } from '@/lib/effective-entity-count';
 import { overlayViewFor, type TreeOverlay } from './treeOverlay.js';
@@ -52,6 +53,8 @@ function buildSpatialNodes(
   hasShape: ((id: number) => boolean) | null = null,
   displayElevationOf: StoreyDisplayElevation | null = null,
   view: ElementRowView = null,
+  // Resolve edited relationships once for this model and synchronous tree build.
+  membersOf = effectiveSpatialMembersReader(dataStore, view),
 ): void {
   const nodeId = `${parentNodeId}-${spatialNode.expressId}`;
   const nodeType = getNodeType(spatialNode.type);
@@ -60,7 +63,7 @@ function buildSpatialNodes(
   const floorLeaf = stopAtStorey && nodeType === 'IfcBuildingStorey';
   const isNodeExpanded = !floorLeaf && expandedNodes.has(nodeId);
 
-  const elements = getSpatialNodeElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view);
+  const elements = getSpatialNodeElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view, membersOf);
   const hasDirectElements = elements.length > 0;
   // The badge answers "how many objects are on this storey"; the rows below
   // still list everything it contains, so an annotation or a shapeless element
@@ -142,6 +145,7 @@ function buildSpatialNodes(
         hasShape,
         displayElevationOf,
         view,
+        membersOf,
       );
     }
 

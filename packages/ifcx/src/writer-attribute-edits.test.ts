@@ -91,3 +91,19 @@ describe('IfcxWriter attribute edits (#14993)', () => {
     assert.deepEqual(write(false).map(fields), [['file-id', 'Old', 'File description']]);
   });
 });
+
+describe('IfcxWriter schemas of root attributes the imports lack (#15380)', () => {
+  it('declares PredefinedType and ObjectType only when it writes them', () => {
+    const strings = new StringTable();
+    const table = new EntityTableBuilder(1, strings);
+    table.add(20, 'IFCSLAB', 'file-id', 'Slab', '', '', false, false);
+    const entities = table.build(), view = new MutablePropertyView(null, 'model');
+    const schemas = () => (JSON.parse(new IfcxWriter({ entities, strings, mutationView: view }).export().content) as IfcxFile).schemas;
+    const text = { value: { dataType: 'String', optional: true } };
+    assert.deepEqual(schemas(), {});
+    view.setEntityType(20, 'IfcRoof', 'FLAT_ROOF', 'IfcSlab');
+    assert.deepEqual(schemas(), { 'bsi::ifc::prop::PredefinedType': text });
+    view.setEntityType(20, 'IfcRoof', 'Mansard', 'IfcSlab');
+    assert.deepEqual(schemas(), { 'bsi::ifc::prop::PredefinedType': text, 'bsi::ifc::prop::ObjectType': text });
+  });
+});

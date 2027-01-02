@@ -13,6 +13,7 @@ import { rebindCommittedDocument } from '../storage/content-backup-references.js
 import { decodeUsageReceipt } from '../llm/receipt-codec.js';
 import { trackExportCompleted } from '@/lib/analytics';
 import { downloadFile, sanitizeFilename } from '../export/download.js';
+import { registerDocumentContent } from './content-lazy.js';
 import { migrateDocumentSpec, validateDocumentSpec, type DocumentBlock, type DocumentSpec } from './types.js';
 
 const DOCUMENTS_STORAGE_KEY = 'ifc-lite-documents';
@@ -27,6 +28,7 @@ export const documentContent: ContentDefinition<DocumentSpec> = {
     return validateDocumentSpec(migrated).length === 0 ? portableGenerationReceipt(migrated as DocumentSpec) : null;
   },
 };
+registerDocumentContent(documentContent);
 /** Successful raw decoding must also strip unknown nested receipt fields (#7242). */
 export function portableGenerationReceipt(document: DocumentSpec): DocumentSpec | null {
   if (document.aiReport?.generationReceipt === undefined) return document;

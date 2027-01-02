@@ -85,11 +85,8 @@ export const SECTION_2D_UNIFORM_BYTES = SECTION_2D_UNIFORM_FLOATS * 4;
 /**
  * Max independently-anchored line partitions per channel in one pass.
  *
- * Spatial batching normally keeps this close to one.  The explicit 256-record
- * ceiling still bounds the shared dynamic-uniform allocation (520 KiB at the
- * WebGPU-guaranteed 256-byte stride) while accepting genuinely disjoint survey
- * features instead of making the old 32-record implementation throw midway
- * through a render submission.
+ * Spatial batching normally keeps this close to one. The per-channel ceiling bounds the
+ * shared dynamic-uniform allocation while accommodating disjoint survey features.
  */
 export const SECTION_2D_MAX_LINE_PARTITIONS = 256;
 
@@ -104,15 +101,16 @@ export const SECTION_2D_UNIFORM_SLOT_INDEX = {
   centreline: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 5,
   clashBox: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 6,
   roads: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 7,
+  trees: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 8,
   /** The cut caps of the cutting planes beyond the first (#7545): one record per plane, after every line range. */
-  extraCap: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 8,
+  extraCap: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 9,
 } as const;
 
 /** Caps beyond the first: one per extra plane (`MAX_EXTRA_CLIP_PLANES`) and one per section-box face (#8696). */
 export const SECTION_2D_MAX_EXTRA_CAPS = 7 + 6;
 
 /** One cap record, a partition range for every line family, and a cap record per extra plane. */
-export const SECTION_2D_UNIFORM_SLOT_COUNT = 1 + SECTION_2D_MAX_LINE_PARTITIONS * 8 + SECTION_2D_MAX_EXTRA_CAPS;
+export const SECTION_2D_UNIFORM_SLOT_COUNT = SECTION_2D_UNIFORM_SLOT_INDEX.extraCap + SECTION_2D_MAX_EXTRA_CAPS;
 
 /**
  * Byte stride between uniform slots for `device`.

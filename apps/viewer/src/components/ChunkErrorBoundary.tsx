@@ -66,6 +66,7 @@ const CHUNK_LABEL_KEYS = {
   'Clash panel': 'clashPanel.title',
   'Linked records panel': 'semantic.title',
   'Appearance panel': 'viewerShell.chunkLabel.appearancePanel',
+  'Parameter panel': 'viewerShell.chunkLabel.parameterPanel',
   'Charts panel': 'viewerShell.chunkLabel.chartsPanel',
   'Solar analysis': 'solarAnalysis.title',
   'Environment panel': 'viewportLighting.sunSkyPanel.header.title',

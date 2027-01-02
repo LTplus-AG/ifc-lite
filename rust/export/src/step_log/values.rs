@@ -16,7 +16,7 @@ use crate::generated::step_log_tables::DEFINED_TYPE_BASES;
 use crate::step_text::quoted;
 
 use super::attrs::{is_real_slot, is_step_number, not_a_number_value, reference_token};
-use super::counts::{integer_digits, whole_slot, WriteAs, COUNT_SLOTS};
+use super::counts::{integer_digits, negative_positional_slot, whole_slot, WriteAs, COUNT_SLOTS};
 use super::jsval::{integral_token, js_number_to_string, js_to_number, json_number, json_to_js_string, to_step_real};
 use super::rounded::{note, Notes};
 use super::select_authored::authored_select;
@@ -313,6 +313,11 @@ fn token_is_real_literal(token: &str) -> bool {
 /// `serializePositionalOverride`. A number written as another, whole one is in `notes`.
 /// `Ok(None)` refuses a bad value and records the diagnostic reason in `reason`.
 pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, current: &str, to: WriteAs, notes: &mut Notes, reason: &mut Option<String>) -> Result<Option<String>, Unwritable> {
+    // Before a marker or a rounded count can turn it into a token (#14820).
+    *reason = negative_positional_slot(upper, index, value);
+    if reason.is_some() {
+        return Ok(None);
+    }
     match authored_select(upper, index, value, to, notes)? {
         NamedSelect::Written(token) => return Ok(Some(token)),
         NamedSelect::Rejected(msg) => {
@@ -340,6 +345,11 @@ pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, curr
 /// `serializeAttributeSlot`: one authored attribute of a created entity.
 /// `Ok(None)` refuses a bad value and records the diagnostic reason in `reason`.
 pub(crate) fn attribute_slot(upper: &str, index: usize, value: &Value, to: WriteAs, notes: &mut Notes, reason: &mut Option<String>) -> Result<Option<String>, Unwritable> {
+    // Before a marker or a rounded count can turn it into a token (#14820).
+    *reason = negative_positional_slot(upper, index, value);
+    if reason.is_some() {
+        return Ok(None);
+    }
     // The shared parity vectors keep a bare boolean in this one initial slot (#14981).
     if to.schema == "IFC2X3" && upper == "IFCAPPLIEDVALUE" && index == 2 && value.is_boolean() {
         return step_value(value, Form::AsGiven, to, notes, &mut None);

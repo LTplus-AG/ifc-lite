@@ -11,7 +11,7 @@ import type { SectionPlaneConfig, Vec3 } from './types.js';
 import { getAxisNormal, getProjectionAxes } from './math.js';
 
 /** `sum |dir_i * p_i|` over vertex `index`'s stored (LOCAL) coordinates: the magnitude behind `dot(p, dir)`'s noise. */
-export function along(positions: Float32Array, index: number, dir: Vec3): number {
+function along(positions: Float32Array, index: number, dir: Vec3): number {
   const b = index * 3;
   return Math.abs(dir.x * positions[b]) + Math.abs(dir.y * positions[b + 1]) + Math.abs(dir.z * positions[b + 2]);
 }

@@ -24,6 +24,11 @@ pub use batch_subtract::BatchSubtract;
 mod capped_host;
 pub(crate) use capped_host::subtract_from_capped;
 
+mod flush_or_corners;
+
+mod fine_grid;
+pub(crate) use fine_grid::{folds_on_grid, subtract_on_fine_grid};
+
 mod solid_boolean;
 pub use solid_boolean::{subtract_solids, union_solids, SolidBooleanFailure};
 
@@ -52,8 +57,8 @@ pub(crate) fn snap(c: f64) -> f64 {
 // split out of this module when #3353 made it a boolean-wide concern rather
 // than a subtraction-only one, and this module was at its size budget.
 use super::plane_weld::{
-    promote_cutter_verts_onto_host_faces, promote_operands_mutually,
-    promote_subtract_cutter_onto_host_faces,
+    promote_cutter_verts_onto_host_faces, promote_operand_onto_host_faces,
+    promote_operands_mutually, promote_subtract_cutter_onto_host_faces,
 };
 
 /// `Mesh` → the kernel's triangle list (f32 → f64, snapped to the reconcile
@@ -203,14 +208,15 @@ pub fn subtract(host: &Mesh, cutter: &Mesh) -> Mesh {
 /// on conformity. The third element says whether the arrangement conformed.
 ///
 /// `opening` picks the weld: an opening cutter takes the guarded subtract weld
-/// (#6940), an `IfcBooleanResult` operand the plain one, as before #6940.
+/// (#6940), an `IfcBooleanResult` operand the plain one, as before #6940, after
+/// whole flush faces where that is the less torn cut ([`flush_or_corners`]).
 pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) -> (Mesh, bool, bool) {
     #[cfg(feature = "csg_capture")]
     crate::csg_capture::record_single(host, cutter, opening);
     if super::budget::tripped() { return (Mesh::new(), false, false); }
     let h = orient_outward(mesh_to_tris(host));
     let mut c = mesh_to_tris(cutter);
-    let weld = if opening { promote_subtract_cutter_onto_host_faces } else { promote_cutter_verts_onto_host_faces };
+    let weld = if opening { promote_subtract_cutter_onto_host_faces } else { promote_operand_onto_host_faces };
     weld(&mut c, &h);
     if super::budget::tripped() { return (Mesh::new(), false, false); }
     // Count the same snapped, welded boxes the arrangement will intersect.
@@ -219,7 +225,8 @@ pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) ->
     }
     let c = orient_outward(c);
     let (tris, changed, conforming) = difference_all_lenient_with_conformity(&h, &[&c]);
-    (tris_to_mesh_without_plane_tags(&tris), changed, conforming)
+    let cut = (tris_to_mesh_without_plane_tags(&tris), changed, conforming);
+    if opening { cut } else { flush_or_corners::less_torn(&h, cutter, &c, cut) }
 }
 
 /// `host − (∪ cutters)` as a `Mesh` — the batched void-group subtract.
@@ -300,7 +307,7 @@ fn cutters_on_host(h: &[Tri], cutters: &[&Mesh], opening: bool, scale: f64) -> O
         if opening {
             promote_subtract_cutter_onto_host_faces(&mut c, h);
         } else {
-            promote_cutter_verts_onto_host_faces(&mut c, h);
+            promote_operand_onto_host_faces(&mut c, h);
         }
         if super::budget::tripped() {
             return None;

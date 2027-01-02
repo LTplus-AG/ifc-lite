@@ -107,8 +107,8 @@ export function lengthConversion(unit: UnitRecord): 'ratio' | 'unsupported' | un
 /**
  * The SI scale of a conversion factor's UnitComponent: an IfcSIUnit, or an IfcConversionBasedUnit of the same type (a
  * chain of 66 FOOT, a minute of 1/60 DEGREE), followed by its own factor. A length is read by its name first; angles
- * have no name table. `undefined` for anything else and for a chain past the cap; 0 when a unit of the chain has an
- * unusable factor ({@link conversionValue}).
+ * have no name table. `undefined` for a chain that ends anywhere else, loops or passes the cap; 0 when a unit of the
+ * chain has an unusable factor ({@link conversionValue}).
  */
 function componentScale(
   read: UnitRecordReader, measure: UnitRecord | undefined, unitType: GeometryUnitType, onUnknownPrefix: UnknownPrefixSink, depth = 0,
@@ -117,8 +117,8 @@ function componentScale(
   const id = referenceAt(measure, 1);
   const unit = read(id);
   if (id !== undefined && unit?.type === 'IFCSIUNIT') {
-    // An angle in a prefixed SI unit of another kind keeps its value.
-    return isLength || enumAt(unit, 1) === unitType
+    // An SI unit of another kind is not followed: refused for a length, ignored for an angle.
+    return enumAt(unit, 1) === unitType
       ? siPrefixScale(enumAt(unit, 2), prefix => onUnknownPrefix(prefix, id)) : undefined;
   }
   if (!unit) return undefined;
@@ -139,14 +139,18 @@ function componentScale(
 
 /**
  * The SI scale of the `IfcMeasureWithUnit` that `factorRef` names, or `undefined` when it is unusable: its own value or
- * that of a unit its chain names is not a positive finite number, or the product is not. A component that cannot be
- * followed is taken as the SI base unit. An SI prefix that IFC does not define is left out and goes to `onUnknownPrefix`.
+ * that of a unit its chain names is not a positive finite number, or the product is not. `'unfollowed'` when a length is
+ * given in a unit that cannot be followed to metres (#15458); such an angle is taken as in radians. An SI prefix that
+ * IFC does not define is left out and goes to `onUnknownPrefix`.
  */
 export function conversionFactorScale(
   read: UnitRecordReader, factorRef: number, unitType: GeometryUnitType, onUnknownPrefix: UnknownPrefixSink,
-): number | undefined {
+): number | 'unfollowed' | undefined {
   const measure = read(factorRef);
   const value = conversionValue(measure);
-  const scale = value === 0 ? 0 : value * (componentScale(read, measure, unitType, onUnknownPrefix) ?? 1.0);
+  if (value === 0) return undefined;
+  const component = componentScale(read, measure, unitType, onUnknownPrefix);
+  if (component === undefined && unitType === 'LENGTHUNIT') return 'unfollowed';
+  const scale = value * (component ?? 1.0);
   return Number.isFinite(scale) && scale > 0 ? scale : undefined;
 }

@@ -105,6 +105,16 @@ pub struct ModelMetadata {
     /// `extractGeoreferencing` (issue #900).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub georeferencing: Option<Georeferencing>,
+    /// Metres per length unit of the later `IfcProject` the georeference
+    /// belongs to, when it is not `length_unit_scale` (#14634): the unit to
+    /// read the map conversion with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub georeferencing_length_unit_scale: Option<f64>,
+    /// The later `IfcProject` the georeference belongs to, when its units
+    /// cannot be read: the coordinate operation is dropped and its CRS kept,
+    /// or the site elevation is left out (#14634).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub georeferencing_units_refused: Option<u32>,
     /// Area unit scale to square metres when the first project declares
     /// AREAUNIT. Absent when undeclared or unreadable. A declared square
     /// metre is `1.0` with `area_unit_status` = `declared`.

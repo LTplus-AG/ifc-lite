@@ -99,25 +99,33 @@ pub(super) fn order(p: &ImplicitPoint, q: &ImplicitPoint) -> Ordering {
         Sign::Negative => Ordering::Less, Sign::Positive => Ordering::Greater, Sign::Zero => Ordering::Equal,
     }
 }
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn cmp_cached_pair(
-    p: &ImplicitPoint, piv: &interval::IvLam, pfix: &std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>,
-    q: &ImplicitPoint, qiv: &interval::IvLam, qfix: &std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>,
-) -> Ordering {
-    let s = interval::cmp_lex_from_lam_iv(piv, qiv)
-        .or_else(|| {
-            budget::note_escalation();
-            let lp = pfix.get_or_init(|| crate::kernel::fixed::cached_lambda(p));
-            let lq = qfix.get_or_init(|| crate::kernel::fixed::cached_lambda(q));
-            match (lp.as_ref(), lq.as_ref()) {
-                (Some(a), Some(b)) => crate::kernel::fixed::cmp_lex_from_lam(a, b)
-                    .or_else(|| crate::kernel::fixed::cmp_lex(p, q)),
-                _ => crate::kernel::fixed::cmp_lex(p, q),
-            }
-        })
-        .unwrap_or_else(|| crate::kernel::rational::cmp_lex(p, q));
-    match s {
-        Sign::Negative => Ordering::Less, Sign::Positive => Ordering::Greater, Sign::Zero => Ordering::Equal,
+/// Points beside the lambdas cached for them, compared by index: each
+/// comparison the sort links is then one small call in the engine.
+struct CachedPoints<'a> {
+    points: &'a [ImplicitPoint],
+    lams: &'a [interval::IvLam],
+    fixed: &'a [std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>],
+}
+impl CachedPoints<'_> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn cmp(&self, a: usize, b: usize) -> Ordering {
+        let (p, piv, pfix) = (&self.points[a], &self.lams[a], &self.fixed[a]);
+        let (q, qiv, qfix) = (&self.points[b], &self.lams[b], &self.fixed[b]);
+        let s = interval::cmp_lex_from_lam_iv(piv, qiv)
+            .or_else(|| {
+                budget::note_escalation();
+                let lp = pfix.get_or_init(|| crate::kernel::fixed::cached_lambda(p));
+                let lq = qfix.get_or_init(|| crate::kernel::fixed::cached_lambda(q));
+                match (lp.as_ref(), lq.as_ref()) {
+                    (Some(a), Some(b)) => crate::kernel::fixed::cmp_lex_from_lam(a, b)
+                        .or_else(|| crate::kernel::fixed::cmp_lex(p, q)),
+                    _ => crate::kernel::fixed::cmp_lex(p, q),
+                }
+            })
+            .unwrap_or_else(|| crate::kernel::rational::cmp_lex(p, q));
+        match s {
+            Sign::Negative => Ordering::Less, Sign::Positive => Ordering::Greater, Sign::Zero => Ordering::Equal,
+        }
     }
 }
 fn cmp_lam_iv_or_order(p: &ImplicitPoint, piv: &interval::IvLam, q: &ImplicitPoint, qiv: &interval::IvLam) -> Ordering {
@@ -141,11 +149,10 @@ fn canonical_cached(points: &mut Vec<ImplicitPoint>) -> Option<Vec<interval::IvL
     let mut idx: Vec<usize> = (0..n).collect();
     // Stable index sort using cached interval/fixed lambdas preserves the exact
     // total order and escalation discipline without recomputing TPI lambdas O(n log n) times.
-    idx.sort_by(|&a, &b| cmp_cached_pair(&points[a], &lams[a], &fixed[a], &points[b], &lams[b], &fixed[b]));
+    let cached = CachedPoints { points: points.as_slice(), lams: &lams, fixed: &fixed };
+    idx.sort_by(|&a, &b| cached.cmp(a, b));
     if budget::tripped() { return None; }
-    idx.dedup_by(|&mut a, &mut b| {
-        cmp_cached_pair(&points[a], &lams[a], &fixed[a], &points[b], &lams[b], &fixed[b]) == Ordering::Equal
-    });
+    idx.dedup_by(|&mut a, &mut b| cached.cmp(a, b) == Ordering::Equal);
     if budget::tripped() { return None; }
     let mut old_pts: Vec<Option<ImplicitPoint>> = points.drain(..).map(Some).collect();
     let mut out_lams = Vec::with_capacity(idx.len());

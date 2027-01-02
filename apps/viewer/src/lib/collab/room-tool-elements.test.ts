@@ -392,6 +392,12 @@ describe('someone else edits part of an add (#14700)', () => {
     state().mutationViews.get(MODEL)!.setAttribute(id, 'Name', 'Theirs');
     state().invalidateHistoryForEntity(MODEL, id);
   };
+  /** The first undo says that the newer step is gone, and only the second goes on to the older one (#14874). */
+  const undoOlderStep = () => {
+    const depth = state().undoStacks.get(MODEL)?.length;
+    state().undo(MODEL);
+    if (state().undoStacks.get(MODEL)?.length === depth) state().undo(MODEL);
+  };
 
   it('the undo step goes as a whole, never leaving the element without its placement', async () => {
     const room = await sharedRoom();
@@ -399,7 +405,7 @@ describe('someone else edits part of an add (#14700)', () => {
     const wall = added(add(state(), ELEMENTS[0]));
     const after = records(room, 'added');
     peerRenames(wall);
-    state().undo(MODEL);
+    undoOlderStep();
     // The next undo is the column before it: the wall and all its parts are still there.
     const left = records(room, 'added');
     assert.ok(collab.hasEntity(room.doc, pathForEntity(room.store, wall)!));
@@ -416,7 +422,7 @@ describe('someone else edits part of an add (#14700)', () => {
     const shape = refersTo(room.doc, pathForEntity(room.store, copy)!, 'Representation')!;
     const published = records(room, 'added');
     peerRenames(copy);
-    state().undo(MODEL);
+    undoOlderStep();
     const view = state().mutationViews.get(MODEL)!;
     assert.equal(view.getNewEntity(wall), null);
     assert.ok(view.getNewEntity(copy));
@@ -535,7 +541,8 @@ describe('an undo that cannot go through (#14700)', () => {
     state().mutationViews.get(MODEL)!.setAttribute(group, 'Name', 'Theirs');
     state().invalidateHistoryForEntity(MODEL, group);
     const before = picture(room);
-    state().undo(MODEL);
+    // On its own, the first undo says that the newer step is gone (#14874).
+    for (let press = 0; press < 2; press++) state().undo(MODEL);
     await settleRemesh();
     assert.deepEqual(picture(room), before);
     assert.match(said(messages).join(), /still uses the element.*Nothing was changed/);

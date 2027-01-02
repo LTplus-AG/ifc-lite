@@ -17,7 +17,7 @@ import { loadLcaDataset } from '@/lib/lca/dataset';
 import { readStoredLooks, storedLooks } from '@/lib/geometry-backing/stored-looks';
 import { drawnGeometry } from '@/lib/object-count';
 import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer, opaqueDrawnIds } from '@/lib/lca/impact-colours';
-import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
+import { assumedEqualShares, issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
 import { viewerOperation, emptySchema, type ViewerOperationContext } from './contract';
 import { metadata, checkpoint } from './analytics-common';
 import { invalidInput, stale, unavailable } from './refusals';
@@ -75,6 +75,7 @@ function state(matched: Matched, result: LcaResult) {
     canUndo: s.lcaOverrides.past.length > 0,
     canRedo: s.lcaOverrides.future.length > 0,
     totals: { gwp: total('gwp'), ubp21: total('ubp21'), pe: total('pe') },
+    assumedEqualShares: assumedEqualShares(result),
     incompleteRows: result.incompleteRows,
     gaps: Object.fromEntries(issueCounts(result)),
   };
@@ -95,6 +96,7 @@ function summary(matched: Matched) {
 
 const stateProperties = {
   dataset: { type: 'object' }, indicator: { type: 'string' }, coloursShown: { type: 'boolean' }, overrideCount: { type: 'integer' },
+  assumedEqualShares: { type: 'integer' },
   canUndo: { type: 'boolean' }, canRedo: { type: 'boolean' }, totals: { type: 'object' }, incompleteRows: { type: 'integer' }, gaps: { type: 'object' },
 };
 const outputOf = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -125,7 +127,7 @@ async function write(c: ViewerOperationContext, change: () => void, matched?: Ma
 }
 
 export const analyticsLcaOperations = [
-  viewerOperation(lca('lca.assess', 'Price the loaded models against the pinned KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.', ['read'], outputOf({ ...stateProperties, overrides: { type: 'array' }, materials: { type: 'array' } })),
+  viewerOperation(lca('lca.assess', 'Price the loaded models against the pinned KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts, uncalculated shares by reason and assumedEqualShares (calculated shares with assumed equal proportions).', ['read'], outputOf({ ...stateProperties, overrides: { type: 'array' }, materials: { type: 'array' } })),
     emptySchema, async (_, c) => summary(await match(c))),
 
   viewerOperation<{ indicator: Indicator }>(lca('lca.setIndicator', 'Choose the indicator the panel totals and colours by: GWP, UBP or primary energy.', ['configuration']), {

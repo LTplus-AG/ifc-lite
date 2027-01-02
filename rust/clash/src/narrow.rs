@@ -11,7 +11,7 @@ use crate::depth::{
     box_penetration, clearly_inside, contained_solid_is_buried, crossing_vertex_penetration,
     depth_clash_result,
 };
-use crate::narrow_scan::{compute_contact_bounds, scan_triangle_pairs, ScanSummary};
+use crate::narrow_scan::{compute_contact_bounds, scan_triangle_pairs_with_scratch, PairScratch, ScanSummary};
 use crate::shells::find_buried_shell_bounds;
 use crate::tri_mesh::TriMesh;
 use crate::vec3::{mid, Vec3};
@@ -58,6 +58,7 @@ pub struct NarrowResult {
 /// rule parameters; `report_touch` toggles face-contact reporting. Returns
 /// `None` when the pair is not a clash.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub fn test_pair(
     aabb_a: &Aabb,
     tri_a: &TriMesh,
@@ -67,6 +68,24 @@ pub fn test_pair(
     tolerance: f64,
     clearance: f64,
     report_touch: bool,
+) -> Option<NarrowResult> {
+    test_pair_with_scratch(
+        aabb_a, tri_a, aabb_b, tri_b, mode, tolerance, clearance, report_touch,
+        &mut PairScratch::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn test_pair_with_scratch(
+    aabb_a: &Aabb,
+    tri_a: &TriMesh,
+    aabb_b: &Aabb,
+    tri_b: &TriMesh,
+    mode: u8,
+    tolerance: f64,
+    clearance: f64,
+    report_touch: bool,
+    scratch: &mut PairScratch,
 ) -> Option<NarrowResult> {
     let is_clearance = mode == 1;
     let margin = tolerance.max(if is_clearance { clearance } else { 0.0 });
@@ -81,7 +100,9 @@ pub fn test_pair(
     };
 
     let contained = aabb_contains(aabb_b, aabb_a) || aabb_contains(aabb_a, aabb_b);
-    let scan = scan_triangle_pairs(small, large, aabb_a.min, aabb_b.min, contained, tolerance, margin);
+    let scan = scan_triangle_pairs_with_scratch(
+        small, large, aabb_a.min, aabb_b.min, contained, tolerance, margin, scratch,
+    );
     let overlap = overlap_bounds(aabb_a, aabb_b);
     let contact_bounds = compute_contact_bounds(&scan, overlap);
 

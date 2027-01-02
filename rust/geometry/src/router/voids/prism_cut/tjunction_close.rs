@@ -44,14 +44,14 @@ pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
 /// different points: give both sides the same points (#14552). Consolidation
 /// can leave this around round openings. Accepted only if every edge is then
 /// paired, at f32 precision and on the audit lattice.
-fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
+pub(super) fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     let ledgers = |mesh: &Mesh| {
         [VertexKey::BitsZeroFolded, LATTICE].map(|key| EdgeLedger::build(mesh, key, Degenerate::SkipTriangle))
     };
     if !ledgers(cut).iter().all(|ledger| ledger.multiplicity_defects().is_clean()) {
         return None;
     }
-    let mut closed = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, VertexKey::BitsZeroFolded, None, MAX_SPLIT_PAIRS)?;
+    let mut closed = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, VertexKey::BitsZeroFolded, None, MAX_SPLIT_PAIRS, false)?;
     // Two of the points can lie closer together than the kernel's grid.
     if closed.needs_degenerate_cleanup() {
         closed = super::stored_seam::collapse_short_edge(closed, host)?;
@@ -60,9 +60,9 @@ fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
 }
 
 fn close_welded_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
-    let welded = dedup_cut_vertices_within(cut, host, true);
+    let welded = dedup_cut_vertices_within(cut, host, true, f64::INFINITY);
     let tol = weld_tolerance(&welded, host, &vec![true; welded.positions.len() / 3], true);
-    let closed = close_t_junctions(&welded, tol, LATTICE, None, usize::MAX)?;
+    let closed = close_t_junctions(&welded, tol, LATTICE, None, usize::MAX, false)?;
     if !closed_and_consistently_wound(&closed) { return None; }
     // The split moves nothing; the weld moves each vertex by at most `tol`, so
     // the enclosed volume can move by at most `tol` times the surface area.
@@ -82,7 +82,7 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
         return None;
     }
     let mut fans = Vec::new();
-    let mut repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact, Some(&mut fans), usize::MAX)?;
+    let mut repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact, Some(&mut fans), usize::MAX, false)?;
     let before_exact = EdgeLedger::build(cut, exact, Degenerate::SkipTriangle);
     let conflicts = |mesh: &Mesh| {
         super::seam_face::Conflicts::between(mesh, [(exact, &before_exact), (grid, &before)])
@@ -95,6 +95,27 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     if !repaired.needs_degenerate_cleanup() { return Some(repaired); }
     let finished = super::stored_seam::finish(repaired, host)?;
     conflicts(&finished)?.is_empty().then_some(finished)
+}
+
+/// Close the seams the boolean-operand hygiene leaves in a host: it drops a
+/// cap sliver at a nearly collinear outline point the side faces keep, so the
+/// cap spans two side edges with one (#14136). No vertex moves. `None` when
+/// the mesh has no such seam or would stay open anywhere.
+///
+/// Wall layers that touch each have such a seam in the shared plane, their
+/// corners a rounding step apart. Taking the neighbour's corner as well turns
+/// a piece inside out, so the second pass keeps to each edge's own points.
+#[cfg_attr(target_arch = "wasm32", cold)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::router::voids) fn close_dropped_slivers(mesh: &Mesh) -> Option<Mesh> {
+    let exact = VertexKey::BitsZeroFolded;
+    if EdgeLedger::build(mesh, exact, Degenerate::SkipEdge).directed_closed() {
+        return None;
+    }
+    [false, true].into_iter().find_map(|own_points| {
+        close_t_junctions(mesh, crate::kernel::mesh_bridge::SNAP_GRID, exact, None, usize::MAX, own_points)
+            .filter(|closed| EdgeLedger::build(closed, exact, Degenerate::SkipTriangle).directed_closed())
+    })
 }
 
 #[inline]
@@ -111,6 +132,7 @@ fn vertex_key(cut: &Mesh, lattice: VertexKey, i: u32) -> Key3 {
 }
 
 /// Candidate split points on open edge `(a, b)`, ordered along `a -> b`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn edge_split_hits(
     cut: &Mesh,
     a: u32,
@@ -144,8 +166,40 @@ fn edge_split_hits(
         hits.push((s, q));
     }
     // Deterministic: by position along the edge, then by index.
+    #[cfg(not(target_arch = "wasm32"))]
     hits.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+    #[cfg(target_arch = "wasm32")]
+    crate::router::voids::compact_sort_by(&mut hits, |x, y| {
+        x.0.total_cmp(&y.0).then(x.1.cmp(&y.1))
+    });
     hits.dedup_by(|x, y| vertex_key(cut, lattice, x.1) == vertex_key(cut, lattice, y.1));
+    hits
+}
+
+/// The hits at which the other side of the open edge `a -> b` is split: its
+/// unmatched edges, which run the other way, lead over them from `a` to `b`.
+/// Empty when they do not. A body that only touches this one shares no such edge.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn own_split_points(
+    cut: &Mesh,
+    ledger: &EdgeLedger,
+    lattice: VertexKey,
+    a: u32,
+    b: u32,
+    mut hits: Vec<(f64, u32)>,
+) -> Vec<(f64, u32)> {
+    let mut at = vertex_key(cut, lattice, a);
+    hits.retain(|&(_, q)| {
+        let next = vertex_key(cut, lattice, q);
+        let linked = ledger.net(at, next) < 0;
+        if linked {
+            at = next;
+        }
+        linked
+    });
+    if ledger.net(at, vertex_key(cut, lattice, b)) >= 0 {
+        hits.clear();
+    }
     hits
 }
 
@@ -185,13 +239,16 @@ fn append_split_attributes(closed: &mut Mesh, cut: &Mesh, attributes: Vec<(u32, 
 /// Split open edges at existing endpoints within `tol`. After a weld, ignore
 /// its endpoint band; on the exact keys even a very short sub-edge is real.
 /// Callers certify the resulting boundary in its original frame. Every open edge
-/// is compared with every endpoint; above `max_pairs` nothing is done.
-fn close_t_junctions(
+/// is compared with every endpoint; above `max_pairs` nothing is done. With
+/// `own_points` an edge is split only at its [`own_split_points`].
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn close_t_junctions(
     cut: &Mesh,
     tol: f64,
     lattice: VertexKey,
     mut fans: Option<&mut Vec<std::ops::Range<usize>>>,
     max_pairs: usize,
+    own_points: bool,
 ) -> Option<Mesh> {
     let exact = lattice == VertexKey::BitsZeroFolded;
     let end_tol = if exact { 0.0 } else { tol };
@@ -234,7 +291,10 @@ fn close_t_junctions(
             if !open(a, b) {
                 continue;
             }
-            let hits = edge_split_hits(cut, a, b, &candidates, tol, end_tol, lattice);
+            let mut hits = edge_split_hits(cut, a, b, &candidates, tol, end_tol, lattice);
+            if own_points {
+                hits = own_split_points(cut, &ledger, lattice, a, b, hits);
+            }
             if !hits.is_empty() {
                 if exact && !subdivision_faces_forward(cut, a, b, t[(e + 2) % 3], &hits) {
                     return None;

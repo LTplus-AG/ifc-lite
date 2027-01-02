@@ -130,6 +130,12 @@ export interface GeoreferenceInfo {
   ifcxPaths?: string[];
   // Computed transformation matrix (4x4) from local to world coordinates
   transformMatrix?: number[];
+  /**
+   * Metres per length unit of the IfcProject the georeference belongs to, only when that is a later project of the
+   * file whose unit is not the file's (#14634); `null` when its unit cannot be read, and the operation was dropped
+   * (see `georeferenceLengthUnitScale`).
+   */
+  projectLengthUnitScale?: number | null;
 }
 
 /**

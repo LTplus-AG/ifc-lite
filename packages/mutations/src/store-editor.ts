@@ -311,6 +311,9 @@ export class StoreEditor {
     return sourceEntityData(this.store, expressId);
   }
 
+  /** One rebuilt room record for read-only integrity checks. */
+  getSharedEntityRecord(expressId: number): { readonly type: string; readonly attributes: readonly unknown[] } | null { return this.store.sharedFile?.records.get(expressId) ?? null; }
+
   isForStore(store: IfcDataStore): boolean {
     return this.store === store;
   }

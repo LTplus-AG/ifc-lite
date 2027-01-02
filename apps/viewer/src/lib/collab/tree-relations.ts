@@ -13,7 +13,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { attributeNamesForStore } from './schema-attribute-names';
 
 const CONTAINMENT = 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
-const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
+export const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
   [CONTAINMENT]: ['RelatingStructure', 'RelatedElements'],
   IFCRELAGGREGATES: ['RelatingObject', 'RelatedObjects'],
   IFCRELNESTS: ['RelatingObject', 'RelatedObjects'],

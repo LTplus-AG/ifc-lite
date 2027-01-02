@@ -262,21 +262,31 @@ impl<'s> Chunker<'s> {
         self.norm.reserve(mesh.normals.len() * 4);
         self.idx.reserve(mesh.indices.len() * 4);
 
+        const BATCH_VERTS: usize = 256;
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
-        for p in mesh.positions.chunks_exact(3) {
-            let mut vbuf = [0u8; 12];
-            for k in 0..3 {
-                let baked = (p[k] as f64 + vertex_offset[k]) as f32;
-                vbuf[k * 4..k * 4 + 4].copy_from_slice(&baked.to_le_bytes());
-                if baked < min[k] {
-                    min[k] = baked;
+        let mut batch = [0.0f32; BATCH_VERTS * 3];
+        let zero_offset = vertex_offset.map(f64::to_bits) == [0u64; 3];
+        for verts in mesh.positions.chunks(BATCH_VERTS * 3) {
+            let mut n = 0usize;
+            for p in verts.chunks_exact(3) {
+                for k in 0..3 {
+                    let baked = if zero_offset {
+                        p[k] + 0.0f32
+                    } else {
+                        (p[k] as f64 + vertex_offset[k]) as f32
+                    };
+                    batch[n + k] = baked;
+                    if baked < min[k] {
+                        min[k] = baked;
+                    }
+                    if baked > max[k] {
+                        max[k] = baked;
+                    }
                 }
-                if baked > max[k] {
-                    max[k] = baked;
-                }
+                n += 3;
             }
-            self.pos.extend_from_slice(&vbuf);
+            self.pos.extend_from_slice(bytemuck::cast_slice::<f32, u8>(&batch[..n]));
         }
         self.norm.extend_from_slice(bytemuck::cast_slice::<f32, u8>(mesh.normals));
         self.idx.extend_from_slice(bytemuck::cast_slice::<u32, u8>(mesh.indices));
@@ -284,6 +294,7 @@ impl<'s> Chunker<'s> {
     }
 
     pub(super) fn write_mesh_quantized(&mut self, mesh: &MeshView) -> WrittenMeshQuantized {
+        const BATCH_VERTS: usize = 256;
         let nverts = (mesh.positions.len() / 3) as u32;
         self.maybe_flush(nverts as usize * 16 + mesh.indices.len() * 4);
         let bv = self.bv_base();
@@ -293,40 +304,50 @@ impl<'s> Chunker<'s> {
         let pos_off = self.pos.len() as u32;
         let mut qmin = [i16::MAX; 3];
         let mut qmax = [i16::MIN; 3];
-        for p in mesh.positions.chunks_exact(3) {
-            let mut vbuf = [0u8; 8];
-            for k in 0..3 {
-                let n = ((p[k] as f64 - center[k]) / half[k]).clamp(-1.0, 1.0);
-                let q = (n * 32767.0).round() as i16;
-                vbuf[k * 2..k * 2 + 2].copy_from_slice(&q.to_le_bytes());
-                qmin[k] = qmin[k].min(q);
-                qmax[k] = qmax[k].max(q);
+        let mut qbatch = [0i16; BATCH_VERTS * 4];
+        for verts in mesh.positions.chunks(BATCH_VERTS * 3) {
+            let mut n = 0usize;
+            for p in verts.chunks_exact(3) {
+                for k in 0..3 {
+                    let norm = ((p[k] as f64 - center[k]) / half[k]).clamp(-1.0, 1.0);
+                    let q = (norm * 32767.0).round() as i16;
+                    qbatch[n + k] = q;
+                    qmin[k] = qmin[k].min(q);
+                    qmax[k] = qmax[k].max(q);
+                }
+                n += 4; // 4th lane stays 0 (8-byte stride pad)
             }
-            self.pos.extend_from_slice(&vbuf);
+            self.pos.extend_from_slice(bytemuck::cast_slice::<i16, u8>(&qbatch[..n]));
         }
 
         self.norm.reserve(nverts as usize * 8);
         let norm_off = self.norm.len() as u32;
-        for nrm in mesh.normals.chunks_exact(3) {
-            let mut v = [nrm[0] as f64 * half[0], nrm[1] as f64 * half[1], nrm[2] as f64 * half[2]];
-            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-            if len > 0.0 {
-                v = [v[0] / len, v[1] / len, v[2] / len];
+        for norms in mesh.normals.chunks(BATCH_VERTS * 3) {
+            let mut n = 0usize;
+            for nrm in norms.chunks_exact(3) {
+                let mut v = [nrm[0] as f64 * half[0], nrm[1] as f64 * half[1], nrm[2] as f64 * half[2]];
+                let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if len > 0.0 {
+                    v = [v[0] / len, v[1] / len, v[2] / len];
+                }
+                for (k, c) in v.into_iter().enumerate() {
+                    qbatch[n + k] = (c.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+                }
+                n += 4;
             }
-            let mut vbuf = [0u8; 8];
-            for (k, c) in v.into_iter().enumerate() {
-                let q = (c.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-                vbuf[k * 2..k * 2 + 2].copy_from_slice(&q.to_le_bytes());
-            }
-            self.norm.extend_from_slice(&vbuf);
+            self.norm.extend_from_slice(bytemuck::cast_slice::<i16, u8>(&qbatch[..n]));
         }
 
         let small_indices = indices_fit_u16(nverts);
         let idx_off = self.idx.len() as u32;
         self.idx.reserve(mesh.indices.len() * if small_indices { 2 } else { 4 } + 3);
         if small_indices {
-            for &i in mesh.indices {
-                self.idx.extend_from_slice(&(i as u16).to_le_bytes());
+            let mut ibatch = [0u16; 1024];
+            for chunk in mesh.indices.chunks(ibatch.len()) {
+                for (dst, &i) in ibatch.iter_mut().zip(chunk) {
+                    *dst = i as u16;
+                }
+                self.idx.extend_from_slice(bytemuck::cast_slice::<u16, u8>(&ibatch[..chunk.len()]));
             }
         } else {
             self.idx.extend_from_slice(bytemuck::cast_slice::<u32, u8>(mesh.indices));

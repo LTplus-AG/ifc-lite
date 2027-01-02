@@ -33,6 +33,12 @@ fn overrides(
     let mut named: Vec<(usize, String, bool)> = Vec::new();
     let mut refused = Vec::new();
     for (name, value) in pass.attribute_edits(id).unwrap_or(&[]) {
+        if let Some(reason) = pass.overlay.retypes.get(&id).filter(|_| name == "PredefinedType")
+            .and_then(|(class, _)| super::retype::rejected_choice(pass.schema, class, value))
+        {
+            refused.push(format!("entity #{id}: attribute {name} not written - {reason}"));
+            continue;
+        }
         match names.iter().position(|n| n == name) {
             Some(index) => named.push((index, value.clone(), pass.text_edits.contains(&(id, name.clone())))),
             None => refused.push(format!("entity #{id}: attribute {name} not written - {}", no_such_attribute(value, upper, pass.schema))),
@@ -104,11 +110,19 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
             pass.warnings.push(format!("entity #{id}: attribute {name} not written - {msg}"));
         }
         if let Some((new_type, predefined)) = &retype {
+            if let Some(reason) = predefined.as_deref().and_then(|p| super::retype::rejected_class_choice(pass.schema, new_type, p)) {
+                pass.warnings.push(format!("entity #{id}: attribute PredefinedType not written - {reason}"));
+            }
             tokens = retype_tokens(&tokens, &entity.entity_type, new_type, predefined.as_deref(), pass.schema).0;
             rounded = rounded.retyped(&record_upper, &upper, pass.schema);
         }
         let mut args_text = tokens.join(",");
         let mut positionals = pass.overlay.positionals(id).to_vec();
+        if let Some((class, _)) = &retype {
+            let (kept, refused) = super::retype::positionals_after(pass.schema, class, &positionals);
+            pass.warnings.extend(refused.into_iter().map(|reason| format!("entity #{id}: attribute PredefinedType not written - {reason}")));
+            positionals = kept.into_owned();
+        }
         if let Some(value) = pass.overlay_type_owned.iter().find(|(e, _)| *e == id).map(|(_, v)| v.clone()) {
             let pset_slot = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
             match positionals.iter_mut().find(|(i, _)| *i == pset_slot) {

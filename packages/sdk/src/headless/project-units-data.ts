@@ -355,3 +355,18 @@ export function createOwningProjectResolver(
     return owner;
   };
 }
+
+/**
+ * {@link createOwningProjectResolver} for a caller that must also tell an object of the one project a session left from
+ * an object of none: that walk answers nothing for a single project, so the ones of the file count too. A deleted
+ * project is never the answer, because its relationships are no longer followed (#14634).
+ */
+export function createSessionProjectResolver(
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+  projects: readonly number[],
+): (entityId: number, baseId: number) => number | undefined {
+  // @raw-entity-enumeration-ok the projects of the file only raise the count; the live relationships give the answer
+  const inFile = store.entityIndex?.byType.get('IFCPROJECT') ?? [];
+  return createOwningProjectResolver(store, view, [...new Set([...inFile, ...projects])]);
+}

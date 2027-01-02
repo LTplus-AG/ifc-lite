@@ -361,11 +361,11 @@ pub(crate) fn apply_record_edits(
     text_edit: &dyn Fn(&str) -> bool,
     warnings: &mut Vec<String>,
 ) -> Result<(String, Delivery), super::values::Unwritable> {
-    let RecordEdits { retype, named, positionals, authored } = edits;
+    let (named, positionals) = super::retype::filter_after_retype(id, to.schema, &edits, warnings);
     let mut out = text.to_string();
-    let mut delivery = Delivery { rounded: authored, ..Default::default() };
+    let mut delivery = Delivery { rounded: edits.authored, ..Default::default() };
     let mut working = record_type.to_string();
-    if let Some((new_type, predefined)) = retype {
+    if let Some((new_type, predefined)) = edits.retype {
         let retyped = super::retype::retype_line(&out, record_type, new_type, predefined.as_deref(), to.schema);
         delivery.retyped = retyped != out;
         out = retyped;
@@ -373,19 +373,19 @@ pub(crate) fn apply_record_edits(
         delivery.rounded = delivery.rounded.retyped(record_type, &working, to.schema);
     }
     if !named.is_empty() {
-        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, to, text_edit, &mut delivery.rounded);
+        let (edited, rejected) = super::attrs::apply_named(&out, &working, &named, to, text_edit, &mut delivery.rounded);
         warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));
         delivery.attributed = edited != out;
         out = edited;
     }
     if !positionals.is_empty() {
-        let (edited, rejected) = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded);
+        let (edited, rejected) = super::attrs::apply_positional(&out, &working, &positionals, to, &mut delivery.rounded);
         warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));
         delivery.positional = edited != out;
         out = edited;
     }
     delivery.rounded.refuse_unwritable()?;
-    let requested = retype.is_some() || !named.is_empty() || !positionals.is_empty();
+    let requested = edits.retype.is_some() || !named.is_empty() || !positionals.is_empty();
     if requested && !delivery.attributed && !delivery.retyped && !delivery.positional && !super::attrs::argument_list_scans(text) {
         warnings.push(unreadable_warning(id, record_type));
     }

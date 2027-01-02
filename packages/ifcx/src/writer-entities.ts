@@ -3,10 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import {
+  resolvePredefinedTypeChoice,
   resolveSchemaEntityAttributeNames,
   IFC_ENTITY_NAMES, IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum,
 } from '@ifc-lite/data';
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
+import type { IfcxSchema } from './types.js';
 import type { IfcxExportData } from './writer.js';
 
 export interface WriterEntity {
@@ -15,6 +17,8 @@ export interface WriterEntity {
   globalId: string;
   name: string;
   description: string;
+  predefinedType?: string;
+  classLabel?: { name: 'ObjectType' | 'ElementType'; value: string };
 }
 
 // Creation payloads and positional edits use STEP tokens. A literal marker
@@ -32,13 +36,16 @@ function applyAttributes(
   type: string,
   view: MutablePropertyView,
   created: NewEntity | null | undefined,
+  schemaVersion: IfcxExportData['schemaVersion'],
+  warnings?: string[],
 ): void {
   const id = row.expressId;
   // StoreEditor binds the model's schema to the view. Older unbound views
   // have no model layout, so keep the writer's IFC4-first default for them.
-  const slots = view.getAttributeSlotNames?.(id) ?? resolveSchemaEntityAttributeNames(type, 'IFC4');
+  const slots = view.getAttributeSlotNames?.(id) ?? resolveSchemaEntityAttributeNames(type, schemaVersion ?? 'IFC4');
   const named = view.getAttributeMutationsForEntity?.(id);
   const positional = view.getPositionalMutationsForEntity?.(id);
+  const typeMut = view.getEntityTypeMutation?.(id);
   const read = (field: 'GlobalId' | 'Name' | 'Description', original: string): string => {
     const slot = slots?.indexOf(field) ?? -1;
     if (slot >= 0 && positional?.has(slot)) return slotText(positional.get(slot));
@@ -51,10 +58,56 @@ function applyAttributes(
   row.globalId = read('GlobalId', row.globalId);
   row.name = read('Name', row.name);
   row.description = read('Description', row.description);
+  // An explicit label edit wins over the free text of a class choice, as in STEP (#15380).
+  const classLabel = (name: 'ObjectType' | 'ElementType', label: string): string | undefined => {
+    const slot = slots?.indexOf(name) ?? -1;
+    if (slot >= 0 && positional?.has(slot)) return slotText(positional.get(slot)) || undefined;
+    const edit = named?.find(change => change.name === name);
+    if (!edit) return label;
+    return edit.value === '$' ? undefined : edit.value || undefined;
+  };
+  const predefinedSlot = slots?.indexOf('PredefinedType') ?? -1;
+  // In the order STEP tries them: a refused value leaves the choice to the next one.
+  const edits: Array<{ raw: string | null; kind: 'class' | 'named' | 'positional' | 'source' }> = [];
+  if (predefinedSlot >= 0 && positional?.has(predefinedSlot)) {
+    const val = positional.get(predefinedSlot);
+    edits.push({ raw: val === null || val === undefined ? null : typeof val === 'string' ? val : JSON.stringify(val), kind: 'positional' });
+  }
+  const edit = named?.find(change => change.name === 'PredefinedType');
+  if (typeMut?.predefinedType) edits.push({ raw: typeMut.predefinedType, kind: 'class' });
+  else if (edit) edits.push({ raw: edit.value, kind: 'named' });
+  const authored = created && predefinedSlot >= 0
+    ? created.attributes[resolveSchemaEntityAttributeNames(created.type, schemaVersion ?? 'IFC4')?.indexOf('PredefinedType') ?? -1] : undefined;
+  if (typeof authored === 'string') edits.push({ raw: authored, kind: 'source' });
+  for (const { raw, kind } of edits) {
+    const res = resolvePredefinedTypeChoice(type, raw, kind, schemaVersion);
+    if (res.warning) {
+      warnings?.push(`entity #${id}: attribute PredefinedType not written - ${res.warning}`);
+      continue;
+    }
+    if (res.predefinedType) row.predefinedType = res.predefinedType;
+    const name = res.objectTypeAttribute;
+    if (name && res.objectType !== undefined) {
+      const value = classLabel(name, res.objectType);
+      if (value !== undefined) row.classLabel = { name, value };
+    }
+    break;
+  }
+}
+
+/** Inline schemas of the root attributes that the imported `prop@v5a.ifcx` does not declare, as in the IFC5 export (#15115, #15380). */
+export function rootAttributeSchemas(rows: readonly WriterEntity[]): Record<string, IfcxSchema> {
+  const declare = (name: string): Record<string, IfcxSchema> =>
+    ({ [`bsi::ifc::prop::${name}`]: { value: { dataType: 'String', optional: true } } });
+  return {
+    ...(rows.some(row => row.predefinedType !== undefined) && declare('PredefinedType')),
+    ...(rows.some(row => row.classLabel?.name === 'ObjectType') && declare('ObjectType')),
+    ...(rows.some(row => row.classLabel?.name === 'ElementType') && declare('ElementType')),
+  };
 }
 
 /** One IFCX writer domain: source rows plus the live overlay's creates, minus tombstones. */
-export function writerEntities(data: IfcxExportData, applyMutations: boolean): WriterEntity[] {
+export function writerEntities(data: IfcxExportData, applyMutations: boolean, warnings?: string[]): WriterEntity[] {
   const { entities, strings } = data;
   // Older integrations supply property-only view shims. They still edit
   // properties, but have no entity-membership API to apply here.
@@ -105,7 +158,7 @@ export function writerEntities(data: IfcxExportData, applyMutations: boolean): W
       description: row === undefined ? '' : strings?.get(entities.description[row]) ?? '',
     };
     if (view && (created || !edited || edited.has(entity.expressId))) {
-      applyAttributes(output, entity.type, view, created);
+      applyAttributes(output, entity.type, view, created, data.schemaVersion, warnings);
     }
     result.push(output);
   }

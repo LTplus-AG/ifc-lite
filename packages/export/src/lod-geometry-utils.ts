@@ -32,6 +32,10 @@ export function vec3(x: number, y: number, z: number): Vec3 {
   return [x, y, z];
 }
 
+export function finiteVec3(x: number, y: number, z: number): Vec3 | null {
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? [x, y, z] : null;
+}
+
 function vec3Dot(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
@@ -109,6 +113,11 @@ export function aabbFromPoints(points: Vec3[]): { min: Vec3; max: Vec3 } {
     maxY = Math.max(maxY, p[1]);
     maxZ = Math.max(maxZ, p[2]);
   }
-  if (!Number.isFinite(minX)) return { min: [0, 0, 0], max: [0, 0, 0] };
+  if (
+    !Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(minZ)
+    || !Number.isFinite(maxX) || !Number.isFinite(maxY) || !Number.isFinite(maxZ)
+  ) {
+    return { min: [0, 0, 0], max: [0, 0, 0] };
+  }
   return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
 }

@@ -38,6 +38,7 @@ import {
   parseHeaderFiles,
 } from './reader-markup.js';
 import { parseViewpoints } from './reader-viewpoints.js';
+import { isXsdInt } from './numeric.js';
 
 /**
  * Parse a BCF file (.bcfzip) into a BCFProject
@@ -286,8 +287,8 @@ async function readTopic(
     topicStatus,
     priority,
     // Preserve integer parsing: accepting fractions makes re-export throw.
-    // Guard malformed/overflowed tokens instead of storing NaN/Infinity (#3961).
-    index: Number.isFinite(parsedIndex) ? parsedIndex : undefined,
+    // Drop malformed or over-32-bit tokens the writer could not store again (#3961, #15994).
+    index: isXsdInt(parsedIndex) ? parsedIndex : undefined,
     creationDate,
     creationAuthor,
     modifiedDate,

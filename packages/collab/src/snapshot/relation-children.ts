@@ -14,19 +14,19 @@
 import { composeIfcx, IFCLITE_ATTR, resolveNodePaths, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 
 /** How a viewer writes a reference: the room path of what it refers to. */
-const REFERENCE = 'ifc-lite::entityPath';
+export const REFERENCE = 'ifc-lite::entityPath';
 
 /** The room paths a reference attribute, or a list of references, points at. */
-function referencePaths(value: unknown): string[] {
+export function referencePaths(value: unknown): string[] {
   return (Array.isArray(value) ? value : [value]).flatMap((item) => {
     const path = item && typeof item === 'object' ? (item as Record<string, unknown>)[REFERENCE] : undefined;
     return typeof path === 'string' ? [path] : [];
   });
 }
 
-const CONTAINMENT = 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
+export const CONTAINMENT = 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
 /** The attributes naming the parent and its children, by upper-case class: the room spells a class as it was sent. */
-const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
+export const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
   [CONTAINMENT]: ['RelatingStructure', 'RelatedElements'],
   IFCRELAGGREGATES: ['RelatingObject', 'RelatedObjects'],
   IFCRELNESTS: ['RelatingObject', 'RelatedObjects'],

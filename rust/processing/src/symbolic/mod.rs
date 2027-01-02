@@ -199,20 +199,30 @@ fn extract_symbolic_data_into_frame<T>(
 ) where
     T: AsRef<[u8]> + ?Sized,
 {
+    extract_symbolic_data_into_frame_bytes(content.as_ref(), frame, out);
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn extract_symbolic_data_into_frame_bytes(
+    content: &[u8],
+    frame: Option<crate::MeshFrame>,
+    out: &mut SymbolicAccumulator,
+) {
     if out.is_exhausted() { return; }
-    let content = content.as_ref();
     let entity_index = build_entity_index(content);
     // Symbolic geometry refuses unrepresentable reals (#7678, D15).
     let mut decoder = EntityDecoder::with_index(content, entity_index).with_strict_reals();
     // Reuse the geometry router for both unit-scale and the RTC offset.
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
+    let first_scales = crate::prepass::resolve_unit_scales(content, None, &mut decoder);
+    let unit_plan = crate::project_units::ProjectUnitPlan::from_decoder(content, &first_scales, &mut decoder);
+    if unit_plan.all_refused() { return; }
     let router = ifc_lite_geometry::GeometryRouter::with_units(content, &mut decoder);
-    if router.length_unit_refused() { return; } // a refused unit draws nothing (#7678)
-    let unit_scale = router.unit_scale();
+    let default_scale = router.unit_scale();
     // Re-based by the frame the caller's meshes are in, or - when it has none
     // - by the browser mesh frame this can resolve for itself (#4706).
     let frame =
-        frame.unwrap_or_else(|| crate::MeshFrame::for_overlay(&router, content, &mut decoder));
+        frame.unwrap_or_else(|| crate::MeshFrame::for_overlay_in_units(&unit_plan, &router, content, &mut decoder));
     let rebase = RenderFrameRebase::from_frame(frame);
 
     // Pre-pass: build a reverse index from "styled representation-item id"
@@ -247,6 +257,9 @@ fn extract_symbolic_data_into_frame<T>(
             continue;
         }
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
+            continue;
+        };
+        let Some(unit_scale) = unit_plan.resolve_element_scale(id, default_scale, &mut decoder) else {
             continue;
         };
 

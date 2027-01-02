@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { FEATURE_METADATA_WORK_LIMIT } from '../snapshot-validation-data.js';
 import { AreaPageLimit, cityObjectWork, geometryWork, PAGE_METADATA_WORK_LIMIT } from './three-d-bag-area-work.js';
 import { bagObject, THREE_D_BAG_ID, THREE_D_BAG_ITEMS_URL } from './three-d-bag.js';
 
@@ -154,7 +155,9 @@ export function assembleAreaPage(
       // Stage a whole parent and its parts before committing their remapped indices.
       const group = emptyAssembly(out.vertices.length);
       appendFeature(feature, id, entries, group, knownObjects);
-      if (out.metadataWork + group.metadataWork > remainingMetadata) {
+      // Each object becomes a snapshot feature, which brings its own allowance.
+      const allowance = FEATURE_METADATA_WORK_LIMIT * (out.objects.size + group.objects.size);
+      if (out.metadataWork + group.metadataWork > remainingMetadata + allowance) {
         omittedForMetadata += 1;
         continue;
       }

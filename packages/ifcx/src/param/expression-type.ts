@@ -46,10 +46,14 @@ const argumentsOf = (expression: unknown): unknown[] => {
   return Array.isArray(args) ? args : [];
 };
 
-function typeOf(expression: unknown, names: TypeNames): Type {
+const MAX_EXPR_DEPTH = 512;
+
+function typeOf(expression: unknown, names: TypeNames, depth = 0): Type {
+  if (depth > MAX_EXPR_DEPTH) return undefined;
   const args = argumentsOf(expression);
-  const type = (index: number): Type => typeOf(args[index], names);
+  const type = (index: number): Type => typeOf(args[index], names, depth + 1);
   const scale = (factor: number): Type => {
+    if (!Number.isFinite(factor)) return undefined;
     const dimension = dimensionOf(type(0));
     return dimension && Object.fromEntries(Object.entries(dimension).map(([base, e]) => [base, e * factor] as const).filter(([, e]) => e));
   };

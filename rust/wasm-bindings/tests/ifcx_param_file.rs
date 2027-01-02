@@ -97,6 +97,11 @@ fn the_occurrences_of_the_example_match_their_stamps() {
         let (evaluation, bake) = sample.evaluate(&mut file, &path).unwrap();
         let stamp = sample.stamp(&path);
         assert_eq!(evaluation.source_hash(), stamp["sourceHash"], "{path}");
+        assert_eq!(
+            ifcx_param_slice::profile_digest(&evaluation).unwrap(),
+            stamp["bakeProfileDigest"],
+            "{path}"
+        );
         let stored = stamp["outputDigest"].as_object().unwrap();
         assert!(bake.children().keys().eq(stored.keys()), "{path}");
         for (name, child) in bake.children() {
@@ -277,7 +282,7 @@ fn nodes_of_another_shape_are_an_error() {
             "{nodes}"
         );
     }
-    let alone = r#"{"a": {"attributes": {}, "inherits": {"xType": "b"}}}"#;
-    assert_eq!(error(digest, alone)["code"], "unsupported");
+    let alone = r#"{"a": {"attributes": {"ifcxparam::row": "B600"}, "inherits": {"xType": "b"}}}"#;
+    assert_eq!(error(digest, alone)["code"], "inheritsMissing");
     assert_eq!(error("sha256-0", "{}")["code"], "unresolved");
 }

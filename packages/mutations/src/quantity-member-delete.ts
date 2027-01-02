@@ -4,8 +4,12 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
+import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
+import { stringAttributeValue } from './created-entity-attributes.js';
+import { isBaseSetMasked, recordDeletedSetIds } from './deleted-set-records.js';
+import { recordId } from './detached-sets.js';
 import { overlayRowKey, overlayRowsOfSet } from './overlay-row-key.js';
-import { generateMutationId, type Mutation, type QuantityMutation } from './types.js';
+import { attributeKey, generateMutationId, type Mutation, type QuantityMutation } from './types.js';
 
 export interface QuantityMemberDeleteState {
   modelId: string;
@@ -52,7 +56,8 @@ export interface QuantitySetDeleteState {
   modelId: string;
   entityId: number;
   qsetName: string;
-  baseQsets: QuantitySet[];
+  /** Already matched by current name, even if the extractor still reports the file name. */
+  targets: QuantitySet[];
   entityQsets?: Map<string, QuantitySet>;
   deleteEntityQsets(): void;
   /** Removes the values written in the set, also of members that the session added to a set of the file.
@@ -69,9 +74,8 @@ export function deleteQuantitySetOverlay(state: QuantitySetDeleteState): Mutatio
   const { entityId, qsetName, entityQsets } = state;
   state.deleteValues();
   if (entityQsets?.delete(qsetName) && entityQsets.size === 0) state.deleteEntityQsets();
-  for (const qset of state.baseQsets) {
-    if (qset.name !== qsetName) continue;
-    state.maskSet();
+  if (state.targets.length) state.maskSet();
+  for (const qset of state.targets) {
     for (const quantity of qset.quantities) state.setMutation(quantity.name);
   }
   const mutation: Mutation = {
@@ -122,26 +126,47 @@ export function deleteQuantityOverlay(
 
 /** Delete an entire quantity set from in-session newQsets and mask any base occurrences. */
 export function deleteQuantitySetOverlayOp(
-  ctx: QuantityOverlayContext,
+  ctx: QuantityOverlayContext & Pick<EntityOverlayStateRefs, 'attributeMutations' | 'positionalAttrMutations'>,
   entityId: number,
   qsetName: string,
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'delete');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  const visible = ctx.getBaseQuantitiesForEntity(entityId)
+    .filter(qset => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, qset));
+  const named = visible.filter(qset => qset.name === qsetName);
+  // A file-only reader can still list a renamed sibling under the deleted name (#15076).
+  // Keep the original objects since their native IDs can be non-enumerable.
+  const current = named.filter(qset => {
+    const id = recordId(qset);
+    if (id === undefined) return true;
+    const slots = ctx.positionalAttrMutations.get(id);
+    const edit = slots?.has(2) ? slots.get(2) : ctx.attributeMutations.get(attributeKey(id, 'Name'))?.value;
+    return edit === undefined || stringAttributeValue(edit) === qsetName;
+  });
+  // A file-only caller can delete by the old name when no set currently bears it (#14842).
+  const liveBaseQsets = current.length ? current : named;
+  const willBind = Boolean(ctx.deletedQsetRecords) && liveBaseQsets.length > 0 && liveBaseQsets.every(qset => recordId(qset) !== undefined);
+  let bound = false;
   return deleteQuantitySetOverlay({
     modelId: ctx.modelId,
     entityId,
     qsetName,
-    baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
+    targets: liveBaseQsets,
     entityQsets: ctx.newQsets.get(entityId),
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
     deleteValues: () => {
       for (const key of overlayRowsOfSet(ctx.quantityKeysByEntity.get(entityId), entityId, qsetName)) {
-        if (ctx.quantityMutations.get(key)?.operation === 'SET') ctx.deleteQuantityMutation(entityId, key);
+        if (willBind || ctx.quantityMutations.get(key)?.operation === 'SET') ctx.deleteQuantityMutation(entityId, key);
       }
     },
-    maskSet: () => { ctx.deletedQsets.add(`${entityId}:${qsetName}`); },
-    setMutation: name => ctx.setQuantityMutation(entityId, overlayRowKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]),
+    maskSet: () => {
+      ctx.deletedQsets.add(`${entityId}:${qsetName}`);
+      bound = recordDeletedSetIds(ctx.deletedQsetRecords, entityId, qsetName, liveBaseQsets);
+    },
+    setMutation: name => {
+      if (!bound) ctx.setQuantityMutation(entityId, overlayRowKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]);
+    },
     mutationId: generateMutationId,
     pushHistory: mutation => {
       ctx.stampSetOverlay(mutation, before);

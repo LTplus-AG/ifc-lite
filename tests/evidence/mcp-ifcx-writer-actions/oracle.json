@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Omit the current draft state from the worker request. A second batch can no longer edit the shelf placed by the first.",
+  "key": "packages/mcp/src/tools/param-draft.ts",
+  "mutation": "tests/evidence/mcp-ifcx-writer-actions/regression.oracle.patch",
+  "test": "packages/mcp/src/tools/param-draft.test.ts"
+}

@@ -241,4 +241,16 @@ fn a_copy_whose_stored_transform_loses_its_side_is_baked() {
     assert_eq!(resolve(3), (vec![0, 1, 2], vec![(100, vec![0, 2, 1])]));
     let (shard, flats) = resolve(2);
     assert!(shard.is_empty() && flats.len() == 3, "the group is below the gate without it");
+
+    // Identity + finite Tx = 1e39 narrows to +Inf in f32: must not ride the
+    // shard or publish a non-finite recovered flat mesh (#14582).
+    let mut inf_occ = make_occ(200);
+    inf_occ.world_transform[3] = 1e39;
+    let mut raw: Vec<RawInstanceOccurrence> = (0..3).map(make_occ).collect();
+    raw.push(inf_occ);
+    let templates = FxHashMap::from_iter([(REP, template(true))]);
+    let mut flats = Vec::new();
+    let shard = resolve_batch_occurrences(paired(raw), &templates, &cache, [0.0; 3], MIN_OCCURRENCES, &mut flats);
+    assert_eq!(shard.iter().map(|o| o.entity_id).collect::<Vec<_>>(), vec![0, 1, 2]);
+    assert!(flats.is_empty(), "non-finite f32 translation must not publish an +Inf flat mesh");
 }

@@ -28,7 +28,7 @@ extern "C" {
 #[wasm_bindgen(typescript_custom_section)]
 const IFCX_PARAM_SLICE_TYPES: &str = r#"
 export type IfcxParamSliceResult =
-    | { status: 'ok'; sourceHash: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
+    | { status: 'ok'; sourceHash: string; bakeProfileDigest: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
     | { status: 'load-error' | 'evaluation-error'; message: string; code?: string; path?: string; at?: string }
     | { status: 'pending'; message: string; path: string };
 
@@ -42,7 +42,7 @@ export interface IfcxParamBakedChild {
 }
 "#;
 
-/// Evaluate an ifcx-param 0.5.0 slice definition and bake the requested representations.
+/// Evaluate an ifcx-param 0.6.0 slice definition and bake the requested representations.
 /// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
 /// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
 #[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
@@ -206,6 +206,11 @@ impl Diagnostic {
             Failure::NestedCheck { site, id } => {
                 diagnostic.located(None, site + &field_path("checks", &id))
             }
+            // The error that reached the check locates it. The message names the check.
+            Failure::CheckError { error, .. } => Self {
+                message: diagnostic.message,
+                ..Self::evaluation(*error)
+            },
             Failure::Slot {
                 code, key, path, ..
             } => Self {
@@ -249,6 +254,18 @@ fn field_path(section: &str, name: &str) -> String {
     format!("#/{section}/{}", name.replace('~', "~0").replace('/', "~1"))
 }
 
+/// Hash the effective profile used for this evaluation, as Evaluation::derived does.
+/// A requested representation can be absent from this particular definition.
+pub(crate) fn profile_digest(evaluation: &Evaluation) -> Result<String, String> {
+    let Value::Object(source) = evaluation.source_preimage() else {
+        return Err("Expected an ifcx-param source preimage".into());
+    };
+    let profile = source
+        .get("bakeProfile")
+        .ok_or("Missing effective bake profile")?;
+    ifcx_param::hash::bake_profile_digest(profile).map_err(|error| error.to_string())
+}
+
 pub(crate) fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
     let records =
         jcs::canonical_string(&evaluation.records()).map_err(|error| error.to_string())?;
@@ -261,6 +278,7 @@ pub(crate) fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, J
     object([
         ("status", "ok".into()),
         ("sourceHash", evaluation.source_hash().into()),
+        ("bakeProfileDigest", profile_digest(evaluation)?.into()),
         ("records", records),
         ("children", children.into()),
     ])

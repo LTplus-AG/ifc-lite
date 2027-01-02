@@ -26,7 +26,7 @@ use ifc_lite_processing::{process, result_fingerprint, OpeningFilterMode, Proces
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use support::{cold_then_warm, fixture, in_repo_corpus, request_variant, run_child, temp_dir, Child, VARIANTS};
+use support::{cold_then_warm, cross_run_fingerprint, fixture, in_repo_corpus, request_variant, run_child, temp_dir, Child, VARIANTS};
 
 /// The child half of every cross-process test; a no-op in a normal run.
 #[test]
@@ -42,10 +42,35 @@ fn warm_replay_in_a_fresh_process_equals_cold_for_the_in_repo_corpus() {
         let (cold, warm) = cold_then_warm(&path, variant);
         // Determinism sanity, outside the cache: a third, uncached run agrees.
         let content = std::fs::read(&path).unwrap();
-        let live = process(&content, &request_variant(variant), &mut ());
-        assert_eq!(result_fingerprint(&live, false), warm.fingerprint, "{} [{variant}]: pipeline output differs between runs", path.display());
+        let mut live = process(&content, &request_variant(variant), &mut ());
+        assert_eq!(cross_run_fingerprint(&mut live), warm.fingerprint, "{} [{variant}]: pipeline output differs between runs", path.display());
         assert_eq!(cold.fingerprint_with_timings, warm.fingerprint_with_timings);
     }
+}
+
+#[test]
+fn cross_run_fingerprint_ignores_point_cache_counters_only() {
+    let content = fixture("issue_2019_wall_two_overlapping_openings.ifc");
+    let mut result = process(&content, &ProcessingRequest::full_pass(), &mut ());
+    let base_cross = cross_run_fingerprint(&mut result);
+    let base_full = result_fingerprint(&result, true);
+    let saved_hits = result.stats.point_cache_hits;
+    let saved_misses = result.stats.point_cache_misses;
+
+    result.stats.point_cache_hits = saved_hits.wrapping_add(1);
+    result.stats.point_cache_misses = saved_misses.wrapping_add(2);
+    assert_eq!(cross_run_fingerprint(&mut result), base_cross);
+    assert_eq!(
+        (result.stats.point_cache_hits, result.stats.point_cache_misses),
+        (saved_hits.wrapping_add(1), saved_misses.wrapping_add(2)),
+        "cross_run_fingerprint must restore point-cache counters"
+    );
+    assert_ne!(result_fingerprint(&result, true), base_full);
+
+    result.stats.point_cache_hits = saved_hits;
+    result.stats.point_cache_misses = saved_misses;
+    result.stats.degenerate_triangles_dropped = result.stats.degenerate_triangles_dropped.wrapping_add(1);
+    assert_ne!(cross_run_fingerprint(&mut result), base_cross);
 }
 
 fn cache(dir: &std::path::Path, mode: CacheMode) -> ResultCache {
@@ -56,18 +81,19 @@ fn cache(dir: &std::path::Path, mode: CacheMode) -> ResultCache {
 fn off_and_bypassed_requests_do_no_cache_work_and_match_the_pipeline() {
     let content = fixture("issue_2019_wall_two_overlapping_openings.ifc");
     let dir = temp_dir("off");
-    let baseline = result_fingerprint(&process(&content, &ProcessingRequest::full_pass(), &mut ()), false);
+    let mut baseline_result = process(&content, &ProcessingRequest::full_pass(), &mut ());
+    let baseline = cross_run_fingerprint(&mut baseline_result);
 
-    let off = cache(&dir, CacheMode::Off).process(&content, &ProcessingRequest::full_pass());
+    let mut off = cache(&dir, CacheMode::Off).process(&content, &ProcessingRequest::full_pass());
     assert_eq!(off.report.outcome, CacheOutcome::Off);
     assert_eq!(off.report.work.bytes_hashed, 0, "off must not hash");
-    assert_eq!(result_fingerprint(&off.result, false), baseline);
+    assert_eq!(cross_run_fingerprint(&mut off.result), baseline);
     assert!(!off.result.stats.from_cache);
 
-    let read_only = cache(&dir, CacheMode::ReadOnly).process(&content, &ProcessingRequest::full_pass());
+    let mut read_only = cache(&dir, CacheMode::ReadOnly).process(&content, &ProcessingRequest::full_pass());
     assert_eq!(read_only.report.outcome, CacheOutcome::Miss(MissReason::Absent));
     assert_eq!(read_only.report.publish, PublishOutcome::NotAttempted);
-    assert_eq!(result_fingerprint(&read_only.result, false), baseline);
+    assert_eq!(cross_run_fingerprint(&mut read_only.result), baseline);
     assert!(!dir.exists(), "read-only and off never create the directory");
 
     let rw = cache(&dir, CacheMode::ReadWrite);

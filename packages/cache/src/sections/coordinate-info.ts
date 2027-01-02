@@ -44,12 +44,21 @@ function writeOptionalNumber(writer: BufferWriter, value: number | undefined): v
   if (value !== undefined) writer.writeFloat64(value);
 }
 
+function readBoolFlag(reader: BufferReader, name: string): boolean {
+  const flag = reader.readUint8();
+  if (flag !== 0 && flag !== 1) throw new Error(`Invalid ${name} flag: ${flag}`);
+  return flag === 1;
+}
+
 function readOptionalNumber(reader: BufferReader, name: string): number | undefined {
   const present = reader.readUint8();
   if (present !== 0 && present !== 1) {
     throw new Error(`Invalid ${name} presence flag: ${present}`);
   }
-  return present === 1 ? reader.readFloat64() : undefined;
+  if (present !== 1) return undefined;
+  const value = reader.readFloat64();
+  if (!Number.isFinite(value)) throw new Error(`Invalid ${name}: value must be finite`);
+  return value;
 }
 
 function validateWasmRtcFrame(
@@ -82,10 +91,10 @@ function validateFiniteRtcOffset(rtcOffset: Vec3): void {
 }
 
 export function readCoordinateInfo(reader: BufferReader, version: number = 2): CoordinateInfo {
-  const originShift = readVec3(reader);
-  const originalBounds = readAABB(reader);
-  const shiftedBounds = readAABB(reader);
-  const hasLargeCoordinates = reader.readUint8() === 1;
+  const originShift = readFiniteVec3(reader, 'originShift');
+  const originalBounds = readFiniteAABB(reader, 'originalBounds');
+  const shiftedBounds = readFiniteAABB(reader, 'shiftedBounds');
+  const hasLargeCoordinates = readBoolFlag(reader, 'hasLargeCoordinates');
   let wasmRtcOffset: Vec3 | undefined;
   let buildingRotation: number | undefined;
   let wasmRtcFrame: CoordinateInfo['wasmRtcFrame'];
@@ -94,8 +103,13 @@ export function readCoordinateInfo(reader: BufferReader, version: number = 2): C
   let siteOrigin: Vec3 | undefined;
 
   if (version >= 3) {
-    if (reader.readUint8() === 1) wasmRtcOffset = readVec3(reader);
-    if (reader.readUint8() === 1) buildingRotation = reader.readFloat64();
+    if (readBoolFlag(reader, 'wasmRtcOffset presence')) {
+      wasmRtcOffset = version >= 21 ? readFiniteVec3(reader, 'wasmRtcOffset') : readVec3(reader);
+    }
+    if (readBoolFlag(reader, 'buildingRotation presence')) {
+      buildingRotation = reader.readFloat64();
+      if (!Number.isFinite(buildingRotation)) throw new Error('Invalid buildingRotation: value must be finite');
+    }
   }
 
   if (version >= 20) {
@@ -117,6 +131,9 @@ export function readCoordinateInfo(reader: BufferReader, version: number = 2): C
   if (version >= 24) {
     boundsRecoveryFallbackCount = readOptionalNumber(reader, 'boundsRecoveryFallbackCount');
     lengthUnitScale = readOptionalNumber(reader, 'lengthUnitScale');
+    if (lengthUnitScale !== undefined && lengthUnitScale <= 0) {
+      throw new Error(`Invalid lengthUnitScale: must be positive (${lengthUnitScale})`);
+    }
   }
 
   if (version >= 27) {
@@ -124,7 +141,7 @@ export function readCoordinateInfo(reader: BufferReader, version: number = 2): C
     if (hasSiteOrigin !== 0 && hasSiteOrigin !== 1) {
       throw new Error(`Invalid siteOrigin presence flag: ${hasSiteOrigin}`);
     }
-    if (hasSiteOrigin === 1) siteOrigin = readVec3(reader);
+    if (hasSiteOrigin === 1) siteOrigin = readFiniteVec3(reader, 'siteOrigin');
   }
 
   return {
@@ -156,6 +173,14 @@ function readVec3(reader: BufferReader): Vec3 {
   return { x: reader.readFloat64(), y: reader.readFloat64(), z: reader.readFloat64() };
 }
 
-function readAABB(reader: BufferReader): AABB {
-  return { min: readVec3(reader), max: readVec3(reader) };
+function readFiniteVec3(reader: BufferReader, name: string): Vec3 {
+  const v = readVec3(reader);
+  if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) {
+    throw new Error(`Invalid ${name}: every component must be finite`);
+  }
+  return v;
+}
+
+function readFiniteAABB(reader: BufferReader, name: string): AABB {
+  return { min: readFiniteVec3(reader, `${name}.min`), max: readFiniteVec3(reader, `${name}.max`) };
 }

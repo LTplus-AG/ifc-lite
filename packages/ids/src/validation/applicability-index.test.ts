@@ -981,7 +981,7 @@ describe('IDS applicability broadphase — differential parity & order preservat
   }
   const nameRequired = '<requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>';
 
-  it('lists an entity once per record when the file repeats its record number, as the full scan does', async () => {
+  it('lists a repeated record number once, as the full scan does (#15456)', async () => {
     const repeated = buildWorkCountModel(5).replace(
       '#10=IFCWALL',
       "#10=IFCDOOR('0000000000000000000099',$,'First record',$,$,$,$,$,$,$,.DOOR.,$,$);\n#10=IFCWALL",
@@ -995,7 +995,7 @@ describe('IDS applicability broadphase — differential parity & order preservat
         </applicability>
         ${nameRequired}
       </specification>`);
-    expect([...ids].sort((a, b) => a - b)).toEqual([10, 10, 11, 12, 13, 14]);
+    expect([...ids].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 14]);
   });
 
   it('keeps entities that are neither type objects nor occurrences but list property sets', async () => {

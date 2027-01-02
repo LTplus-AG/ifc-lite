@@ -12,6 +12,7 @@
 
 import { deflateSync } from 'fflate';
 
+import { buildBlockRefBloom } from './block-ref-bloom.js';
 import { DEFAULT_BLOCK_SIZE, type BlockedPayload } from './block-store.js';
 
 /**
@@ -108,6 +109,7 @@ export function compressSource(
     storedMask,
     blockSize,
     totalLength,
+    refBloom: buildBlockRefBloom(source, blockSize),
     contentKey: fnv1a(source),
   };
 }

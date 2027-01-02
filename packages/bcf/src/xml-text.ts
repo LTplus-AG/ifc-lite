@@ -26,6 +26,19 @@
  * `undefined`, when the content holds real child-element markup.
  */
 export function extractElement(content: string, elementName: string): string | undefined {
+  // BCF's simple names match literally. The first opener and the first
+  // following closer give the same span as the lazy capture below.
+  if (/^[A-Za-z][A-Za-z0-9]*$/.test(elementName)) {
+    const open = `<${elementName}>`;
+    const start = content.indexOf(open);
+    if (start < 0) return undefined;
+    const from = start + open.length;
+    const end = content.indexOf(`</${elementName}>`, from);
+    if (end < 0) return undefined;
+    return decodeXmlCharData(content.slice(from, end)) ?? undefined;
+  }
+
+  // Preserve the existing pattern semantics for names containing e.g. dots.
   const match = content.match(new RegExp(`<${elementName}>([\\s\\S]*?)<\\/${elementName}>`));
   if (match?.[1] === undefined) return undefined;
   const decoded = decodeXmlCharData(match[1]);
@@ -82,6 +95,8 @@ const XML_ILLEGAL_CHARS =
  * emit goes through here.
  */
 export function escapeXml(str: string): string {
+  // GUIDs and most short BCF fields use only this safe ASCII subset.
+  if (/^[A-Za-z0-9_. $:@+#-]*$/.test(str)) return str;
   return str
     .replace(XML_ILLEGAL_CHARS, '')
     .replace(/&/g, '&amp;')
@@ -116,6 +131,7 @@ const NAMED_ENTITIES: Record<string, string> = {
  * than leaving one encoded.
  */
 export function unescapeXml(str: string): string {
+  if (!str.includes('&')) return str;
   return str.replace(
     /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(lt|gt|quot|apos|amp));/g,
     (whole, dec: string | undefined, hex: string | undefined, name: string | undefined) => {
@@ -180,6 +196,8 @@ export function parseLabels(topicContent: string): string[] {
  * data, and the caller should not treat it as a text value.
  */
 function decodeXmlCharData(raw: string): string | null {
+  if (!raw.includes('<')) return unescapeXml(raw);
+
   let out = '';
   let last = 0;
   for (const m of raw.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>/g)) {

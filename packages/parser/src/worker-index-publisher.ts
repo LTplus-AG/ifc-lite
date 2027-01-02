@@ -15,6 +15,7 @@ import { CompactEntityIndex } from './compact-entity-index.js';
 import { compactEntityIndexToColumns, type CompactEntityIndexColumns } from './compact-entity-index-transport.js';
 import { packedLookupBuffers, toTransport, transportByteSize } from './data-store-transport.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
+export { addGeoreference } from './worker-georeference.js';
 import {
   PACKED_ID_LIST_BRAND,
   type ColumnsByTypeIndex,

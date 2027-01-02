@@ -32,6 +32,9 @@ import { recordHistory } from './mutation-history-record.js';
 import { modelUnavailable, canMutate, mutationRefusal } from '../mutation-permission.js';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
+import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities.js';
+import { pathForEntity } from '@/lib/collab/entity-paths.js';
+import { noteOrigin } from '@/lib/collab/sent-edits.js';
 
 /**
  * Shared dispatcher for the in-store element builders: run the builder, book
@@ -159,6 +162,9 @@ function recordEntityRemovalIn(
       modelId,
       entityId: expressId,
     };
+    // The room took it already, so its undo goes on after the model was built again (#14874).
+    const view = state.mutationViews.get(modelId), store = state.models.get(modelId)?.ifcDataStore, path = store && pathForEntity(store, expressId);
+    if (view && path && state.collabSession && deletedRoomEntity(state.collabSession.doc, path)) noteOrigin(view, [mutation.id], 'sent');
     return { removedNewEntities: newRemoved, ...recordHistory(state, modelId, [mutation]) };
   });
 }

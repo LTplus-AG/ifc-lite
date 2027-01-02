@@ -104,10 +104,17 @@ export function readWasmMeshData(
       : undefined;
 
   const localToWorldArr = mesh.localToWorld;
-  const localToWorld =
-    localToWorldArr && localToWorldArr.length === 16 ? Array.from(localToWorldArr) : undefined;
+  const localToWorld = localToWorldArr && localToWorldArr.length === 16
+    ? [
+        localToWorldArr[0], localToWorldArr[1], localToWorldArr[2], localToWorldArr[3],
+        localToWorldArr[4], localToWorldArr[5], localToWorldArr[6], localToWorldArr[7],
+        localToWorldArr[8], localToWorldArr[9], localToWorldArr[10], localToWorldArr[11],
+        localToWorldArr[12], localToWorldArr[13], localToWorldArr[14], localToWorldArr[15],
+      ]
+    : undefined;
 
   const material = readSpecularMaterial(mesh);
+  // Direct property assignment avoids 8 throwaway spread objects per mesh while preserving key order.
   const meshData: MeshData = {
     expressId,
     ifcType: mesh.ifcType,
@@ -115,16 +122,16 @@ export function readWasmMeshData(
     normals,
     indices,
     color: [color[0], color[1], color[2], color[3]],
-    ...(shadingColor ? { shadingColor } : {}),
-    ...(origin ? { origin } : {}),
-    ...(localBounds ? { localBounds } : {}),
-    ...(localToWorld ? { localToWorld } : {}),
-    geometryClass: mesh.geometryClass ?? 0,
-    ...(appearanceStyleId !== undefined ? { appearanceStyleId } : {}),
-    ...(sourceGeometryItemId !== undefined ? { geometryItemId: sourceGeometryItemId } : {}),
-    ...(sourceMaterialId !== undefined ? { materialId: sourceMaterialId } : {}),
-    ...(material ? { material } : {}),
   };
+  if (shadingColor) meshData.shadingColor = shadingColor;
+  if (origin) meshData.origin = origin;
+  if (localBounds) meshData.localBounds = localBounds;
+  if (localToWorld) meshData.localToWorld = localToWorld;
+  meshData.geometryClass = mesh.geometryClass ?? 0;
+  if (appearanceStyleId !== undefined) meshData.appearanceStyleId = appearanceStyleId;
+  if (sourceGeometryItemId !== undefined) meshData.geometryItemId = sourceGeometryItemId;
+  if (sourceMaterialId !== undefined) meshData.materialId = sourceMaterialId;
+  if (material) meshData.material = material;
 
   let meshBytes = positions.byteLength + normals.byteLength + indices.byteLength;
   if (options.transfers) {
@@ -167,21 +174,21 @@ export function stageMeshCollection(
 ): StagedMeshBatch {
   const meshes: MeshData[] = [];
   const transfers: ArrayBuffer[] = [];
+  const hasFingerprints = fingerprints.size > 0;
   const flatMeshedIds = new Set<number>();
+  const readOpts: ReadWasmMeshOptions = { fingerprint: undefined, transfers };
   let meshBytes = 0;
 
-  for (let i = 0; i < collection.length; i++) {
+  const count = collection.length;
+  for (let i = 0; i < count; i++) {
     const mesh = collection.takeMesh(i);
     if (!mesh) continue;
     let read = false;
     try {
-      const fingerprint = fingerprints.get(mesh.expressId);
-      const { meshData, meshBytes: addedBytes } = readWasmMeshData(mesh, {
-        fingerprint,
-        transfers,
-      });
+      readOpts.fingerprint = hasFingerprints ? fingerprints.get(mesh.expressId) : undefined;
+      const { meshData, meshBytes: addedBytes } = readWasmMeshData(mesh, readOpts);
       onMesh?.(meshData, i);
-      flatMeshedIds.add(meshData.expressId);
+      if (hasFingerprints) flatMeshedIds.add(meshData.expressId);
       meshes.push(meshData);
       meshBytes += addedBytes;
       read = true;

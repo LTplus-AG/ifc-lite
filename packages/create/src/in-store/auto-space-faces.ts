@@ -97,30 +97,19 @@ export function extractEnclosedFaces(
     vertexEdges[b].push(bwd);
   }
 
-  // Sort each vertex's outgoing edges by angle so we can compute
-  // "next around face" via the leftmost-turn rule in O(1).
-  for (const list of vertexEdges) {
-    list.sort((p, q) => edges[p].angle - edges[q].angle);
-  }
-
-  // ── 4. Walk faces ──
-  // Around a face (CCW interior), the next half-edge after entering
-  // a vertex along edge `e` is the half-edge whose origin is the
-  // entered vertex AND whose direction is the *clockwise* neighbour
-  // of e.twin's direction in the cyclic angle ordering.
-  //
-  //     prev = e
-  //     v = e.dest
-  //     fanIdx = position of e.twin in vertexEdges[v]
-  //     next = vertexEdges[v][(fanIdx - 1 + len) % len]
-  for (const e of edges) {
-    if (e.next !== -1) continue;
-    const v = e.dest;
+  // Sort each vertex's outgoing edges by angle and link each incoming twin to
+  // its clockwise neighbour in O(1) per half-edge (avoiding fan.indexOf).
+  for (let v = 0; v < vertexEdges.length; v++) {
     const fan = vertexEdges[v];
-    const idx = fan.indexOf(e.twin);
-    if (idx < 0) continue; // structurally impossible, but defensive
-    const nextIdx = (idx - 1 + fan.length) % fan.length;
-    e.next = fan[nextIdx];
+    const len = fan.length;
+    if (len === 0) continue;
+    fan.sort((p, q) => edges[p].angle - edges[q].angle);
+    for (let idx = 0; idx < len; idx++) {
+      const incoming = edges[edges[fan[idx]].twin];
+      if (incoming.next === -1) {
+        incoming.next = fan[(idx - 1 + len) % len];
+      }
+    }
   }
 
   let faceCount = 0;

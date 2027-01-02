@@ -31,6 +31,24 @@ function layer(data: IfcxFile['data'], id = 'l'): IfcxFile {
 }
 
 describe('seedDraftDoc', () => {
+  it('preserves effective schemas and the strongest import per URI (#15905)', () => {
+    const first = layer([]);
+    first.schemas = { width: { value: { dataType: 'Real' } }, name: { value: { dataType: 'String' } } };
+    first.imports = [{ uri: 'urn:base' }, { uri: 'urn:shared', integrity: 'old' }];
+    const next = layer([]);
+    next.schemas.width = { value: { dataType: 'Real', quantityKind: 'Length' } };
+    next.imports = [{ uri: 'urn:shared', integrity: 'new' }];
+    const doc = createCollabDoc();
+    try {
+      seedDraftDoc(doc, [first, next]);
+      const file = snapshotToIfcx(doc);
+      expect(file.schemas).toEqual({ name: first.schemas.name, width: next.schemas.width });
+      expect(file.imports).toEqual([first.imports[0], next.imports[0]]);
+    } finally {
+      doc.destroy();
+    }
+  });
+
   it('never attributes imported entities to a file header or import clock (#8041)', () => {
     const doc = createCollabDoc({ gc: false });
     const replay = createCollabDoc({ gc: false });

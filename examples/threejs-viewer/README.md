@@ -14,7 +14,7 @@ interface MeshData {
   positions: Float32Array;  // [x,y,z, ...]
   normals: Float32Array;    // [nx,ny,nz, ...]
   indices: Uint32Array;     // triangle indices
-  color: [r, g, b, a];     // RGBA 0-1
+  color: [number, number, number, number];     // RGBA 0-1
 }
 ```
 
@@ -24,22 +24,40 @@ The `ifc-data.ts` module uses `@ifc-lite/parser` to scan the same buffer and bui
 
 ## Quick start
 
+Run these commands **inside `examples/threejs-viewer`** or a standalone copy of
+that directory.
+
 ```bash
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`, then pick an IFC file with the file input or
-drag-and-drop one anywhere on the page. Click any element to see its IFC data
-in the side panel.
+Open the local URL printed by Vite (usually `http://localhost:5173`).
+Choose a `.ifc` file or drop one on the page. If you have a ZIP archive,
+extract the IFC first. Once the model loads, click a visible element without
+dragging to inspect its properties. Pick another element in the spatial tree
+to check that the selection changes in the scene.
 
-`npm run build` typechecks and writes a production bundle to `dist/`
-(`npm run preview` serves it); `npm run typecheck` runs `tsc` alone.
+`npm run build` typechecks and writes a production bundle to `dist/`.
+Serve it with `npm run preview`. In a standalone copy, use
+`npm exec -- tsc --noEmit` to check types alone. The `typecheck` script
+calls `../../scripts/tsc7.mjs` from the repository.
 
 This folder is self-contained: it depends on the **published** `@ifc-lite/*`
 packages (not `workspace:*`), so you can copy it out of the monorepo and
 install it on its own. Inside the monorepo it installs those same published
 versions rather than the local sources.
+
+### Compare two revisions
+
+With the dev server running, open `/compare.html` on the same origin.
+Choose the older IFC under **Base Version**, the newer IFC under **Revised
+Version**, then click **Compare Versions**. Inspect the counts and clear
+**Show unchanged context** to isolate changes.
+
+This example compares elements with meshes by `GlobalId`. If one revision
+regenerated those IDs, the same object can appear as a deletion and an
+addition. For matching by content, see [Stable Element Identity](https://ifclite.dev/docs/guide/stable-identity/).
 
 ## Key files
 
@@ -111,7 +129,7 @@ const tree = buildSpatialTreeFromStore(store);
 // Each node: { children, elementGroups, elevation, totalElements }
 ```
 
-Use `store.spatialHierarchy.elementToStorey.get(expressId)` for reverse lookup (element → storey), enabling two-way sync between the 3D view and spatial tree.
+Use `store.spatialHierarchy?.elementToStorey.get(expressId)` for reverse lookup (element → storey), enabling two-way sync between the 3D view and spatial tree.
 
 ## License
 

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '../../store/index.js';
+import { refreshColdBcfOutboxRunningCount } from '../bcf-publication/outbox-running-count.js';
 import { subscribeContentChanges } from './content-events.js';
 import { activateContentLibraries, refreshLoadedContentLibraries } from './content-library.js';
 
@@ -16,11 +17,14 @@ export function initializeUserContent(): void {
     if (document.visibilityState === 'hidden') void flushBcfAutosave();
   });
   void activateContentLibraries();
+  void refreshColdBcfOutboxRunningCount();
   const refresh = () => {
     void refreshLoadedContentLibraries();
+    void refreshColdBcfOutboxRunningCount();
   };
   subscribeContentChanges(kind => {
     void refreshLoadedContentLibraries(kind);
+    if (kind === 'bcfOutbox') void refreshColdBcfOutboxRunningCount();
   });
   window.addEventListener('focus', refresh);
   window.addEventListener('storage', event => {

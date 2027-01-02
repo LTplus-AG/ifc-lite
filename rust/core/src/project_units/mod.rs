@@ -61,6 +61,7 @@ pub struct ProjectUnits {
     monetary: Option<ResolvedUnit>,
     /// The length / plane-angle scalars of the same project (see [`scales`]).
     scales: UnitScales,
+    has_geometry_length: bool,
 }
 
 impl ProjectUnits {
@@ -69,7 +70,8 @@ impl ProjectUnits {
     /// measures then fall back to their SI default symbols). The length and
     /// plane-angle scalars come with it ([`Self::scales`]).
     pub fn resolve(decoder: &mut EntityDecoder, project_id: u32) -> Self {
-        let mut units = ProjectUnits { scales: UnitScales::resolve_complete(decoder, project_id), ..Self::default() };
+        let (scales, has_geometry_length) = UnitScales::resolve_with_length_source(decoder, project_id);
+        let mut units = ProjectUnits { scales, has_geometry_length, ..Self::default() };
         let Ok(project) = decoder.decode_by_id(project_id) else {
             return units;
         };

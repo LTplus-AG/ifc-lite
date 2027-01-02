@@ -8,9 +8,14 @@
  * in the terrain's own CRS. Values below are checkable by hand.
  */
 
-import { describe, it } from 'node:test';
+import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import de from '@/i18n/locales/de';
+import { registerLocale, setLocale } from '@/i18n/registry';
 import { validateTileSource, wmsRequest, xyzPlacement, xyzTileRange, xyzTileUrl } from './tile-source.js';
+
+before(() => { registerLocale('de', de); });
+afterEach(() => { setLocale('en'); });
 
 describe('XYZ tiles (#5942)', () => {
   it('finds the tiles over a longitude/latitude box', () => {
@@ -20,6 +25,13 @@ describe('XYZ tiles (#5942)', () => {
     const bern = xyzTileRange([7.4395, 46.9510, 7.4400, 46.9515], 16);
     assert.equal(bern.xMin, 34_122);
     assert.equal(bern.xMax, 34_122);
+  });
+
+  it('covers a box across the date line with the tiles on both sides of it', () => {
+    // Zoom 4 has 16 columns: 179.9° E is in the last one, 180.1° (179.9° W) in the first.
+    const range = xyzTileRange([179.9, -17, 180.1, -16.9], 4);
+    assert.ok(range.xMin === 15 && range.xMax === 16, `two columns, not the world: ${range.xMin} to ${range.xMax}`);
+    assert.equal(xyzTileUrl('{z}/{x}/{y}', 4, range.xMax, 8), '4/0/8');
   });
 
   it('places a tile range exactly in EPSG:3857', () => {
@@ -40,6 +52,15 @@ describe('XYZ tiles (#5942)', () => {
     assert.match(validateTileSource({ kind: 'xyz', urlTemplate: 'https://t.example/{z}/{x}.png', zoom: 3 }) ?? '', /\{y\}/);
     assert.match(validateTileSource({ kind: 'xyz', urlTemplate: 'ftp://t.example/{z}/{x}/{y}', zoom: 3 }) ?? '', /http/);
     assert.equal(validateTileSource({ kind: 'xyz', urlTemplate: 'https://t.example/{z}/{x}/{y}', zoom: 3 }), null);
+  });
+
+  it('translates tile-source validation refusals in the active locale (#14522)', () => {
+    setLocale('de');
+    assert.equal(validateTileSource({ kind: 'xyz', urlTemplate: 'ftp://t.example/{z}/{x}/{y}', zoom: 3 }), 'Die Kachelquelle muss eine http(s)-URL sein.');
+    assert.equal(validateTileSource({ kind: 'xyz', urlTemplate: 'https://t.example/{z}/{x}.png', zoom: 3 }), 'Eine XYZ-Vorlage muss {z}, {x} und {y} enthalten.');
+    assert.equal(validateTileSource({ kind: 'xyz', urlTemplate: 'https://t.example/{z}/{x}/{y}', zoom: 30 }), 'Die Zoomstufe muss eine ganze Zahl von 0 bis 24 sein.');
+    assert.equal(validateTileSource({ kind: 'wms', url: 'https://wms.example/', layers: ' ', resolution: 0.5 }), 'Eine WMS-Anfrage braucht mindestens eine Ebene.');
+    assert.equal(validateTileSource({ kind: 'wms', url: 'https://wms.example/', layers: 'ortho', resolution: 0 }), 'Die WMS-Auflösung muss ein positiver Bodenabstand pro Pixel sein.');
   });
 });
 

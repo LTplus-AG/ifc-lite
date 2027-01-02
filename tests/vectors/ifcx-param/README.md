@@ -4,10 +4,10 @@ Copies from [LTplus-AG/ifcx-param](https://github.com/LTplus-AG/ifcx-param), byt
 
 | File | Source | Commit |
 |---|---|---|
-| `catalog-products.ifcx` | `docs/examples/catalog-products.ifcx` | `1f3fcfebe7838f728e9a9895fda3b768915a5c3a` |
+| `catalog-products.ifcx` | `docs/examples/catalog-products.ifcx` | `d3a2340af246220a0402fdd0401f35ed6aa606c5` |
 | `settable-attributes.json` | `spec/settable-attributes.json` | `bc78fcec6d9a3396bcc09537f93d28966566af5c` |
 
-`ports.json` holds the port records of `spec/vectors/hashes.json` at `1f3fcfebe7838f728e9a9895fda3b768915a5c3a`.
+`ports.json` holds the port records of `spec/vectors/hashes.json` at `d3a2340af246220a0402fdd0401f35ed6aa606c5`.
 
 ## Licence
 

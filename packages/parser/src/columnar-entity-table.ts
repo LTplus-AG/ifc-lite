@@ -22,8 +22,8 @@ import {
     hasAttrValueAtFromSource,
 } from './columnar-source-read.js';
 import type { IfcSourceBytes } from './source-bytes.js';
-import { extractRootAttributesFromEntity, pickLongName } from './columnar-parser-root-attributes.js';
-import { getAttributeNamesAcrossSchemas } from './ifc-schema.js';
+import { extractRootAttributesFromEntity, pickLongName } from './root-attribute-indices.js';
+import { hasRepresentationSlotAt6 } from './worker-schema-facts.js';
 import { indexTypeRelationship, type SelectionRelationshipIndex } from './selection-relationship-index.js';
 
 type PreparedColumnarEntities = Awaited<ReturnType<typeof prepareColumnarEntities>>;
@@ -126,7 +126,7 @@ export async function buildColumnarEntitiesAndHierarchy({
     const hasOwnRepresentationSlot = (typeUpper: string): boolean => {
         let cached = attr6IsRepresentationCache.get(typeUpper);
         if (cached === undefined) {
-            cached = getAttributeNamesAcrossSchemas(typeUpper)[6] === 'Representation';
+            cached = hasRepresentationSlotAt6(typeUpper);
             attr6IsRepresentationCache.set(typeUpper, cached);
         }
         return cached;

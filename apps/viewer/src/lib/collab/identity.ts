@@ -43,6 +43,9 @@ const USER_PALETTE: readonly string[] = [
   '#ec7063', '#5d6d7e', '#f4d03f', '#ec407a', '#26a69a', '#7e57c2',
 ];
 
+/** For a peer whose presence names no color. */
+export const DEFAULT_USER_COLOR = USER_PALETTE[0];
+
 function colorForUser(userId: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < userId.length; i++) {

@@ -78,6 +78,22 @@ fn p7_writer_lock_excludes_other_handles_and_processes_without_changing_data() {
     assert!(writer_lock(&root.0).is_ok());
 }
 
+/// A child process being started holds a copy of every open handle until it execs,
+/// so closing the lock file alone may not free it (#14540 workspace run).
+#[cfg(unix)]
+#[test]
+fn p7_dropped_lock_is_free_while_a_copy_of_its_handle_is_open() {
+    let root = Root::new();
+    let lock = writer_lock(&root.0).unwrap();
+    let copy = lock.0.try_clone().unwrap();
+    drop(lock);
+    let next = writer_lock(&root.0).unwrap();
+    // Closing the stale copy leaves the next owner's lock in place.
+    drop(copy);
+    assert!(writer_lock(&root.0).unwrap_err().contains("busy"));
+    drop(next);
+}
+
 #[test]
 fn p7_terminated_writer_releases_lock_and_recovers_only_recognized_abandoned_files() {
     let root = Root::new();

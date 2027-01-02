@@ -94,6 +94,7 @@ const EXPECTED_EXPANDS: Record<LineOverlayChannel, boolean> = {
     dxf: false,
     terrain: true,
     roads: false,
+    trees: false,
     centreline: false,
 };
 

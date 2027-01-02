@@ -22,6 +22,7 @@ import { isFeatureElementType } from './feature-elements.js';
 const CUT_FACE_EDGE_TOLERANCE = 1e-4;
 
 interface Face {
+  lastMatch: number;
   entityId: number;
   modelIndex: number;
   rings: Point2D[][];
@@ -41,7 +42,7 @@ function occludingFaces(polygons: readonly DrawingPolygon[]): Face[] {
       min.x = Math.min(min.x, q.x); min.y = Math.min(min.y, q.y);
       max.x = Math.max(max.x, q.x); max.y = Math.max(max.y, q.y);
     }
-    faces.push({ entityId: p.entityId, modelIndex: p.modelIndex, rings, min, max });
+    faces.push({ lastMatch: 0, entityId: p.entityId, modelIndex: p.modelIndex, rings, min, max });
   }
   return faces;
 }
@@ -91,6 +92,22 @@ class FaceBoxGrid {
   private cellX(x: number): number { return Math.max(0, Math.min(this.nx - 1, Math.floor((x - this.minX) / this.sizeX))); }
   private cellY(y: number): number { return Math.max(0, Math.min(this.ny - 1, Math.floor((y - this.minY) / this.sizeY))); }
 
+  // A line can cross hundreds of faces. Only those covering the sample's
+  // cell can contain it. Intersect with the exact result of the last near()
+  // query, since a seam sample can lie outside the original line box.
+  someAt(near: readonly Face[], point: Point2D, test: (face: Face) => boolean): boolean {
+    if (near.length < 16 || !Number.isFinite(point.x) || !Number.isFinite(point.y) || !(this.tolerance >= 0)) {
+      return near.some(test);
+    }
+    const cell = this.cells[this.cellY(point.y) * this.nx + this.cellX(point.x)];
+    if (!cell || cell.length >= near.length) return near.some(test);
+    for (const index of cell) {
+      const face = this.faces[index];
+      if (face.lastMatch === this.stamp && test(face)) return true;
+    }
+    return false;
+  }
+
   /** The faces whose box meets the box `lo`..`hi` grown by the tolerance, in the faces' order. */
   near(lo: Point2D, hi: Point2D): Face[] {
     const stamp = ++this.stamp;
@@ -102,7 +119,10 @@ class FaceBoxGrid {
           if (this.seen[i] === stamp) continue;
           this.seen[i] = stamp;
           const f = this.faces[i];
-          if (f.max.x >= lo.x - t && f.min.x <= hi.x + t && f.max.y >= lo.y - t && f.min.y <= hi.y + t) found.push(i);
+          if (f.max.x >= lo.x - t && f.min.x <= hi.x + t && f.max.y >= lo.y - t && f.min.y <= hi.y + t) {
+            f.lastMatch = stamp;
+            found.push(i);
+          }
         }
       }
     }
@@ -139,13 +159,13 @@ function strictlyInside(face: Face, p: Point2D, tolerance: number): boolean {
  * Whether the line `s`-`e` at `p` runs on a seam between cut faces: solid just off it on both sides. An `own` face solid on
  * both sides is one the line runs through, not a seam, and does not count.
  */
-function onSeam(faces: readonly Face[], p: Point2D, s: Point2D, e: Point2D, tolerance: number, own: (f: Face) => boolean): boolean {
+function onSeam(grid: FaceBoxGrid, faces: readonly Face[], p: Point2D, s: Point2D, e: Point2D, tolerance: number, own: (f: Face) => boolean): boolean {
   const len = Math.hypot(e.x - s.x, e.y - s.y);
   if (len === 0) return false;
   const nx = (-(e.y - s.y) / len) * 2 * tolerance, ny = ((e.x - s.x) / len) * 2 * tolerance;
   const a = { x: p.x + nx, y: p.y + ny }, b = { x: p.x - nx, y: p.y - ny };
   const solid = (q: Point2D, other: Point2D) =>
-    faces.some((f) => strictlyInside(f, q, tolerance / 2) && !(own(f) && strictlyInside(f, other, tolerance / 2)));
+    grid.someAt(faces, q, (f) => strictlyInside(f, q, tolerance / 2) && !(own(f) && strictlyInside(f, other, tolerance / 2)));
   return solid(a, b) && solid(b, a);
 }
 
@@ -217,7 +237,8 @@ export function dropInsideCutFaces(lines: readonly DrawingLine[], polygons: read
       const t0 = ts[k], t1 = ts[k + 1];
       if (t1 - t0 <= 1e-12) continue;
       const mid = at((t0 + t1) / 2);
-      const inside = near.some((f) => !own(f) && strictlyInside(f, mid, tolerance)) || onSeam(near, mid, s, e, tolerance, own);
+      const inside = grid.someAt(near, mid, (f) => !own(f) && strictlyInside(f, mid, tolerance))
+        || onSeam(grid, near, mid, s, e, tolerance, own);
       const last = runs[runs.length - 1];
       if (last && last.inside === inside) last.t1 = t1;
       else runs.push({ t0, t1, inside });

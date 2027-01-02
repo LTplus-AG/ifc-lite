@@ -34,8 +34,7 @@ impl CsgFailures {
         self.items.products_with_failures(&self.records)
     }
 
-    /// The per-reason CSG warning: how many cuts failed, how many were accepted
-    /// open-topology results rather than dropped cuts.
+    /// Report retained cuts separately from those that left the host uncut.
     pub(super) fn warn(&self) {
         let total_csg_failures = self.total();
         if total_csg_failures == 0 {
@@ -46,12 +45,12 @@ impl CsgFailures {
         for f in self.records.values().flatten() {
             *by_reason.entry(f.reason.label()).or_insert(0) += 1;
         }
-        // #4067: `KernelError` (the sole production emitter is
-        // `topology_diagnostic.rs`) records an ACCEPTED open-topology result -- the
-        // returned mesh is unchanged -- not a dropped cut. Partition the count
-        // before it's consumed into `breakdown` below.
+        // Keep the existing #4067 accounting for the generic KernelError
+        // label. The volume check has its own label even though it shares
+        // that Rust variant. The suspect mesh was returned to the caller.
         let open_topology_accepted = *by_reason.get("KernelError").unwrap_or(&0);
-        let dropped = total_csg_failures - open_topology_accepted;
+        let opening_volume_accepted = *by_reason.get("OpeningVolumeOutOfRange").unwrap_or(&0);
+        let dropped = total_csg_failures - open_topology_accepted - opening_volume_accepted;
         let mut breakdown: Vec<(&'static str, usize)> = by_reason.into_iter().collect();
         breakdown.sort_by(|a, b| b.1.cmp(&a.1));
         let breakdown = breakdown
@@ -64,9 +63,10 @@ impl CsgFailures {
             products_with_failures = self.products(),
             dropped,
             open_topology_accepted,
+            opening_volume_accepted,
             %breakdown,
             "{}",
-            csg_summary::csg_summary_message(dropped, open_topology_accepted)
+            csg_summary::warning(dropped, open_topology_accepted, opening_volume_accepted)
         );
     }
 }

@@ -7,6 +7,7 @@
 
 use super::outline::{fillet_outline, push_arc};
 use super::ProfileProcessor;
+use crate::placement::note_substitution;
 use crate::profile::Profile2D;
 use crate::{Error, Point2, Result};
 use ifc_lite_core::{slot, DecodedEntity};
@@ -243,7 +244,10 @@ impl ProfileProcessor {
         require_positive(wall_thickness, "C-Shape WallThickness")?;
         let girth = profile
             .real_at(slot::IfcCShapeProfileDef::GIRTH)
-            .unwrap_or(wall_thickness * 2.0);
+            .unwrap_or_else(|| {
+                note_substitution();
+                wall_thickness * 2.0
+            });
 
         let half_depth = depth / 2.0;
         let t = wall_thickness;

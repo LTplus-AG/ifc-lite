@@ -326,6 +326,7 @@ const QUANTITY_CLASSES: ReadonlyMap<string, string> = new Map([...QUANTITY_KINDS
  * whole count as an INTEGER, anything else as a REAL with every digit. A value that
  * is no finite number is refused (#14788), and so is a count with a fraction in
  * IFC4X3, where IfcCountMeasure is an INTEGER; it is a NUMBER in IFC2X3 and IFC4 (#14879).
+ * Every class except IfcQuantityNumber has a rule that its value is at least 0 (#14820).
  *
  * Untyped callers (the sandbox, JSON input) can pass anything, so `Kind` is read
  * once, whatever its case and outer blanks, and must name a class of the schema.
@@ -343,6 +344,9 @@ export function serializeQuantity(qty: QuantityDef, schema: 'IFC2X3' | 'IFC4' | 
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     const given = typeof value === 'string' ? JSON.stringify(value) : String(value);
     throw new Error(`Quantity '${qty.Name}': ${given} is not a finite number, so it cannot be written as ${kind}`);
+  }
+  if (value < 0 && kind !== 'IfcQuantityNumber') {
+    throw new Error(`Quantity '${qty.Name}': ${value} is negative, and ${kind} must be at least 0`);
   }
   const isCount = kind === 'IfcQuantityCount';
   if (isCount && schema === 'IFC4X3' && !Number.isInteger(value)) {

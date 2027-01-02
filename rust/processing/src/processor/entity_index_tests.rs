@@ -9,6 +9,7 @@ fn compact_builder_preserves_index_last_occurrence_and_sparse_ids() {
     for source in [
         "DATA;#2=IFCWALL('old');#0=IFCWALL();#1=IFCWALL();#2=IFCBEAM('last');",
         "DATA;#4294967295=IFCWALL();#3=IFCBEAM('old');#3=IFCBEAM('last');",
+        "DATA;#9=IFCWALL();#50=IFCBEAM('old');#50=IFCBEAM('last');#20=IFCSLAB();#30=IFCSLAB();",
     ] {
         let expected = ifc_lite_core::build_entity_index(source);
         let mut builder = IndexBuilder::Compact { pages: Vec::new(), len: 0, max_rows: PAGE_ROWS * 2 };
@@ -89,6 +90,7 @@ fn for_each_span_lists_every_canonical_span_on_every_index_kind() {
     for source in [
         "DATA;#2=IFCWALL('old');#0=IFCWALL();#1=IFCWALL();#2=IFCBEAM('last');",
         "DATA;#4294967295=IFCWALL();#3=IFCBEAM('old');#3=IFCBEAM('last');",
+        "DATA;#9=IFCWALL();#50=IFCBEAM('old');#50=IFCBEAM('last');#20=IFCSLAB();#30=IFCSLAB();",
     ] {
         let mut expected: Vec<(usize, usize)> = ifc_lite_core::build_entity_index(source).into_values().collect();
         expected.sort_unstable();
@@ -101,6 +103,9 @@ fn for_each_span_lists_every_canonical_span_on_every_index_kind() {
                 ProcessingIndex::Hash(_) => "hash",
                 ProcessingIndex::Columnar(_) => "columnar",
                 ProcessingIndex::Dense(_) => "dense",
+                // The bitmap index, which wasm32 does not have.
+                #[allow(unreachable_patterns)]
+                _ => "rank",
             });
             let mut spans = Vec::new();
             index.for_each_span(|span| spans.push(span));
@@ -110,5 +115,9 @@ fn for_each_span_lists_every_canonical_span_on_every_index_kind() {
     }
     kinds.sort_unstable();
     kinds.dedup();
-    assert_eq!(kinds, ["columnar", "dense", "hash"], "every kind was exercised");
+    let mut every_kind = vec!["columnar", "dense", "hash"];
+    if cfg!(not(target_arch = "wasm32")) {
+        every_kind.push("rank");
+    }
+    assert_eq!(kinds, every_kind, "every kind was exercised");
 }

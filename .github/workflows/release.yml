@@ -202,9 +202,10 @@ jobs:
       group: Release-stable
       queue: max
     runs-on: ubuntu-latest
-    # This job holds a live crates.io token. Bound the whole publish attempt;
-    # per-command release deadlines remain the tighter failure signal.
-    timeout-minutes: 90
+    # Covers 11-13 npm propagation batches (up to 10 min/batch) plus ~15 min
+    # for cargo-semver-checks and crates.io. The crates.io token is minted only
+    # after npm and semver checks and bounded independently in release-crates.mjs.
+    timeout-minutes: 150
     environment: release-publish
     permissions:
       contents: write

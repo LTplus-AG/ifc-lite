@@ -5,13 +5,13 @@
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import '@/i18n/catalogues/semantic-assist.register';
-import { History, Key, ListChecks, RefreshCw, Send, SlidersHorizontal, Square, MessageSquare } from 'lucide-react';
+import { History, Key, ListChecks, RefreshCw, Send, SlidersHorizontal, Square, Bot } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { ConversationLibrary } from './ConversationLibrary';
 import { SourcePicker } from './SourcePicker';
 import { Textarea } from '@/components/ui/textarea';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
-import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { usePanelControls } from '@/hooks/usePanelControls';
@@ -141,23 +141,14 @@ export function AssistantPanel() {
     return clash ? () => focusClash(clash) : null;
   };
   return <section className="h-full min-h-0 min-w-0 flex flex-col overflow-y-auto bg-background text-foreground" aria-label={t('assistant.title')}>
-    <div className="shrink-0 flex flex-wrap items-center gap-1 border-b border-border px-3 py-2">
-      <div className="flex min-w-0 items-center gap-1">
-        <MessageSquare className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-        <h2 className="truncate text-sm font-semibold">{t('assistant.title')}</h2>
-      </div>
-      <AssistantReturnButton />
-      <div className="ml-auto flex flex-wrap items-center">
-        <AssistantPlacementMenu />
-        <IconButton label={t('assistant.savedConversations')} className="h-7 w-7" aria-pressed={libraryOpen} data-assistant-library-toggle=""
-          onClick={() => setLibraryOpen(open => !open)}><History className="h-4 w-4" /></IconButton>
-        <IconButton label={t('assistantRecipes.title')} className="h-7 w-7" aria-pressed={recipesOpen}
-          onClick={() => setRecipesOpen(open => !open)}><ListChecks className="h-4 w-4" /></IconButton>
-        <IconButton label={t('assistantReuse.prefsTitle')} className="h-7 w-7" aria-pressed={prefsOpen}
-          onClick={() => setPrefsOpen(open => !open)}><SlidersHorizontal className="h-4 w-4" /></IconButton>
-        <IconButton label={t('assistant.keys')} className="h-7 w-7" onClick={() => openApiKeys(provider ?? 'anthropic')}><Key className="h-4 w-4" /></IconButton>
-      </div>
-    </div>
+    <PanelHeader icon={<Bot />} title={t('assistant.title')}
+      leading={<div className="flex min-w-0 items-center"><AssistantReturnButton /><AssistantPlacementMenu /></div>}
+      actions={[
+        { id: 'conversations', label: t('assistant.savedConversations'), icon: <History />, pressed: libraryOpen, onSelect: () => setLibraryOpen(open => !open), data: { 'data-assistant-library-toggle': '' } },
+        { id: 'recipes', label: t('assistantRecipes.title'), icon: <ListChecks />, pressed: recipesOpen, onSelect: () => setRecipesOpen(open => !open) },
+        { id: 'preferences', label: t('assistantReuse.prefsTitle'), icon: <SlidersHorizontal />, pressed: prefsOpen, onSelect: () => setPrefsOpen(open => !open) },
+        { id: 'keys', label: t('assistant.keys'), icon: <Key />, onSelect: () => openApiKeys(provider ?? 'anthropic') },
+      ]} />
     {/* Short hosts scroll the whole panel; reserve readable space for evidence above the composer. */}
     <div ref={scrollRef} className="flex-1 min-h-40 overflow-auto">
       {libraryOpen && <TransientSurface label={t('assistant.savedConversations')} onClose={() => setLibraryOpen(false)}

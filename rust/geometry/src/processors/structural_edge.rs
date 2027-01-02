@@ -12,7 +12,7 @@ use crate::router::GeometryProcessor;
 use crate::{Mesh, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 use nalgebra::{Point3, Vector3};
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 use super::advanced_face::edge_loop::sample_edge_curve_points;
 #[path = "structural_edge_plan.rs"]
@@ -72,7 +72,7 @@ pub(crate) fn lower_member_edge(
     half_width: f64,
     to_source: Option<nalgebra::Matrix3<f64>>,
 ) -> Result<EdgePlan> {
-    let mut points = resolve_edge_points(entity, decoder, quality, 0, &mut HashSet::new())?;
+    let mut points = resolve_edge_points(entity, decoder, quality, 0, &mut FxHashSet::default())?;
     if let Some((x, y, z)) = rtc_file_units {
         let offset = Vector3::new(x, y, z);
         points.iter_mut().for_each(|point| *point -= offset);
@@ -139,16 +139,16 @@ fn resolve_edge_points(
     decoder: &mut EntityDecoder,
     quality: crate::TessellationQuality,
     depth: usize,
-    visited: &mut HashSet<u32>,
+    visited: &mut FxHashSet<u32>,
 ) -> Result<Vec<Point3<f64>>> {
     if depth >= MAX_EDGE_REFERENCE_DEPTH {
-        return Err(crate::Error::geometry(format!(
+        return Err(crate::Error::geometry_fmt(format_args!(
             "Ifc edge reference walk exceeded {MAX_EDGE_REFERENCE_DEPTH} levels at #{}",
             edge.id
         )));
     }
     if !visited.insert(edge.id) {
-        return Err(crate::Error::geometry(format!(
+        return Err(crate::Error::geometry_fmt(format_args!(
             "Ifc edge reference cycle at #{}",
             edge.id
         )));
@@ -156,7 +156,7 @@ fn resolve_edge_points(
     match edge.ifc_type {
         IfcType::IfcEdgeCurve => {
             sample_edge_curve_points(edge, true, decoder, quality)?.ok_or_else(|| {
-                crate::Error::geometry(format!(
+                crate::Error::geometry_fmt(format_args!(
                     "IfcEdgeCurve #{} has no resolvable endpoints",
                     edge.id
                 ))
@@ -164,11 +164,11 @@ fn resolve_edge_points(
         }
         IfcType::IfcOrientedEdge => {
             let edge_id = edge.get_ref(slot::IfcOrientedEdge::EDGE_ELEMENT.index()).ok_or_else(|| {
-                crate::Error::geometry(format!("IfcOrientedEdge #{} missing EdgeElement", edge.id))
+                crate::Error::geometry_fmt(format_args!("IfcOrientedEdge #{} missing EdgeElement", edge.id))
             })?;
             let underlying = decoder.decode_by_id(edge_id)?;
             if !underlying.ifc_type.is_subtype_of(IfcType::IfcEdge) {
-                return Err(crate::Error::geometry(format!(
+                return Err(crate::Error::geometry_fmt(format_args!(
                     "IfcOrientedEdge #{} EdgeElement #{} is {}, expected IfcEdge",
                     edge.id, edge_id, underlying.ifc_type
                 )));
@@ -185,7 +185,7 @@ fn resolve_edge_points(
             resolve_vertex_point(edge, slot::IfcEdge::EDGE_START.index(), decoder)?,
             resolve_vertex_point(edge, slot::IfcEdge::EDGE_END.index(), decoder)?,
         ]),
-        _ => Err(crate::Error::geometry(format!(
+        _ => Err(crate::Error::geometry_fmt(format_args!(
             "Expected IfcEdge, got {} #{}",
             edge.ifc_type, edge.id
         ))),
@@ -201,39 +201,39 @@ fn resolve_vertex_point(
     decoder: &mut EntityDecoder,
 ) -> Result<Point3<f64>> {
     let vertex_id = edge.get_ref(attr_index).ok_or_else(|| {
-        crate::Error::geometry(format!(
+        crate::Error::geometry_fmt(format_args!(
             "IfcEdge #{} missing vertex reference at attribute {}",
             edge.id, attr_index
         ))
     })?;
     let vertex = decoder.decode_by_id(vertex_id)?;
     if vertex.ifc_type != IfcType::IfcVertexPoint {
-        return Err(crate::Error::geometry(format!(
+        return Err(crate::Error::geometry_fmt(format_args!(
             "IfcEdge #{} vertex #{} is {}, expected IfcVertexPoint",
             edge.id, vertex_id, vertex.ifc_type
         )));
     }
     let point_id = vertex.get_ref(slot::IfcVertexPoint::VERTEX_GEOMETRY.index()).ok_or_else(|| {
-        crate::Error::geometry(format!(
+        crate::Error::geometry_fmt(format_args!(
             "IfcVertexPoint #{} missing VertexGeometry",
             vertex.id
         ))
     })?;
     let point = decoder.decode_by_id(point_id)?;
     if point.ifc_type != IfcType::IfcCartesianPoint {
-        return Err(crate::Error::geometry(format!(
+        return Err(crate::Error::geometry_fmt(format_args!(
             "IfcVertexPoint #{} VertexGeometry #{} is {}, expected IfcCartesianPoint",
             vertex.id, point_id, point.ifc_type
         )));
     }
     let coords = point.get_list(slot::IfcCartesianPoint::COORDINATES.index()).ok_or_else(|| {
-        crate::Error::geometry(format!(
+        crate::Error::geometry_fmt(format_args!(
             "IfcCartesianPoint #{} missing coordinates",
             point.id
         ))
     })?;
     if !(2..=3).contains(&coords.len()) {
-        return Err(crate::Error::geometry(format!(
+        return Err(crate::Error::geometry_fmt(format_args!(
             "IfcCartesianPoint #{} must be 2D or 3D",
             point.id
         )));
@@ -241,7 +241,7 @@ fn resolve_vertex_point(
     let mut xyz = [0.0; 3];
     for (i, attr) in coords.iter().enumerate() {
         xyz[i] = attr.as_float().filter(|v| v.is_finite()).ok_or_else(|| {
-            crate::Error::geometry(format!(
+            crate::Error::geometry_fmt(format_args!(
                 "IfcCartesianPoint #{} has a non-finite coordinate",
                 point.id
             ))

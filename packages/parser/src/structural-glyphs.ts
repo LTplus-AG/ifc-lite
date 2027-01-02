@@ -319,7 +319,7 @@ export function structuralGlyphs(store: IfcDataStore, extraction: StructuralExtr
         if (!entry.value) return [];
         // A curve configuration's location is a length along the edge; a
         // surface one's is x and y in the reference surface.
-        const [u, v] = (entry.location ?? []).map((l) => reader.metres(l));
+        const [u, v] = (entry.location ?? []).map((l) => reader.metres(activity.expressId, l));
         const at = shape.kind === 'edge' && u !== undefined ? pointAlong(shape.start, shape.end, u)
           : shape.kind === 'face' && shape.surface && v !== undefined ? pointIn(shape.surface, u, v)
             : centre;

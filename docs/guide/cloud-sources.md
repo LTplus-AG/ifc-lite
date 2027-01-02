@@ -38,9 +38,13 @@ local pull, edit and publish walkthrough.
 
 ## Saving back to a source
 
-For a loaded IFC file from a writable source, use **Save to source** on its model row, or open **Sources → Save loaded IFC models**. Sources without write-back support show no save action. Choose a new revision, a new filename in the same folder, or browse to another folder. Review the destination and explicitly confirm before any upload begins.
+For a loaded IFC file from a writable source, use **Save to source** on its model row, or open **Sources → Save loaded IFC models**. Sources without write-back support show no save action. The provider determines which destinations are available.
 
-The viewer sends the current edited model and binds new-version uploads to the revision that model loaded. A remote revision change or an existing destination name produces a conflict; choose another name or reload and reconcile your edits. The provider checks this just before it sends the bytes, and the check is not atomic with the write: a revision someone adds in the source while the upload runs is not detected. Uploads are never retried automatically. Your mutation history and edits made while an upload runs are kept. After a successful save with a verified revision, the model follows the returned file and the dialog displays its revision history. If the model was unloaded or replaced during upload, the remote result is shown without attaching its provenance to the replacement. When the provider cannot verify the saved revision, reload the saved file from the source before uploading again.
+1. To update the original, check the displayed base revision. To save a copy, enter a new filename. For **A new file in another folder**, browse to a writable folder and choose **Use this folder**.
+2. Review the destination, tick the confirmation box and choose **Confirm and save**. Changing the destination clears the confirmation. If the button stays disabled, check the folder selection and that the original model is still loaded.
+3. Check the returned revision. If the dialog says the file was saved but the revision could not be verified, reload that file from the source before trying another upload.
+
+The viewer sends the current edited model and binds new-version uploads to the revision that model loaded. A remote revision change or an existing destination name produces a conflict; choose another name or reload and reconcile your edits. The provider checks this just before it sends the bytes, and the check is not atomic with the write: a revision someone adds in the source while the upload runs is not detected. Uploads are never retried automatically. Your mutation history and edits made while an upload runs are kept. After a successful save with a verified revision, the model follows the returned file and the dialog displays its revision history. If the model was unloaded or replaced during upload, the remote result is shown without attaching its provenance to the replacement.
 
 The provider contract (`@ifc-lite/plugin-api`) lets a provider declare `capabilities.writeBack` with the modes it supports and implement `uploadFile`:
 

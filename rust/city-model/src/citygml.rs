@@ -56,7 +56,7 @@ pub(crate) fn report(
     code: &str,
     message: impl std::fmt::Display,
 ) -> Result<(), CityError> {
-    if out.diagnostics.len() >= MAX_LISTED {
+    if out.diagnostics.len().saturating_sub(budget.noted) >= MAX_LISTED {
         budget.unlisted += 1;
         return Ok(());
     }

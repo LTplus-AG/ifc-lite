@@ -188,7 +188,7 @@ it('declares the height reference for surroundings without starting to model (#1
   const host = render(
     <GeoreferencingPanel georef={georef} schemaVersion="IFC4" modelId="paris" enableEditing={true} coordinateInfo={coordinateInfo} />,
   );
-  const declare = () => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Declare EPSG:5720');
+  const declare = () => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Declare NGF-IGN69 height (EPSG:5720)');
   await waitFor(() => declare() !== undefined, 'the matching height reference is offered');
   click(declare()!);
   await settle();

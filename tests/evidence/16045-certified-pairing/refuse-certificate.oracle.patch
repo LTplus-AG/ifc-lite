@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/mesh_orient/certified.rs b/rust/geometry/src/mesh_orient/certified.rs
+--- a/rust/geometry/src/mesh_orient/certified.rs
++++ b/rust/geometry/src/mesh_orient/certified.rs
+@@ -17,7 +17,7 @@
+ #[inline]
+ pub(super) fn links(edges: &EdgeAdjacency, triangles: usize) -> Option<&[u32]> {
+     let (links, opposed) = edges.opposed_links()?;
+-    (triangles > 0 && opposed > triangles * 3).then_some(links)
++    (triangles > 0 && opposed * 2 == triangles * 3).then_some(links)
+ }
+ 
+ /// Drain `stack` over certified `links` into `comp`, in the order the winding

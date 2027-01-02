@@ -7,6 +7,13 @@ const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
   return index;
 });
 
+/** Compute IEEE 802.3 CRC-32 for stored (method 0) ZIP member verification. */
+export function crc32Bytes(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 export interface DeflatedMember { compressed: Uint8Array; size: number; checksum: number }
 
 /** Unpacks one deflated ZIP member piece by piece, and stops where it is not as long or not the one its archive declares. */

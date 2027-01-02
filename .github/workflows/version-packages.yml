@@ -119,6 +119,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      # The same window/health reads as Release PR cadence; no new credential.
+      issues: read
+      checks: read
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -193,9 +197,28 @@ jobs:
           fi
 
       # Request the production queue only when the release lane is on and no
-      # recovery fence holds main. With cadence on, release-pr-cadence.yml
-      # owns the 09:00 and 17:00 UTC windows instead. Queue-bot checks readiness
-      # before admitting the PR.
+      # recovery fence holds main. With cadence on, regeneration offers the
+      # same window-aware check as the best-effort cron, on this runner.
+      # Queue-bot still checks readiness independently.
+      - name: Check release cadence after version refresh
+        if: steps.current.outputs.number != '' && needs.prepare.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE == 'on'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CI_RELEASE_LANE: ${{ vars.CI_RELEASE_LANE }}
+          CI_RELEASE_CADENCE: ${{ vars.CI_RELEASE_CADENCE }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" || "$tip" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Main moved after refresh; the next cadence check will retry"
+            exit 0
+          fi
+          node scripts/ci-release-cadence.mjs --scheduled --automatic
+
+      # With the cadence off, retain the existing every-regeneration behaviour.
       - name: Queue the release PR (CI_RELEASE_LANE=on)
         if: steps.current.outputs.number != '' && needs.prepare.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'
         continue-on-error: true

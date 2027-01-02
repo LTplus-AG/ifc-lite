@@ -1,0 +1,12 @@
+diff --git a/packages/site-context/src/providers/prague/dtm.ts b/packages/site-context/src/providers/prague/dtm.ts
+--- a/packages/site-context/src/providers/prague/dtm.ts
++++ b/packages/site-context/src/providers/prague/dtm.ts
+@@ -223,7 +223,7 @@
+           const result = await streamTinArchive(zip, sheet.name, extent, xs, ys, signal, checkTime);
+           // Commit sheet samples atomically only after complete stream/CRC/datum verification succeeded.
+           for (let i = 0; i < result.valid.length; i++) {
+-            if (false && result.valid[i]) {
++            if (result.valid[i]) {
+               positions[i][2] = result.zs[i];
+               valid[i] = true;
+             }

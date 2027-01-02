@@ -19,7 +19,8 @@
  */
 
 import type { WorkCalendarInfo, WorkTimeInfo, RecurrencePatternInfo } from './schedule-calendar-types.js';
-import { escStr, optStr, optEnum, ensureGlobalId, refList } from './schedule-serializer-builders.js';
+import { escapeStepString } from '@ifc-lite/data';
+import { optStr, optEnum, ensureGlobalId, refList } from './schedule-serializer-builders.js';
 
 /** An IfcWorkTime line plus the ids of the nested entities emitted for it. */
 interface BuiltWorkTime {
@@ -36,7 +37,7 @@ interface BuiltWorkTime {
 
 function buildTimePeriod(id: number, start: string, end: string): string {
   // IFC4: StartTime, EndTime (both IfcTime).
-  return `#${id}=IFCTIMEPERIOD('${escStr(start)}','${escStr(end)}');`;
+  return `#${id}=IFCTIMEPERIOD('${escapeStepString(start)}','${escapeStepString(end)}');`;
 }
 
 /** Integer list attribute (`DayComponent` et al.) — `$` when empty, matching `refList`'s convention for an absent optional aggregate. */

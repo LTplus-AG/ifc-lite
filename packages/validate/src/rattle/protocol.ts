@@ -103,7 +103,7 @@ export function* readLedger(report: Buffer): Generator<LedgerRow> {
 }
 
 /**
- * The row of `ifc-certify` in place of all WR11 verdicts, when WR11 cannot read a
+ * The row of `ifc-schema-check` (`ifc-certify` in earlier releases) in place of all WR11 verdicts, when WR11 cannot read a
  * representation list or map. Every other check in the report is still decided.
  */
 export const WR11_REFUSAL = 'WERR';
@@ -152,7 +152,7 @@ export function* readTypeReport(report: Buffer): Generator<TypeRow> {
 export function* readPlacements(report: Buffer): Generator<PlacementRow> {
   for (const { tag, values } of lines('ifc-place', report)) {
     if (tag === 'P' && values.length === 15) yield { kind: 'rational', id: values[0] };
-    // ifc-certify tags this row Q, because I is its INVERSE row.
+    // ifc-schema-check / ifc-certify tags this row Q, because I is its INVERSE row.
     else if ((tag === 'I' || tag === 'Q') && values.length === 20) yield { kind: 'irrational', id: values[0] };
     else if (tag === 'E' && values.length === 2) yield { kind: 'error', id: values[0], code: values[1] };
     else unexpected('ifc-place', tag, values);

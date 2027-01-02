@@ -1,5 +1,15 @@
 # @ifc-lite/pointcloud
 
+## 0.16.4
+
+### Patch Changes
+
+- [#15903](https://github.com/LTplus-AG/ifc-lite/pull/15903) [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31) Thanks [@louistrue](https://github.com/louistrue)! - Update package READMEs with setup instructions, usage examples and links to the relevant guides. Package APIs and runtime behavior are unchanged.
+
+- [#15687](https://github.com/LTplus-AG/ifc-lite/pull/15687) [`ca76318`](https://github.com/LTplus-AG/ifc-lite/commit/ca76318d6a127d8d348defe9b7672a00c203a4a1) Thanks [@louistrue](https://github.com/louistrue)! - Match PLY `end_header` only as a standalone trimmed line and compute both PLY and PCD `bodyOffset` values in exact UTF-8 byte offsets so comments containing `end_header` or multi-byte UTF-8 characters do not shift binary payload reads.
+- Updated dependencies [[`17acdf0`](https://github.com/LTplus-AG/ifc-lite/commit/17acdf0766431718ea3a2bf6011abfdd08397490)]:
+  - @ifc-lite/geo@0.4.2
+
 ## 0.16.3
 
 ### Patch Changes

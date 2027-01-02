@@ -317,6 +317,10 @@ ifc-lite stats model.ifc --json
 
 Calculate per-material and model-wide embodied impacts (GWP, UBP 2021, and primary energy) against KBOB data from [lcadata.ch](https://www.lcadata.ch) (`@ifc-lite/lca` ships no KBOB data). Physical elements (`IfcElement`, excluding `IfcFeatureElement` and `IfcVirtualElement`) are split into material shares via `extractMaterialVolumes` and `sharesFromVolumes`, matched lexically with `matchMaterials`, and summed with `calculate`.
 
+The assessment counts matching material assignments once. A single material may also name a layer in a more detailed breakdown. If assignments disagree about the materials or their volumes, the assessment lists the element once as `unresolved` and marks the total as partial.
+
+When proportions are missing, lists and profiles split equally, as do constituents without fractions or usable widths. The CLI and viewer flag the assumption without marking the total partial. The number of calculated shares using this assumption appears in JSON as `summary.assumedEqualShares` and in the CSV total row as `AssumedEqualShares`. A single remaining constituent receives the exact remainder. A list repeating one material creates no uncertainty. Neither case counts as an assumed split.
+
 Any share that cannot be quantified, matched, or unit-converted is omitted from the totals rather than counted as zero, and all uncalculated shares are listed by reason (`unresolved`, `incomplete`, `no-quantity`, `unassigned`, `unknown-code`, `unit-mismatch`, `mass-range`, `invalid-quantity`, `overflow`) so partial totals are clearly marked.
 
 The first run fetches KBOB 2009/1:2022 v9.0 (edition key `2009-1-2022-v9.0`) from lcadata.ch and caches it in `$XDG_CACHE_HOME/ifc-lite/lca` (default `~/.cache/ifc-lite/lca`). Later runs use the cached copy and work offline; `--refresh` fetches it again, and `--edition` picks another edition (`8.02`, `9.0` for any v9.0 edition, or `current` for whatever KBOB publishes last), cached separately. Without network access or a cached copy the command exits with an error; pass `--dataset <file>` (a `lcadata/dataset@1` document) to work fully offline. `IFC_LITE_LCADATA_URL` points the fetch at another host, such as a mirror or proxy.
@@ -1027,7 +1031,7 @@ echo '{"Start":[0,0,0],"End":[10,0,0],"Height":3,"Thickness":0.2}' \
 | `--storey <str>` | Storey name |
 | `--elevation <N>` | Storey elevation |
 | `--pset <json>` | Add property set (JSON). Text under a numeric `Type` is written as the number it states and blank text as no value; any other text is an error, and so is a fraction, as text or as a number, under an integer type |
-| `--qset <json>` | Add element quantity (JSON). Each `Value` must be a finite number; anything else is an error. `Kind` is the quantity class, such as `IfcQuantityArea`. The file is IFC4, so an `IfcQuantityCount` can have a fraction |
+| `--qset <json>` | Add element quantity (JSON). Each `Value` must be a finite number of at least 0; anything else is an error. `Kind` is the quantity class, such as `IfcQuantityArea`. The file is IFC4, so an `IfcQuantityCount` can have a fraction |
 | `--material <json>` | Add material (JSON) |
 | `--color <r,g,b>` | Set color (0-1 per channel) |
 | `--from-json` | Read parameters from stdin JSON |
@@ -1247,6 +1251,26 @@ Converting STEP to `--schema IFC5` emits an IFCX (JSON) document with native IFC
 
 Native `.ifcx` documents (without STEP provenance) convert to schema-valid IFC4 STEP (`IfcProject`, spatial hierarchy, concrete IFC4 elements, native `IfcTriangulatedFaceSet` meshes, styles, materials, and properties) with a structured `IfcLite_IfcxDocument` property set referencing those native meshes so converting back to `--schema IFC5` restores the original IFCX losslessly.
 
+For native IFCX, choose `--ifcx-mode products` when the receiving application needs IFC product types, ports and typed properties. Both flag forms work.
+
+```bash
+ifc-lite convert products.ifcx --schema IFC4 --ifcx-mode products --out products.ifc
+ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode=products --out products-4x3.ifc --json
+```
+
+| Mode | What the IFC file contains | Can you restore the original IFCX? |
+|------|----------------------------|------------------------------------|
+| `embed` (default) | The IFCX document, including product types and ports that remain inside the document | Yes |
+| `products` | IFC4 or IFC4X3 entities for product types, occurrences, shared geometry, ports, materials, classifications, catalogue data and typed properties | No |
+
+The [product writer](exporting.md#ifcx-with-parametric-products-to-ifc4-or-ifc43) uses the geometry stored in [ifcx-param](https://www.npmjs.com/package/ifcx-param) files. It reports omissions such as colours, georeferencing and openings on stderr or in the JSON `warnings` array. Each warning gives the node path. The prefix `dropped` means a whole node was omitted, `loss` means a detail changed or was omitted, and `notice` gives additional information.
+
+Product export uses the stored triangles by default. To evaluate the embedded definitions and write extrusions and revolutions, add `--ifcx-geometry solids`. When a representation needs a boolean operation or a supplied mesh, the writer keeps its stored triangles and reports why. A source hash mismatch excludes the occurrence from the file.
+
+```bash
+ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode products --ifcx-geometry solids --out solids.ifc
+```
+
 Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcWall` when upgrading from IFC2X3 to IFC4). An IFC4X3 target is declared as `FILE_SCHEMA(('IFC4X3_ADD2'))`, the ISO 16739-1:2024 identifier for the layouts ifc-lite writes (see [which schema identifier is written](exporting.md#which-schema-identifier-is-written)).
 
 **Flags:**
@@ -1254,6 +1278,8 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 | Flag | Description |
 |------|-------------|
 | `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required for IFC/IFCX; optional for AGS 4 files, which default to `IFC4X3`) |
+| `--ifcx-mode <mode>` | For an IFCX file to IFC: `embed` (default) or `products` |
+| `--ifcx-geometry <geometry>` | With `--ifcx-mode products`, choose `stored` (default) or `solids` |
 | `--crs <name>` | AGS 4 only: override or supply `IfcProjectedCRS.Name` (e.g. `EPSG:27700`) |
 | `--diameter <m>` | AGS 4 only: default borehole diameter in metres when `HDIA` is absent (default `0.15`) |
 | `--no-rebase` | AGS 4 only: keep raw map Eastings/Northings on borehole placements instead of rebasing into `IfcMapConversion` |
@@ -1439,9 +1465,9 @@ ifc-lite validate model.ifc
 ifc-lite validate model.ifc --json
 ifc-lite validate model.ifc --express
 ifc-lite validate model.ifc --express --json
-ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
-ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --rattle-verify-sums ./rattle/bin/SHA256SUMS --json
-ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest --json
+ifc-lite validate model.ifc --verified --rattle-bin ./dist --json
+ifc-lite validate model.ifc --verified --rattle-bin ./dist --rattle-verify-sums ./dist/SHA256SUMS --json
+ifc-lite validate model.ifc --verified --rattle-docker my-rattle-image --json
 ```
 
 Checks:
@@ -1471,13 +1497,19 @@ Inputs still pass the CLI STEP envelope and record pre-parse (`validateStepInput
 
 Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the default structural check lightweight.
 
+With and without `--express`, two kinds of files get `NOT EVALUATED` and exit code `2`, because a result could come from an incomplete reading:
+
+- **Characters that the checks do not support yet.** The answer holds one entry that names the reason and the way out, no other finding, and no entity count (`entityCount` is `null` in `--json`). Without `--express` its rule is `file-not-evaluated`. This says nothing about the quality of the file.
+- **Records that were not read**, for example because a `;` is missing. Each of these messages appears as a `records-not-read` error, next to what the checks found in the rest of the file. When `--express` finds an error in such a file, the answer stays `INVALID` with exit code `1`.
+
 Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
 
-With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. They run natively on Linux x64 and cross-platform on macOS and Windows via Docker / WSL2 (`--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`, invoking `docker run --rm -i --network=none --read-only --platform=linux/amd64`). For native Linux x64 execution, the CLI looks in `--rattle-bin`, then `IFC_LITE_RATTLE_BIN`, then the optional `@ifc-lite/rattle-linux-x64` package, then `~/.cache/ifc-lite/rattle-bin`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every binary and bundle against a pinned `SHA256SUMS` manifest before execution. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
+With `--verified`, `validate` runs the Rattle programs on the same STEP bytes. “Verified” means that their checking libraries are proved against our own specifications, but the main programs around them are not. IFC-Lite does not include them. They need Linux on x86-64 with AVX2: download and unpack the [v0.3.0 release](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.3.0) and pass the folder with `--rattle-bin` or `IFC_LITE_RATTLE_BIN`. Without either, the CLI looks in `~/.cache/ifc-lite/rattle-bin`. To use a container instead, build an image from `docker/rattle/Dockerfile` using the release pinned in `docker/rattle/rattle-ifc-linux-x86_64.tar.gz.sha256`, and pass it with `--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`. The CLI copies the programs and the rule tables out of the image and hashes them, then runs each program from the same image id with `docker run --rm -i --network=none --read-only --platform=linux/amd64 --entrypoint=`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every program and rule table, in the folder or in the image, against a pinned `SHA256SUMS` manifest before any program starts. Up to CLI 0.60 the flag did not check the programs of an image, although the report named the hashes of the manifest. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
 
 | Verified check | IFC4, IFC4X3 | IFC2X3 |
 |---|---|---|
 | STEP syntax, instance ids and references | yes | yes |
+| Contents of STEP strings in the DATA section, such as escapes | with `ifc-schema-check` (or `ifc-certify` from earlier releases) | with `ifc-schema-check` (or `ifc-certify`) and `--rattle-schema IFC2X3_TC1.exp` |
 | Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
 | `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
 | Entity `WHERE` rules with a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
@@ -1485,28 +1517,68 @@ With `--verified`, `validate` runs the formally verified Rattle programs on the 
 | `IfcSingleProjectInstance` | yes | yes |
 | `IfcLocalPlacement` chains, composed exactly | yes | yes |
 
-The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
+The verified programs do not check everything. They leave out several `WHERE` rules of defined types (such as `IfcCompoundPlaneAngleMeasure`), the global rules other than `IfcSingleProjectInstance`, and the `FILE_DESCRIPTION` and `FILE_NAME` attributes of the header. The report lists what is left out for your file after `Not covered`. The ordinary TypeScript checker of `--express` checks those rules. **It is not proved**, so its answer never counts as a verified error:
 
-The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run and `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`. That does not change the exit code, so check it before relying on a valid result.
+- It finds a rule broken, cannot decide it, or fails on it: that rule is open, and a file without a confirmed error gives exit code `2`.
+- It finds nothing: the file can give `0`. The text then says `VALID (not everything proved)`, and the `Not proved` line says what this checker did.
+- It cannot replace a missing verified check. An IFC2X3 file stays open even when this checker finds nothing.
+
+With `--verified`, a file is valid only when every check and every rule that applies to it gave an answer:
+
+1. A confirmed error gives exit code `1`: a finding of the verified programs, a structural error, or a finding of `--express` when that flag is given too. This also holds when other checks stayed open.
+2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A file with characters that the check does not support yet stays open as a whole, and no program starts (v0.3.0 programs also refuse such inputs directly with exit status `65` and `NOT SUPPORTED`; the refusal logic is proved, while the 21 call sites in the programs are tested, not proved. Earlier `v0.1.0`/`v0.2.0` programs do not have this exit-65 check and should only be run through `ifc-lite validate --verified`). A malformed string in the DATA section is a confirmed error (`string-syntax`). A string there whose only fault is a line break, a tab or another control character is an open check (`STEP strings`). The verified programs do not read the strings in the file header. Ordinary code reads them, so a malformed string there is an open check (`STEP header strings`) and not an error. The same check stays open when that code does not find the end of the header.
+3. Only a file without an error whose checks all gave an answer gives exit code `0`.
+
+A character outside ASCII can stand in a string directly, in UTF-8, or as an escape such as `\X2\00E9\X0\` for `é`. An escape is accepted in every file. A direct character alone is not reported as an error. A string in the DATA section that is also malformed in another way still is. In the file header, the result depends on the level in `FILE_DESCRIPTION`, such as `2;1`:
+
+| Direct UTF-8 character | `2;1`, `3;1`, or a missing or unknown level | `4;1`, `4;2`, `4;3` |
+|---|---|---|
+| In the DATA section | open check `STEP strings`, with the first character and how to write it as an escape | the same |
+| In the file header | a `Note` line (`verified.headerNote`); the file can still be valid | accepted |
+
+**IFC2X3 files never give `0` with `--verified` today**, because `--verified` does not cover all of its `INVERSE`, `UNIQUE` and `WHERE` rules and attribute types. A CI job that requires `0` therefore fails for every IFC2X3 file. Two ways to handle that:
+
+- Use `--express` instead. It covers these rules for IFC2X3 and can give `0`, but it is not verified.
+- Keep `--verified`, let the job fail on `1`, and look at `2` before you accept it. The code `2` also stands for a run that failed or never started. With `--json`, accept it only when `status` is `not-evaluated`, `verified.status` is `not-evaluated`, and `verified.notEvaluated` lists nothing but the checks in the last column of the table above. An entry whose `owner` is `@ifc-lite/validate` is a rule that the ordinary checker finds broken or cannot decide.
+
+The JSON says the same as the exit code: `valid` is `true` only with `0`, and `status` is `valid`, `invalid` or `not-evaluated` for `0`, `1` and `2`. `verified.status` leaves the structural checks out, so it can be `not-evaluated` while a structural error makes the file `invalid`. When the programs are missing and `--fallback` is not set, there is no JSON, only an error on stderr.
+
+A script should accept a file only when the exit code is `0`:
+
+```bash
+if ifc-lite validate model.ifc --verified --json > result.json; then
+  echo "accepted"
+fi
+```
+
+**`valid: true` does not mean that everything was proved.** `verified.attestation.notCovered` lists what the verified programs did not check. For the rules in it, only the ordinary checker found nothing. It also covers the 255 characters of `IfcLabel` and `IfcIdentifier`, and equal texts with different spelling in a list that allows no repeats. Two rules of the STEP format are checked by neither: capital letters, and at most 32,769 bytes for one text. With `--fallback`, `valid` can even be `true` although no verified program ran.
+
+`--fallback` is not a verified run. If the programs are missing, it runs the `--express` checks and gives their exit codes, so `0` is possible. The first line then says `VALID (not verified)` or `INVALID (not verified)`. The JSON has no `status`, `verified.valid` is `false`, `verified.status` is `unavailable` and `verified.fallback` is `express`. A job that needs a verified result must not use this flag.
+
+The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, what this engine does not check. `verified.ordinary` says what the ordinary checker did for those rules: `status` (`complete`, `not-run` or `failed`), the rule `families` it has a check for, `evaluations` and the number of `open` entries. It runs inside Node and needs memory for large files; when that is not enough, its part stays open and the message says how to raise the limit. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover the libraries that interpret and check the file, against our own written specifications. They do not cover the main programs around them, which read the input, call the libraries, and write the report and the exit code. Some also contain tables of schema rules, which a script generated from the schema. For complex `WHERE` rules, the proof does not show that the compiled rule means what the schema says; that is only tested. Starting the programs and naming their numbered rules is ordinary TypeScript.
+
+The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run, `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`, and a file without an error gives exit code `2`.
 
 Exit codes:
 
-- `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly)
-- `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
-- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, also when the programs are missing without `--fallback`, fail, or leave a check undecided
+- `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly; under `--verified`, every verified check that applies gave an answer and the ordinary checker found nothing broken in the rest)
+- `1` — invalid (structural errors, findings of the verified programs under `--verified`, and/or EXPRESS findings under `--express`) or CLI usage error
+- `2` — the file was not read completely (see above); under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, no confirmed error, but the programs are missing without `--fallback`, fail, or leave a check or rule without an answer, or the ordinary checker finds a rule broken or cannot decide it
 
 **Flags:**
 
 | Flag | Description |
 |------|-------------|
 | `--express` | Also run EXPRESS schema validation via `@ifc-lite/validate` |
-| `--verified` | Also run the formally verified Rattle engine (native Linux x64 or via `--rattle-docker`) |
+| `--verified` | Also run the Rattle engine, whose checking libraries are proved (a separate download for Linux x86-64 with AVX2) |
 | `--rattle-bin <dir>` | Directory with the verified Linux x64 programs |
-| `--rattle-docker <image>` | Run the verified Linux x64 programs in an isolated Docker container (`--network=none --read-only --platform=linux/amd64`) |
+| `--rattle-docker <image>` | Run the verified programs from an image that you built yourself, in an isolated container (`--network=none --read-only --platform=linux/amd64`) |
 | `--rattle-verify-sums <file>` | Pin and verify Rattle binaries and bundles against a `SHA256SUMS` manifest before executing |
-| `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp` |
-| `--fallback` | Run the `--express` checks when the verified programs are missing |
+| `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp`, which is also found when it lies beside the programs |
+| `--fallback` | Run the `--express` checks when the verified programs are missing; the result is marked as not verified |
 | `--json` | Full report as JSON |
+
+With `--verified`, the rule name `field-ledger` in a finding marks a confirmed error in an attribute value for which the CLI knows no EXPRESS rule name. The message says what is wrong.
 
 ---
 
@@ -1849,8 +1921,72 @@ explicit tessellation replaces compact swept solids. Check the reported
 
 ### `param` - Catalogues for parametric definitions
 
-`param batch` writes the rows of a data package for a parametric definition
-([ifcx-param](https://github.com/LTplus-AG/ifcx-param)) as products in an IFCX file. Each row gives a type and
+For a complete example, see [Parametric products in IFCX](parametric-products.md).
+
+`param import-etim` turns the products of an ETIM xChange V2.0 file into the rows of a data package
+for a parametric definition ([ifcx-param](https://github.com/LTplus-AG/ifcx-param)). It has not been
+tested on real manufacturer data, so check every row against the data sheet.
+
+```bash
+ifc-lite param import-etim catalogue.json \
+  --definition reference/duct-valve.json --profile reference/profiles/duct-valve.json \
+  --id example.com/air/valve --uri https://example.com/valve.json --namespace com.example \
+  --definition-licence Apache-2.0 --licence LicenseRef-Example --output-grant ifcx-param-output-1.0 \
+  --package-version 2026.1.0 --accept inlet --answers answers.json --out valve/
+```
+
+The definition gives the shape, and the profile says which ETIM feature fills which input. Both are in
+the `reference` folder of ifcx-param for three classes, a vehicle charger (MC000481), a non-return
+valve for a round duct (MC000092) and an expansion vessel (MC000037). `--out` receives the maker's
+copy of the definition, the data package and `import-report.json`. Each file is replaced atomically.
+If a later write fails, the error lists the files already written. Without `--out`, the report previews
+the package and lists zero rows written. An explicit `--answers` file can still be updated.
+
+| Option | Description |
+|--------|-------------|
+| `--definition <file>`, `--profile <file>` | The definition and the importer profile of its ETIM class (required) |
+| `--package-version <v>` | Version of the data package (required) |
+| `--licence <spdx>`, `--output-grant <id>` | Licence of the data package and the grant for evaluated output (required, no default: only the maker can give them) |
+| `--id`, `--uri`, `--namespace`, `--definition-licence` | Make a copy of a reference definition for the maker: its id, where it will be published, the namespace of its property keys and its licence. Supply all four or use the maker's own definition without them |
+| `--maker <name>` | The maker to import when the file has several |
+| `--accept <id,...>` | Accept a reading that ETIM does not settle |
+| `--answers <file>` | Remember accepted readings for each maker and class, and use those in the file |
+| `--row-ids <file>` | JSON object of product number to row id, for numbers that give no id or the same one |
+| `--split-by <input or feature>` | Write one package for each value of an input of the definition, or of an ETIM feature: `EF000040` of the product class, `EF000040@0` of port 0 of the modelling class |
+| `--part <value=name,...>` | Name the part of a value, such as `EV000460=stainless-steel`. Repeatable |
+| `--previous <file,...>` | The packages of the last release. A row that was in another part is refused |
+| `--out <dir>` | Write the files there. Without it nothing is written but the file of `--answers` |
+| `--json` | Print the report as JSON |
+
+- **A row is written whole or not at all.** An unknown value code, a missing size, a second product with
+  the same number or a failing check of the definition refuses the row. The report lists what was
+  refused, changed or left out, with the place in the file. It reserves one of the 1,000 notes per product
+  for a successor. A product that needs more than 999 other notes is refused. Other products can still
+  be written. If the report cannot list all changes to the products to be written, the import stops
+  before writing and identifies the product that exceeded the overall budget of 500,000 notes.
+- **The file has to fit the schema.** A member that ETIM xChange V2.0 does not know refuses the product
+  it is in, or the whole file when it is outside a product.
+- **One classification of the class.** A product that is classified twice in it is refused, also when both
+  say the same. Its other classifications are in the report and are not read.
+- **One package holds up to 10,000 rows and 4 MiB**, about 5,000 to 8,000 products. `--split-by` parts a
+  larger catalogue. With `--id example.com/air/valve --split-by diameter`, the valves of 180 mm are in the package
+  `example.com/air/valve-catalog/180`, in the file `valve-catalog.180.json`. The value goes into the id as it
+  is, which takes small letters, digits and `-`. Name the part of any other value, such as `455.5` or an ETIM value
+  code, with `--part EV000460=stainless-steel`; without a name its rows are refused. Values with one name go into
+  one package. A name may not be another value of the file, unless that one is named too (`11=11`). A part that is still too large stops the import, which never cuts by the number of rows.
+- **A row keeps its part.** Planning files name the package of a row, so choose an input or a feature that never
+  changes for a product, repeat the names of `--part`, which are under `split` in the report, and give the last
+  release with `--previous`. A part with another name counts as another part. If a row has to move, keep it in the
+  earlier package as discontinued, with the successor `<package id>#<row>`, and give that package with
+  `--previous`. The import does not write the earlier row again. Its report lists every row and package of the last
+  release that is not written, under `previous`, and you decide which products are discontinued.
+- **Open questions.** ETIM does not say, for example, which end of a non-return valve is the inlet. The
+  import refuses the rows and names the reading. Pass its id to `--accept` to confirm it.
+- **A second import** for the same maker takes the maker's definition as `--definition`, without `--id`.
+  A maker with another reading, such as port 2 as the inlet, changes the definition and the profile.
+
+`param batch` writes the rows of a data package as products in an IFCX file. A split catalogue takes one run for
+each of its packages. Each row gives a type and
 one placed object with its geometry, side by side. The definition and the package are in the file, so it
 needs nothing from outside.
 
@@ -1878,11 +2014,11 @@ the files of two runs overlap. A material comes from the row or from the default
 command supports definitions of ifcx-param 1.0 without nested products, slots, supplied meshes, lookup
 packages, a context or inputs that each occurrence sets, and refuses any other by name.
 
-The command refuses a definition or package with a `displayUnit` that does not fit its value, such as `kg` for a
+Both commands refuse a definition or package with a `displayUnit` that does not fit its value, such as `kg` for a
 length.
 
-Exit codes: `0` every row was accepted, `1` at least one was refused, `2` nothing could
-be read.
+Both commands return `0` when every row was accepted, `1` when at least one was refused and `2`
+for an input or output error.
 
 ### `gym` - Reset/Step/Reward Environment Loop
 
@@ -1956,10 +2092,15 @@ Every check reports one of three outcomes, never folded together:
 - **`fail`** — the check ran and found a violation (a structural error, a
   failed IDS specification, or a `.rules.json` rule).
 - **`error`** — the check could **not** be run: an unreadable/empty/corrupt
-  model, an unreadable or unparsable IDS/rules file, an IDS document
+  model, a model with unsupported characters or skipped records, an unreadable
+  or unparsable IDS/rules file, an IDS document
   declaring zero specifications, a rule set declaring zero rules, or a rule
   or IDS specification the engine itself could not evaluate. An unevaluable
   check is never counted as a pass, nor as a violation.
+
+If the reader skips records or finds characters the checks do not support
+yet, every declared check on that model reports `error`. This includes IDS
+and rule sets even with `structural: false`.
 
 The overall **verdict** is `pass` only when every declared check on every
 declared model passed. An unreadable model, an empty IDS ruleset/rule set,
@@ -2316,7 +2457,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `git-merge` | Git three-way merge driver for .ifc by GlobalId and content, with sequential ID renumbering |
 | `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
-| `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
+| `validate` | Structural validation checks (--express: IFC EXPRESS schema rules; exit 2 when the file was not read completely) |
 | `verify-receipt` | Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |

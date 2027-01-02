@@ -36,7 +36,8 @@ export function flattenVisibleHierarchy(
   expanded: ReadonlySet<string>,
 ): TreeNode[] {
   const visible: TreeNode[] = [];
-  const pending = [...roots].reverse();
+  const pending: Branch[] = new Array(roots.length);
+  for (let i = 0; i < roots.length; i++) pending[i] = roots[roots.length - 1 - i];
   while (pending.length > 0) {
     const branch = pending.pop()!;
     const { node } = branch;
@@ -55,25 +56,50 @@ export function flattenVisibleHierarchy(
 export function filterNodes(nodes: TreeNode[], searchQuery: string): TreeNode[] {
   const query = searchQuery.trim().toLowerCase();
   if (!query) return nodes;
+  const len = nodes.length;
   const ancestors: number[] = [];
-  const included = new Set<number>();
+  const included = new Uint8Array(len);
+  let includedCount = 0;
   let modelsHeader = -1;
-  for (let index = 0; index < nodes.length; index++) {
+  for (let index = 0; index < len; index++) {
     const node = nodes[index];
     if (node.id === 'models-header') {
       modelsHeader = index;
       ancestors.length = 0;
       continue;
     }
-    ancestors.length = Math.min(ancestors.length, node.depth);
-    if (node.name.toLowerCase().includes(query) || node.secondaryName?.toLowerCase().includes(query)) {
-      included.add(index);
-      for (const ancestor of ancestors) included.add(ancestor);
-      if (modelsHeader >= 0) included.add(modelsHeader);
+    if (ancestors.length > node.depth) ancestors.length = node.depth;
+    if (
+      node.name.toLowerCase().includes(query)
+      || (node.secondaryName !== undefined && node.secondaryName.toLowerCase().includes(query))
+    ) {
+      if (included[index] === 0) {
+        included[index] = 1;
+        includedCount++;
+      }
+      // Walk bottom-up and stop at the first already-marked ancestor: every
+      // higher ancestor on the chain was marked when that ancestor was added.
+      for (let d = ancestors.length - 1; d >= 0; d--) {
+        const ancestor = ancestors[d];
+        if (ancestor === undefined) continue;
+        if (included[ancestor] === 1) break;
+        included[ancestor] = 1;
+        includedCount++;
+      }
+      if (modelsHeader >= 0 && included[modelsHeader] === 0) {
+        included[modelsHeader] = 1;
+        includedCount++;
+      }
     }
     ancestors[node.depth] = index;
   }
-  return nodes.filter((_, index) => included.has(index));
+  if (includedCount === 0) return [];
+  const result = new Array<TreeNode>(includedCount);
+  let out = 0;
+  for (let index = 0; index < len; index++) {
+    if (included[index] === 1) result[out++] = nodes[index];
+  }
+  return result;
 }
 
 /** Split filtered nodes into storeys and models sections (for multi-model mode). */

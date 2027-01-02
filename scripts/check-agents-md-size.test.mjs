@@ -33,6 +33,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseAllowlist } from './lib/module-size-ratchet.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHECKER = join(ROOT, 'scripts', 'check-agents-md-size.mjs');
@@ -94,6 +95,11 @@ function run(dir, budgetsText, extra = []) {
 }
 
 const HEADER = '# budgets\n';
+
+/** The `[path, budget]` rows of a budget file, read by the parser the gate uses. */
+function budgetRows(path) {
+  return [...parseAllowlist(readFileSync(path, 'utf8'), path)];
+}
 
 // --- tooth 1: the byte budget, in both directions -------------------------
 
@@ -310,7 +316,7 @@ test('--update --allow-raise records the raise, and says RAISED', () => {
   const { code, out, budgets } = run(dir, `${HEADER}5000 AGENTS.md\n`, ['--update', '--allow-raise']);
   assert.equal(code, 0, out);
   assert.match(out, /RAISED: {2}AGENTS\.md: 5001 bytes, budget 5000 \(\+1\)/);
-  assert.match(readFileSync(budgets, 'utf8'), /^ *5001 AGENTS\.md$/m);
+  assert.deepEqual(budgetRows(budgets), [['AGENTS.md', 5001]]);
 });
 
 test('--update LOWERS a shrunk row with no flag at all, and keeps the header', () => {
@@ -320,8 +326,8 @@ test('--update LOWERS a shrunk row with no flag at all, and keeps the header', (
   assert.equal(code, 0, out);
   assert.match(out, /lowered: {2}AGENTS\.md: 4000 bytes, budget 5000 \(-1000\)/);
   const written = readFileSync(budgets, 'utf8');
-  assert.ok(written.startsWith(header), `header was not carried over:\n${written}`);
-  assert.match(written, /^ *4000 AGENTS\.md$/m);
+  assert.equal(written.slice(0, header.length), header, 'the header must be carried over');
+  assert.deepEqual(budgetRows(budgets), [['AGENTS.md', 4000]]);
 });
 
 test('--update ADDS a row for a new under-default file without --allow-raise', () => {
@@ -329,7 +335,7 @@ test('--update ADDS a row for a new under-default file without --allow-raise', (
   const { code, out, budgets } = run(dir, `${HEADER}4000 AGENTS.md\n`, ['--update']);
   assert.equal(code, 0, out);
   assert.match(out, /lowered: {2}packages\/new\/AGENTS\.md: 1500 bytes \(new row, was the 6000-byte default\)/);
-  assert.match(readFileSync(budgets, 'utf8'), /^ *1500 packages\/new\/AGENTS\.md$/m);
+  assert.deepEqual(budgetRows(budgets), [['AGENTS.md', 4000], ['packages/new/AGENTS.md', 1500]]);
 });
 
 test('--update REFUSES a new over-default file without --allow-raise', () => {
@@ -349,7 +355,7 @@ test('--update drops a row whose file is no longer tracked', () => {
   ]);
   assert.equal(code, 0, out);
   assert.match(out, /removed: {2}packages\/gone\/AGENTS\.md \(budget 900\) is no longer a tracked file/);
-  assert.doesNotMatch(readFileSync(budgets, 'utf8'), /packages\/gone/);
+  assert.deepEqual(budgetRows(budgets), [['AGENTS.md', 4000]]);
 });
 
 test('--update re-records budgets but still EXITS 1 while a long line remains', () => {
@@ -363,7 +369,7 @@ test('--update re-records budgets but still EXITS 1 while a long line remains', 
   assert.match(out, /wrote 1 rows/);
   assert.match(out, /STILL RED on line length/);
   assert.match(out, /AGENTS\.md:1: 2500 characters/);
-  assert.match(readFileSync(budgets, 'utf8'), new RegExp(`^ *${bytes} AGENTS\\.md$`, 'm'));
+  assert.deepEqual(budgetRows(budgets), [['AGENTS.md', bytes]]);
 });
 
 // --- argument handling ----------------------------------------------------
@@ -395,17 +401,7 @@ test('the committed budget file parses and covers every tracked AGENTS.md', () =
   // Not a size assertion — the real budgets move. This pins that the shipped
   // baseline is well formed and that no tracked instruction file is missing
   // from it, which is the one property a `--update` cannot restore for you.
-  const text = readFileSync(join(ROOT, 'scripts', 'agents-md-budget.txt'), 'utf8');
-  const rows = new Map(
-    text
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l !== '' && !l.startsWith('#'))
-      .map((l) => {
-        const [budget, path] = l.split(/\s+/);
-        return [path, Number(budget)];
-      }),
-  );
+  const rows = new Map(budgetRows(join(ROOT, 'scripts', 'agents-md-budget.txt')));
   assert.ok(rows.size >= 6, `expected at least 6 rows, got ${rows.size}`);
   const tracked = spawnSync('git', ['-C', ROOT, 'ls-files', '-z', '--', '*AGENTS.md', 'AGENTS.md'], {
     encoding: 'utf8',

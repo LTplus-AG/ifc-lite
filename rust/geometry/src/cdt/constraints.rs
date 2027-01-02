@@ -5,9 +5,9 @@
 //! Constraint recovery and domain classification by boundary crossings.
 
 use super::predicates::segments_properly_cross;
-use super::{ekey, orient, Cdt, NONE, RECOVERY_EXHAUSTED, RECOVERY_STUCK};
+use super::{ekey, orient, Cdt, NONE};
+use crate::trial_counts::{self, Fallback};
 use std::collections::VecDeque;
-use std::sync::atomic::Ordering;
 
 impl Cdt {
     pub(super) fn enforce_constraints_with_progress(
@@ -50,7 +50,7 @@ impl Cdt {
             progress()?;
             guard += 1;
             if guard > 100_000 {
-                RECOVERY_EXHAUSTED.fetch_add(1, Ordering::Relaxed);
+                trial_counts::note(Fallback::Exhausted);
                 return Ok(false);
             }
             if edges.contains(&ekey(a, b)) {
@@ -105,7 +105,7 @@ impl Cdt {
                 if edges.contains(&ekey(a, b)) {
                     return Ok(true);
                 }
-                RECOVERY_STUCK.fetch_add(1, Ordering::Relaxed);
+                trial_counts::note(Fallback::Stuck);
                 return Ok(false);
             }
         }

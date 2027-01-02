@@ -26,7 +26,8 @@ impl ExactState {
     ) -> bool {
         if let Some(&gid) = self.group_of.get(&opening_idx) {
             let members = std::mem::take(&mut self.groups[gid]);
-            if members.len() >= 2 {
+            // An earlier group or single may have exhausted the element since planning.
+            if members.len() >= 2 && !crate::kernel::budget::element_tripped() {
                 // While the host is unmutated, the admission-time extended
                 // cutters (built against this exact host) are reused as-is;
                 // after any cut, members are re-extended against the
@@ -57,15 +58,31 @@ impl ExactState {
                     } else {
                         clipper.subtract_mesh_many(result, &cutters)
                     };
+                    let missed = outcome.found_no_overlap();
                     // #6516: retain the group's validated consolidation on
                     // a conforming miss; keeping the original host instead
                     // can discard useful seam repairs made by the singles.
-                    if let GroupCut::Cut(csg_result) | GroupCut::Retessellated(csg_result) = outcome {
+                    let keep = match outcome {
+                        GroupCut::Cut(csg_result) => Some(csg_result),
+                        GroupCut::Retessellated(csg_result)
+                            if !crate::router::voids::geom::retessellation_degrades_multiplicity(
+                                &csg_result,
+                                result,
+                            ) =>
+                        {
+                            Some(csg_result)
+                        }
+                        GroupCut::Retessellated(_) | GroupCut::Rejected(_) => None,
+                    };
+                    if let Some(csg_result) = keep {
                         if cut_retains_triangles(tri_before, &csg_result) {
                             *result = csg_result;
                             self.host_mutated = true;
                             for &(m_idx, _) in &extended {
                                 self.consumed[m_idx] = true;
+                                if missed {
+                                    self.retained_miss(m_idx);
+                                }
                             }
                         }
                     }

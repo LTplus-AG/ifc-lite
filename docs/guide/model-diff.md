@@ -7,15 +7,44 @@
 
 The `@ifc-lite/diff` package compares two revisions of a model and classifies every entity as **added**, **modified**, **deleted**, or **unchanged**. It is a pure, headless, store-agnostic engine: you supply fingerprints, it matches and classifies. The viewer's Compare UI and the [CLI](cli.md) both build on the same core.
 
-For local STEP files, the CLI’s `diff --by-content` and MCP’s `model_diff` compare
-numeric properties in SI using the property's explicit `Unit` when present.
+For local STEP files, the viewer, the CLI’s `diff --by-content` and `git-diff`, and
+MCP’s `model_diff` compare numeric properties in SI using the property's explicit `Unit` when present.
 For example, 2 m and 2000 mm compare equal even within a metre project,
-while 2 m² differs from either. For fingerprints, use
+while 2 m² differs from either, and 20 °C equals 293.15 K. For fingerprints, use
 `scaledPropertyValue(value, dataType, projectUnits, property, store)` from
 `@ifc-lite/parser`. The property argument keeps the unit dimension alongside
 the scaled number. The source store identifies the unit of a generic
 `IfcReal` even when the file uses a custom unit name. An unreadable explicit
-unit stays unknown. The three-argument form still returns a scalar.
+unit stays unknown. The three-argument form still returns a scalar. IFC has no measure
+type for a temperature difference, so an `IfcThermodynamicTemperatureMeasure` is
+always read as a temperature: 5 °C counts as 278.15 K even when a file means a
+difference of 5 K. The change details of the viewer and `git-diff` show the numbers as
+each file has them, with their units where the two files use different ones.
+Only the quantities in `git-diff` are listed in SI, without a unit.
+Where both sides would read the same, `git-diff` adds what tells them apart: the type
+(`2 (IFCLABEL)` against `2 (IFCINTEGER)`) or the value in SI. In `git-diff --json`, each
+side of a quantity stands for itself. A side whose unit cannot be read has `null` in `from`
+or `to`, and its number from the file with a `?` in `fromText` or `toText`. A side whose unit
+can be read has its number in `from` or `to`, and no text.
+
+Values are compared to 4 decimals in SI, and small ones to 4 significant digits. From about
+2.7e11 in SI upwards, a computer number can no longer hold the fourth decimal reliably after
+a unit is converted. One value written in two units can then be listed as changed, and a
+difference in the last decimals can be missed.
+
+## Compare two revisions in the viewer
+
+1. Open both IFC files together in the viewer and open **Compare models**.
+   If the panel says **Two models needed**, load the second revision alongside the first.
+2. Set **A** to the older revision and **B** to the newer one. **Added**
+   means present only in B, and **Deleted** means present only in A.
+3. Choose **Both** for data and geometry. If the exporter regenerated
+   GlobalIds, enable **Match re-exported elements by content**. Click
+   **Run comparison**.
+4. Check for a geometry warning before treating a model as unchanged.
+   With placement information alone, the viewer can detect moves but
+   cannot establish a change of shape. If one revision lacks geometry
+   fingerprints, choose **Data** and rerun for a property comparison.
 
 ## Filtering viewer results
 

@@ -17,7 +17,7 @@ import { EntityExtractor, type IfcDataStore, type SchemaRegistry } from '@ifc-li
 import type { IfcAttributeValue, MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { readPlacementAttributes } from './placement-read.js';
 import { asExpressIdRef } from './placement-reference.js';
-import { effectiveHolders, sourceHolders } from './record-holder-classes.js';
+import { effectiveHolders, hasOtherSourceHolder, sourceHolders } from './record-holder-classes.js';
 import {
   allEntityTypes,
   authoredEntityHoldsRef,
@@ -284,6 +284,27 @@ export function historicalDirectPlacementUsers(
 }
 
 /**
+ * Early-exit boolean equivalent of `historicalReferencers(...)(targetId).some(id => id !== knownHolderId)`.
+ * Checks the immutable source with early exit first so globally shared leaves stop at their first other
+ * holder without inflating or scanning the rest of the file (#15459).
+ */
+export function hasOtherHistoricalReferencer(
+  dataStore: IfcDataStore,
+  view: MutablePropertyView,
+  targetId: number,
+  knownHolderId: number,
+  override?: (id: number) => readonly number[],
+  fallback?: (id: number) => readonly number[],
+): boolean {
+  if (override) return override(targetId).some((refId) => refId !== knownHolderId);
+  if (!hasSourceIndex(dataStore)) return false;
+  if (!view.hasNewEntity(targetId) && hasOtherSourceHolder(dataStore, targetId, knownHolderId)) {
+    return true;
+  }
+  return (fallback ?? historicalReferencers(dataStore, view))(targetId).some((refId) => refId !== knownHolderId);
+}
+
+/**
  * Ensure `recordId` (referenced by `holderId` at `holderSlot`, either as a
  * single `#id` or inside a list such as `IfcShapeRepresentation.Items`) belongs
  * solely to `holderId`. Returns `recordId` untouched when unshared; otherwise
@@ -298,8 +319,7 @@ export function ensureOwnedRecord(
   holderSlot: number,
   options: { readonly referencers?: (id: number) => readonly number[] } = {},
 ): OwnedRecordResult {
-  const referencers = historicalReferencers(dataStore, view, options.referencers);
-  if (!referencers(recordId).some((refId) => refId !== holderId)) {
+  if (!hasOtherHistoricalReferencer(dataStore, view, recordId, holderId, options.referencers)) {
     return { ok: true, recordId, copied: false };
   }
   const type = editor.getEntityType?.(recordId)

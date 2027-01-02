@@ -109,6 +109,10 @@ export class StoreNamespace extends StoreStructuralNamespace {
    * Use this for non-IfcRoot edits like `IfcRectangleProfileDef.XDim`
    * (index 3) where the attribute has no symbolic name.
    *
+   * Throws `SetRenameConflictError` (from `@ifc-lite/mutations`) when a
+   * pending property or quantity edit renames its set to a conflicting
+   * sibling name.
+   *
    * @example
    *   // Bump the rectangle profile width from 0.3 to 0.6
    *   bim.store.setPositionalAttribute(profileRef, 3, 0.6);

@@ -6,9 +6,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
-import { parseFederatedIfcx } from '@ifc-lite/ifcx';
+import { composeIfcx, parseFederatedIfcx, type IfcxFile } from '@ifc-lite/ifcx';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { buildIfcxDataStore, extractPropertiesOnDemand, extractQuantitiesOnDemand, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
+import { validateIfcxFile } from './__fixtures__/ifc5-official-schemas.js';
 import { Ifc5Exporter } from './ifc5-exporter.js';
 import type { Ifc5ExportOptions } from './ifc5-types.js';
 
@@ -125,6 +126,167 @@ const cases: Record<string, (view: MutablePropertyView, id: number, pset: string
     view.setQuantity(id, 'Qto_WallBaseQuantities', 'Height', 5, QuantityType.Length, 'm');
   },
 };
+
+describe('PredefinedType in changes-only IFCX layers (#15380)', () => {
+  const key = 'bsi::ifc::prop::PredefinedType';
+  const options = { onlyTreeEntities: false, includeGeometry: false, includeProperties: false };
+  const path = guid(20);
+
+  for (const edit of ['named', 'positional', 'untouched', 'absent'] as const) {
+    it(`composes PredefinedType over the source with properties disabled (${edit})`, async () => {
+      const text = JSON.stringify({
+        header: { id: 'base', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' },
+        imports: [], schemas: { [key]: { value: { dataType: 'String', optional: true } } },
+        data: [{ path, attributes: {
+          'bsi::ifc::class': { code: 'IfcSlab', uri: 'x' },
+          'bsi::ifc::prop::IsExternal': true,
+          [key]: edit === 'absent' ? undefined : 'ROOF',
+        } }],
+      });
+      const base: IfcxFile = JSON.parse(text);
+      const store = await readIfcx(text);
+      const view = viewOf(store);
+      const id = wallOf(store);
+      if (edit === 'positional') view.setPositionalAttribute(id, 8, null);
+      else if (edit === 'untouched') view.setAttribute(id, 'Name', 'Renamed');
+      else view.setAttribute(id, 'PredefinedType', '');
+
+      const exporter = new Ifc5Exporter(store, null, view);
+      const full = attributesOf(exporter.export(options).content);
+      const { content } = exporter.export({ ...options, changesOnly: true });
+      const delta: IfcxFile = JSON.parse(content);
+      const attributes = attributesOf(content);
+      expect(composeIfcx(base).get(path)?.attributes.get(key)).toBe(edit === 'absent' ? undefined : 'ROOF');
+      const composed = composeIfcx({ ...base, data: [...base.data, ...delta.data] }).get(path);
+      expect(full['bsi::ifc::class']).toMatchObject({ code: 'IfcSlab' });
+      expect(attributes['bsi::ifc::class']).toMatchObject({ code: 'IfcSlab' });
+      expect(composed?.attributes.get('bsi::ifc::prop::IsExternal')).toBe(true);
+      expect(validateIfcxFile(delta, { allowNullRemovals: true })).toEqual([]);
+      if (edit === 'untouched' || edit === 'absent') {
+        expect(attributes).not.toHaveProperty(key);
+        expect(delta.schemas).not.toHaveProperty(key);
+        expect(composed?.attributes.get(key)).toBe(edit === 'untouched' ? 'ROOF' : undefined);
+      } else {
+        expect(full).not.toHaveProperty(key);
+        expect(attributes[key]).toBeNull();
+        expect(delta.schemas[key]).toMatchObject({ value: { dataType: 'String', optional: true } });
+        expect(composed?.attributes.has(key)).toBe(false);
+      }
+    });
+  }
+
+  it('does not duplicate flat PredefinedType into synthetic IFC Properties and clears invalid source values on class-only retype (#15380)', async () => {
+    const text = JSON.stringify({
+      header: { id: 'base', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' },
+      imports: [], schemas: { [key]: { value: { dataType: 'String', optional: true } } },
+      data: [{ path, attributes: {
+        'bsi::ifc::class': { code: 'IfcWall', uri: 'x' },
+        [key]: 'STANDARD',
+      } }],
+    });
+    const base: IfcxFile = JSON.parse(text);
+    const store = await readIfcx(text);
+    const view = viewOf(store);
+    const id = wallOf(store);
+
+    // Untouched full export with onlyKnownProperties: false must keep PredefinedType only on the root key.
+    const untouched = new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false, includeGeometry: false, includeProperties: true, onlyKnownProperties: false });
+    const untouchedAttrs = attributesOf(untouched.content);
+    expect(untouchedAttrs[key]).toBe('STANDARD');
+    expect(untouchedAttrs).not.toHaveProperty('bsi::ifc::v5a::IFC Properties::PredefinedType');
+
+    // Class-only retype to IfcSlab invalidates STANDARD in both full export and changesOnly composition.
+    view.setEntityType(id, 'IfcSlab', null, 'IfcWall');
+    const full = new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false, includeGeometry: false, includeProperties: true, onlyKnownProperties: false });
+    expect(attributesOf(full.content)).not.toHaveProperty(key);
+    expect(attributesOf(full.content)).not.toHaveProperty('bsi::ifc::v5a::IFC Properties::PredefinedType');
+    const delta = new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false, includeGeometry: false, includeProperties: true, onlyKnownProperties: false, changesOnly: true });
+    const deltaFile: IfcxFile = JSON.parse(delta.content);
+    expect(attributesOf(delta.content)[key]).toBeNull();
+    expect(validateIfcxFile(deltaFile, { allowNullRemovals: true })).toEqual([]);
+    const composed = composeIfcx({ ...base, data: [...base.data, ...deltaFile.data] }).get(path);
+    expect(composed?.attributes.has(key)).toBe(false);
+  });
+});
+
+describe('a flat PredefinedType edited as an IFCX property (#15380)', () => {
+  const key = 'bsi::ifc::prop::PredefinedType', path = guid(20);
+  const set = (value: string) => (view: MutablePropertyView, id: number) => { view.setProperty(id, 'IFC Properties', 'PredefinedType', value, PropertyValueType.String); };
+  const remove = (view: MutablePropertyView, id: number) => { view.deleteProperty(id, 'IFC Properties', 'PredefinedType'); };
+  const named = (view: MutablePropertyView, id: number) => { view.setAttribute(id, 'PredefinedType', 'FLOOR'); };
+  const retype = (view: MutablePropertyView, id: number) => { view.setEntityType(id, 'IfcCovering', 'ROOFING', 'IfcSlab'); };
+  const freeText = (view: MutablePropertyView, id: number) => { view.setEntityType(id, 'IfcSlab', 'Deck', 'IfcSlab'); };
+  // The value over the source, and what the layer itself has: null masks the source, undefined leaves it.
+  for (const [name, edits, expected, inLayer] of [
+    ['set', [set('BASESLAB')], 'BASESLAB', 'BASESLAB'],
+    ['deleted', [remove], undefined, null],
+    ['set to empty', [set('')], undefined, null],
+    ['set after an attribute edit', [named, set('BASESLAB')], 'BASESLAB', 'BASESLAB'],
+    ['deleted after an attribute edit', [named, remove], undefined, null],
+    ['set before an attribute edit', [set('BASESLAB'), named], 'FLOOR', 'FLOOR'],
+    ['set before a class choice', [set('BASESLAB'), retype], 'ROOFING', 'ROOFING'],
+    ['set after a free text', [freeText, set('BASESLAB')], 'BASESLAB', 'BASESLAB'],
+    ['set to a value the class lacks', [set('PILASTER')], 'ROOF', undefined],
+  ] as const) {
+    it.each([true, false])(`${name}, with only known properties: %s`, async onlyKnownProperties => {
+      const text = JSON.stringify({
+        header: { id: 'base', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' },
+        imports: [], schemas: { [key]: { value: { dataType: 'String', optional: true } } },
+        data: [{ path, attributes: { 'bsi::ifc::class': { code: 'IfcSlab', uri: 'x' }, [key]: 'ROOF' } }],
+      });
+      const base: IfcxFile = JSON.parse(text), store = await readIfcx(text), view = viewOf(store), id = wallOf(store);
+      for (const edit of edits) edit(view, id);
+      const exporter = new Ifc5Exporter(store, null, view);
+      const options = { onlyTreeEntities: false, includeGeometry: false, onlyKnownProperties };
+      const full = exporter.export(options), changes = exporter.export({ ...options, changesOnly: true });
+      const delta: IfcxFile = JSON.parse(changes.content);
+      expect.soft(attributesOf(full.content)[key]).toBe(expected);
+      expect.soft(attributesOf(changes.content)[key]).toBe(inLayer);
+      expect.soft(composeIfcx({ ...base, data: [...base.data, ...delta.data] }).get(path)?.attributes.get(key)).toBe(expected);
+      expect.soft(validateIfcxFile(delta, { allowNullRemovals: true })).toEqual([]);
+      for (const content of [full.content, changes.content]) {
+        expect.soft(attributesOf(content)).not.toHaveProperty('bsi::ifc::v5a::IFC Properties::PredefinedType');
+        expect.soft(attributesOf(content)).not.toHaveProperty('bsi::ifc::prop::ObjectType');
+      }
+      expect.soft(Reflect.get(changes.stats, 'warnings')?.length ?? 0).toBe(name === 'set to a value the class lacks' ? 1 : 0);
+    });
+  }
+});
+
+describe('a refused PredefinedType leaves the choice to the source (#15380)', () => {
+  const key = 'bsi::ifc::prop::PredefinedType', path = guid(20);
+  const options = { onlyTreeEntities: false, includeGeometry: false, includeProperties: false };
+  const refused = (view: MutablePropertyView, id: number) => view.setAttribute(id, 'PredefinedType', 'ROOF');
+  const slot = (view: MutablePropertyView, id: number) => view.setPositionalAttribute(id, 8, '.ROOF.');
+  const cleared = (view: MutablePropertyView, id: number) => view.setAttribute(id, 'PredefinedType', '');
+  for (const [name, source, edit, expected, warned] of [
+    ['a valid source value stays', 'NOTDEFINED', refused, 'NOTDEFINED', true],
+    ['a valid source value stays after a slot edit', 'NOTDEFINED', slot, 'NOTDEFINED', true],
+    ['an invalid source value goes', 'STANDARD', refused, undefined, true],
+    ['a source without a value stays without', undefined, refused, undefined, true],
+    ['an explicit clear removes a valid source value', 'NOTDEFINED', cleared, undefined, false],
+  ] as const) {
+    it(name, async () => {
+      const text = JSON.stringify({
+        header: { id: 'base', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' },
+        imports: [], schemas: { [key]: { value: { dataType: 'String', optional: true } } },
+        data: [{ path, attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: 'x' }, [key]: source } }],
+      });
+      const base: IfcxFile = JSON.parse(text), store = await readIfcx(text), view = viewOf(store), id = wallOf(store);
+      edit(view, id);
+      view.setEntityType(id, 'IfcColumn', null, 'IfcWall');
+      const exporter = new Ifc5Exporter(store, null, view);
+      const full = exporter.export(options), changes = exporter.export({ ...options, changesOnly: true });
+      const delta: IfcxFile = JSON.parse(changes.content);
+      expect.soft(attributesOf(full.content)[key]).toBe(expected);
+      const composed = composeIfcx({ ...base, data: [...base.data, ...delta.data] }).get(path);
+      expect.soft(composed?.attributes.get(key)).toBe(expected);
+      // Only a value that has to go is masked.
+      expect.soft(attributesOf(changes.content)[key]).toBe(source !== undefined && expected === undefined ? null : undefined);
+      for (const { stats } of [full, changes]) expect.soft(Array.isArray(Reflect.get(stats, 'warnings'))).toBe(warned);
+    });
+  }
+});
 
 describe('a changes-only file over its source has what a full export has (#15040)', () => {
   for (const [from, open] of Object.entries(SOURCES)) {

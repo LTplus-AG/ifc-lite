@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { fileScene } from '@/lib/file-scene';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { ViewerState } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -71,15 +72,16 @@ export function gatherZoneElementBounds(
     });
     return true;
   };
+  const file = fileScene(scene);
   if (typeof scene.getAllMeshDataExpressIds === 'function') {
-    for (const globalId of scene.getAllMeshDataExpressIds()) {
-      const bbox = scene.getEntityBoundingBox(globalId);
+    for (const globalId of file.getAllMeshDataExpressIds()) {
+      const bbox = file.getEntityBoundingBox(globalId);
       if (bbox && !add(globalId, [bbox.min.x, bbox.min.y, bbox.min.z], [bbox.max.x, bbox.max.y, bbox.max.z])) return null;
       // Mixed flat+instanced entities can have their cached scene AABB seeded by
       // instanced upload before flat pieces are folded; union resident flat pieces
       // so first opening matches OPFS reopen.
       if (scene.getInstancedEntityBounds?.(globalId)) {
-        const flatPieces = scene.getMeshDataPieces?.(globalId);
+        const flatPieces = file.getMeshDataPieces?.(globalId);
         const flatBox = flatPieces ? foldFlatPiecesBox(flatPieces) : null;
         if (flatBox && !add(globalId, flatBox.min, flatBox.max)) return null;
       }

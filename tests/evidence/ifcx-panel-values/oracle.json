@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Drop the UI watchdog result so a stopped expression check appears to accept an edit.",
+  "key": "apps/viewer/src/lib/param-panel/values-check.ts",
+  "mutation": "tests/evidence/ifcx-panel-values/regression.oracle.patch",
+  "test": "apps/viewer/src/lib/param-panel/values-check.test.ts"
+}

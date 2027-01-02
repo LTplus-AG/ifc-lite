@@ -1,10 +1,22 @@
 # @ifc-lite/encoding
 
+## 2.7.0
+
+### Minor Changes
+
+- [#16158](https://github.com/LTplus-AG/ifc-lite/pull/16158) [`72412d3`](https://github.com/LTplus-AG/ifc-lite/commit/72412d36a2323ca228670010aa561a2c55b419dd) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite validate`, with and without `--express`, now answers `NOT EVALUATED` with exit code `2` for a file that it cannot read completely: when the file contains characters that the checks do not support yet, or when records were skipped. The answer names the reason and the way out. Until now only `--express` and `--verified` used the code `2`. Scripts that accept only `0` stop on such a file. In JSON, `entityCount` can be `null` when the whole file stays open.
+  
+  In `ifc-lite delivery`, unsupported characters or skipped records give every declared check on that model an `error` with the reason. This includes IDS and rule sets even when the structural check is off. The overall verdict is `fail` and the exit code is `1`.
+  
+  `@ifc-lite/encoding` exports `ambiguityOf`, `sourceAmbiguity`, the type `Ambiguity`, and the messages `AMBIGUITY_REASONS` and `OPEN_FILE_REASONS`.
+
 ## 2.6.1
 
 ### Patch Changes
 
-- [#15480](https://github.com/LTplus-AG/ifc-lite/pull/15480) [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511) Thanks [@louistrue](https://github.com/louistrue)! - Retain STEP code pages across escaped backslashes.
+- [#15863](https://github.com/LTplus-AG/ifc-lite/pull/15863) [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce) Thanks [@louistrue](https://github.com/louistrue)! - Harden `@ifc-lite/encoding` and `@ifc-lite/data` against malformed inputs, crashes, and algorithmic-complexity DoS vectors: guard `\S\` scalar bounds, memoize `\X0\` scanning in `decodeIfcString`, align `decodeStepStringLiteral` with Rust, clamp `splitStepTopLevel` depth, bound `parsePropertyValue` / `parseStepValue` / `serializeValue` nesting and cycles, close `stepRecordWidthRefusal` token-count bypasses, reject invalid `ifcGuidToUuid` first characters, eliminate ReDoS in EPSG `CODE_FORM`, validate columnar table counts and CSR bounds, guard plain-object prototype lookups, prevent `firstProjAxis` overflow/`NaN`, remove NUL-key collisions in property set grouping, and validate `decodeSchemaTable` shape tags.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Retain STEP code pages across escaped backslashes.
 
 ## 2.6.0
 

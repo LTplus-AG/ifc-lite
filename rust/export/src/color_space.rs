@@ -22,7 +22,13 @@
 /// the two exporters cannot disagree about what an IFC colour means.
 fn srgb_to_linear(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        // Platform powf differs by a ULP across ARM and x86, changing the
+        // serialized material bytes. Keep the f32 inputs and round once.
+        libm::pow(f64::from((c + 0.055) / 1.055), f64::from(2.4_f32)) as f32
+    }
 }
 
 /// An IFC RGBA colour with RGB decoded through [`srgb_to_linear`]. Alpha is
@@ -41,7 +47,7 @@ pub(crate) fn rgba_at(colors: &[f32], i: usize) -> [f32; 4] {
     std::array::from_fn(|k| colors.get(i * 4 + k).copied().unwrap_or(DEFAULT_RGBA[k]))
 }
 
-/// The one material dedup key (glTF, COLLADA, USD): RGBA rounded to 2 decimals
+/// The COLLADA and USD material dedup key uses RGBA rounded to 2 decimals
 /// (the TS exporter's resolution), a non-finite channel -> 0, then clamped to
 /// `0..=100`. Out-of-gamut colours therefore share the nearest in-gamut
 /// bucket, and USD's derived prim name stays a legal identifier (#7777).

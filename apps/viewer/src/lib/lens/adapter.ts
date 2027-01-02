@@ -20,7 +20,7 @@ import {
   mergeInheritedPropertySets, mergeInheritedQuantitySets,
 } from '@ifc-lite/parser';
 import {
-  isTypeObjectClass, lensMaterialNames, mutatedAttributeValue, ownPropertySetsFor,
+  attributesFor, isTypeObjectClass, lensMaterialNames, mutatedAttributeValue, ownPropertySetsFor, pickPredefinedType,
   quantitySetsFor, resolveCapturedEntityScope, resolveEntityPredefinedType, typePropertySetsFor,
 } from '@ifc-lite/rules';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -225,6 +225,9 @@ export function createLensDataProvider(
       if (!resolved) return undefined;
       const { ifcDataStore: store, mutationView } = resolved.entry;
       const id = resolved.expressId;
+
+      // As in the filter: a class change decides which PredefinedType is in the saved file (#15380).
+      if (attrName === 'PredefinedType' && mutationView?.getEntityTypeMutation?.(id)) return pickPredefinedType(attributesFor(store, id, mutationView));
 
       // Live edit wins (#5207), same lookup filter-evaluate.ts uses.
       const edited = mutatedAttributeValue(mutationView, id, attrName);

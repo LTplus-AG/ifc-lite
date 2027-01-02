@@ -74,7 +74,7 @@ impl ProfileProcessor {
                 "Curve nesting depth {depth} exceeds limit {MAX_CURVE_DEPTH}"
             )));
         }
-        self.spend_curve_node()?;
+        self.spend_curve_nodes(1)?;
         match curve.ifc_type {
             IfcType::IfcCircle => radius(curve.real_at(slot::IfcCircle::RADIUS), "Radius"),
             IfcType::IfcEllipse => {

@@ -17,6 +17,9 @@
  *     limits a shape to one product (`ShapeOfProduct SET [1:1]`), so the copy
  *     cannot name the source's; the geometry items stay shared references.
  *
+ * In a model rebuilt from a shared room (#14903), the records the room has take the place of the session's own: they
+ * are copied in every mode, so that a later edit of the copy cannot change its source for everyone else.
+ *
  * Either way the styles on the copied items are copied with them. With
  * `'own'`, representation contexts and a type's representation maps stay
  * shared references: they belong to the model, not to the one shape. A shape over
@@ -27,6 +30,7 @@
 
 import { copiedAttributes } from './schema-attributes.js';
 import { stepText } from './_emit-helpers.js';
+import { recordSchemaOf } from '@ifc-lite/data';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { remapRefs, type LiveRead } from './copy-frame.js';
@@ -55,14 +59,18 @@ export interface ShapeCopyContext {
 /** The copy of `shapeId`, or null when the shape is shared (or there is none). */
 export function cloneShape(ctx: ShapeCopyContext, shapeId: number | null, mode: CopyShape = 'shared'): number | null {
   const view = ctx.editor.getMutationView();
-  const created = (id: number) => view.getNewEntity(id) !== null && !view.isDeleted(id);
+  const inRoom = (id: number) => (view.getNewEntity(id) || view.isDeleted(id) ? undefined : ctx.store.sharedFile?.records.get(id));
+  const created = (id: number) => {
+    const shared = inRoom(id);
+    return shared ? !SHARED_SHAPE_RECORDS.has(shared.type.toUpperCase()) : view.getNewEntity(id) !== null && !view.isDeleted(id);
+  };
   const records = new Map<number, { type: string; attributes: readonly unknown[] } | null>();
   const record = (id: number) => {
     if (!records.has(id)) {
       // File records retain their lexical kinds. The live reader returns decoded text.
-      if (created(id)) {
+      if (created(id) || inRoom(id)) {
         const rec = ctx.read(id);
-        records.set(id, rec && { type: rec.type, attributes: copiedAttributes(rec.type, rec.attributes, ctx.store.schemaVersion) });
+        records.set(id, rec && { type: rec.type, attributes: copiedAttributes(rec.type, rec.attributes, recordSchemaOf(ctx.store)) });
       } else {
         records.set(id, mode !== 'shared' ? readFileRecord(ctx.store, view, id) : null);
       }

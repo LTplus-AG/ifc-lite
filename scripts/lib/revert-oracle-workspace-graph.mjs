@@ -253,6 +253,9 @@ export function planRevertedWorkspaceDeps({ root, plans, revertedPaths, preSnaps
     const prefix = `${pkg.relDir}/`;
     const touchesSource = normalizedReverted.some((filePath) => {
       if (!filePath.startsWith(prefix)) return false;
+      // The retained export points at a handwritten wrapper, so its generated
+      // declaration is missing from outDirs. Revert it in place like pkg/ifc-lite.d.ts.
+      if (filePath === 'packages/wasm/pkg-retained/ifc-lite.d.ts') return false;
       const inner = filePath.slice(prefix.length);
       return !pkg.outDirs.some((outDir) => inner === outDir || inner.startsWith(`${outDir}/`));
     });

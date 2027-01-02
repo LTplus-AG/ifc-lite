@@ -69,6 +69,34 @@
    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "filled type with two sets of another name": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+   "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Q',$,(#43));",
+   "#43=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#44=IFCPROPERTYSET('1A00000000000000000044',$,'Q',$,(#45));",
+   "#45=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41,#44),$,$,$,.STANDARD.);"
+  ],
+  "a second set to attach": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33));",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#33=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('old'),$);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#44));",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('new'),$);",
+   "#44=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "a second set of another name to attach": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33));",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#33=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('old'),$);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Q',$,(#43,#44));",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('new'),$);",
+   "#44=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
   ]
  },
  "cases": [
@@ -1373,6 +1401,607 @@
       "#41"
      ]
     }
+   ]
+  },
+  {
+   "name": "a restored set takes in a written property beside two edited sets of another name",
+   "source": "filled type with two sets of another name",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31",
+      "#41",
+      "#44"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    },
+    {
+     "type": "CREATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "Q",
+     "propName": "New",
+     "newValue": "n",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#33",
+      "#34",
+      "IFCLABEL('b')"
+     ],
+     [
+      "#43",
+      "IFCLABEL('n')"
+     ],
+     [
+      "#45"
+     ]
+    ]
+   },
+   "keep": [
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+    "#43=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#45=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);"
+   ],
+   "gone": [
+    "#31=",
+    "#41=",
+    "#44="
+   ],
+   "text": [
+    "IFCPROPERTYSET('1A00000000000000000041',$,'Q',",
+    "IFCPROPERTYSET('1A00000000000000000044',$,'Q',"
+   ]
+  },
+  {
+   "name": "a written property joins the restored set while its namesake stays deleted",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34",
+      "IFCLABEL('b')"
+     ]
+    ]
+   },
+   "keep": [
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": [
+    "#31=",
+    "#32=",
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "a written property joins the first of two restored sets of one name",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 42,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34",
+      "IFCLABEL('b')"
+     ],
+     [
+      "#43"
+     ]
+    ]
+   },
+   "keep": [
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+    "#43="
+   ],
+   "gone": [
+    "#31=",
+    "#32=",
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "a property deleted from the set that a new relationship attached",
+   "source": "a second set to attach",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "DELETE_PROPERTY",
+     "propName": "Reference",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#44"
+     ]
+    ],
+    "#50": [
+     [
+      "#33"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#33=",
+    "#44="
+   ],
+   "gone": [
+    "#41=",
+    "#43="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "c1"
+    }
+   ]
+  },
+  {
+   "name": "a property edited in the set that a new relationship attached",
+   "source": "a second set to attach",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "newer",
+     "valueType": 0,
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#44",
+      "IFCLABEL('newer')"
+     ]
+    ],
+    "#50": [
+     [
+      "#33"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#33=",
+    "#44="
+   ],
+   "gone": [
+    "#41=",
+    "#43="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "c1"
+    }
+   ]
+  },
+  {
+   "name": "another deletion of the name after an edit of the set that a new relationship attached",
+   "source": "a second set to attach",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "newer",
+     "valueType": 0,
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#10": [],
+    "#50": [
+     [
+      "#33"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#33="
+   ],
+   "gone": [
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "c1"
+    }
+   ]
+  },
+  {
+   "name": "a property deleted from the set that the type attached",
+   "source": "a second set to attach",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#41"
+     ]
+    },
+    {
+     "type": "DELETE_PROPERTY",
+     "propName": "Reference",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#44"
+     ]
+    ],
+    "#10": [
+     [
+      "#33"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#33=",
+    "#44="
+   ],
+   "gone": [
+    "#41=",
+    "#43="
+   ]
+  },
+  {
+   "name": "a property edited in the set that the type attached",
+   "source": "a second set to attach",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#41"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "newer",
+     "valueType": 0,
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#44",
+      "IFCLABEL('newer')"
+     ]
+    ],
+    "#10": [
+     [
+      "#33"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#33=",
+    "#44="
+   ],
+   "gone": [
+    "#41=",
+    "#43="
+   ]
+  },
+  {
+   "name": "another deletion of the name after an edit of the set that the type attached",
+   "source": "a second set to attach",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#41"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "newer",
+     "valueType": 0,
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#50": [],
+    "#10": [
+     [
+      "#33"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#33="
+   ],
+   "gone": []
+  },
+  {
+   "name": "a set attached under another name and then renamed to the deleted one",
+   "source": "a second set of another name to attach",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#41"
+     ]
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 41,
+     "attributeName": "Name",
+     "newValue": "P"
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#43",
+      "#44"
+     ]
+    ],
+    "#10": [
+     [
+      "#33"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#33=",
+    "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#44));",
+    "#43=",
+    "#44=",
+    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41),$,$,$,.STANDARD.);"
+   ],
+   "gone": []
+  },
+  {
+   "name": "a property deleted from a set attached under another name and then renamed to the deleted one",
+   "source": "a second set of another name to attach",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#41"
+     ]
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 41,
+     "attributeName": "Name",
+     "newValue": "P"
+    },
+    {
+     "type": "DELETE_PROPERTY",
+     "propName": "Reference",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#44"
+     ]
+    ],
+    "#10": [
+     [
+      "#33"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#33=",
+    "#44="
+   ],
+   "gone": [
+    "#41=",
+    "#43="
+   ],
+   "text": [
+    "IFCPROPERTYSET('1A00000000000000000041',$,'P',"
    ]
   }
  ]

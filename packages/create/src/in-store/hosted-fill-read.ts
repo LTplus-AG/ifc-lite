@@ -20,6 +20,7 @@
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { fromNativeLength } from './anchor.js';
+import { elementLengthUnitScale } from './element-length-unit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import {
   frameInStoreyFrame,
@@ -46,6 +47,10 @@ function lengthScale(store: IfcDataStore, context: string): number {
     : 1;
 }
 
+/** Metres per unit of the lengths of `id`, or null when its own project's unit cannot be read (#14634). */
+const elementScale = (store: IfcDataStore, id: number, file: number): number | null =>
+  store.sharedFile ? file : elementLengthUnitScale(store, id, file);
+
 /**
  * The host's placement frame on storey `storeyExpressId`, composed through
  * every `PlacementRelTo` hop the same way the storey's wall axes are
@@ -68,7 +73,8 @@ export function hostPlanFrame(
   const frame = frameInStoreyFrame(store, extractor, overlay, placementId, chain);
   if (!frame) return null;
   const z = heightAboveStorey(store, extractor, overlay, placementId, chain);
-  const k = lengthScale(store, 'hostPlanFrame');
+  const k = elementScale(store, hostExpressId, lengthScale(store, 'hostPlanFrame'));
+  if (k === null) return null;
   return { origin: [frame.origin[0] * k, frame.origin[1] * k, z * k], axisX: [frame.axisX[0], frame.axisX[1]] };
 }
 
@@ -173,7 +179,8 @@ export function readHostedFill(
     const rel = reader.entity(relId);
     if (rel && refId(rel.attributes[5]) === openingId) { hostId = refId(rel.attributes[4]); break; }
   }
-  return readOpeningInHost(reader, lengthScale(store, 'readHostedFill'), openingId, hostId, fillingId);
+  const scale = elementScale(store, openingId, lengthScale(store, 'readHostedFill'));
+  return scale === null ? null : readOpeningInHost(reader, scale, openingId, hostId, fillingId);
 }
 
 /** Package-private batch reader: one relation walk for any number of cuts.
@@ -194,10 +201,11 @@ export function readHostedOpeningBatch(
     const fillingId = rel ? refId(rel.attributes[5]) : null;
     if (openingId !== null && openingIds.has(openingId) && !fills.has(openingId) && fillingId !== null && reader.entity(fillingId)) fills.set(openingId, fillingId);
   }
-  const scale = lengthScale(store, 'readHostedFill');
+  const file = lengthScale(store, 'readHostedFill');
   for (const openingId of openingIds) {
+    const scale = elementScale(store, openingId, file);
     const type = reader.entity(openingId)?.type.toUpperCase();
-    result.set(openingId, type && OPENING_TYPES.has(type)
+    result.set(openingId, scale !== null && type && OPENING_TYPES.has(type)
       ? readOpeningInHost(reader, scale, openingId, hosts.get(openingId) ?? null, fills.get(openingId) ?? null) : null);
   }
   return result;

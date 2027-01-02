@@ -49,6 +49,7 @@ const shape = {
   'element': ['id', 'reason'],
   'nothingWritten': [],
   'noValuesChanged': [],
+  'setRenameConflict': ['entityId', 'memberName', 'newName', 'oldName'],
 } as const satisfies Record<Key, readonly string[]>;
 
 export function editRefusalMessageParameters(tail: string): readonly string[] | null {

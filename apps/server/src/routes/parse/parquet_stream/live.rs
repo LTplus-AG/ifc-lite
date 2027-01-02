@@ -146,9 +146,8 @@ impl LiveStreamState {
                     });
                 }
 
-                // Finish the incremental writer: the cache blob was built row
-                // group by row group as batches streamed, so nothing is
-                // re-serialized and no second copy of the geometry exists.
+                // Finish the incremental writer and commit its Parquet
+                // chunks directly as one cache entry.
                 tokio::spawn(finalize_stream_cache(CompleteCacheJob {
                     cache: self.cache.clone(),
                     cache_key: self.cache_key.clone(),
@@ -244,12 +243,9 @@ async fn finalize_stream_cache(job: CompleteCacheJob) {
         "Caching streamed geometry (incremental writer, no re-serialization)"
     );
 
-    // `finish_combined` writes the outer `[geo_len][geo_bytes]
-    // [dm_len=0]` framing (same as non-streaming endpoint,
-    // format: [geometry_len: u32][geometry_data][data_model_len: u32])
-    // directly, instead of framing the inner geometry blob and
-    // then copying it a second time into an outer buffer.
-    let finish_result = tokio::task::spawn_blocking(move || writer.finish_combined()).await;
+    // Write the Parquet footers and validate all frame lengths off the
+    // async workers before opening the cache entry.
+    let finish_result = tokio::task::spawn_blocking(move || writer.finish_for_cache()).await;
 
     let combined_parquet = match finish_result {
         Ok(Ok(Some(combined))) => combined,
@@ -263,14 +259,20 @@ async fn finalize_stream_cache(job: CompleteCacheJob) {
         }
     };
 
-    // Cache geometry (same format as non-streaming)
+    // Same wire format as non-streaming, using the existing table chunks.
     let parquet_cache_key = parquet_geometry_key(&job.cache_key, job.layout);
-    if let Err(e) = job.cache.set_bytes(&parquet_cache_key, &combined_parquet).await {
+    let size = combined_parquet.len();
+    let cached = job
+        .cache
+        .set_byte_segments(&parquet_cache_key, size, combined_parquet.segments())
+        .await;
+    drop(combined_parquet);
+    if let Err(e) = cached {
         tracing::error!(error = %e, "Failed to cache geometry from stream");
     } else {
         tracing::info!(
             cache_key = %parquet_cache_key,
-            size = combined_parquet.len(),
+            size,
             "Geometry cached from stream (optimized - no re-processing)"
         );
     }

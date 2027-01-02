@@ -5,7 +5,7 @@ Two-tab live 3D editing built on `@ifc-lite/collab` (the CRDT runtime) and
 
 **What it shows:** each entity is a real 3D box on a floor grid. Position, size,
 rotation, and color are CRDT attributes - drag a wall in tab A and the same wall
-moves in tab B over the websocket server. Peer selections are outlined in each
+moves in tab B. Peer selections are outlined in each
 user's color, and undo/redo is scoped per tab.
 
 > **Runs inside the ifc-lite monorepo only.** This example depends on
@@ -26,28 +26,35 @@ user's color, and undo/redo is scoped per tab.
 
 ## Quick start
 
-The example needs the sync server running alongside the Vite dev server. The
-simplest path is the repo-root driver, which builds the collab packages, boots
-`@ifc-lite/collab-server` on `:1234`, and starts this example on `:5175`:
+From the repository root, use the pinned pnpm version. The driver builds the
+collaboration packages, starts a sync server and launches Vite. Stop any other
+demo using port 1234 first. In a POSIX shell, run
 
-```bash
-# from the repo root
-pnpm collab:demo:3d
+```sh
+pnpm install
+COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 pnpm collab:demo:3d
 ```
 
-Then open `http://localhost:5175` in **two browser tabs** and move walls to see
-the changes sync live.
+Open `http://127.0.0.1:5175` in two browser profiles. If Vite selects a
+different port, use that port in both windows. Tabs in one profile share
+the user ID stored in `localStorage`.
 
-To run just the frontend (assuming a collab server is already listening on
-`:1234`):
+1. Wait for **connected** in both windows. Click **+ wall** in the first
+   window, then drag the box across the grid with the left mouse button.
+   Its position should update in the second window.
+2. Click the wall in the second window and press the **delete** button.
+   It should disappear in both windows. Click **undo** in the second
+   window to restore it.
 
-```bash
-# from examples/threejs-collab
-pnpm dev
-```
+This demo allows BroadcastChannel sync between tabs in the same browser.
+Separate profiles help verify the WebSocket connection. If the wall stays
+local, check `curl -f http://127.0.0.1:1234/healthz` in a second terminal
+and look for `"ok":true`. The demo expects an anonymous server on port
+1234 and uses a different room from the 2D board.
 
-`pnpm build` typechecks and bundles the example to `dist/`; `pnpm typecheck`
-runs `tsc` alone.
+Stop the driver with Ctrl+C. If the packages are already built and the
+server is running, start only the frontend from the repository root with
+`pnpm --filter ifc-lite-collab-3d-demo dev`.
 
 ## Key files
 

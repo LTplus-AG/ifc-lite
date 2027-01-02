@@ -18,20 +18,24 @@ pub(super) struct ColumnsDiscovery {
     pub buffered_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     pub total_jobs: u32,
     pub project_id: Option<u32>,
+    pub project_ids: Vec<u32>,
     pub site_position: Option<(u32, usize, usize)>,
     pub prepass_spans: ifc_lite_processing::prepass::PrepassSpans,
     pub mapped_item_spans: Vec<(u32, usize, usize)>,
     pub type_candidate_spans: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     pub has_layer_set: bool,
+    pub has_blob_texture: bool,
     /// Out-of-core ingest: collected only when the host asked for it.
     pub sparse: Option<super::sparse_facts::SparseFacts>,
 }
 
 impl ColumnsDiscovery {
     /// The serial path emits meta at the 50th accepted job, before EOF or a
-    /// late project. Columns already have a full index and use tail meta.
+    /// late project. Columns already have a full index and use tail meta. So
+    /// does a file with a second project before that job: which elements it
+    /// owns, and so their units, is known only after the last record (#14634).
     pub(super) fn early_meta_end(&self, emitted: bool) -> Option<usize> {
-        if !emitted && self.buffered_jobs.len() >= 50 {
+        if !emitted && self.buffered_jobs.len() >= 50 && self.project_ids.len() <= 1 {
             self.buffered_jobs.last().map(|job| job.2)
         } else {
             None
@@ -57,6 +61,9 @@ impl ColumnsDiscovery {
         }
         let job = shared.observe_browser(content, class, id, kw, start, end);
         self.project_id = shared.project_id;
+        if class == ScanClass::Project {
+            self.project_ids.push(id);
+        }
         if class == ScanClass::Site {
             self.site_position.get_or_insert((id, start, end));
         }
@@ -65,6 +72,9 @@ impl ColumnsDiscovery {
         }
         if class == ScanClass::MaterialLayerSet {
             self.has_layer_set = true;
+        }
+        if class == ScanClass::BlobTexture {
+            self.has_blob_texture = true;
         }
         if let Some(ty) = ifc_lite_core::type_product_ifc_type(kw).filter(|_| !is_disabled(disabled, kw)) {
             self.type_candidate_spans.push((id, start, end, ty));
@@ -164,10 +174,11 @@ pub(super) fn discover_from_columns(
         // Named rows need no keyword or native-only TypeScan allocations.
         d.prepass_spans.stash_class(kind, id, start, end);
         match kind {
-            ScanClass::Project => { d.project_id.get_or_insert(id); }
+            ScanClass::Project => { d.project_id.get_or_insert(id); d.project_ids.push(id); }
             ScanClass::Site => { d.site_position.get_or_insert((id, start, end)); }
             ScanClass::MappedItem => d.mapped_item_spans.push((id, start, end)),
             ScanClass::MaterialLayerSet => d.has_layer_set = true,
+            ScanClass::BlobTexture => d.has_blob_texture = true,
             _ => {}
         }
         let site = kind == ScanClass::Site;

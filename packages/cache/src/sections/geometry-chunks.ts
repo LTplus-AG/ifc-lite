@@ -70,9 +70,11 @@ export interface GeometryHead {
   chunks: GeometryChunkInfo[];
 }
 
-import { chooseStoredGeometryChunk, inflateRaw } from './geometry-codec.js';
+import { chooseStoredGeometryChunk, inflateRaw, MAX_UNCOMPRESSED_CHUNK_BYTES } from './geometry-codec.js';
 import { GeometryCompressionSession } from '../workers/geometry-compression-client.js';
 export { deflateRaw, inflateRaw } from './geometry-codec.js';
+
+const KNOWN_CHUNK_FLAGS = GeometryChunkFlags.DeflateRaw | GeometryChunkFlags.CompactRows;
 
 // ─── write ────────────────────────────────────────────────────────────────
 
@@ -118,7 +120,7 @@ export async function buildGeometrySectionV13(
     const uncompressedLength = raw.byteLength;
     let bytes: Uint8Array<ArrayBufferLike> = raw;
     let flags = compactRows ? GeometryChunkFlags.CompactRows : GeometryChunkFlags.None;
-    if (compress && uncompressedLength >= GEOMETRY_CHUNK_COMPRESS_MIN_BYTES) {
+    if (compress && uncompressedLength >= GEOMETRY_CHUNK_COMPRESS_MIN_BYTES && uncompressedLength <= MAX_UNCOMPRESSED_CHUNK_BYTES) {
       const stored = await (session ? session.compress(raw) : chooseStoredGeometryChunk(raw));
       bytes = stored.bytes;
       if (stored.compressed) flags |= GeometryChunkFlags.DeflateRaw;
@@ -209,7 +211,7 @@ export function readGeometryHeadV13(reader: BufferReader, version: number = FORM
 
 /** Inflates a stored deflate-raw chunk to its `rawLength`-byte record; the default runs on the calling thread. */
 export type ChunkInflate = (stored: Uint8Array, rawLength: number) => Promise<Uint8Array>;
-const inflateHere: ChunkInflate = (stored) => inflateRaw(stored);
+const inflateHere: ChunkInflate = (stored, rawLength) => inflateRaw(stored, rawLength);
 
 /** How a chunk decode inflates and allocates the meshes' arrays. */
 export interface ChunkDecodeOptions {
@@ -234,9 +236,19 @@ export async function decodeGeometryChunk(
   version: number,
   how: ChunkDecodeOptions | ChunkInflate = {},
 ): Promise<MeshData[]> {
+  if (info.flags & ~KNOWN_CHUNK_FLAGS) {
+    throw new Error(`Invalid cache: geometry chunk has unknown flags 0x${info.flags.toString(16)}`);
+  }
+  if ((info.flags & GeometryChunkFlags.CompactRows) && version < 29) {
+    throw new Error(`Invalid cache: a v${version} chunk claims compact rows (v29+)`);
+  }
+  const isCompressed = (info.flags & GeometryChunkFlags.DeflateRaw) !== 0;
+  if (!Number.isSafeInteger(info.uncompressedLength) || info.uncompressedLength < 0 || (isCompressed && info.uncompressedLength > MAX_UNCOMPRESSED_CHUNK_BYTES)) {
+    throw new Error(`Invalid cache: chunk uncompressedLength ${info.uncompressedLength} exceeds limit ${MAX_UNCOMPRESSED_CHUNK_BYTES}`);
+  }
   const options: ChunkDecodeOptions = typeof how === 'function' ? { inflate: how } : how;
   const inflate = options.inflate ?? inflateHere;
-  const raw = (info.flags & GeometryChunkFlags.DeflateRaw) ? await inflate(stored, info.uncompressedLength) : stored;
+  const raw = isCompressed ? await inflate(stored, info.uncompressedLength) : stored;
   if (raw.byteLength !== info.uncompressedLength) {
     throw new Error(`Invalid cache: chunk decoded to ${raw.byteLength} bytes, directory says ${info.uncompressedLength}`);
   }
@@ -251,7 +263,6 @@ export async function decodeGeometryChunk(
   for (let i = 0; i < info.meshCount; i++) {
     meshes.push(readMeshRecord(reader, version, i, info.appearanceSources));
   }
-  if ((info.flags & GeometryChunkFlags.CompactRows) && version < 29) throw new Error(`Invalid cache: a v${version} chunk claims compact rows (v29+)`);
   const compactPayloads = info.flags & GeometryChunkFlags.CompactRows ? readCompactBlock(reader, meshes) : [];
   // `meshCount` and `uncompressedLength` are two independently-corruptible
   // directory fields; a lying pair (meshCount inflated, uncompressedLength
@@ -283,9 +294,12 @@ export function openGeometryChunksV13(
   version: number,
   /** Where compressed chunks inflate and how `readChunk` allocates mesh arrays (see `ChunkDecodeOptions`; default: this thread, owned buffers). */
   options: ChunkDecodeOptions = {},
+  sectionSize?: number,
 ): GeometryHead & { readChunk(index: number): Promise<MeshData[]> } {
-  const reader = new BufferReader(buffer);
-  reader.position = sectionOffset;
+  const reader = sectionSize !== undefined
+    ? new BufferReader(buffer, sectionOffset, sectionSize)
+    : new BufferReader(buffer);
+  if (sectionSize === undefined) reader.position = sectionOffset;
   const head = readGeometryHeadV13(reader, version);
   // `reader.position` here is a STRUCTURAL fact: it's where the parse of
   // meshCount/totalVertices/totalTriangles/coordinateInfo/chunkCount/
@@ -293,10 +307,11 @@ export function openGeometryChunksV13(
   // `head.headLength` itself is just an on-disk declared field, read but
   // never used to seek — so it can disagree with the true head size without
   // the parse above ever noticing.
-  const actualHeadEnd = reader.position - sectionOffset;
+  const actualHeadEnd = sectionSize !== undefined ? reader.position : reader.position - sectionOffset;
   const bytes = new Uint8Array(buffer);
+  const sectionEnd = sectionSize !== undefined ? sectionOffset + sectionSize : bytes.length;
 
-  validateGeometryDirectory(head, actualHeadEnd);
+  validateGeometryDirectory(head, actualHeadEnd, version, sectionSize);
 
   return {
     ...head,
@@ -310,9 +325,9 @@ export function openGeometryChunksV13(
       // otherwise silently hand `decodeGeometryChunk` fewer bytes than
       // declared instead of failing loudly — the same shape as the
       // packed-geometry pool and LAS strided-read bugs.
-      if (end > bytes.length) {
+      if (end > sectionEnd) {
         return Promise.reject(new Error(
-          `Invalid cache: geometry chunk ${index} range [${start}, ${end}) exceeds buffer length ${bytes.length}`,
+          `Invalid cache: geometry chunk ${index} range [${start}, ${end}) exceeds buffer length ${sectionEnd}`,
         ));
       }
       return decodeGeometryChunk(bytes.subarray(start, end), info, version, options);
@@ -326,8 +341,9 @@ export async function readGeometryV13(
   sectionOffset: number,
   version: number,
   options: ChunkDecodeOptions = {},
+  sectionSize?: number,
 ): Promise<{ meshes: MeshData[]; totalVertices: number; totalTriangles: number; coordinateInfo: CoordinateInfo }> {
-  const open = openGeometryChunksV13(buffer, sectionOffset, version, options);
+  const open = openGeometryChunksV13(buffer, sectionOffset, version, options, sectionSize);
   const meshes: MeshData[] = [];
   for (let i = 0; i < open.chunks.length; i++) {
     meshes.push(...await open.readChunk(i));

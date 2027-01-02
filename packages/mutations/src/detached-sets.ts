@@ -28,6 +28,13 @@ export function recordId(set: object): number | undefined {
     ? set.expressId : undefined;
 }
 
+/** Keep the source record available for rename routing without changing serialized set data. */
+export function withSetRecordId<T extends object>(source: object, projected: T): T {
+  const id = recordId(source);
+  if (id !== undefined) Object.defineProperty(projected, 'expressId', { value: id });
+  return projected;
+}
+
 /** A predefined or derived set stays visible even when a replay selected it (#13829) or
  * deleted its name (#14963) before the extractor could tell what it was. */
 export function isReadOnly(kind: Kind, set: { name: string; globalId?: string; predefined?: boolean }): boolean {

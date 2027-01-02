@@ -41,6 +41,7 @@ interface Case {
   why: string;
   source: string;
   schema?: StepExportOptions['schema'];
+  bindAttributeSource?: boolean;
   log: { mutations: unknown[]; newEntities?: NewEntity[]; georefMutations?: StepExportOptions['georefMutations'] };
   expected: string[];
   wholeWarnings?: string[];
@@ -122,6 +123,7 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       const store = await parse(text);
       const view = new MutablePropertyView(null, 'model');
       configure(view, store);
+      if (c.bindAttributeSource) view.setAttributeSource(store);
       for (const entity of c.log.newEntities ?? []) view.restoreNewEntity(entity);
       view.importMutations(JSON.stringify(c.log));
       const result = new StepExporter(store, view).export({

@@ -14,6 +14,7 @@
 import { IfcTypeEnum, type EntityTable } from '@ifc-lite/data';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { NewEntity } from './types.js';
+import { namedEditsAfterClassChange, resolvePredefinedTypeChoice } from './predefined-type-domain.js';
 import { resolveAttributeNames, type ModelSchema } from './schema-attribute-names.js';
 
 type SourceTypeTable = Pick<EntityTable, 'typeEnum'> & {
@@ -35,7 +36,7 @@ export function resolveSourceTypeName(
   return entities.typeEnum ? IfcTypeEnum[entities.typeEnum[row]] : undefined;
 }
 
-function stringAttributeValue(raw: unknown): string {
+export function stringAttributeValue(raw: unknown): string {
   if (typeof raw === 'string') return raw;
   if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'literal' in raw && typeof raw.literal === 'string') {
     return raw.literal;
@@ -62,7 +63,8 @@ export function createdEntityStringAttribute(
   name: string,
   schema?: ModelSchema,
 ): string {
-  const effectiveType = view.getEntityTypeMutation(entity.expressId)?.newType ?? entity.type;
+  const typeEdit = view.getEntityTypeMutation(entity.expressId);
+  const effectiveType = typeEdit?.newType ?? entity.type;
   const targetNames = resolveAttributeNames(effectiveType, schema);
   if (targetNames === undefined) return '';
   const targetIndex = targetNames.indexOf(name);
@@ -73,9 +75,8 @@ export function createdEntityStringAttribute(
     return stringAttributeValue(positional.get(targetIndex));
   }
 
-  for (const edit of view.getAttributeMutationsForEntity(entity.expressId)) {
-    if (edit.name === name) return edit.value;
-  }
+  const edit = namedEditsAfterClassChange(view.getAttributeMutationsForEntity(entity.expressId), typeEdit, schema).find(row => row.name === name);
+  if (edit) return edit.value;
 
   let sourceIndex = targetIndex;
   if (effectiveType.toUpperCase() !== entity.type.toUpperCase()) {
@@ -120,8 +121,8 @@ export function sourceEntityStringAttribute(
     }
   }
 
-  for (const edit of view.getAttributeMutationsForEntity(expressId)) {
-    if (edit.name === name) return edit.value;
-  }
-  return baseValue;
+  const edit = namedEditsAfterClassChange(view.getAttributeMutationsForEntity(expressId), typeEdit, schema).find(row => row.name === name);
+  if (edit) return edit.value;
+  return typeEdit && name === 'PredefinedType'
+    ? resolvePredefinedTypeChoice(typeEdit.newType, baseValue, 'source', schema).predefinedType ?? '' : baseValue;
 }

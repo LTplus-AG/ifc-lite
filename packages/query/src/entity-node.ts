@@ -143,8 +143,9 @@ export class EntityNode {
   }
   
   containedIn(): EntityNode | null {
-    const candidates = this.getRelated(RelationshipType.ContainsElements, 'inverse');
-    if (candidates.length < 2) return candidates[0] ?? null;
+    const candidates = this.store.relationships.getRelated(this.expressId, RelationshipType.ContainsElements, 'inverse');
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return new EntityNode(this.store, candidates[0]);
     // #4314: more than one candidate - a malformed file naming this element
     // in more than one IfcRelContainedInSpatialStructure edge (#4311).
     // First-declared still wins, but only among containers that are actually
@@ -164,8 +165,8 @@ export class EntityNode {
     // both fall back to the first-declared candidate, so this never turns a
     // present answer into null.
     const reachable = this.store.spatialHierarchy?.reachableSpatialNodes;
-    if (!reachable) return candidates[0];
-    return candidates.find((candidate) => reachable.has(candidate.expressId)) ?? candidates[0];
+    const id = reachable ? candidates.find(candidate => reachable.has(candidate)) : undefined;
+    return new EntityNode(this.store, id ?? candidates[0]);
   }
 
   /**
@@ -177,7 +178,7 @@ export class EntityNode {
    * dedupe), so this only fires on genuinely different candidates.
    */
   containedInAmbiguous(): boolean {
-    return this.getRelated(RelationshipType.ContainsElements, 'inverse').length > 1;
+    return this.store.relationships.getRelated(this.expressId, RelationshipType.ContainsElements, 'inverse').length > 1;
   }
 
   // Aggregation
@@ -186,8 +187,7 @@ export class EntityNode {
   }
   
   decomposedBy(): EntityNode | null {
-    const nodes = this.getRelated(RelationshipType.Aggregates, 'inverse');
-    return nodes[0] ?? null;
+    return this.firstInverse(RelationshipType.Aggregates);
   }
   
   // Types
@@ -201,8 +201,7 @@ export class EntityNode {
    * `on-demand-extractors.ts`.
    */
   definingType(): EntityNode | null {
-    const nodes = this.getRelated(RelationshipType.DefinesByType, 'inverse');
-    return nodes[0] ?? null;
+    return this.firstInverse(RelationshipType.DefinesByType);
   }
   
   /** The occurrences defined by this type — forward, from the type source. */
@@ -317,6 +316,11 @@ export class EntityNode {
       if (quantity) return quantity.value;
     }
     return null;
+  }
+
+  private firstInverse(relType: RelationshipType): EntityNode | null {
+    const ids = this.store.relationships.getRelated(this.expressId, relType, 'inverse');
+    return ids.length ? new EntityNode(this.store, ids[0]) : null;
   }
 
   private getRelated(relType: RelationshipType, direction: 'forward' | 'inverse'): EntityNode[] {

@@ -123,7 +123,7 @@ export function collectEffectivePhysicalEntityIds(
 }
 
 const sharedPhysicalIds = new WeakMap<IfcDataStore, Map<MutablePropertyView | null, {
-  version: number; ids: ReadonlySet<number>;
+  version: number; revision: number | undefined; ids: ReadonlySet<number>;
 }>>();
 
 /**
@@ -131,8 +131,9 @@ const sharedPhysicalIds = new WeakMap<IfcDataStore, Map<MutablePropertyView | nu
  * and mutation version and shared by every surface that counts objects. The
  * status bar, its viewport summary and the model metadata panel each used to
  * walk the whole entity index for this same set in the commit that publishes
- * a model (NEW-4). `mutationVersion` invalidates it on any edit, because the
- * overlay views mutate in place. The set is shared: never mutate it.
+ * a model (NEW-4). An in-place edit can advance the view revision before
+ * the store publishes its mutation version. A resumed reader must see
+ * that edit too (#15259). Never mutate the shared set.
  */
 export function sharedEffectivePhysicalEntityIds(
   store: IfcDataStore,
@@ -145,9 +146,10 @@ export function sharedEffectivePhysicalEntityIds(
     sharedPhysicalIds.set(store, byView);
   }
   const key = view ?? null;
+  const revision = key?.getMutationRevision();
   let cached = byView.get(key);
-  if (!cached || cached.version !== mutationVersion) {
-    cached = { version: mutationVersion, ids: collectEffectivePhysicalEntityIds(store, key) };
+  if (!cached || cached.version !== mutationVersion || cached.revision !== revision) {
+    cached = { version: mutationVersion, revision, ids: collectEffectivePhysicalEntityIds(store, key) };
     byView.set(key, cached);
   }
   return cached.ids;

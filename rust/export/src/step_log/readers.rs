@@ -162,6 +162,22 @@ pub(crate) fn property_ids_in_set(line: &str) -> Vec<u32> {
     Vec::new()
 }
 
+/// Member `#id`s from list slot `slot` of a source STEP line, ignoring STEP comments.
+pub(crate) fn member_ids_at_slot(line: &str, slot: usize) -> Vec<u32> {
+    let Some((_, slots)) = super::lines::read_slots(line) else {
+        return Vec::new();
+    };
+    let Some(raw) = slots.get(slot) else {
+        return Vec::new();
+    };
+    let text = uncommented(raw);
+    let trimmed = text.trim();
+    let Some(body) = trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        return Vec::new();
+    };
+    hash_ids(body)
+}
+
 /// `getRelatedEntities`: `/\(([#\d,\s]+)\)\s*,\s*#(\d+)\s*$/` over the record's
 /// argument list (its frame, #7682). The list
 /// may not open inside the match, or a set OwnerHistory is read as a related

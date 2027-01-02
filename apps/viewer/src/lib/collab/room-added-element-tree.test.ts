@@ -140,7 +140,7 @@ describe('edges read off relationship records (#14699)', () => {
       /** Who is in the composed model, and what each holds. */
       composed: () => {
         const file = collab.readableSnapshot(collab.snapshotToIfcx(doc));
-        return Object.fromEntries([...composeIfcx(file)].filter(([path]) => !path.startsWith('relation'))
+        return Object.fromEntries([...composeIfcx(file)].filter(([path]) => paths.includes(path))
           .map(([path, node]) => [path, [...node.children.values()].map((child) => child.path)]));
       },
     };

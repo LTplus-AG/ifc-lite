@@ -61,7 +61,7 @@ export async function computeCesiumModelOrigin(
   mapConversion: MapConversion,
   projectedCRS: ProjectedCRS,
   coordinateInfo?: CoordinateInfo,
-  lengthUnitScale = 1,
+  statedLengthUnitScale?: number,
   placementHeightOverride?: number,
   /**
    * When true, the authored `OrthogonalHeight` is treated as already
@@ -71,6 +71,7 @@ export async function computeCesiumModelOrigin(
    */
   heightsAreEllipsoidal?: boolean,
 ): Promise<CesiumModelOriginInfo | null> {
+  const lengthUnitScale = statedLengthUnitScale ?? 1;
   const projDef = await resolveProjection(projectedCRS);
   if (!projDef) return null;
 
@@ -78,8 +79,8 @@ export async function computeCesiumModelOrigin(
   const mapScale = resolveMapUnitToMetreScale(projectedCRS.mapUnitScale, lengthUnitScale);
   // Map-absolute geometry (#2526): neutralise a conversion the geometry
   // already carries, or the offsets/rotation get applied twice.
-  const mapAbsolute = !geographic && isMapAbsoluteGeometry(mapConversion, mapScale, coordinateInfo);
-  if (!geographic) mapConversion = effectiveMapConversionForGeometry(mapConversion, mapScale, coordinateInfo);
+  const mapAbsolute = !geographic && isMapAbsoluteGeometry(mapConversion, mapScale, coordinateInfo, statedLengthUnitScale);
+  if (!geographic) mapConversion = effectiveMapConversionForGeometry(mapConversion, mapScale, coordinateInfo, statedLengthUnitScale);
   const axis = resolveMapAxisDirection(mapConversion.xAxisAbscissa, mapConversion.xAxisOrdinate);
   if (!axis) return null;
   const center = computeModelCenterInIfcMeters(coordinateInfo);

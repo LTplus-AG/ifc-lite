@@ -78,7 +78,7 @@
  *
  *     CHICKEN AND EGG. This job lives in a different workflow file from the one
  *     it derives names from, so it can never require itself. Asserted in
- *     scripts/check-pr-review-signal.test.mjs rather than merely intended.
+ *     scripts/pr-review-signal-workflow.test.mjs rather than merely intended.
  *
  *     FORKS. A fork PR legitimately publishes a handful of checks, so the lane
  *     half is ADVISORY there (`forkLanesAreAdvisory`) and prints what is missing

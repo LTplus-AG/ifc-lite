@@ -16,12 +16,14 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { prepareGeorefWrite } from './georef-write.js';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
-import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
+import { mirroredSession, propertyBefore, rememberPublishedEdit, sharedSetTypesBefore, sharedTypesBefore } from './mutation-room-history.js';
+import { inheritedLocalPropertyDeclaration, mirroredPropertyDataType } from '@/lib/collab/property-type';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { canMutateData, canMutate, mutationRefusal } from '../mutation-permission.js';
+import { classLabelPrior } from './class-label-prior.js';
 import { syncTypeOverride } from './mutation-history-apply.js';
 import { recordMutationBatch } from './mutation-history-replay.js';
 import { historyRecorder } from './mutation-held-history.js';
@@ -46,10 +48,10 @@ type DataActions = Pick<MutationSlice,
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
 
 /** Give the room a set that was made or removed as a whole, and let its undo and redo do the same. */
-function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation): void {
+function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation, setBefore: ReturnType<typeof sharedSetTypesBefore>): void {
   get().mirrorPropertySet(modelId, mutation.entityId, mutation.psetName!);
   const session = mirroredSession(get(), modelId);
-  if (session) rememberPublishedEdit(mutation, session);
+  if (session) rememberPublishedEdit(mutation, session, { setBefore });
 }
 
 export const createDataActions = (set: MutationSet, get: MutationGet, { record, editTogether } = historyRecorder(set, get)): DataActions => ({
@@ -182,16 +184,21 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
       valueType = declaration.valueType;
     }
     const session = mirroredSession(get(), modelId), previous = session ? propertyBefore(view, entityId, psetName, propName) : undefined;
-    const mutation = view.setProperty(entityId, psetName, propName, value, valueType, undefined, false, dataType);
+    const inherited = inheritedLocalPropertyDeclaration(view.getPropertyMutation(entityId, psetName, propName), value, valueType, dataType);
+    const mutation = view.setProperty(entityId, psetName, propName, value, inherited.valueType, inherited.unit, false, inherited.dataType);
+    const effective = session ? propertyBefore(view, entityId, psetName, propName) : undefined;
+    const mirroredDataType = mirroredPropertyDataType(inherited.dataType, effective?.dataType, value, inherited.valueType);
+    const mirroredType = mirroredDataType !== undefined ? (effective?.type ?? inherited.valueType) : inherited.valueType;
 
     record(modelId, mutation);
+    const inverse = session ? sharedTypesBefore(get(), session, modelId, mutation, previous) : undefined;
 
     // Mirror into the collab CRDT (no-op without a session, and no-op unless
     // `modelId` is the ROOM's model — the mirror gates itself on the modelId it
     // is handed, so this call site cannot get the subject wrong. See
     // `@/lib/collab/room-model-target`.)
-    get().mirrorPropertyEdit(modelId, entityId, psetName, propName, value, valueType, dataType);
-    if (session) rememberPublishedEdit(mutation, session, { forward: { type: valueType, dataType }, inverse: previous });
+    get().mirrorPropertyEdit(modelId, entityId, psetName, propName, value, mirroredType, mirroredDataType);
+    if (session) rememberPublishedEdit(mutation, session, { forward: { type: mirroredType, dataType: mirroredDataType }, inverse });
 
     return mutation;
   },
@@ -206,13 +213,14 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     if (!mutation) return null;
 
     record(modelId, mutation);
+    // The delete recorded the row's types. Its undo gives the room the ones it has until now.
+    const session = mirroredSession(get(), modelId), { valueType: type, dataType } = mutation;
+    const inverse = session && type !== undefined ? sharedTypesBefore(get(), session, modelId, mutation, { type, dataType }) : undefined;
 
     // Mirror into the collab CRDT — room model only, gated in the callee. See
     // the note in `setProperty`.
     get().mirrorPropertyDelete(modelId, entityId, psetName, propName);
-    // The delete recorded the row's types, which its undo restores here and in the room.
-    const session = mirroredSession(get(), modelId);
-    if (session) rememberPublishedEdit(mutation, session, mutation.valueType === undefined ? {} : { inverse: { type: mutation.valueType, dataType: mutation.dataType } });
+    if (session) rememberPublishedEdit(mutation, session, inverse && { inverse });
 
     return mutation;
   },
@@ -223,10 +231,11 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const view = get().getMutationView(modelId);
     if (!view) return null;
 
+    const setBefore = sharedSetTypesBefore(get(), modelId, view, entityId, psetName);
     const mutation = view.createPropertySet(entityId, psetName, properties);
 
     set((state) => recordHistory(state, modelId, [mutation]));
-    sharePropertySet(get, modelId, mutation);
+    sharePropertySet(get, modelId, mutation, setBefore);
 
     return mutation;
   },
@@ -240,10 +249,11 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const view = get().getMutationView(modelId);
     if (!view) return null;
 
+    const setBefore = sharedSetTypesBefore(get(), modelId, view, entityId, psetName);
     const mutation = view.deletePropertySet(entityId, psetName);
 
     set((state) => recordHistory(state, modelId, [mutation]));
-    sharePropertySet(get, modelId, mutation);
+    sharePropertySet(get, modelId, mutation, setBefore);
 
     return mutation;
   },
@@ -284,8 +294,11 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const view = get().getMutationView(modelId);
     if (!view) return null;
 
-    // An unset prior has no value to restore locally: the undo drops the overlay.
-    const mutation = view.setAttribute(entityId, attrName, value, oldValue ?? undefined);
+    // An unset prior has no value to restore locally: the undo drops the overlay. So does the undo of an edit over the
+    // free text of a class choice, which then shows again (#15380). The room does not have that text.
+    const label = classLabelPrior(view, getModelForRef(get(), modelId)?.ifcDataStore, entityId, attrName);
+    const prior = label ? label.own : oldValue;
+    const mutation = view.setAttribute(entityId, attrName, value, label ? undefined : oldValue ?? undefined);
 
     record(modelId, mutation);
 
@@ -293,7 +306,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     // the note in `setProperty`.
     get().mirrorAttributeEdit(modelId, entityId, attrName, value);
     const session = mirroredSession(get(), modelId);
-    if (session) rememberPublishedEdit(mutation, session, oldValue === undefined ? {} : { attributePrior: oldValue });
+    if (session) rememberPublishedEdit(mutation, session, prior === undefined ? {} : { attributePrior: prior });
 
     return mutation;
   },

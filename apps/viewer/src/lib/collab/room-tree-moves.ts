@@ -34,8 +34,28 @@ const entitiesOf = (doc: CollabSession['doc']): RoomEntities => doc.getMap<RoomE
 
 interface Edge { holder: string; name: string }
 interface HeldEdge extends Edge { child: string }
-interface EdgeMove { child: string; from: string | null; to: string | null }
+export interface RoomTreeEdgeMove { readonly child: string; readonly from: string | null; readonly to: string | null }
+type EdgeMove = RoomTreeEdgeMove;
 type Holders = ReadonlyMap<string, readonly Edge[]>;
+
+let collectedMoves: RoomTreeEdgeMove[] | null = null;
+
+/** Run `action` and collect the room tree edge moves that forward `mirrorTreeMoves` calls applied during it (#14874). */
+export function collectRoomTreeMoves<T>(action: () => T): { result: T; moves: RoomTreeEdgeMove[] } {
+  const previous = collectedMoves, moves: RoomTreeEdgeMove[] = [];
+  collectedMoves = moves;
+  try { return { result: action(), moves }; }
+  finally { collectedMoves = previous; }
+}
+
+/** The entities whose `children` map currently holds `child` in the room document. */
+export function roomHoldersOf(doc: CollabSession['doc'], child: string): string[] {
+  const holders: string[] = [];
+  entitiesOf(doc).forEach((entity, holder) => {
+    entity.get('children')?.forEach((value) => { if (value === child) holders.push(holder); });
+  });
+  return holders;
+}
 
 /** Where each of `wanted` hangs in the room's tree. */
 function holdersOf(entities: RoomEntities, wanted: ReadonlySet<string>): Holders {
@@ -113,7 +133,34 @@ export function mirrorTreeMoves(
   const back = new Map(due.map(({ child, to }) => [child, to])), parents = new Set(restored.map(({ holder }) => holder));
   const outdated = restored.filter(({ holder, child }) => back.get(child) !== holder
     && (holders.get(child) ?? []).some((other) => !parents.has(other.holder)));
-  return moveEdges(session, api, due, addedNoticeMoves, outdated, holders, replay, sourceStoreys);
+  const takeBack = moveEdges(session, api, due, addedNoticeMoves, outdated, holders, replay, sourceStoreys);
+  if (replay === undefined && collectedMoves && due.length > 0) {
+    for (const move of due) collectedMoves.push(move);
+  }
+  return takeBack;
+}
+
+/** Replay previously recorded room tree edge moves (`direction`: undo reverses `from`/`to`). Returns rollback. */
+export function applyRoomTreeEdgeMoves(
+  session: CollabSession,
+  moves: readonly RoomTreeEdgeMove[],
+  direction: 'undo' | 'redo',
+): () => void {
+  if (moves.length === 0) return () => {};
+  const api = liveCollabAttempt()?.apis?.tree;
+  if (!api) throw new Error('the room cannot move elements in its tree');
+  const { doc } = session, entities = entitiesOf(doc);
+  const directed: EdgeMove[] = direction === 'undo'
+    ? [...moves].reverse().map(({ child, from, to }) => ({ child, from: to, to: from }))
+    : moves.map(({ child, from, to }) => ({ child, from, to }));
+  for (const { child, to } of directed) {
+    if (!entities.get(child)) throw new Error(`the room no longer has ${child}`);
+    if (to !== null && !entities.get(to)?.get('children')) throw new Error(`the room no longer has ${to}`);
+  }
+  const holders = holdersOf(entities, new Set(directed.map(({ child }) => child)));
+  const notices = roomStoreyNoticesFor(doc), sourceStoreys = new Set<string>();
+  if (notices) for (const { from } of directed) if (from && notices.isStorey(from)) sourceStoreys.add(from);
+  return moveEdges(session, api, directed, [], [], holders, direction, sourceStoreys);
 }
 
 function moveEdges(

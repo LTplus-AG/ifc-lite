@@ -50,3 +50,128 @@ fn interner_survives_degenerate_point() {
         t: [0.0, 1.0, 0.0],
     }));
 }
+
+/// `cmp_lex` agrees with the exact tier over ties and mixed kinds, and reads an
+/// explicit coordinate only when no earlier axis has decided.
+#[test]
+fn cmp_lex_matches_rational_and_reads_axes_lazily() {
+    use super::super::{rational, Sign};
+    use super::cmp_lex;
+    let lpi = |x: f64, z: f64| {
+        ImplicitPoint::Lpi(Lpi {
+            p: [x, 0.0, z],
+            q: [x, 2.0, z],
+            r: [0.0, 1.0, 0.0],
+            s: [0.0, 1.0, 1.0],
+            t: [1.0, 1.0, 0.0],
+        })
+    };
+    let tpi = ImplicitPoint::Tpi(Tpi {
+        planes: [
+            [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 1.0]],
+            [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 1.0]],
+            [[0.0, 0.0, 0.5], [0.0, 1.0, 0.5], [1.0, 0.0, 0.5]],
+        ],
+    });
+    let points = [
+        lpi(1.0, 0.5),
+        lpi(1.0, 0.75),
+        tpi,
+        ImplicitPoint::Explicit([1.0, 1.0, 0.5]),
+        ImplicitPoint::Explicit([1.0, 1.0, 0.25]),
+        ImplicitPoint::Explicit([0.5, 3.0, 0.0]),
+    ];
+    for a in &points {
+        for b in &points {
+            assert_eq!(
+                cmp_lex(a, b),
+                Some(rational::cmp_lex(a, b)),
+                "{a:?} vs {b:?}"
+            );
+        }
+    }
+    assert_eq!(cmp_lex(&points[0], &points[2]), Some(Sign::Zero));
+    // 0.1 lies on neither grid.
+    let off = |x: f64| ImplicitPoint::Explicit([x, 0.1, 0.0]);
+    assert_eq!(cmp_lex(&off(1.0), &off(2.0)), Some(Sign::Negative));
+    assert_eq!(cmp_lex(&off(1.0), &off(1.0)), None);
+}
+
+/// Negative-denominator LPI (`s` and `t` swapped) and degenerate `d = 0` LPI
+/// must preserve `assemble_sign` against every point kind.
+#[test]
+fn cmp_lex_handles_negative_and_zero_denominators() {
+    use super::super::{rational, Sign};
+    use super::cmp_lex;
+    let lpi_pos = |x: f64, z: f64| {
+        ImplicitPoint::Lpi(Lpi {
+            p: [x, 0.0, z],
+            q: [x, 2.0, z],
+            r: [0.0, 1.0, 0.0],
+            s: [0.0, 1.0, 1.0],
+            t: [1.0, 1.0, 0.0],
+        })
+    };
+    let lpi_neg = |x: f64, z: f64| {
+        ImplicitPoint::Lpi(Lpi {
+            p: [x, 0.0, z],
+            q: [x, 2.0, z],
+            r: [0.0, 1.0, 0.0],
+            s: [1.0, 1.0, 0.0],
+            t: [0.0, 1.0, 1.0],
+        })
+    };
+    let lpi_zero = ImplicitPoint::Lpi(Lpi {
+        p: [1.0, 0.0, 0.5],
+        q: [1.0, 0.0, 1.5],
+        r: [0.0, 1.0, 0.0],
+        s: [0.0, 1.0, 1.0],
+        t: [1.0, 1.0, 0.0],
+    });
+    let tpi = ImplicitPoint::Tpi(Tpi {
+        planes: [
+            [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 1.0]],
+            [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 1.0]],
+            [[0.0, 0.0, 0.5], [0.0, 1.0, 0.5], [1.0, 0.0, 0.5]],
+        ],
+    });
+    let points = [
+        lpi_pos(1.0, 0.5),
+        lpi_neg(1.0, 0.5),
+        lpi_neg(1.0, 0.75),
+        lpi_neg(0.5, 0.5),
+        lpi_zero.clone(),
+        tpi,
+        ImplicitPoint::Explicit([1.0, 1.0, 0.5]),
+        ImplicitPoint::Explicit([1.0, 1.0, 0.75]),
+    ];
+    for a in &points {
+        for b in &points {
+            assert_eq!(
+                cmp_lex(a, b),
+                Some(rational::cmp_lex(a, b)),
+                "{a:?} vs {b:?}"
+            );
+        }
+    }
+    assert_eq!(cmp_lex(&lpi_neg(1.0, 0.5), &lpi_pos(1.0, 0.5)), Some(Sign::Zero));
+    assert_eq!(
+        cmp_lex(&lpi_neg(1.0, 0.5), &ImplicitPoint::Explicit([1.0, 1.0, 0.75])),
+        Some(Sign::Negative)
+    );
+    assert_eq!(
+        cmp_lex(&ImplicitPoint::Explicit([1.0, 1.0, 0.75]), &lpi_neg(1.0, 0.5)),
+        Some(Sign::Positive)
+    );
+    assert_eq!(cmp_lex(&lpi_neg(1.0, 0.5), &lpi_neg(1.0, 0.75)), Some(Sign::Negative));
+    assert_eq!(cmp_lex(&lpi_neg(1.0, 0.5), &lpi_pos(1.0, 0.75)), Some(Sign::Negative));
+    assert_eq!(
+        cmp_lex(&lpi_zero, &ImplicitPoint::Explicit([1.0, 1.0, 0.5])),
+        Some(Sign::Zero)
+    );
+    assert_eq!(
+        cmp_lex(&ImplicitPoint::Explicit([1.0, 1.0, 0.5]), &lpi_zero),
+        Some(Sign::Zero)
+    );
+    assert_eq!(cmp_lex(&lpi_zero, &lpi_neg(1.0, 0.5)), Some(Sign::Zero));
+}

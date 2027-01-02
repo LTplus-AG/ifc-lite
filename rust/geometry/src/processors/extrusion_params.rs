@@ -46,10 +46,10 @@ impl ExtrusionParams {
     ) -> Result<Self> {
         let direction_attr = entity
             .attr(slot::IfcExtrudedAreaSolid::EXTRUDED_DIRECTION)
-            .ok_or_else(|| Error::geometry(format!("{name} missing ExtrudedDirection")))?;
+            .ok_or_else(|| Error::geometry_fmt(format_args!("{name} missing ExtrudedDirection")))?;
         let direction_id = direction_attr
             .as_entity_ref()
-            .ok_or_else(|| Error::geometry(format!("{name} ExtrudedDirection is not a reference")))?;
+            .ok_or_else(|| Error::geometry_fmt(format_args!("{name} ExtrudedDirection is not a reference")))?;
         // The leaf rule: an `IfcDirection` of 2 or 3 finite ratios, anything
         // else refused and counted. A missing Z used to read as 1.0 here
         // (extruding `(1,0)` along `(1,0,1)`); the IFC rule
@@ -73,27 +73,27 @@ impl ExtrusionParams {
         let norm_squared = magnitude_squared3(&direction);
         if norm_squared == 0.0 {
             let _counted = decoder.refuse_malformed(entity.id);
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "{name} has zero-length ExtrudedDirection"
             )));
         }
         // The unit Z the extrusion transform divides out, the same way.
         if direction.z / norm_squared.sqrt() == 0.0 {
             let _counted = decoder.refuse_malformed(entity.id);
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "{name} ExtrudedDirection has no Z component (ValidExtrusionDirection)"
             )));
         }
 
         let depth = entity
             .real_at(slot::IfcExtrudedAreaSolid::DEPTH)
-            .ok_or_else(|| Error::geometry(format!("{name} missing Depth")))?;
+            .ok_or_else(|| Error::geometry_fmt(format_args!("{name} missing Depth")))?;
         // `Depth` is an `IfcPositiveLengthMeasure`. A zero, negative or
         // non-finite one has no solid: the mesher refuses it, so the 2D
         // extractor and the topology bounds must not admit it either.
         if !depth.is_finite() || depth <= 0.0 {
             let _counted = decoder.refuse_malformed(entity.id);
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "{name} Depth must be a positive length"
             )));
         }

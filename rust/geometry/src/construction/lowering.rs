@@ -3,7 +3,7 @@ use super::{ConstructionBatch, ConstructionNode, ConstructionRequirement as Requ
 use super::program::Instruction;
 use super::source::{self, Admission, Key, Pending, Role};
 use crate::{Error, GeometryRouter, Result};
-use crate::placement::substituted_axes;
+use crate::placement::substitutions;
 use crate::router::builtin_family;
 use ifc_lite_core::{EntityDecoder, IfcSchema};
 use std::collections::HashMap;
@@ -89,10 +89,10 @@ impl Compiler<'_, '_> {
                     }
                     if self.states.len() >= MAX_GRAPH_NODES { return Err(Requirement::GraphBudgetExhausted); }
                     self.states.insert(key, State::Visiting);
-                    let substituted = substituted_axes();
+                    let substituted = substitutions();
                     match source::admit(self.router, self.schema, self.decoder, key)? {
                         Admission::Leaf(plan) => {
-                            let certain = substituted_axes() == substituted;
+                            let certain = substitutions() == substituted;
                             self.emit(key, Instruction::Leaf { plan, certain });
                         }
                         Admission::Operation(pending) => {

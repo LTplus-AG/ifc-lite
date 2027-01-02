@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Requiring a point to lie inside every disjoint cutter component instead of any component drops both cavities from a multi-cutter difference (#13373).",
+  "key": "rust/geometry/src/kernel/arrangement/classify/components.rs",
+  "mutation": "tests/evidence/cleanup-p01-classify-components/multi-component-inside.oracle.patch",
+  "test": "rust/geometry/src/kernel/arrangement/classify_tests.rs"
+}

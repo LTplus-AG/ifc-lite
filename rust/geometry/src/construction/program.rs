@@ -4,6 +4,7 @@ use super::{Construction, ConstructionBatch, ConstructionDiagnostic, Constructio
     ConstructionExecutionError};
 use crate::{BoolFailure, BoolOp, Error, Mesh, Result};
 use crate::processors::boolean::{records_a_loss, BooleanClippingProcessor, solid_execution::SolidBooleanPlan};
+use crate::scalar::{exact_axes_since, narrowing_mark};
 
 #[derive(Debug, Clone)]
 pub(super) enum Instruction {
@@ -29,6 +30,9 @@ struct Evaluated {
     /// No cut left it, and nothing else in it is in doubt
     /// (`BooleanClippingProcessor::doubt`).
     certain: bool,
+    /// Per-axis bitmask (`1 << k`): set when a leaf's vertices narrowed from
+    /// `f64` to `f32` without rounding.
+    exact: u8,
     diagnostics: Vec<BoolFailure>,
 }
 // Charge records and copies before allocation: shared empty DAGs can double
@@ -57,6 +61,7 @@ impl State {
         } else {
             let count = self.values[index].as_ref().expect("live dependency").diagnostics.len();
             self.charge(count)?;
+            // Still there: `charge` only spends the budget.
             Ok(self.values[index].as_ref().unwrap().clone())
         }
     }
@@ -88,8 +93,9 @@ impl State {
         second: Evaluated) -> Result<Evaluated> {
         let doubts = self.recorder.doubts();
         let certain = first.certain && second.certain;
-        let result = plan.evaluate(&self.recorder, first.mesh, second.mesh, second.empty_explained,
-            || certain && !records_a_loss(&first.diagnostics) && !records_a_loss(&second.diagnostics));
+        let exact = first.exact & second.exact;
+        let result = plan.evaluate(&self.recorder, first.mesh, second.mesh, second.empty_explained, exact,
+            &|| certain && !records_a_loss(&first.diagnostics) && !records_a_loss(&second.diagnostics));
         // Drain even when numerical execution failed; the error owns evidence.
         let emitted = self.recorder.take_failures();
         let failures = self.record(emitted)?;
@@ -98,7 +104,7 @@ impl State {
         first.diagnostics.extend(failures);
         Ok(Evaluated { empty_explained: mesh.is_empty() && (first.empty_explained || explained),
             certain: certain && mesh.is_empty() && self.recorder.doubts() == doubts,
-            mesh, diagnostics: first.diagnostics })
+            exact: 0, mesh, diagnostics: first.diagnostics })
     }
     fn run(&mut self, root: usize) -> Result<Evaluated> {
         enum Frame { Enter(usize), First(usize), Finish(usize, Option<Evaluated>) }
@@ -111,14 +117,16 @@ impl State {
                     if self.values[index].is_some() { continue; }
                     match self.instructions[index].as_ref().expect("live instruction") {
                         Instruction::Leaf { .. } => {
+                            // The enclosing arm just matched `Leaf` on this slot.
                             let Some(Instruction::Leaf { plan, certain }) = self.instructions[index].take() else { unreachable!() };
-                            let doubts = self.recorder.doubts();
+                            let (doubts, narrowed) = (self.recorder.doubts(), narrowing_mark());
                             let result = plan.evaluate(&self.recorder);
                             let emitted = self.recorder.take_failures();
                             let diagnostics = self.record(emitted)?;
                             let (mesh, empty_explained) = result?;
+                            let exact = exact_axes_since(narrowed, mesh.vertex_count());
                             self.values[index] = Some(Evaluated { mesh, empty_explained,
-                                certain: certain && self.recorder.doubts() == doubts, diagnostics });
+                                certain: certain && self.recorder.doubts() == doubts, exact, diagnostics });
                         }
                         Instruction::Csg { root } => {
                             stack.push(Frame::Finish(index, None));

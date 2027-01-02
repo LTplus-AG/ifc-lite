@@ -88,8 +88,18 @@ export function emitSpatialRelationships(structure: SpatialStructure): void {
   }
 
   for (const [storeyId, memberIds] of structure.storeyElements) {
-    const contained = memberIds.filter((id) => !structure.spaceIds.has(id));
-    const aggregated = memberIds.filter((id) => structure.spaceIds.has(id));
+    if (memberIds.length === 0) continue;
+    if (structure.spaceIds.size === 0) {
+      emitRelContainedInSpatialStructure(storeyId, memberIds, structure);
+      continue;
+    }
+    const contained: number[] = [];
+    const aggregated: number[] = [];
+    for (let i = 0; i < memberIds.length; i++) {
+      const id = memberIds[i];
+      if (structure.spaceIds.has(id)) aggregated.push(id);
+      else contained.push(id);
+    }
     if (contained.length > 0) emitRelContainedInSpatialStructure(storeyId, contained, structure);
     if (aggregated.length > 0) emitRelAggregates(storeyId, aggregated, structure);
   }

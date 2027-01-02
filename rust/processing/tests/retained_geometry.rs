@@ -289,6 +289,32 @@ fn each_instance_admits_all_template_meshes_and_composes_origins() {
     );
 }
 
+/// A product with a plain and a mirrored item of one map (a double door) holds a
+/// template for each side, and every other copy belongs to one of them.
+#[test]
+fn a_product_with_both_sides_of_a_map_admits_each_copy_once_14582() {
+    let plain = "#101=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#100));";
+    let model = include_str!("../../geometry/tests/fixtures/mirrored_instances_synthetic.ifc");
+    let both = model.replace(plain, &plain.replace("(#100)", "(#100,#110)"));
+    assert_ne!(both, model, "the fixture still holds product #106");
+    let request = ProcessingRequest::full_pass().instancing(true);
+    let processed = process(both.as_bytes(), &request, &mut ());
+    let templates = processed.meshes.iter().filter(|m| m.express_id == 106);
+    assert_eq!(templates.count(), 2, "#106 is the template of both sides");
+    let records = processed.instances.clone();
+    assert!(records.iter().any(|r| r.template_express_id == 106));
+
+    let retained = RetainedGeometry::try_from_processing(processed).unwrap();
+    assert_eq!(retained.instances().len(), records.len());
+    for record in retained.instances() {
+        let template = &retained.processed().meshes[record.mesh_index];
+        assert_eq!(
+            template.instance.as_ref().map(|i| i.rep_identity),
+            Some(records[record.instance_index].rep_identity)
+        );
+    }
+}
+
 #[test]
 fn missing_instance_template_refuses_admission_and_returns_every_record() {
     let mut processed = process(

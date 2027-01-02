@@ -254,6 +254,8 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
   }) || hasUnindexedDanglingTarget(store, ownerId, view);
 }
 
+const LINEAR_DEFINED_SET_DEDUP_LIMIT = 8;
+
 /** Direct lookup of property/quantity set ids without building the whole-model map (O(degree)), in the order the parser linked them, which is the order of that map (#14624). */
 export function directDefinedSetIds(store: IfcDataStore, expressId: number, targetType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY'): number[] | null {
   const inverse = store.relationships?.inverse;
@@ -263,9 +265,25 @@ export function directDefinedSetIds(store: IfcDataStore, expressId: number, targ
   const targets = inverse.getTargets(expressId, RelationshipType.DefinesByProperties);
   if (!targets || targets.length === 0) return [];
   const ids: number[] = [];
+  let seen: Set<number> | undefined;
   for (let i = 0; i < targets.length; i++) {
     const id = targets[i];
-    if ((byId.get(id) ?? store.deferredEntityIndex?.get(id))?.type.toUpperCase() === targetType && !ids.includes(id)) ids.push(id);
+    if ((byId.get(id) ?? store.deferredEntityIndex?.get(id))?.type.toUpperCase() !== targetType) continue;
+    if (seen !== undefined) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+    } else if (ids.length >= LINEAR_DEFINED_SET_DEDUP_LIMIT) {
+      seen = new Set(ids);
+      if (seen.has(id)) continue;
+      seen.add(id);
+    } else {
+      let duplicate = false;
+      for (let j = 0; j < ids.length; j++) {
+        if (ids[j] === id) { duplicate = true; break; }
+      }
+      if (duplicate) continue;
+    }
+    ids.push(id);
   }
   return ids;
 }

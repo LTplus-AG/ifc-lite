@@ -17,6 +17,7 @@ use super::cow::SharedSetDetachments;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::pass::Pass;
+use super::quantity_values::writable_type_quantity_sets;
 use super::source::Source;
 use super::type_owned_quantities_base::{strict_ref_list, BaseUnitInfo, MAX_TYPE_QUANTITY_REFS};
 use super::type_owned_quantities_units::{deleted_unit, edit_changes_unit, same_quantities, TypeQuantityEdit};
@@ -139,7 +140,13 @@ fn collect_raw_sources(
         let line = type_set_line(pass, id)?;
         let (_, _, attrs) =
             extract_entity(&line).ok_or_else(|| Unwritable(format!("Type quantity source #{id} cannot be decoded")))?;
-        let Some(name) = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str) else { continue };
+        let name = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str);
+        if pass.overlay.is_qset_deleted(entity, name.unwrap_or(""), Some(id)) {
+            replacements.insert(id, None);
+            detachments.withhold_type_owned(id, entity);
+            continue;
+        }
+        let Some(name) = name else { continue };
         if !affected.contains(name) {
             continue;
         }
@@ -149,10 +156,6 @@ fn collect_raw_sources(
             &format!("Type quantity set #{id} has unreadable native members"),
         )?;
         let guid = attrs.first().and_then(JsVal::as_str).unwrap_or("").to_string();
-        if pass.overlay.deleted_qsets.contains(&(entity, name.to_string())) {
-            replacements.insert(id, None);
-            detachments.withhold_type_owned(id, entity);
-        }
         raw.push(RawSource { set_id: id, line, guid, name: name.to_string(), members });
     }
     Ok(raw)
@@ -172,7 +175,9 @@ pub(crate) fn collect_type_quantity_sets(
     };
     pass.type_owned_ids.insert(entity, own_ids.clone());
     let affected: HashSet<&str> = names.iter().map(String::as_str).collect();
-    let Projection { own_base, mut projected, resolved_edits } = project(pass, entity, &affected, &own_ids, rels)?;
+    let Projection { own_base, projected, mut resolved_edits } = project(pass, entity, &affected, &own_ids, rels)?;
+    // Before a source is matched or withheld, as `step-property-set-collection.ts` does (#14820).
+    let mut projected = writable_type_quantity_sets(pass, entity, &own_base, projected, &mut resolved_edits);
 
     let mut replacements: HashMap<u32, Option<u32>> = HashMap::new();
     let mut raw = collect_raw_sources(pass, entity, &own_ids, &affected, detachments, &mut replacements)?;

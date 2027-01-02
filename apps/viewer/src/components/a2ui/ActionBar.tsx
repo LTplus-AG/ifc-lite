@@ -9,7 +9,7 @@
  */
 
 import type { ReactNode } from 'react';
-import { Crosshair, Download, Eye, EyeOff, Focus, MessageSquare, MousePointerClick, Palette, RotateCcw } from 'lucide-react';
+import { Crosshair, Download, Eye, EyeOff, Focus, Bot, MousePointerClick, Palette, RotateCcw } from 'lucide-react';
 import { createComponentImplementation, useA2uiSurface } from '@a2ui/react';
 import { encodeRef, VIEWER_ACTIONS, type ViewerAction } from '@ifc-lite/a2ui';
 import { ActionBarApi } from '@ifc-lite/a2ui/catalog';
@@ -82,7 +82,7 @@ export const ActionBarImpl = createComponentImplementation(ActionBarApi, ({ prop
           <legend className="sr-only">{t('a2ui.followUps')}</legend>
           {followUps.map((f, i) => (
             <Button key={i} size="sm" variant="secondary" className="h-auto gap-1 whitespace-normal py-1 text-left" onClick={() => onFollowUp(f.prompt, { prompt: f.prompt }, undefined, surfaceId)}>
-              <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden />
               {f.label}
             </Button>
           ))}

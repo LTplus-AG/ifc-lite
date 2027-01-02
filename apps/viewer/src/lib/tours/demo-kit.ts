@@ -19,6 +19,8 @@ import { isFeatureEnabled } from '@/lib/features';
 import type { ViewerState } from '@/store';
 import { requestReplacingLoad } from '@/lib/load-request';
 import { EVENT_ADD_MODEL, EVENT_LOAD_FILE } from './events';
+import { isViewerEmpty } from './viewer-empty';
+export { isViewerEmpty };
 
 const BASE_NAME = 'building-architecture.ifc';
 const REV_B_NAME = 'building-architecture-rev-b.ifc';
@@ -125,17 +127,6 @@ export async function ensureTourModel(): Promise<void> {
   // `waitForModelSettled` would wait on forever.
   else if (s.models.size === 0 && !s.loading) return;
   await waitForModelSettled();
-}
-
-/**
- * Nothing loaded and nothing loading: the one definition of an empty viewer
- * that the tour's demo fallback, its "Skip (use demo)" label and the
- * panels' no-model state share (#6720). A legacy single-model store
- * (`ifcDataStore` without a `models` entry) counts as loaded, so the demo
- * never replaces it.
- */
-export function isViewerEmpty(s: Pick<ViewerState, 'models' | 'ifcDataStore' | 'loading'>): boolean {
-  return s.models.size === 0 && !s.ifcDataStore && !s.loading;
 }
 
 /**

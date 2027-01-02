@@ -54,7 +54,7 @@ export function certifyPage(): HTMLElement {
     fill(work, h('section', { class: 'stack ready' },
       h('h2', {}, file.name),
       h('p', {}, `${bytes(file.size)}, SHA-256 `, h('span', { class: 'hash' }, hash)),
-      h('p', {}, 'Nothing has been sent yet. For the check the file goes to our server, is read in memory and is then discarded. We keep neither the file nor the result.'),
+      h('p', {}, 'Nothing has been sent yet. For the check the file goes to our server, which reads it in memory. We do not save the file or the result. The server may put parts of its memory on its own disk.'),
       h('p', { class: 'actions' },
         h('button', { type: 'button', class: 'ifl-btn ifl-btn--primary', click: () => void check(file.name, source, mine) }, `Send ${bytes(file.size)} and check`),
         h('button', { type: 'button', class: 'ifl-btn ifl-btn--text', click: () => { turn++; fill(work); } }, 'Cancel'))));

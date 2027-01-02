@@ -77,7 +77,7 @@ impl Execution {
                 CutterKind::Rectangular(omn, omx, dir) => {
                     let (fmn, fmx) = match dir {
                         Some(d) => self.extend_opening_along_direction(
-                            *omn, *omx, wall_min, wall_max, *d, || pose.lies_flat(),
+                            (*omn, *omx), (wall_min, wall_max), *d, pose.world_rounding_along(d), &|| pose.lies_flat(),
                         ),
                         None => (*omn, *omx),
                     };

@@ -6,6 +6,7 @@ import type { QuantitySet } from '@ifc-lite/data';
 import { readLeadingGuid } from './merged-guid.js';
 import { currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
 import { entityLineText, getElementQuantityName, getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
+import { copySetIdentity, setRecordId } from './step-overlay-property-base.js';
 
 /**
  * `sets` of an element under the names the session gives them (#14842).
@@ -42,9 +43,10 @@ export function withCurrentSetNames(
   });
   for (const { setId, before, name, stale } of renamed) {
     // Such a view gives the edits under the new name to a set that has it in the file.
-    const namesakes = setIds.map(id => entityLineText(ctx, id))
+    const namesakes = setIds.filter(id => !ctx.mutationView?.isQuantitySetDeleted?.(entityId, name, id))
+      .map(id => entityLineText(ctx, id))
       .filter(text => text !== null && setNameOfLine(text, 'IFCELEMENTQUANTITY') === name).map(text => memberNames(ctx, text!));
-    if (!namesakes.length && ctx.mutationView?.isQuantitySetDeleted?.(entityId, name)) {
+    if (!namesakes.length && ctx.mutationView?.isQuantitySetDeleted?.(entityId, name, setId)) {
       result = result.filter(set => set !== stale);
       continue;
     }
@@ -60,9 +62,12 @@ export function withCurrentSetNames(
         && ctx.mutationView?.getQuantityMutation?.(entityId, name, quantity)?.operation === 'DELETE') quantities.delete(quantity);
     }
     for (const quantity of edits?.quantities ?? []) if (isOwner(quantity.name)) quantities.set(quantity.name, quantity);
-    if (edited.has(before)) edited.add(name);
+    // A whole-set deletion also touches the old name. Its surviving sibling stays in place (#15076).
+    if (edited.has(before) && !ctx.mutationView?.isQuantitySetDeleted?.(entityId, before)) edited.add(name);
+    const renamedSet = copySetIdentity(stale, { ...stale, name, quantities: [...quantities.values()] });
+    if (setRecordId(renamedSet) === undefined) Object.defineProperty(renamedSet, 'expressId', { value: setId });
     result = result.filter(set => set !== edits || rivals.at(-1)?.setId !== setId)
-      .map(set => set === stale ? { ...stale, name, quantities: [...quantities.values()] } : set);
+      .map(set => set === stale ? renamedSet : set);
   }
   return result;
 }
@@ -106,16 +111,20 @@ export function quantitySetDeleted(
   name: string | null,
   sets: readonly QuantitySet[],
   names: ReadonlySet<string | null>,
+  empty = false,
 ): boolean {
-  if (!name) return false;
-  const deleted = (setName: string) => ctx.mutationView?.isQuantitySetDeleted?.(entityId, setName) === true;
+  if (!name) return ctx.mutationView?.isQuantitySetDeleted?.(entityId, '', setId) === true;
+  const deleted = (setName: string) => ctx.mutationView?.isQuantitySetDeleted?.(entityId, setName, setId) === true;
   const line = entityLineText(ctx, setId);
   const before = setNameOfLine(line, 'IFCELEMENTQUANTITY');
-  if (line === null || !before || before === name) return deleted(name);
+  if (line === null || !before || before === name) {
+    return deleted(name) || (empty && ctx.mutationView?.isQuantitySetDeleted?.(entityId, name) === true);
+  }
   const globalId = readLeadingGuid(line);
   const given = sets.some(set => globalId === null ? set.name === name : set.globalId === globalId);
   if (deleted(name) && !given) return true;
-  return deleted(before) && (deletedBeforeRename(ctx, entityId, setId, before) || (!given && !names.has(before)));
+  return (deleted(before) || (empty && ctx.mutationView?.isQuantitySetDeleted?.(entityId, before) === true))
+    && (deletedBeforeRename(ctx, entityId, setId, before) || (!given && !names.has(before)));
 }
 
 /** Whether the journal has the deletion of `name` ahead of the first new name for the set `setId`. */

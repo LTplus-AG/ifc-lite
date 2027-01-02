@@ -39,7 +39,13 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
         );
         return Some(Cut::Whole { mesh, residual: None });
     }
-    match execution.try_prism_cut_guarded(host, ctx)? {
+    // Round through openings first, all at once: one at a time they cost the
+    // prism cut quadratic time, or are too fine for it (#16016).
+    let floor = super::super::admission::min_opening_volume(execution.tessellation_quality);
+    let cut = prism_cut::tunnel::try_cut(host, ctx, floor)
+        .map(|(mesh, residual)| PrismCut::Direct(mesh, residual))
+        .or_else(|| execution.try_prism_cut_guarded(host, ctx))?;
+    match cut {
         PrismCut::Direct(mut mesh, residual) => {
             if residual.is_none() {
                 if super::super::flat_contact::split_recess(host, ctx) {
@@ -97,7 +103,7 @@ fn finish_guarded_partial(
     };
     let before = execution.mark();
     let (ext_final, ext_rest_tel) =
-        capture(|| execution.apply_void_context(ext_mesh, &ext_rest, element_id));
+        capture(|| execution.run_stages(&super::RESIDUAL_STAGES, ext_mesh, &ext_rest, element_id));
     let ext_gave_up = execution.gave_up_since(before);
     let host_open = open_edge_count(host);
     let ext_open = open_edge_count(&ext_final);
@@ -110,25 +116,43 @@ fn finish_guarded_partial(
     }
 
     let trial = Execution::new(execution.tessellation_quality);
-    let (base_final, base_tel) = capture(|| {
-        commit_telemetry(&base);
-        match base.outcome.take() {
-            Some((base_mesh, Some(base_rest))) => {
-                trial.apply_void_context(base_mesh, &base_rest, element_id)
-            }
-            Some((base_mesh, None)) => {
-                trial.record_host_cut_effect(
-                    element_id,
-                    prism_tris_before,
-                    base_mesh.triangle_count(),
-                    ctx.rect_opening_count(),
-                    prism_bounds,
-                );
-                base_mesh
-            }
-            None => trial.cut_in_host_frame(host.clone(), ctx, element_id),
+    let (base_final, base_tel) = match base.outcome.take() {
+        // Already computed with no residual boolean work: evaluate directly so an
+        // exhausted second-try allowance cannot drop a zero-cost base mesh.
+        Some((base_mesh, None)) => capture(|| {
+            commit_telemetry(&base);
+            trial.record_host_cut_effect(
+                element_id,
+                prism_tris_before,
+                base_mesh.triangle_count(),
+                ctx.rect_opening_count(),
+                prism_bounds,
+            );
+            base_mesh
+        }),
+        base_work => {
+            let residual_pass = base_work.and_then(|(mesh, rest)| rest.map(|r| (mesh, r)));
+            // The base fallback is a second full void pass after the extended pass failed
+            // post-residual validation: give it the bounded second-try allowance so a
+            // discarded extended pass cannot starve it (#14136).
+            let Some(result) = crate::kernel::budget::second_try(0, || {
+                Some(capture(|| {
+                    commit_telemetry(&base);
+                    match residual_pass {
+                        Some((base_mesh, base_rest)) => {
+                            trial.run_stages(&super::RESIDUAL_STAGES, base_mesh, &base_rest, element_id)
+                        }
+                        None => trial.cut_in_host_frame(host.clone(), ctx, element_id),
+                    }
+                }))
+            }) else {
+                commit_telemetry(&ext);
+                ext_rest_tel.commit();
+                return ext_final;
+            };
+            result
         }
-    });
+    };
     let base_open = open_edge_count(&base_final);
     let base_folded = folded_edge_count(&base_final);
     if prefer_base_after_residual(
@@ -151,3 +175,7 @@ fn finish_guarded_partial(
     ext_rest_tel.commit();
     ext_final
 }
+
+#[cfg(test)]
+#[path = "prism_tests.rs"]
+mod tests;

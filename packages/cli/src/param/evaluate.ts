@@ -6,9 +6,8 @@
 
 import type { Document, Entry, FlexValues, Report } from 'ifcx-param';
 import type { Evaluator } from './evaluator.js';
-import { checkDisplayUnits } from './expression-types.js';
 import { plain, type Finding } from './finding.js';
-import { InputError, isObject, own, type JsonObject } from './json-input.js';
+import { InputError, isObject, own } from './json-input.js';
 
 /** Enough to say what is wrong with a row, and a bound on what one row can add to the report. */
 export const MAX_BYTES = 65_536;
@@ -22,19 +21,7 @@ export function all(report: Report): Entry[] {
 /** Loads a definition, with the packages its type nodes pin. What does not load is not the rows' fault. */
 export function loadDefinition(evaluator: Evaluator, text: string, packages: readonly string[], name: string): Document {
   const result = evaluator.load(text, packages, { maxBytes: MAX_BYTES });
-  if (result.ok) {
-    const { document } = result;
-    try {
-      const { inputs, properties, tables } = JSON.parse(document.canonical) as JsonObject;
-      const columns = Object.entries(isObject(tables) ? tables : {}).flatMap(([id, table]) =>
-        Object.entries(isObject(table) && isObject(table.columns) ? table.columns : {}).map(([column, value]) => [`${id}.${column}`, value]));
-      checkDisplayUnits({ input: inputs, property: properties, 'table column': Object.fromEntries(columns) }, document.canonical, packages, evaluator, name);
-    } catch (error) {
-      document.free();
-      throw error;
-    }
-    return document;
-  }
+  if (result.ok) return result.document;
   throw new InputError(`${name} does not load:\n  ${all(result).slice(0, 20).map((e) => `${plain(e.diagnostic.path ?? '')} ${describe(e)}`.trim()).join('\n  ')}`);
 }
 

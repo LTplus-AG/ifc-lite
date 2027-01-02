@@ -17,8 +17,8 @@ in the model tree or viewport and inspect its **Structural Analysis** card in
 the properties panel.
 For a member, related rows list connections, activities and analysis models.
 Counterpart rows let you select the linked physical or analytical object.
-The card is read-only. The ledger's card probes are still unwritten; a readable
-record does not imply full card coverage.
+The card is read-only. The ledger's card column measures it on the same fixed
+corpus.
 
 IFC4 and IFC4X3 surface reinforcement results are available in the parser read
 model as `reinforcementAreas`, including standalone records, and in the SDK as
@@ -36,13 +36,13 @@ with a `Thickness` is a slab of that thickness centred on its face; without
 one it is the bare face. Cross-section profiles and eccentricities are not
 drawn.
 
-Supports and loads appear as clickable glyphs when their geometry and values
-can be resolved. Use **Supports & loads** in the command palette to toggle them. The palette's
+Supports, loads and reactions appear as clickable glyphs when their geometry and
+values can be resolved; reactions have their own colour. Use **Supports & loads** in the command palette to toggle them. The palette's
 **Structural view: both models**, **Structural view: analytical model only** and
 **Structural view: physical model only** commands switch which model is shown.
-All load groups are shown together; there is no load-case selector. Reaction
-records can be read but do not have result glyphs. Curve and surface supports
-and some load forms still have gaps, as the render column records. See
+All load groups are shown together; there is no load-case selector. A record
+that nothing in the file places gets no glyph. The ledger's render column
+records the gaps measured on its corpus. See
 [glyph follow-ups #9828](https://github.com/LTplus-AG/ifc-lite/issues/9828).
 
 From the terminal:

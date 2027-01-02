@@ -33,13 +33,13 @@ If you can arrange for an authored key, do that and stop reading. The rest of th
 ## Step 1: compare, and read the answer honestly
 
 ```bash
-ifc-lite diff model-v1.ifc model-v2.ifc --by-content --json
+ifc-lite diff model-v1.ifc model-v2.ifc --by-content --geometry --json
 ```
 
-Every element the key pass left as an add plus a delete goes through [content matching](model-diff.md#content-keyed-matching-unreliable-globalids). The result tells you *why* it paired each one:
+Check `scope` in the JSON first. The examples below assume `"both"`. Each entry in `contentMatches` gives a `kind` and the `base` and `head` keys. Every element the key pass left as an add plus a delete goes through [content matching](model-diff.md#content-keyed-matching-unreliable-globalids). The result tells you *why* it paired each one:
 
 - **`renamed`** — same data, same shape in the same place, new GlobalId. The re-export.
-- **`respecified`** — same shape in the same place, *different* data. The wall that was deleted, redrawn and auto-renamed (`Wall-023` became `Wall-041`). Its `changedComponents` list which data slices moved.
+- **`respecified`** — same shape in the same place, *different* data. The wall that was deleted, redrawn and auto-renamed (`Wall-023` became `Wall-041`). The CLI summary identifies the pair by its old and new keys.
 - **`moved`** / **`reshaped`** — same data, different geometry.
 - **`ambiguous`** / **`duplicated`** / **`deduplicated`** — the engine could not decide and says so; the elements stay listed as added and deleted for you to resolve.
 
@@ -50,7 +50,7 @@ Every element the key pass left as an add plus a delete goes through [content ma
     ifc-lite diff model-v1.ifc model-v2.ifc --by-content --geometry --split-merge --successors --json
     ```
 
-    `--geometry` needs the `@ifc-lite/wasm` runtime built on the host. If it is missing, the command warns on stderr and falls back to a data-only comparison rather than failing outright — run `pnpm build:wasm:fetch` to fetch a prebuilt binary. Everything in this page about lineage files, `rekey` and authored keys works on the CLI either way.
+    `--geometry` needs the `@ifc-lite/wasm` runtime built on the host. If it is missing, the command warns on stderr and falls back to a data-only comparison rather than failing outright — run `pnpm build:wasm:fetch` from the repository root to fetch a prebuilt binary. You can still replay an existing lineage and rekey rows without detecting new splits.
 
 ## Step 2: save what the engine decided
 
@@ -58,10 +58,10 @@ The matches the engine committed to (`renamed`, `moved`, `reshaped`, `respecifie
 
 ```bash
 # Run 1: recognise the re-GUIDed elements and write the claims down.
-ifc-lite diff model-v1.ifc model-v2.ifc --by-content --identity-out renames.json
+ifc-lite diff model-v1.ifc model-v2.ifc --by-content --geometry --identity-out renames.json
 
 # Review renames.json. Then replay it: those pairs are matched by key and no longer show as churn.
-ifc-lite diff model-v1.ifc model-v2.ifc --identity-in renames.json
+ifc-lite diff model-v1.ifc model-v2.ifc --geometry --identity-in renames.json
 ```
 
 Each entry is `{ base, here, reason }`: the old key, the new key, and the evidence (`content-match:renamed`, `content-match:respecified`, …). Commit the file next to the models. It is a reviewed claim, and the digest pinning is what makes it one: replayed against a different pair of files it is refused, not silently applied. See [Identity maps](model-diff.md#identity-maps). An identity map is a human decision artifact regardless of how the reason got there, so a hand-written or viewer-exported entry whose `reason` starts with `successor:` is honoured as a replacement (lineage relation `replaced`) on replay, exactly as if it had come from accepting a suggestion in Step 4 below — the map does not have to originate from `--accept` for that to hold.
@@ -73,12 +73,25 @@ An identity map is strictly one-to-one. That is deliberate — identity is not a
 When one wall became three, a row keyed on the old wall has to go *somewhere*. A **lineage** records the relation the engine (or you) established, one-to-many where needed:
 
 ```bash
-# Write the lineage this comparison establishes (identity entries, splits, merges, accepted replacements).
-ifc-lite diff model-v1.ifc model-v2.ifc --by-content --lineage-out lineage.json
+ifc-lite diff model-v1.ifc model-v2.ifc --geometry --split-merge --lineage-out lineage.json --json
+```
 
-# Carry a cost table across. Rows for a split wall are copied to every piece; rows with nowhere to go are set aside.
+Check for `"scope": "both"` and find the old wall under `whole` in a `split`
+claim in `splitMerges`. Check that `pieces` lists the expected new keys and
+that `lineage.json` contains the corresponding `split` entry. If the scope
+is `data`, fix the geometry warning from Step 1 and rerun. If the split is
+missing, review the elements before transferring their rows.
+
+For a CSV with a `GlobalId` column, run
+
+```bash
 ifc-lite rekey costs.csv --lineage lineage.json --key-column GlobalId --out costs-v2.csv --orphans orphans.csv
 ```
+
+Check `lineage_from` and `lineage_relation` in `costs-v2.csv` and review
+`orphans.csv`. By default, every piece receives a copy of the entire row,
+including any amount. To avoid counting one cost several times, use
+`--policy orphan-on-split` on the `rekey` command and allocate those amounts manually.
 
 A lineage entry is `{ base[], head[], relation, reason, shares? }` with one of four relations:
 
@@ -95,7 +108,7 @@ A lineage entry is `{ base[], head[], relation, reason, shares? }` with one of f
 |---|---|
 | `copy-to-all` (default) | every piece |
 | `largest-share` | the piece with the largest volume share; orphaned rather than guessed when shares are missing, empty, mismatched, non-finite, negative or tied for the maximum (no exception; zero is valid; no normalization required) |
-| `orphan-on-split` | nowhere; only one-to-one relations rekey |
+| `orphan-on-split` | the orphan file for manual allocation |
 
 Merges and replacements rekey under every policy. `rekey` treats `identity` and `replaced` identically — both are 1:1, so both simply follow the row's key to its new one under every `--policy`; the two relations exist to tell a reader HOW the pairing was established (committed by the engine vs. accepted by a person), not to change what rekeying does with the row. The output gains `lineage_relation` and `lineage_from` columns so each row says where it came from, and orphans are always written aside (to `--orphans`, or to `<out>.orphans.<ext>` when you gave none), never dropped.
 

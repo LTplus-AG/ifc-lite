@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BuildagilProvider } from '../src/index.js';
 import { MAX_SCANNED_DOCUMENTS } from '../src/scan.js';
 import { ACCESS_TOKEN, createMockApi, manyDocuments, type MockWorld } from './buildagil-api-mock.js';
@@ -85,6 +85,32 @@ describe('BuildagilProvider', () => {
     const pages = api.calls.filter((c) => c.url.pathname.endsWith('/documents'));
     expect(pages).toHaveLength(3);
     expect(pages[1].url.searchParams.get('$filter')).toContain('creation_date ge 2026-01-01T00:01:39.000Z');
+  });
+
+  it('pages a folder in stable order without sorting it again on the same scan (#15259)', async () => {
+    const documents = manyDocuments(8);
+    const names = ['b.ifc', 'café.ifc', 'cafe\u0301.ifc', 'a.ifc', 'ignored.ifcx', 'd.ifc', 'z.ifc', 'outside.ifc'];
+    for (const [i, document] of documents.entries()) document.filename = names[i];
+    documents[7].folder_url = '/documents/other';
+    const { api, provider, ctx } = setup({ projects: [{ project_id: 'p1', name: 'Tower' }], documents: { p1: documents } });
+    await api.signIn();
+    const folder = '/documents/bulk';
+    const first = await provider.listFiles(ctx, 'p1', folder, undefined, { limit: 1 });
+    expect(first.items.map((file) => file.name)).toEqual(['a.ifc']);
+
+    const compare = vi.spyOn(String.prototype, 'localeCompare');
+    let next;
+    let comparisons: number;
+    try {
+      next = await provider.listFiles(ctx, 'p1', folder, { namePatterns: ['*.ifc'] }, { cursor: first.cursor, limit: 3 });
+    } finally {
+      comparisons = compare.mock.calls.length;
+      compare.mockRestore();
+    }
+    expect(next.items.map((file) => file.id)).toEqual(documents.slice(0, 3).map((doc) => doc.guid));
+    expect(next.cursor).toBe('4');
+    expect(api.calls.filter((call) => call.url.pathname.endsWith('/documents'))).toHaveLength(1);
+    expect(comparisons).toBe(0);
   });
 
   it('lists a project of exactly the cap, and refuses one above it (#8364 review)', async () => {

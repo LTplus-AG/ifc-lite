@@ -73,18 +73,19 @@ function prereqsMet(def: TourDefinition, s: ViewerState): boolean {
   return true;
 }
 
-export function startTour(id: TourId, source: TourSource): void {
+export function startTour(id: TourId, source: TourSource): boolean {
   const store = getViewerStoreApi();
-  if (run || useTourStore.getState().status !== 'idle') return;
-  if (store.getState().isMobile) return;
+  if (run || useTourStore.getState().status !== 'idle') return false;
+  if (store.getState().isMobile) return false;
   const def = getTour(id);
-  if (!def || !isTourAvailable(def)) return;
+  if (!def || !isTourAvailable(def)) return false;
   if (!prereqsMet(def, store.getState())) {
     prereqPending = { def, source };
     patchTourState({ status: 'prereq', tourId: id, source });
-    return;
+    return true;
   }
   beginRun(def, source);
+  return true;
 }
 
 /** "Load demo project" on the prerequisite interstitial. */
@@ -191,6 +192,7 @@ async function goToStep(r: RunRecord, index: number): Promise<void> {
     stepIndex: index,
     stepPhase: 'preparing',
     targetEl: null,
+    activeAnchor: step.anchor ?? null,
     hintVisible: false,
     gateBroken: false,
     redockedPanel: false,

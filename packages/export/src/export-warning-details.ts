@@ -78,12 +78,20 @@ const TEXT = {
   quantityShared: (q: OwnedQuantity & { others: number }) => quantityLoss(q, `in ${q.holder} of ${q.owner} and ${q.others} more`),
   // Georeferencing edits the export refused or wrote only in part
   georefNoContext: () => 'Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.',
+  georefDeletedProject: () => 'Cannot create IfcMapConversion: the values are in the length unit of an IfcProject this session deleted, and no IfcGeometricRepresentationContext that is left is known to be in that unit. Save the model, open the saved file and set the georeference there. The IfcProjectedCRS is unaffected.',
+  // Elements and map conversions a deleted IfcProject leaves in another length unit (#16082)
+  deletedProjectElements: ({ project, total, unit, readIn, factor }: LeftBehind & { total: number }) => `IfcProject ${project} was deleted, but its elements stay in the file. Their numbers are in ${unit} and are now read in ${readIn}, so they have ${factor} times their real size (elements affected: ${total}).`,
+  deletedProjectMap: ({ project, unit, readIn, factor }: LeftBehind) => `IfcProject ${project} was deleted, but its map conversion stays in the file. It is meant for lengths in ${unit} and is now used for lengths in ${readIn}, so place and size on the map are wrong (factor ${factor}).`,
+  deletedProjectUnknownUnit: ({ project, total }: { project: string; total: number }) => `IfcProject ${project} was deleted, but its elements stay in the file. The length unit of their numbers or the one they are now read in cannot be read, so sizes may be wrong (elements affected: ${total}).`,
+  deletedProjectMapUnknownUnit: ({ project }: { project: string }) => `IfcProject ${project} was deleted, but its map conversion stays in the file. The length unit it is meant for or the one it is now used for cannot be read, so place and size on the map may be wrong.`,
+  georefOtherUnitContext: () => 'Cannot create IfcMapConversion: every IfcGeometricRepresentationContext belongs to an IfcProject whose length unit cannot be read or differs from that of the georeference. Give the IfcProject of the georeference a context of its own. The IfcProjectedCRS is unaffected.',
   // Worded for a file without an IfcProjectedCRS; `georefNoContext` is for one that has it, but no context.
   georefNoCrs: () => 'Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.',
   georefPartialPosition: () => 'Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.',
   georefDifferentTarget: () => "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.",
   georefAmbiguousTarget: () => "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion references no coordinate reference system that exists, and the file has several IfcProjectedCRS, so it is not known which one is meant. Nothing was written.",
   georefPositionalTarget: () => "Cannot write the IfcProjectedCRS edit: an edit by position in this session leaves the TargetCRS of the file's IfcMapConversion without a coordinate reference system that exists, and would win over the link this export writes. Undo that edit, or point TargetCRS at an IfcProjectedCRS. Nothing was written.",
+  georefUnreadableUnit: () => "Cannot edit the file's georeference: it belongs to an IfcProject whose length unit cannot be read, so the edit would be in an unknown unit. Correct the IfcUnitAssignment of that project, or replace the georeference. Nothing was written.",
   georefNoPosition: () => 'no position was given for the new IfcProjectedCRS.',
   georefIfc2x3: () => 'Georeferencing creation and editing requires IFC4 or newer. IFC2X3 does not support IfcProjectedCRS or IfcMapConversion.',
   // IfcMapConversionScaled declares all three factors as mandatory.
@@ -91,6 +99,14 @@ const TEXT = {
   georefFactorsOnUnscaled: () => `Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. ${FACTORS_NOT_WRITTEN}`,
   georefScaledUndeclared: ({ schema }: { schema: string }) => `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${schema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`,
   georefMapUnit: ({ unit }: { unit: string }) => `Cannot express map unit ${JSON.stringify(unit)} as an IfcNamedUnit: only metres (with any SI prefix), INCH, FOOT, YARD, MILE, US SURVEY FOOT and the survey units EPSG names (such as CLARKE'S LINK) are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`,
+  // Existing ePSet_MapConversion / ePSet_ProjectedCRS sets that could not follow written records
+  georefSetsSessionEdited: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'they were edited in this session and are written as edited.'),
+  georefSetsDifferentKind: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'they describe a rigid operation or a geographic coordinate reference system, which cannot hold a map conversion.'),
+  georefSetsNoUnit: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'the length unit of the map coordinates cannot be named or read.'),
+  georefSetsNotRewritable: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'one of their properties cannot be read, or states its value as something other than an IfcPropertySingleValue.'),
+  georefSetsOtherCopies: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'another set of the same name states another georeference.'),
+  georefSetsExplicitUnit: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'one of their georeferencing properties carries its own Unit.'),
+  georefSetsDeltaOnly: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'a delta export writes only new records and does not rewrite existing property sets.'),
   ...LOSS_TEXT,
   // Map units that `normalizeMapUnitsToMetres` left as they are
   mapUnitsTargetNotCrs: ({ id }: { id: number }) => mapUnitsKept(id, 'the target is not a retained IfcProjectedCRS'),
@@ -166,6 +182,9 @@ const TEXT = {
   mergeUnitsNotConverted: ({ count, units }: UnitsOfModels) => `${count} model(s) were merged into the first model's project although these units differ: ${units}. The merge does not convert them, so the values are now read in the first model's units.`,
 };
 
+/** `project` as `#1 "Name"`, the two units as symbols, and what the sizes are multiplied by. */
+interface LeftBehind { project: string; unit: string; readIn: string; factor: string }
+
 interface UnitsOfModels { count: number; units: string }
 
 /** Records of one model of a merge: `ids` as `#1, #2`, which are ids in that model and not in the merged file. */
@@ -177,6 +196,10 @@ function idsInModel({ ids, model }: IdsInModel): string {
 
 function mapUnitsKept(id: number, reason: string): string {
   return `Cannot normalize IfcProjectedCRS #${id} map units to metres: ${reason}. Its map units and coordinate operations were preserved.`;
+}
+
+function setsNotUpdated(sets: string, reason: string): string {
+  return `The georeferencing property sets of this file (${sets}) were not updated and still state their earlier values beside the written IfcMapConversion: ${reason}`;
 }
 
 interface Counted { count: number }

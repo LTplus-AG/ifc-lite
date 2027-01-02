@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { accessSync, constants } from "node:fs";
@@ -11,8 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
-import type { ReportSession, ReportReceipt } from "@ifc-lite/report-contract";
+import type { ModelUpload, ReportSession, ReportReceipt } from "@ifc-lite/report-contract";
 import { PDFDocument } from "pdf-lib";
+import pg from "pg";
 import { openDatabase, migrate } from "../src/database.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { createReport } from "../src/reports.js";
@@ -23,6 +24,24 @@ const pdfExtractor = process.env.REPORT_TEST_PDFTOTEXT;
 const enabled = Boolean(
   process.env.REPORT_TEST_DATABASE_URL && process.env.REPORT_TEST_FONT_FILE && pdfExtractor,
 );
+async function observeBytea(request: () => Promise<Response>) {
+  // pg calls the text parser for each non-null bytea field in a real result.
+  const bytea = pg.types.builtins.BYTEA;
+  const parse = pg.types.getTypeParser(bytea, "text");
+  let bytes = 0;
+  pg.types.setTypeParser(bytea, "text", (raw) => {
+    const value: unknown = parse(raw);
+    if (!Buffer.isBuffer(value)) throw new Error("Expected a PostgreSQL bytea buffer");
+    bytes += value.length;
+    return value;
+  });
+  try {
+    const response = await request();
+    return { response, bytes };
+  } finally {
+    pg.types.setTypeParser(bytea, "text", parse);
+  }
+}
 if (pdfExtractor) accessSync(pdfExtractor, constants.X_OK);
 if (process.env.REPORT_REQUIRE_INTEGRATION === "true" && !enabled)
   throw new Error(
@@ -200,8 +219,10 @@ describe.skipIf(!enabled)("#7495 approved agreement durable binding", () => {
     expect(createHash("sha256").update(unchanged.agreement_pdf).digest("hex"))
       .toBe(stored.agreement.pdfSha256);
   });
-  it("#7495 serves the approved v2 session and immutable owner PDF through real HTTP", async () => {
+  it("#7495 #15259 serves the approved PDF and authorizes a private part without fetching it", async () => {
     const storage = new ModelStorage(config);
+    vi.spyOn(storage, "create").mockResolvedValue("fixture-multipart");
+    vi.spyOn(storage, "parts").mockResolvedValue([]);
     const handler = createHandler(db, storage, config);
     const server = createServer((req, res) => { void handler(req, res); });
     let sessionId: string | undefined;
@@ -244,7 +265,8 @@ describe.skipIf(!enabled)("#7495 approved agreement durable binding", () => {
       expect(accepted.status).toBe(200);
       const receipt = await accepted.json();
       expect(receipt).toMatchObject({ agreementSha256: digest, pdfUrl: `/api/reports/${reportId}/agreement.pdf` });
-      const pdfResponse = await request(`/${reportId}/agreement.pdf`);
+      const { response: pdfResponse, bytes: downloadBytea } = await observeBytea(() =>
+        request(`/${reportId}/agreement.pdf`));
       expect(pdfResponse.status).toBe(200);
       expect(pdfResponse.headers.get("content-type")).toContain("application/pdf");
       const bytes = Buffer.from(await pdfResponse.arrayBuffer());
@@ -258,6 +280,26 @@ describe.skipIf(!enabled)("#7495 approved agreement durable binding", () => {
       const repeated = await request(`/${reportId}/consent`, "POST", input);
       expect(repeated.status).toBe(200);
       expect(await repeated.json()).toEqual(receipt);
+
+      const model = Buffer.from("ISO-10303-21;END-ISO-10303-21;");
+      const started = await request(`/${reportId}/uploads`, "POST", {
+        name: "fixture.ifc", type: "application/octet-stream", size: model.length,
+        confidentiality: "standard", uploadConsent: true,
+      });
+      expect(started.status).toBe(201);
+      const upload = await started.json() as ModelUpload;
+      const sha256 = createHash("sha256").update(model).digest("base64");
+      const { response: partResponse, bytes: partBytea } = await observeBytea(() =>
+        request(`/${reportId}/uploads/${upload.id}/parts`, "POST", { partNumber: 1, sha256 }));
+      expect(partResponse.status).toBe(200);
+      const part = await partResponse.json() as { url: string };
+      expect(new URL(part.url).searchParams.get("uploadId")).toBe("fixture-multipart");
+      const persisted = await db.query<{ parts: Record<string, string> }>(
+        "SELECT parts FROM report_uploads WHERE id=$1", [upload.id],
+      );
+      expect(persisted.rows[0]?.parts).toEqual({ "1": sha256 });
+      expect(partBytea).toBe(0);
+      expect(downloadBytea).toBe(bytes.length);
     } finally {
       try {
         if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -266,6 +308,7 @@ describe.skipIf(!enabled)("#7495 approved agreement durable binding", () => {
         try {
           if (reportId) {
             await db.query("DELETE FROM report_audit WHERE report_id=$1", [reportId]);
+            await db.query("DELETE FROM report_uploads WHERE report_id=$1", [reportId]);
             await db.query("DELETE FROM model_reports WHERE id=$1", [reportId]);
           }
         } finally {

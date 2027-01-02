@@ -151,6 +151,11 @@ export {
   schemaEntityAttributeNames,
   resolveSchemaEntityAttributeNames,
 } from './ifc-schema/entity-attribute-names.js';
+export {
+  resolvePredefinedTypeChoice,
+  type PredefinedTypeResolution,
+  type PredefinedTypeSourceKind,
+} from './ifc-schema/predefined-type-domain.js';
 
 // Raw bundled entity tables — exposed so synchronous consumers (parser
 // categorizer, geometry routers) can walk the inheritance chain across

@@ -369,6 +369,12 @@ declare namespace BimCreate {
     priorities?: { a?: readonly number[]; b?: readonly number[] };
     /** Name for the IfcRelConnectsPathElements. */
     Name?: string;
+    /**
+     * For a model rebuilt from a shared room: whether the join may change this
+     * record of a wall's shape (its product shape, solid or Axis). A join that
+     * has to change any other is refused with {@link UnownedWallError}.
+     */
+    ownsRecord?: (id: number) => boolean;
   }
 
   export interface WallJoinOptions {

@@ -172,10 +172,14 @@ export function writeAlignments(
   stationing: ReadonlyMap<string, StationEquationMapping> = new Map(),
 ): Array<[number, number]> {
   const samples: Array<[number, number]> = [];
+  const byAlignment = new Map<string, MappedProfile>();
+  for (const profile of profiles) {
+    if (!byAlignment.has(profile.alignmentSourceId)) byAlignment.set(profile.alignmentSourceId, profile);
+  }
   for (const alignment of alignments) {
     // At most one: `mapProfiles` refuses every design profile of an alignment
     // that has more than one (§12.2).
-    const profile = profiles.find((candidate) => candidate.alignmentSourceId === alignment.sourceId);
+    const profile = byAlignment.get(alignment.sourceId);
     terrain.addAlignment({
       ...(profile ? {
         Vertical: { Name: profile.name, GlobalId: landXmlGlobalId(profile.sourceId), Segments: profile.segments },

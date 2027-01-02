@@ -12,7 +12,7 @@ import { memo, useState } from 'react';
 import type { CreateSurfaceMessage } from '@ifc-lite/a2ui';
 import { useTranslation } from '@/i18n';
 import { followUpToChat } from '@/lib/a2ui/actions';
-import { A2uiMessagesView, type AgentToRendererMessage } from '@/lib/a2ui/surface-host';
+import { A2uiMessagesView } from '@/lib/a2ui/surface-host';
 
 interface ScriptSurfacesProps {
   surfaces: CreateSurfaceMessage[][];
@@ -23,11 +23,11 @@ export const ScriptSurfaces = memo(function ScriptSurfaces({ surfaces }: ScriptS
   if (!surfaces.length) return null;
   return (
     <div className="mt-1 flex flex-col gap-2 border-t border-border/50 pt-2" data-script-surfaces={surfaces.length}>
-      {/* Untrusted either way: the view validates the batch before it renders, so the cast grants nothing. */}
+      {/* The view validates each batch before rendering, accepting untrusted message arrays directly. */}
       {surfaces.map((batch, index) => (
         <A2uiMessagesView
           key={batch[0]?.createSurface.surfaceId ?? index}
-          messages={batch as unknown as AgentToRendererMessage[]}
+          messages={batch}
           onFollowUp={followUpToChat}
         />
       ))}

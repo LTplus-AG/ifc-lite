@@ -23,7 +23,7 @@ export function resolveSourceSet(
   definition: ListDefinition,
   provider: ListDataProvider,
   modelId: string,
-  matchesAllConditions: (id: number, conditions: PropertyCondition[], provider: ListDataProvider) => boolean,
+  createMatcher: (conditions: PropertyCondition[], provider: ListDataProvider) => (id: number) => boolean,
   capturedExpressIds?: ReadonlySet<number>,
 ): number[] {
   const { entityTypes, legacyConditions = [], expressIdsByModel } = definition;
@@ -68,5 +68,6 @@ export function resolveSourceSet(
     return entityIds;
   }
 
-  return entityIds.filter(id => matchesAllConditions(id, legacyConditions, provider));
+  const matches = createMatcher(legacyConditions, provider);
+  return entityIds.filter(matches);
 }

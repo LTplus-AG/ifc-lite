@@ -169,6 +169,26 @@ pub struct LogMutation {
     pub(crate) rename_removal: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) renamed_path: Option<Value>,
+    /// Set-level overlay snapshot (`setOverlay.after.deletedRecordIds`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) set_overlay: Option<LogSetOverlay>,
+}
+
+/// Minimal view of `Mutation.setOverlay` needed to bind whole-set deletions to source record IDs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LogSetOverlay {
+    #[serde(default)]
+    pub(crate) after: Option<LogSetOverlaySide>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LogSetOverlaySide {
+    #[serde(default)]
+    pub(crate) entity_id: Option<u32>,
+    #[serde(default)]
+    pub(crate) deleted_record_ids: Vec<u32>,
 }
 
 impl LogMutation {
@@ -198,7 +218,16 @@ impl LogMutation {
             property_rename: None,
             rename_removal: None,
             renamed_path: None,
+            set_overlay: None,
         }
+    }
+
+    pub(crate) fn deleted_record_ids(&self) -> Option<&[u32]> {
+        let after = self.set_overlay.as_ref()?.after.as_ref()?;
+        if after.entity_id.is_some_and(|id| id != self.entity_id) || after.deleted_record_ids.is_empty() {
+            return None;
+        }
+        Some(&after.deleted_record_ids)
     }
 }
 

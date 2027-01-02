@@ -51,7 +51,7 @@ export function EmptyState({ icon, title, description, action, align = 'center',
       </div>
       <p className="max-w-full text-sm font-semibold text-foreground">{title}</p>
       {description && <p className="mt-1 max-w-64 text-xs text-muted-foreground">{description}</p>}
-      {action && <div className="mt-4 flex flex-col items-center gap-2">{action}</div>}
+      {action && <div className="mt-4 flex max-w-full flex-col items-center gap-2">{action}</div>}
     </Tag>
   );
 }

@@ -12,15 +12,17 @@
  *
  * WHAT CHANGES with CI_RELEASE_CADENCE=on (and CI_RELEASE_LANE=on, which stays
  * the switch for queueing the release PR at all):
- *   - version-packages.yml stops labelling the release PR on regeneration.
- *   - `--scheduled`, run by release-pr-cadence.yml every 15 minutes (and by
- *     hand), labels the open release PR `queue` once per WINDOW: the
+ *   - version-packages.yml runs the same window-aware decision after refresh,
+ *     on its existing runner. Release PR cadence remains the cron backstop.
+ *   - `--scheduled`, run by release-pr-cadence.yml and by version-packages.yml
+ *     (the latter with `--automatic` even when manually dispatched), labels
+ *     the open release PR `queue` once per WINDOW: the
  *     window opens at 09:00 and at 17:00 UTC and runs until the next one opens.
  *     A window is SERVED once a release PR (the open one, or one that merged
  *     since) was labelled in it, or a person took the label off the open one
  *     in it ("not now", whenever the label went on); a served window labels
- *     nothing more. Nor does it label a draft, a PR with a red check on its
- *     head, or one whose head moved while the checks were read; those are
+ *     nothing more. Nor does it automatically label a held PR, a draft, a
+ *     PR with a red check on its head, or one whose head moved while the checks were read; those are
  *     retried on the next run.
  *   - Once labelled, the PR keeps the label through every regeneration until
  *     it lands. Nothing strips it.
@@ -33,7 +35,9 @@
  * labelled at two crons, `0 9` and `0 17`. GitHub scheduled events are
  * best-effort: those fired once in 24 hours (runs at 11-30 21:50, 12-01 07:30,
  * 12-02 06:24 UTC), so whole slots were lost. A run every 15 minutes that asks
- * "is the current window served yet?" survives any dropped or late run.
+ * "is the current window served yet?" survives dropped or late runs when
+ * another attempt reaches the window. Version Packages refreshes now also
+ * try this decision, without a separate workflow dispatch or runner.
  *
  * WHY THE LABEL STAYS. The first version also took the label off on every
  * regeneration. #12205 was labelled at 06:25:10; a merge to main regenerated it
@@ -60,10 +64,11 @@
  * once, add `queue` to it by hand (or dispatch Release PR cadence
  * before flipping the variable).
  *
- *   node scripts/ci-release-cadence.mjs --scheduled
+ *   node scripts/ci-release-cadence.mjs --scheduled [--automatic]
  *
  * Inputs: REPO (owner/name), CI_RELEASE_LANE, CI_RELEASE_CADENCE, GH_TOKEN for
- * `gh`, GITHUB_EVENT_NAME (`workflow_dispatch` queues regardless of the window).
+ * `gh`, GITHUB_EVENT_NAME (`workflow_dispatch` queues regardless of the window
+ * unless `--automatic` is supplied by the version refresh).
  */
 
 import { appendFileSync } from 'node:fs';
@@ -75,6 +80,8 @@ import { RELEASE_HEAD_REF } from './lib/release-queue-route.mjs';
 
 /** Production admission label from .github/queue-bot.yml, checked by the wiring test. */
 export const QUEUE_LABEL = 'queue';
+/** Queue-bot owns hold state; automatic checks never newly queue a held PR. */
+export const HOLD_LABEL = 'queue:hold';
 /** Never touched by this script (a test pins that no call names it). */
 export const KEEP_LABEL = 'unqueued';
 /** The UTC hours a window opens; each runs until the next one opens. */
@@ -148,14 +155,14 @@ export function redChecks({ checkRuns, statuses }) {
 
 /**
  * One scheduled run.
- * @param {{ lane?: string, cadence?: string, fence?: string|null, pr: null|{number: number, draft: boolean, labels: string[]},
+ * @param {{ lane?: string, cadence?: string, manual?: boolean, fence?: string|null, pr: null|{number: number, draft: boolean, labels: string[]},
  *   served?: string|null, checkRuns?: object[], statuses?: object[] }} input
  *   `fence`: `recoveryFence`'s answer. A fence skips scheduled and manual runs alike.
  *   `served`: `windowServed`'s answer (null for a manual run, which always queues).
  * @returns {{ action: 'queue'|'skip', addLabel?: boolean, warn?: boolean, reason: string }}
  *   `warn` marks a skip someone should look at (red checks).
  */
-export function decideScheduled({ lane, cadence, fence = null, pr, served = null, checkRuns = [], statuses = [] }) {
+export function decideScheduled({ lane, cadence, manual = false, fence = null, pr, served = null, checkRuns = [], statuses = [] }) {
   const skip = (reason, warn = false) => ({ action: 'skip', warn, reason });
   const off = switchesOff({ lane, cadence });
   if (off) return skip(off);
@@ -163,6 +170,7 @@ export function decideScheduled({ lane, cadence, fence = null, pr, served = null
   if (!pr) return skip('no open release PR');
   // Labelled is queued (or re-entering after a regeneration): it stays so until it lands.
   if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it keeps the label until it lands (the queue checks readiness separately)` };
+  if (!manual && pr.labels.includes(HOLD_LABEL)) return skip(`#${pr.number} is on hold; the next run retries after the hold is released`);
   if (served) return skip(`#${pr.number}: window served: ${served}`);
   // Routine (freshness drafts it while main moves), and retried every run: no warning.
   if (pr.draft) return skip(`#${pr.number} is a draft (release-pr-freshness drafts it while it is stale against main; hold a release with /queue hold, not a draft or by removing the label); the next run retries`);
@@ -234,6 +242,14 @@ function readQueueLabelEvents(api, repo, number, removals) {
   return jsonLines(api(['--paginate', `repos/${repo}/issues/${number}/events?per_page=100`, '--jq', `.[] | select(.label.name == "${QUEUE_LABEL}" and (.event == "labeled"${removed})) | {event, at: .created_at}`]));
 }
 
+/** The same history guard for cron and version refresh, including a landed predecessor. */
+function readServedWindow(api, repo, pr, now) {
+  const start = windowStart(now);
+  const merged = readLastReleaseMerge(api, repo);
+  const numbers = merged && Date.parse(merged.mergedAt) >= start.getTime() ? [merged.number, pr.number] : [pr.number];
+  return windowServed({ start, events: numbers.flatMap((number) => readQueueLabelEvents(api, repo, number, number === pr.number).map((e) => ({ number, ...e }))) });
+}
+
 /**
  * @param {string[]} argv
  * @param {Record<string, string|undefined>} env
@@ -245,8 +261,10 @@ export function run(argv, env = process.env, api = ghApi, now = new Date(), read
   const repo = env.REPO;
   if (!repo || !repo.includes('/')) throw new Error('REPO (owner/name) is required');
   if (argv[0] !== '--scheduled') throw new Error('--scheduled is required');
-  const switches = { lane: env.CI_RELEASE_LANE, cadence: env.CI_RELEASE_CADENCE };
-  const manual = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
+  if (argv.length > 2 || (argv.length === 2 && argv[1] !== '--automatic')) throw new Error('expected --scheduled [--automatic]');
+  // A manual Version Packages dispatch is still an automatic cadence check.
+  const manual = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && argv[1] !== '--automatic';
+  const switches = { lane: env.CI_RELEASE_LANE, cadence: env.CI_RELEASE_CADENCE, manual };
   let line;
   let warning = null;
   // The switches first: with either off, no API call at all.
@@ -260,14 +278,13 @@ export function run(argv, env = process.env, api = ghApi, now = new Date(), read
     // Each read only while the decision so far would still add the label.
     let d = decideScheduled({ ...switches, pr });
     const adding = () => d.action === 'queue' && d.addLabel;
-    if (adding() && !manual) {
-      const start = windowStart(now);
-      const merged = readLastReleaseMerge(api, repo);
-      const numbers = merged && Date.parse(merged.mergedAt) >= start.getTime() ? [merged.number, pr.number] : [pr.number];
-      const served = windowServed({ start, events: numbers.flatMap((number) => readQueueLabelEvents(api, repo, number, number === pr.number).map((e) => ({ number, ...e }))) });
-      d = decideScheduled({ ...switches, pr, served });
-    }
+    if (adding() && !manual) d = decideScheduled({ ...switches, pr, served: readServedWindow(api, repo, pr, now) });
     if (adding()) d = decideScheduled({ ...switches, pr, ...readChecks(api, repo, pr.sha) });
+    // Cron and refresh may overlap. Recheck history after reading checks so
+    // a new queue event or human removal observed meanwhile serves the window.
+    // This is not a lock: GitHub's add-label operation is idempotent for the
+    // same PR and the last merged predecessor is checked for a successor.
+    if (adding() && !manual) d = decideScheduled({ ...switches, pr, served: readServedWindow(api, repo, pr, now) });
     if (adding()) {
       // The checks judged pr.sha. A regeneration since then would be labelled
       // unjudged: skip, the next run judges the new head.
@@ -275,7 +292,10 @@ export function run(argv, env = process.env, api = ghApi, now = new Date(), read
       if (latest.sha !== pr.sha || latest.draft) {
         d = { action: 'skip', warn: false, reason: `#${pr.number} moved while its checks were read (${pr.sha.slice(0, 9)} -> ${latest.sha.slice(0, 9)}${latest.draft ? ', now a draft' : ''}); the next run judges the new head` };
       } else {
-        api([`repos/${repo}/issues/${pr.number}/labels`, '-f', `labels[]=${QUEUE_LABEL}`]);
+        // Another runner may have added the label, or a maintainer applied
+        // a hold while we read checks. Neither should produce a new add.
+        d = decideScheduled({ ...switches, pr: latest });
+        if (adding()) api([`repos/${repo}/issues/${pr.number}/labels`, '-f', `labels[]=${QUEUE_LABEL}`]);
       }
     }
     line = `release-pr-cadence (scheduled${manual ? ', by hand' : ''}): ${d.action === 'queue' ? 'queued' : 'skipped'}: ${d.reason}`;

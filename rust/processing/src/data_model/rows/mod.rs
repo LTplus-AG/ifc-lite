@@ -18,6 +18,8 @@ use ifc_lite_core::{
     EXPORTER_STRATUM_ALIASES,
 };
 use crate::prepass::{resolve_unit_scales, UnitScales};
+use crate::project_units::ProjectUnitPlan;
+use crate::unit_routers::UnitRouters;
 use ifc_lite_geometry::GeometryRouter;
 use rustc_hash::FxHashSet;
 
@@ -144,8 +146,15 @@ fn stream_rows(
     // `unit_scale` to 1.0 and `scale_transform` only scales when it was given
     // the real one, so the difference is silently-millimetre translations.
     // Constructed only when asked — it registers its processor table.
-    let router = (opts.placements && units.unreadable_length_project().is_none())
-        .then(|| GeometryRouter::with_scale(units.length_unit_scale));
+    // Each project's products are placed in its own units (#14634).
+    let placing = opts.placements.then(|| {
+        let mut first = GeometryRouter::with_scale(units.length_unit_scale);
+        if units.unreadable_length_project().is_some() {
+            first.refuse_length_unit();
+        }
+        (ProjectUnitPlan::from_decoder(content, &units, &mut decoder), first)
+    });
+    let routers = placing.as_ref().map(|(plan, first)| UnitRouters::new(plan, first));
 
     // Pass 2 — emit a row per IfcProduct occurrence, resolving its property/quantity sets.
     let mut scanner = EntityScanner::new(content);
@@ -180,9 +189,10 @@ fn stream_rows(
         // the resolver answers `Ok(identity)` for an absent placement as well as
         // for a broken one, so asking it would report every unplaced product as
         // sitting at the origin.
-        let placement = router.as_ref().and_then(|r| {
+        let placement = routers.as_ref().and_then(|routers| {
             entity.attr(slot::IfcProduct::OBJECT_PLACEMENT).filter(|a| !matches!(a, AttributeValue::Null | AttributeValue::Derived))?;
-            r.resolve_scaled_placement(&entity, &mut decoder)
+            let router = routers.of(id, &mut decoder)?;
+            router.resolve_scaled_placement(&entity, &mut decoder)
                 .ok()
                 .map(|matrix| Placement { matrix })
         });

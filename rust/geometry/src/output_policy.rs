@@ -43,6 +43,7 @@ pub const BUILD_FEATURES: &[(&str, bool)] = &[
     ("csg_topology_gate", cfg!(feature = "csg_topology_gate")),
     ("csg_manifold_gate", cfg!(feature = "csg_manifold_gate")),
     ("wasm-threads", cfg!(feature = "wasm-threads")),
+    ("raster-decode", cfg!(feature = "raster-decode")),
 ];
 
 /// The effective value of every process-global geometry output knob.

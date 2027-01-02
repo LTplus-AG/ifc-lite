@@ -10,29 +10,27 @@ import { isSiUnitOf, readLiteralUnit } from './literal-unit.js';
 type NamedSet = { name: string; globalId: string };
 type SetIndex<T> = Map<string, T | Map<string, T>>;
 
-// A key with embedded NULs cannot collide with an ordinary pair (one NUL).
-// Only reconstruct the old key in that case. String() preserves the old
-// coercion of undefined from truncated columns without changing the output.
-function matches(set: NamedSet, name: string, globalId: string, embeddedKey?: string): boolean {
-  if (embeddedKey !== undefined) return set.name + '\0' + set.globalId === embeddedKey;
+function matches(set: NamedSet, name: string, globalId: string): boolean {
   return String(set.name) === String(name) && String(set.globalId) === String(globalId);
 }
 
 // Most names have one instance. Allocate a second map only on a collision.
+// Keyed strictly as two-level (name -> globalId) so embedded NUL characters
+// never alias distinct pairs like ("Pset\0A", "B") vs ("Pset", "A\0B").
 function indexedSet<T extends NamedSet>(
   index: SetIndex<T>,
   sets: T[],
   name: string,
   globalId: string,
   create: (name: string, globalId: string) => T,
-  embeddedKey?: string,
 ): T {
-  const key = embeddedKey ?? String(name);
+  const key = String(name);
+  const idKey = String(globalId);
   const entry = index.get(key);
   if (entry instanceof Map) {
-    const existing = entry.get(String(globalId));
+    const existing = entry.get(idKey);
     if (existing) return existing;
-  } else if (entry && (embeddedKey !== undefined || String(entry.globalId) === String(globalId))) {
+  } else if (entry && String(entry.globalId) === idKey) {
     return entry;
   }
 
@@ -41,9 +39,9 @@ function indexedSet<T extends NamedSet>(
   if (!entry) {
     index.set(key, set);
   } else if (entry instanceof Map) {
-    entry.set(String(globalId), set);
+    entry.set(idKey, set);
   } else {
-    index.set(key, new Map([[String(entry.globalId), entry], [String(globalId), set]]));
+    index.set(key, new Map([[String(entry.globalId), entry], [idKey, set]]));
   }
   return set;
 }
@@ -72,18 +70,16 @@ export function groupSetRows<T extends NamedSet>(
       const name = strings.get(nameId), id = strings.get(globalIdIndex);
       // Restored tables can have aliases, and missing slots read as ''.
       // Compare text on a run change, without a map for the first two sets.
-      const embeddedKey = sets.length > 0 && (name?.includes('\0') || id?.includes('\0'))
-        ? name + '\0' + id : undefined;
-      if (sets.length > 0 && matches(sets[0], name, id, embeddedKey)) {
+      if (sets.length > 0 && matches(sets[0], name, id)) {
         current = sets[0];
-      } else if (sets.length > 1 && matches(sets[1], name, id, embeddedKey)) {
+      } else if (sets.length > 1 && matches(sets[1], name, id)) {
         current = sets[1];
       } else if (sets.length < 2) {
         current = create(name, id);
         sets.push(current);
       } else {
         extra ??= new Map();
-        current = indexedSet(extra, sets, name, id, create, embeddedKey);
+        current = indexedSet(extra, sets, name, id, create);
       }
     }
     append(current, idx);

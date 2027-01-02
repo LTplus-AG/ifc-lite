@@ -442,7 +442,8 @@ it('snapshot retains overlaps after undoing a retype that separated the wall and
     const result = restoreOverlay(restored, JSON.stringify(dto), snapshotSource);
     assert.deepEqual(result.history, history, 'both history stacks survive the retype overlap');
     assert.equal(line(saved(store, restored), 50), line(saved(store, view), 50));
-    assert.equal(restored.getAttributeMutationsForEntity(50).find(({ name }) => name === 'PredefinedType')?.value, 'GATE');
+    // The wall's type moves to the door's slot with the class, so DOOR replaced MOVABLE and undo gives the wall its own type back.
+    assert.equal(restored.getAttributeMutationsForEntity(50).find(({ name }) => name === 'PredefinedType'), undefined);
     assert.equal(restored.getPositionalMutationsForEntity(50)?.get(8), '.MOVABLE.');
   }
 });

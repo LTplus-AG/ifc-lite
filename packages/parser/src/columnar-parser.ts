@@ -36,12 +36,19 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import { buildColumnarStore, type ColumnarParseOptions } from './columnar-store-builder.js';
 // Re-exported: part of the package's public on-demand-extraction surface
 // (see packages/parser/src/index.ts).
-export {
+import {
+    ensureLiveSchemaFallback,
     extractEntityAttributesOnDemand,
     extractAllEntityAttributes,
     getRawNamedAttributes,
     extractRootAttributesFromEntity,
 } from './columnar-parser-root-attributes.js';
+export {
+    extractEntityAttributesOnDemand,
+    extractAllEntityAttributes,
+    getRawNamedAttributes,
+    extractRootAttributesFromEntity,
+};
 
 // Re-export interfaces/types from extracted modules for public API compatibility
 export type { EntityByIdIndex } from './columnar-parser-indexes.js';
@@ -169,6 +176,7 @@ async function parseColumnarInput(
     input: ColumnarEntityInput,
     options: ColumnarParseOptions = {},
 ): Promise<IfcDataStore> {
+    ensureLiveSchemaFallback();
     return attachOnDemandReadAccessors(await buildColumnarStore(buffer, input, options));
 }
 

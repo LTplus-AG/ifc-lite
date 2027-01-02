@@ -173,7 +173,7 @@ function estimateStageBounds(
         }
       }
     }
-    return Number.isFinite(min[0]) ? { min, max } : null;
+    return min.every(Number.isFinite) && max.every(Number.isFinite) ? { min, max } : null;
   };
 
   const bounds = collect(false) ?? collect(true);
@@ -224,6 +224,9 @@ export function adaptUsdaForUsdz(
   }
 
   const scaleRatio = inputMetersPerUnit / config.metersPerUnit;
+  if (!Number.isFinite(scaleRatio) || scaleRatio <= 0) {
+    throw new UsdzExportError('INVALID_ARCHIVE', `Invalid scale ratio (${scaleRatio}) for input metersPerUnit ${inputMetersPerUnit}.`);
+  }
   const delta = buildDeltaAdaptMatrix(inputUpAxis, config.upAxis, scaleRatio);
 
   const worldOpenRe = /def Xform "World"\r?\n\{\r?\n/;

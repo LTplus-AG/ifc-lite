@@ -12,42 +12,16 @@ pub(super) fn apply(m: &[f64; 6], p: Point) -> Point {
         m[1] * p[0] + m[3] * p[1] + m[5],
     ]
 }
-fn arity(op: u8) -> usize {
-    match op {
-        0 | 1 => 2,
-        2 => 6,
-        3 => 4,
-        _ => 0,
-    }
-}
 /// Every coordinate a DrawOPS command list touches, control points included.
-/// Callers validate the command layout first.
+/// The interpreter validates the complete layout before either extent walk.
 pub(super) fn path_points(commands: &[f64]) -> impl Iterator<Item = Point> + '_ {
-    let mut cursor = 0;
-    std::iter::from_fn(move || {
-        while cursor < commands.len() {
-            let count = arity(commands[cursor] as u8);
-            let start = cursor + 1;
-            cursor = start + count;
-            if count > 0 {
-                return Some(commands[start..cursor].chunks_exact(2).map(|c| [c[0], c[1]]));
-            }
-        }
-        None
-    })
-    .flatten()
+    super::draw_ops(commands)
+        .map_while(Result::ok)
+        .flat_map(|(_, points)| points.iter().copied())
 }
 /// Opcodes only, for feature checks such as curved strokes.
 pub(super) fn opcodes(commands: &[f64]) -> impl Iterator<Item = u8> + '_ {
-    let mut cursor = 0;
-    std::iter::from_fn(move || {
-        if cursor >= commands.len() {
-            return None;
-        }
-        let op = commands[cursor] as u8;
-        cursor += 1 + arity(op);
-        Some(op)
-    })
+    super::draw_ops(commands).map_while(Result::ok).map(|(op, _)| op)
 }
 /// Bounding box of `points`. It always consumes the whole iterator, so a
 /// caller may count points while they pass through.

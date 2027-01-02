@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Let a parametric pin resolve against any open model even when the call explicitly selected a different model.",
+  "key": "packages/mcp/src/tools/param-documents.ts",
+  "mutation": "tests/evidence/mcp-ifcx-param-documents/regression.oracle.patch",
+  "test": "packages/mcp/src/tools/param-documents.test.ts"
+}

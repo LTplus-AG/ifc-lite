@@ -16,10 +16,11 @@ import init, { initSync, IfcAPI } from '@ifc-lite/wasm';
 import { initWasmWithRetry } from '../wasm-init-retry.js';
 import { freeWasmInstanceQuietly } from '../wasm-instance-free.js';
 import { restashWasmPanicLocation, takeWasmPanicStash } from '../wasm-panic-forward.js';
-import { applyRemeshConfig, remeshOnApi, styleWireOnApi, type RemeshConfig } from './remesh-core.js';
+import { applyRemeshConfig, styleWireOnApi, type RemeshConfig } from './remesh-core.js';
 import {
   meshTransferables, serialQueue, styleWireTransferables, type RemeshWorkerInbound, type RemeshWorkerOutbound,
 } from './remesh-protocol.js';
+import { remeshWithTextures } from './remesh-textures.js';
 import { postMessageFrom } from '../worker-post.js';
 
 // Captured once: this module answers on the realm it was loaded into.
@@ -94,7 +95,7 @@ async function handle(message: RemeshWorkerInbound): Promise<void> {
     case 'style-wire': {
       try {
         if (message.type === 'remesh') {
-          const result = remeshOnApi(currentApi(), message.request);
+          const result = await remeshWithTextures(currentApi(), message.request);
           post({ type: 'result', requestId: message.requestId, result }, meshTransferables(result.meshes));
         } else {
           const wire = styleWireOnApi(currentApi(), message.source);

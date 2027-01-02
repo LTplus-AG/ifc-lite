@@ -25,9 +25,9 @@
 //! `starts`/`lengths` are `u32`, which is only sound while the source file is
 //! < 4 GiB. WASM ingestion (`setEntityIndex` and `cached_entity_index`) already
 //! lives in that linear address space and delivers `&[u32]` columns. The native
-//! processor also uses this representation for large sources with sparse ids,
-//! after checking their byte length fits `u32`; dense ids may use
-//! [`crate::DenseEntityIndex`]. Wider native sources keep the `usize`-carrying
+//! processor also uses this representation for large sources with very sparse
+//! ids, after checking their byte length fits `u32`; dense ids use
+//! [`crate::DenseEntityIndex`] and ids with gaps `RankEntityIndex` (#16045). Wider native sources keep the `usize`-carrying
 //! [`EntityIndex`](crate::EntityIndex) hashmap.
 //!
 //! # Duplicate express ids
@@ -293,7 +293,7 @@ impl ColumnarEntityIndex {
     /// Look up the byte span of `id` in O(1) when ids are contiguous, or a
     /// range-tightened binary search otherwise. Returns `(start, end)` matching
     /// [`EntityIndex`](crate::EntityIndex), or `None` if absent.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn lookup(&self, id: u32) -> Option<(usize, usize)> {
         let n = self.ids.len();
         if n == 0 {

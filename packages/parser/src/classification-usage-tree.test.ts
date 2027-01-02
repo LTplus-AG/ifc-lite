@@ -260,6 +260,11 @@ ${associate(20, '#1', 10)}`));
     expect(outline(tree)).toEqual([
       ['eBKP-H', [], [['C2.1 Outer walls', [1], []], ['D Services', [1, 2], []]]], ['unresolved', [3], []],
     ]);
+    // #15849: a directly classified occurrence must not acquire its type's second code.
+    expect(outline(buildClassificationUsageTree(store, undefined, 'direct'))).toEqual([
+      ['eBKP-H', [], [['C2.1 Outer walls', [1], []], ['D Services', [9], []]]], ['unresolved', [3], []],
+    ]);
+    expect(buildClassificationUsageTree(store)).toBe(tree);
     const fromTree = (id: number) => tree.flatMap(root => [root, ...root.children].filter(node => node.elementIds.includes(id))
       .map(node => [root.Name, node.Identification, root.kind === 'unresolved']));
     for (const id of [1, 2, 3]) {

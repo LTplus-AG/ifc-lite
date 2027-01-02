@@ -21,6 +21,7 @@ import type {
   CostValueInfo,
 } from './cost-types.js';
 import type { CostExtractionOptions } from './cost-overlay.js';
+import { laterCostProjects, unitIds } from './cost-project-units.js';
 import { CostUnitResolver } from './cost-units.js';
 
 function scalarString(value: unknown): string | undefined {
@@ -386,13 +387,12 @@ export function extractCostOnDemand(
       }
     }
   }
+  const LaterProjects = laterCostProjects(store, reader, unitResolver, { CostItems, CostValues, Relationships });
   return {
     SchemaVersion: schema, CostSchedules, CostItems, CostValues,
     CostQuantities: [...quantityMap.values()], Units: [...unitResolver.Units.values()],
     MeasuresWithUnit: [...unitResolver.MeasuresWithUnit.values()],
-    ProjectUnits: Object.fromEntries(
-      [...unitResolver.ProjectUnits.entries()].map(([dimension, unit]) => [dimension, unit.expressId]),
-    ),
+    ProjectUnits: unitIds(unitResolver.ProjectUnits), ...(LaterProjects ? { LaterProjects } : {}),
     Relationships, Diagnostics: diagnostics, HasCostData: true, Currency: unitResolver.Currency,
     costSchedules: CostSchedules, costItems: CostItems, hasCost: true,
   };

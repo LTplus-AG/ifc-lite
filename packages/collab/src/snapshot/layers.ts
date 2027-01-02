@@ -50,7 +50,7 @@ export function extractUserLayer(
   options: LayerExtractionOptions = {},
 ): IfcxFile {
   void baseline;
-  if (options.clientId === undefined) return readableSnapshot(snapshotToIfcx(doc, options.snapshot));
+  if (options.clientId === undefined) return readableSnapshot(snapshotToIfcx(doc, options.snapshot), doc);
 
   const replay = createCollabDoc({ gc: false });
   try {

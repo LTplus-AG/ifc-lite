@@ -9,7 +9,7 @@
 //! - JSON: ~30KB per mesh with ~500 vertices
 //! - Parquet: ~2KB per mesh (15x smaller)
 
-use crate::services::parquet_chunked::{ChunkedBuf, FillBudget};
+use crate::services::parquet_chunked::{ChunkedBuf, CombinedFrame, FillBudget, FinalizedParquet};
 use crate::services::parquet_layout::{ParquetLayout, StreamShapes};
 use crate::services::parquet_mesh_tables::build_mesh_tables;
 use crate::services::parquet_schema::{index_schema, mesh_schema, vertex_schema};
@@ -89,10 +89,8 @@ pub fn serialize_to_parquet_shared_shapes(meshes: &[MeshData]) -> Result<Bytes, 
 /// The whole-model body of `POST /api/v1/parse/parquet` under the layout the
 /// client asked for, already in the outer `[geo_len][geo_bytes][data_model_len=0]`
 /// framing. Only `SharedShapes` runs the shape-sharing planner; a default
-/// request gets the pre-#3888 bytes (#3888). Framed by
-/// `frame_combined_sections`, which guards the outer length (it can pass
-/// `u32::MAX` while every section passes) and writes both frames in one
-/// allocation.
+/// request gets the pre-#3888 bytes (#3888). Both frames go into one
+/// contiguous allocation for the HTTP response.
 pub(crate) fn serialize_combined_for_layout(
     meshes: &[MeshData],
     layout: ParquetLayout,
@@ -103,7 +101,7 @@ pub(crate) fn serialize_combined_for_layout(
         ParquetLayout::Flat => ShapePlan::Identity,
     };
     let (mesh, vertex, index) = write_sections(meshes, &plan, layout)?;
-    frame_combined_sections([&[&mesh], &[&vertex], &[&index]])
+    frame_combined_sections([&mesh, &vertex, &index])
 }
 
 fn serialize_with_plan(
@@ -166,26 +164,13 @@ pub(super) fn frame_sections(mesh: &[u8], vertex: &[u8], index: &[u8]) -> Result
 /// framing the parse endpoints wrap the geometry blob in:
 /// `[geo_len:u32][geo_bytes][data_model_len=0:u32]`, where `geo_bytes` is
 /// exactly `frame_sections`'s `[mesh_len][mesh][vertex_len][vertex][index_len][index]`
-/// layout. Endpoints that don't attach a data model inline (the streamed
-/// cache fill) previously called `frame_sections` for the inner blob and then
-/// copied that whole blob a second time into an outer `Vec` to add the
-/// `[geo_len]...[dm_len=0]` wrapper. Writing both frames into one
-/// pre-sized allocation skips that second copy; the resulting bytes are
-/// identical to the old two-copy path.
-fn frame_combined_sections(sections: [&[&[u8]]; 3]) -> Result<Bytes, ParquetError> {
-    let lens = sections.map(|pieces| pieces.iter().map(|piece| piece.len()).sum::<usize>());
-    for (name, len) in ["mesh", "vertex", "index"].into_iter().zip(lens) {
-        check_u32_len(name, len)?;
+/// layout.
+fn frame_combined_sections(sections: [&[u8]; 3]) -> Result<Bytes, ParquetError> {
+    let frame = CombinedFrame::new(sections.map(<[u8]>::len))?;
+    let mut output = Vec::with_capacity(frame.len);
+    for segment in frame.segments(sections.map(std::iter::once)) {
+        output.extend_from_slice(segment);
     }
-    let inner_len = 12 + lens.iter().sum::<usize>();
-    check_u32_len("geometry", inner_len)?;
-    let mut output = Vec::with_capacity(4 + inner_len + 4);
-    output.extend_from_slice(&(inner_len as u32).to_le_bytes());
-    for (pieces, len) in sections.into_iter().zip(lens) {
-        output.extend_from_slice(&(len as u32).to_le_bytes());
-        pieces.iter().for_each(|piece| output.extend_from_slice(piece));
-    }
-    output.extend_from_slice(&0u32.to_le_bytes());
     Ok(Bytes::from(output))
 }
 
@@ -292,7 +277,7 @@ impl StreamingParquetCacheWriter {
     /// section blob, identical in framing to `serialize_to_parquet`.
     ///
     /// Test-only (`#[cfg(test)]`): no production caller needs the bare inner
-    /// blob anymore (the parquet-stream route uses `finish_combined()`), so it
+    /// blob anymore (the parquet-stream route uses `finish_for_cache()`), so it
     /// stays out of the production binary. It survives as the direct
     /// counterpart to `serialize_to_parquet` for
     /// `incremental_writer_matches_one_shot_serializer`, which pins the
@@ -305,22 +290,27 @@ impl StreamingParquetCacheWriter {
         frame_sections(&mesh, &vertex, &index)
     }
 
-    /// Close all three writers and assemble the OUTER combined
-    /// `[geo_len][geo_bytes][data_model_len=0]` blob the parquet-stream route
-    /// caches, in one allocation. Equivalent to wrapping `finish()`'s output
-    /// with the route's `[geo_len]...[dm_len=0]` framing, but without
-    /// copying the inner geometry blob a second time to do it. The footers
-    /// are written within the budget, and the blob is copied straight from
-    /// the tables' chunks, so the finish holds at most twice the budget.
-    /// `None`: the footers passed the budget.
-    pub fn finish_combined(self) -> Result<Option<Bytes>, ParquetError> {
+    /// Close the writers and prepare the outer frame without gathering the
+    /// completed tables into a contiguous blob. The footers share the same
+    /// budget as the row groups. Returns `None` if a footer exceeded it.
+    pub(crate) fn finish_for_cache(self) -> Result<Option<FinalizedParquet>, ParquetError> {
         let [mesh, vertex, index] = [self.mesh_w, self.vert_w, self.idx_w].map(ArrowWriter::into_inner);
         if self.budget.spent() {
             return Ok(None);
         }
-        let tables = [mesh?, vertex?, index?];
-        let pieces = tables.each_ref().map(|t| t.chunks().collect::<Vec<_>>());
-        frame_combined_sections(pieces.each_ref().map(Vec::as_slice)).map(Some)
+        FinalizedParquet::new([mesh?, vertex?, index?]).map(Some)
+    }
+
+    /// Materialize the combined frame for tests that seed the cache.
+    #[cfg(test)]
+    pub(crate) fn finish_combined(self) -> Result<Option<Bytes>, ParquetError> {
+        Ok(self.finish_for_cache()?.map(|frame| {
+            let mut bytes = Vec::with_capacity(frame.len());
+            for segment in frame.segments() {
+                bytes.extend_from_slice(segment);
+            }
+            bytes.into()
+        }))
     }
 }
 

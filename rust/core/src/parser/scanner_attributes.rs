@@ -93,7 +93,7 @@ impl<'a> StepListItems<'a> {
 impl<'a> Iterator for StepListItems<'a> {
     type Item = &'a [u8];
 
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     fn next(&mut self) -> Option<&'a [u8]> {
         if self.state != ListState::Open {
             return None;

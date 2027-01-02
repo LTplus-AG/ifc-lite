@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
 import { isFeatureEnabled } from '@/lib/features';
+import { useViewerStore } from '@/store';
+import { showsGoogleMaps } from '@/store/slices/cesiumSlice';
 import { probeMapWebglSupport } from '@/lib/geo/map-webgl-support';
 import type { LatLon } from '@/lib/geo/reproject';
 import type { GeocodeResult } from './location-map-geocode';
@@ -193,7 +195,9 @@ export function PlacementGlobe(props: Props) {
   const autoOpen = useCallback((button: HTMLButtonElement | null) => {
     if (button) openGlobe();
   }, [openGlobe]);
-  if (!isFeatureEnabled('privacy.third-party') || unsupported) return null;
+  // Google Maps may not be shown beside another map.
+  const google = useViewerStore(showsGoogleMaps);
+  if (!isFeatureEnabled('privacy.third-party') || unsupported || google) return null;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <div className="px-3">

@@ -5,6 +5,7 @@
 
 import { PbfWriter } from 'pbf';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as siteContext from '../index.js';
 import { readOsmStreetscape } from '../index.js';
 import type { ContextBounds } from '../catalog/types.js';
 import type { StreetscapeKind } from './osm-streetscape.js';
@@ -17,7 +18,7 @@ const vectorMime = 'application/x-protobuf';
 
 function zig(value: number): number { return value < 0 ? -2 * value - 1 : 2 * value; }
 
-type Layer = { name: string; cls: string; brunnel: string; type: number; geometry: number[]; level?: number };
+type Layer = { name: string; cls: string; subclass?: string; brunnel: string; type: number; geometry: number[]; level?: number };
 
 function tileFixture(more: Layer[] = []) {
   const pbf = new PbfWriter();
@@ -34,11 +35,12 @@ function tileFixture(more: Layer[] = []) {
       layer.writeStringField(3, 'class');
       layer.writeStringField(3, 'brunnel');
       layer.writeStringField(3, 'layer');
+      layer.writeStringField(3, 'subclass');
       const items = layers.filter(item => item.name === name);
       for (const [i, item] of items.entries()) {
         layer.writeMessage(2, (_item, feature) => {
           feature.writeVarintField(1, i + 1);
-          feature.writePackedVarint(2, [0, i * 3, 1, i * 3 + 1, 2, i * 3 + 2]);
+          feature.writePackedVarint(2, [0, i * 4, 1, i * 4 + 1, 2, i * 4 + 2, 3, i * 4 + 3]);
           feature.writeVarintField(3, item.type);
           feature.writePackedVarint(4, item.geometry);
         }, item);
@@ -46,6 +48,7 @@ function tileFixture(more: Layer[] = []) {
       for (const item of items) {
         for (const value of [item.cls, item.brunnel]) layer.writeMessage(4, (str, message) => message.writeStringField(1, str), value);
         layer.writeMessage(4, (level, message) => message.writeSVarintField(6, level), item.level ?? 0);
+        layer.writeMessage(4, (str, message) => message.writeStringField(1, str), item.subclass ?? '');
       }
       layer.writeVarintField(5, 4096);
       layer.writeVarintField(15, 2);
@@ -71,6 +74,64 @@ describe('OpenFreeMap streetscape', () => {
     const { features } = await readOsmStreetscape({ bounds: [...bounds], layers: ['road'], fetch });
     expect(features.filter(feature => feature.kind === 'road').map(feature => feature.grade))
       .toEqual(['unknown', 'elevated', 'subsurface', 'subsurface', 'unknown']);
+  });
+
+  it('clips railway and urban rail lines independently of roads and keeps their grade without assigning a ground mesh', async () => {
+    const line = (cls: string, subclass: string, brunnel: string): Layer =>
+      ({ name: 'transportation', cls, subclass, brunnel, type: 2, geometry: [9, zig(5), zig(3600), 10, zig(1000), 0] });
+    const fetch = mockSource(tileFixture([
+      line('rail', 'rail', 'bridge'), line('transit', 'tram', ''), line('transit', 'subway', 'tunnel'),
+      line('transit', 'platform', ''), line('transit', 'bus', ''), { ...line('rail', 'rail', ''), type: 1, geometry: [9, zig(400), zig(3600)] },
+    ]));
+    const { features, coverage } = await readOsmStreetscape({ bounds: [...bounds], layers: ['rail'], fetch });
+    expect(coverage).toEqual([{ kind: 'rail', status: 'received', featureCount: 3 }]);
+    expect(features.map(f => f.grade)).toEqual(['elevated', 'unknown', 'subsurface']);
+    for (const feature of features) {
+      expect(feature).toMatchObject({ kind: 'rail', meshRole: null, elevation: null, castsShadow: false });
+      if (feature.geometry.type !== 'LineString') throw new Error('Expected a rail line');
+      expect(feature.geometry.coordinates.map(([x]) => x)).toEqual([bounds[0], bounds[2]]);
+    }
+  });
+
+  it('gives a whole tile as shapes to draw, from the current release', async () => {
+    expect(siteContext.readStreetMapTile, 'no reader for one street map tile').toBeTypeOf('function');
+    const fetch = mockSource(tileFixture([{ name: 'transportation', cls: 'rail', brunnel: 'tunnel', type: 2, geometry: [9, 0, 0, 10, zig(4096), zig(2048)] }]));
+    const shapes = await siteContext.readStreetMapTile(8192, 8191, { fetch });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://tiles.openfreemap.org/planet', template.replace('{z}/{x}/{y}', '14/8192/8191')]);
+    expect(shapes.map(shape => [shape.layer, shape.class, shape.area, shape.tunnel])).toEqual([
+      ['transportation', 'minor', false, false], ['transportation', 'minor', false, false], ['transportation', 'rail', false, true],
+      ['water', 'river', true, false], ['landcover', 'wood', true, false],
+    ]);
+    // Fractions of the tile, so that the host needs no knowledge of its extent.
+    expect(shapes[2].parts).toEqual([[[0, 0], [1, 0.5]]]);
+    await expect(siteContext.readStreetMapTile(16384, 0, { fetch })).rejects.toThrow('No such street map tile');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips a malformed street map feature missing geometry while keeping valid shapes', async () => {
+    const pbf = new PbfWriter();
+    pbf.writeMessage(3, (_n, layer) => {
+      layer.writeStringField(1, 'transportation');
+      layer.writeStringField(3, 'class');
+      // Feature 0: type 2 (LineString) missing field 4 (geometry) -> loadGeometry() throws.
+      layer.writeMessage(2, (_f, feature) => {
+        feature.writeVarintField(1, 1);
+        feature.writePackedVarint(2, [0, 0]);
+        feature.writeVarintField(3, 2);
+      }, null);
+      // Feature 1: valid LineString.
+      layer.writeMessage(2, (_f, feature) => {
+        feature.writeVarintField(1, 2);
+        feature.writePackedVarint(2, [0, 0]);
+        feature.writeVarintField(3, 2);
+        feature.writePackedVarint(4, [9, 0, 0, 10, zig(2048), 0]);
+      }, null);
+      layer.writeMessage(4, (_v, value) => value.writeStringField(1, 'primary'), null);
+      layer.writeVarintField(5, 4096);
+      layer.writeVarintField(15, 2);
+    }, null);
+    const shapes = await siteContext.readStreetMapTile(8192, 8191, { fetch: mockSource(Uint8Array.from(pbf.finish())) });
+    expect(shapes).toEqual([{ layer: 'transportation', class: 'primary', area: false, tunnel: false, parts: [[[0, 0], [0.5, 0]]] }]);
   });
 
   it('decodes line and polygon classes with explicit unknown heights and grade', async () => {

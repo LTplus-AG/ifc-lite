@@ -18,7 +18,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { contiguousSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import { contiguousSourceBytes, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { generateRadianceSky } from './radiance-sky.js';
 import {
   RADIANCE_DEFAULTS,
@@ -552,6 +552,19 @@ describe('generateRadianceSky — Criterion 5: Warning contracts & IfcSite / Tru
     expect(res.info.northAngle).toBeCloseTo(90, 4);
     expect(res.info.sunAboveHorizon).toBe(true);
     expect(res.warnings.some((w) => w.startsWith('No IfcSite RefLatitude/RefLongitude'))).toBe(false);
+  });
+
+  it('reads RefElevation in the units of the project the site belongs to (#14634)', async () => {
+    const project = (id: number, prefix: string, site: string) => `#${id}=IFCPROJECT('${id}',$,'P',$,$,$,$,$,#${id + 1});
+#${id + 1}=IFCUNITASSIGNMENT((#${id + 2}));
+#${id + 2}=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);
+#${id + 3}=IFCSITE('${id + 3}',$,'S',$,$,$,$,$,.ELEMENT.,${site},$,$);
+#${id + 4}=IFCRELAGGREGATES('${id + 4}',$,$,$,#${id},(#${id + 3}));`;
+    for (const [first, second, elevation] of [['$', '.MILLI.', '45000.'], ['.MILLI.', '$', '45.']]) {
+      const step = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${project(1, first, '$,$,$')}\n${project(101, second, `(47,0,0),(8,0,0),${elevation}`)}\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
+      expect(generateRadianceSky({ date: '2026-06-21T12:00:00Z' }, store).info.elevation, `${first} first`).toBeCloseTo(45, 6);
+    }
   });
 
   it('supports store.georeferencing siteLocation fallback and option override precedence', () => {

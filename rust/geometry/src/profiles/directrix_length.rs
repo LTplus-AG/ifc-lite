@@ -9,6 +9,7 @@
 
 use super::CurveMeasure;
 use crate::curve_source::mesh_line_basis;
+use crate::placement::note_substitution;
 use crate::profiles::outline::trim_polyline;
 use crate::profiles::ProfileProcessor;
 use crate::tessellation::TessellationQuality;
@@ -119,7 +120,10 @@ impl ProfileProcessor {
             ),
             IfcType::IfcEllipse => {
                 let a = radius(slot::IfcEllipse::SEMI_AXIS1.index())?;
-                let b = radius(slot::IfcEllipse::SEMI_AXIS2.index()).unwrap_or(a);
+                let b = radius(slot::IfcEllipse::SEMI_AXIS2.index()).unwrap_or_else(|_| {
+                    note_substitution();
+                    a
+                });
                 LengthScale::Ellipse(a, b, decoder.plane_angle_to_radians())
             }
             _ => return Ok(None),
@@ -281,4 +285,33 @@ fn ellipse_angle(a: f64, b: f64, length: f64) -> f64 {
         left -= piece;
     }
     (turns + 1.0) * TAU
+}
+
+/// #15367. Sampling also reads SemiAxis2, so isolate the earlier length
+/// conversion to ensure the sampler cannot hide a missed substitution.
+#[cfg(test)]
+#[test]
+fn ellipse_length_marks_only_a_substituted_minor_axis_15367() {
+    use crate::BooleanClippingProcessor;
+    use ifc_lite_core::IfcSchema;
+
+    let processor = ProfileProcessor::new(IfcSchema::new());
+    let data = "#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCELLIPSE(#2,2.,1.);
+#4=IFCELLIPSE(#2,2.,$);
+#5=IFCELLIPSE(#2,2.,2.);";
+    let mut decoder = EntityDecoder::new(data);
+    for (id, minor, replaced) in [(3, 1.0, false), (4, 2.0, true), (5, 2.0, false)] {
+        let ellipse = decoder.decode_by_id(id).unwrap();
+        let recorder = BooleanClippingProcessor::new();
+        let scale = recorder
+            .reading(|| processor.length_scale(&ellipse, &mut decoder))
+            .unwrap();
+        let Some(LengthScale::Ellipse(a, b, _)) = scale else {
+            panic!("expected ellipse length conversion for #{id}");
+        };
+        assert_eq!((a, b), (2.0, minor), "axes for #{id}");
+        assert_eq!(recorder.doubts(), usize::from(replaced), "certainty for #{id}");
+    }
 }

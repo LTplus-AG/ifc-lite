@@ -16,11 +16,9 @@
  */
 
 import { PlainButton } from '@/components/ui/plain-button';
-import { isTourIdAvailable } from '@/lib/tours/tour-availability';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { PanelTop, X } from 'lucide-react';
-import { startTour } from '@/lib/tours/controller';
-import { getTour } from '@/lib/tours/registry';
+import { isRibbonTourAvailable, RIBBON_TOUR_VERSION, startTourLazy } from '@/lib/tours/tour-meta';
 import { dismissNotice, isNoticeDismissed, isTourCompleted } from '@/lib/tours/storage';
 import { trackUiEvent } from '@/lib/analytics';
 import type { OnboardingAction } from '@/lib/analytics-ui-events';
@@ -67,20 +65,34 @@ export function RibbonSwitchNotice() {
   const [dismissed, setDismissed] = useState(
     () => isNoticeDismissed(NOTICE_ID) || !isReturningVisitor(),
   );
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+  const dismissedRef = useRef(dismissed);
   // Re-read only when a tour ends, so finishing the ribbon tour retires the
   // notice without re-reading localStorage on every ribbon render.
   const tourDone = useMemo(() => {
-    const tour = getTour('ribbon');
-    return tour ? isTourCompleted(tour.id, tour.version) : false;
+    return isTourCompleted('ribbon', RIBBON_TOUR_VERSION);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tourStatus is the change key: completion is read from localStorage, which changes when a tour ends
   }, [tourStatus]);
 
   if (dismissed || tourDone || tourStatus !== 'idle') return null;
 
   const close = (action: OnboardingAction) => {
+    dismissedRef.current = true;
     trackUiEvent('onboarding_surface', { surface: 'ribbon_notice', action });
     dismissNotice(NOTICE_ID);
     setDismissed(true);
+  };
+
+  const handleStartTour = () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    void startTourLazy('ribbon', 'invite').then((started) => {
+      startingRef.current = false;
+      setStarting(false);
+      if (started && !dismissedRef.current) close('start_tour');
+    });
   };
 
   return (
@@ -89,14 +101,12 @@ export function RibbonSwitchNotice() {
       <span className="min-w-0 truncate text-foreground/80">
         {t('ribbon.notice.message')}
       </span>
-      {!isMobile && isTourIdAvailable('ribbon') && (
+      {!isMobile && isRibbonTourAvailable() && (
         <>
           <PlainButton
-            className="shrink-0 font-medium text-primary underline-offset-2 hover:underline"
-            onClick={() => {
-              close('start_tour');
-              startTour('ribbon', 'invite');
-            }}
+            disabled={starting}
+            className="shrink-0 font-medium text-primary underline-offset-2 hover:underline disabled:opacity-60"
+            onClick={handleStartTour}
           >
             {t('ribbon.notice.showTour')}
           </PlainButton>

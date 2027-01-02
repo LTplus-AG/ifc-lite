@@ -81,21 +81,50 @@ separate `@ifc-lite/flow-nodes/ai` entry (see below).
 
 ## The document
 
+Save this complete, read-only graph as `count.flow.json`. It is the viewer’s
+**Count elements** example. The Player input changes which IFC class the
+first node reads. The second node counts the returned list.
+
 ```json
 {
   "flowVersion": 1,
-  "id": "fire-rating-audit",
-  "name": "Fire rating audit",
-  "capabilities": ["model.read", "viewer.colorize", "model.mutate:Pset_WallCommon"],
-  "inputs": [{ "nodeId": "rating", "param": "value", "label": "Default fire rating", "kind": "scalar" }],
-  "outputs": [{ "nodeId": "missingCount", "port": "count", "label": "Walls without FireRating" }],
-  "nodes": [
-    { "id": "walls", "type": "model.select", "params": { "selector": "IfcWall" } },
-    { "id": "fr", "type": "model.property", "params": { "pset": "Pset_WallCommon", "property": "FireRating" } }
+  "id": "example-count-elements",
+  "name": "1 · Count elements",
+  "description": "The smallest graph that does something: pick an IFC class, count what the model holds. The class is a Player input, so it can be changed without touching the graph.",
+  "capabilities": ["model.read"],
+  "inputs": [
+    { "nodeId": "elements", "param": "type", "label": "IFC class", "kind": "scalar" }
   ],
-  "edges": [{ "from": ["walls", "entities"], "to": ["fr", "entity"] }]
+  "outputs": [
+    { "nodeId": "howMany", "port": "count", "label": "Elements found" }
+  ],
+  "nodes": [
+    { "id": "elements", "type": "model.byType", "params": { "type": "IfcWall" }, "pos": [0, 0] },
+    { "id": "howMany", "type": "core.count", "pos": [300, 0] }
+  ],
+  "edges": [
+    { "from": ["elements", "entities"], "to": ["howMany", "items"] }
+  ]
 }
 ```
+
+With the CLI installed, run these commands in the directory containing the
+graph. Replace `model.ifc` with the path to your file.
+
+```sh
+ifc-lite flow describe count.flow.json --json
+ifc-lite flow validate count.flow.json --json
+ifc-lite flow run count.flow.json model.ifc --input elements.type=IfcDoor --json
+```
+
+`describe` lists the input key `elements.type` and the output key
+`howMany.count`. Use the key with `--input`, even if you rename the label in
+Player. If validation reports `ok: false`, check `wiring` for a missing node
+or port and `nodes` for an unavailable node before running the graph.
+
+On a successful run, find `howMany.count` in `outputs` and read its
+`data.value`. Zero means the query returned no doors. Omit `--input` to
+count walls with the saved default. Neither run edits the model.
 
 - `capabilities` use the [extension grammar](extension-authoring.md#capabilities). The
   viewer gates every node against the grants the user accepted; a write node checks the
@@ -106,11 +135,12 @@ separate `@ifc-lite/flow-nodes/ai` entry (see below).
 - `lacing`, `tracking` and `trackingKey` are per node. Positions (`pos`) live in the file;
   tracked element sets do not.
 - The current `flowVersion` is 2. The parser migrates version-1 documents before
-  validating them. This abbreviated excerpt omits nodes required by its input and
-  output declarations. Input `kind` is one of `scalar`, `enum`, `entitySet`,
+  validating them. Input `kind` is one of `scalar`, `enum`, `entitySet`,
   `storey`, `file`, `files` or `table`.
 
-The full document is `apps/viewer/src/lib/flow/examples/05-fire-rating-audit.flow.json` — the panel’s example 5, which the CLI test runs end to end.
+For a graph that **writes** properties, see example 5,
+`apps/viewer/src/lib/flow/examples/05-fire-rating-audit.flow.json`. It fills
+missing wall fire ratings. Review the default rating before running it.
 
 Assistant new-graph proposals can declare explicit native Player `inputs` bound to
 existing node parameters. Review shows their labels, bindings, kinds, enum choices
@@ -949,9 +979,9 @@ In the viewer's Flow panel:
 The panel's **Examples…** menu ships a ladder of runnable examples, from a
 two-node count to a tracked column grid, plus a reviewed AI classification
 (example 10) and the **Coordination session report**, under
-`apps/viewer/src/lib/flow/examples/`. They open
-as an editable copy, and because they are ordinary `*.flow.json` documents
-they also run headlessly:
+`apps/viewer/src/lib/flow/examples/`. They open as editable copies.
+To run the portable quantity takeoff example headlessly, use the following
+command from the repository root.
 
 ```sh
 ifc-lite flow run apps/viewer/src/lib/flow/examples/03-quantity-takeoff.flow.json model.ifc --json

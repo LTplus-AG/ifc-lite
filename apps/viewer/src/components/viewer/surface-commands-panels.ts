@@ -4,7 +4,7 @@
 
 /** Static panel palette entries. Dynamic extension and export rows stay with their providers. */
 import {
-  BarChart3, Bot, Box, CalendarClock, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, Leaf,
+  BarChart3, Bot, Box, Braces, CalendarClock, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, Leaf,
   FileCode2, FileSpreadsheet, FileText, FileWarning, GitBranch, GitCompareArrows,
   History, Layout, Layers, Link2, ListChecks, MessageSquare, Palette, PencilLine, PencilRuler, Puzzle,
   Sun, Ruler, Scan, TreeDeciduous, Users, Workflow,
@@ -57,9 +57,10 @@ function rightCommand<const Id extends string>(
   id: Id, panel: RightPanel, keywords: string, icon: Command['icon'],
   ribbon = false,
   enabled: (state: SurfaceCommandState) => boolean = alwaysEnabled,
+  ribbonLabelKey?: TranslationKey,
 ): SurfaceCommandDefinition & { id: Id } {
   return {
-    id, panelId: panel, panelGroup: panelGroupFor(panel),
+    id, panelId: panel, panelGroup: panelGroupFor(panel), ribbonLabelKey,
     labelKey: panelTitleKey(panel), keywords, keywordsKey: CHILD_PATH_KEYS[panel], detailKey: CHILD_PATH_KEYS[panel],
     category: 'Panels', icon, surfaces: ribbon ? paletteAndRibbon : paletteOnly, enabled,
     run: (context) => {
@@ -71,7 +72,21 @@ function rightCommand<const Id extends string>(
 
 export const PANEL_SURFACE_COMMANDS = [
   bottomCommand('presentation', 'presentation slides saved views viewpoints slideshow play baskets', Layout, false),
-  bottomCommand('script', 'code automation console import script export script promote to tool save script run script undo redo reset sandbox parametric definition ifcx-param', FileCode2),
+  bottomCommand('script', 'code automation console import script export script promote to tool save script run script undo redo reset sandbox', FileCode2),
+  {
+    id: 'panel:parametric', panelId: 'script', panelGroup: panelGroupFor('script'),
+    labelKey: 'ribbon.author.parametric', ribbonTooltipKey: 'ribbon.author.parametricTooltip',
+    detailKey: 'ribbon.author.parametricTooltip', keywordsKey: 'ribbon.author.parametricTooltip',
+    keywords: 'parametric definition editor ifcx-param ifcx parameters products json',
+    category: 'Panels', icon: Braces, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
+    run: ({ surface }: SurfaceCommandContext) => {
+      closeActiveAnalysisExtension();
+      liftStartFold('right');
+      const state = useViewerStore.getState();
+      state.openPanelInHome('script', surface);
+      state.requestScriptView('definition');
+    },
+  },
   bottomCommand('lists', 'entity lists table spreadsheet columns sort filter selection CSV export templates', FileSpreadsheet),
   bottomCommand('gantt', 'construction schedule (gantt) 4d timeline tasks ifctask sequence playback animation', CalendarClock),
   bottomCommand('charts', 'dashboard chart graph bar pie statistics analytics report', BarChart3),
@@ -103,7 +118,7 @@ export const PANEL_SURFACE_COMMANDS = [
       state.showWorkspacePanel('hierarchy', 'palette');
     },
   },
-  rightCommand('panel:assistant', 'assistant', 'assistant analysis ai evidence discussion report saved conversations recipes project preferences placement generation language API keys classify all proposal review apply reviewed groups undo proposal IDS draft rules draft workflow from conversation', MessageSquare),
+  rightCommand('panel:assistant', 'assistant', 'assistant analysis ai evidence discussion report saved conversations recipes project preferences placement generation language API keys classify all proposal review apply reviewed groups undo proposal IDS draft rules draft workflow from conversation', Bot),
   rightCommand('panel:bcf', 'bcf', 'collaboration topics comments viewpoint BCF server connect review import export issues snapshots', MessageSquare, true),
   rightCommand('panel:ids', 'validation', 'ids validation information delivery specification check', ClipboardCheck, true),
   rightCommand('panel:idsStudio', 'idsStudio', 'ids studio author edit write information delivery specification requirements facets', ClipboardPen, true),
@@ -117,12 +132,12 @@ export const PANEL_SURFACE_COMMANDS = [
   rightCommand('panel:changeSets', 'changeSets', 'change set changeset edits group active export import share discard', GitBranch, true),
   rightCommand('panel:solarAnalysis', 'solarAnalysis', 'solar roof sun hours exposure irradiation shadow panels energy PV', Sun, true),
   rightCommand('panel:cost', 'cost', '5d cost schedule item quantity budget estimate rates currency subtotal assignments', Coins, true),
-  rightCommand('panel:lca', 'lca', 'lca life cycle assessment kbob carbon gwp co2 embodied ubp primary energy oekobilanz', Leaf),
+  rightCommand('panel:lca', 'lca', 'lca life cycle assessment kbob carbon gwp co2 embodied ubp primary energy oekobilanz', Leaf, true, alwaysEnabled, 'ribbon.analyze.lca'),
   {
     id: 'panel:chat', panelId: 'script', panelGroup: panelGroupFor('script'),
     labelKey: 'commandPalette.panel.chat.label', searchLabel: 'AI Chat',
     keywords: 'ai assistant script chat ask model API keys attachments apply code replace code run code repair script',
-    keywordsKey: 'commandPalette.paths.panels.chat', detailKey: 'commandPalette.paths.panels.chat', category: 'Panels', icon: MessageSquare,
+    keywordsKey: 'commandPalette.paths.panels.chat', detailKey: 'commandPalette.paths.panels.chat', category: 'Panels', icon: Bot,
     surfaces: paletteOnly, enabled: alwaysEnabled,
     run: (context: SurfaceCommandContext) => {
       if (!context.activateBottomPanel) throw new Error('Cannot open chat without a panel host');
@@ -130,7 +145,7 @@ export const PANEL_SURFACE_COMMANDS = [
       useViewerStore.getState().setChatPanelVisible(true);
     },
   },
-  rightCommand('panel:lens', 'lens', 'lens rules color filter highlight', Palette, true),
+  rightCommand('panel:lens', 'lens', 'lens lenses color colour by coloring colouring rules class material property filter highlight legend', Palette, true),
   rightCommand('panel:layers', 'layers', 'ifcx layers federation draft publish merge review provenance registry version overlay', Layers, true),
   rightCommand('panel:sources', 'sources', 'cde common data environment connect provider bim360 acc trimble dalux integration remote', Cloud, true),
   {

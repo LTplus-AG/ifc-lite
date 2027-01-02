@@ -106,6 +106,11 @@ export function runIfcxParamSliceContracts(test, skip) {
     const plain = evaluateIfcxParamSlice(basin, basinValues, []);
     assert.equal(plain.status, 'ok', plain.message);
     assert.deepEqual(plain.children.map(child => child.name), ['Body']);
+    // ifcx-param#95: the handle declares no envelopes, so requesting Clearance
+    // leaves it with the same effective profile as a Body-only basin.
+    assert.match(plain.bakeProfileDigest, /^sha256-[a-f0-9]{64}$/);
+    assert.equal(evaluate({}, ['Clearance']).bakeProfileDigest, plain.bakeProfileDigest);
+    assert.notEqual(clearance.bakeProfileDigest, plain.bakeProfileDigest);
   });
 
   test('#13035 a difference is baked by the ifc-lite kernel to the native pin', () => {
@@ -136,6 +141,7 @@ export function runIfcxParamSliceContracts(test, skip) {
       assert.equal(result.status, 'ok', result.message);
       const stamp = occurrence.attributes['ifcxparam::derived'];
       assert.equal(result.sourceHash, stamp.sourceHash);
+      assert.equal(result.bakeProfileDigest, stamp.bakeProfileDigest);
       assert.deepEqual(result.children.map(child => child.name).sort(), Object.keys(stamp.outputDigest).sort());
     }
     const basin = occurrences.find(node => nodeOf.get(Object.values(node.inherits)[0]).attributes['ifcxparam::row'] === 'B600');

@@ -14,9 +14,10 @@
 //! and an incompatible-unit model is federated (kept as its own project) rather
 //! than silently mis-scaled.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use ifc_lite_core::EntityDecoder;
+use ifc_lite_processing::project_units::ProjectOwners;
 
 use super::declared_units::{DeclaredUnit, DeclaredUnits};
 use super::unit_values::holds_value_in;
@@ -116,6 +117,28 @@ pub fn resolve_model_modes(
             }
         })
         .collect()
+}
+
+/// Which entities of the first model belong to a project whose units differ from
+/// its first project's (#14634). The twin of `inOtherUnits` in
+/// `packages/export/src/merged-first-model-units.ts`.
+pub(super) fn in_other_units(content: &[u8], primary_scale: f64, reconciliation: UnitReconciliation) -> impl Fn(u32) -> bool {
+    let mut projects = DeclaredUnits::by_project(content);
+    let mut other = HashSet::new();
+    let mut owners = None;
+    if projects.len() > 1 && reconciliation != UnitReconciliation::AssumeShared {
+        let (_, first) = projects.remove(0);
+        for (id, units) in projects {
+            let length = if units.is_empty() { primary_scale } else { units.get("LENGTHUNIT").map_or(1.0, |unit| unit.scale) };
+            if !differing_units(&[(units, length)], &first, primary_scale, |unit| holds_value_in(content, unit)).is_empty() {
+                other.extend(id);
+            }
+        }
+        if !other.is_empty() {
+            owners = Some(ProjectOwners::resolve(content, &mut EntityDecoder::new(content)));
+        }
+    }
+    move |id| owners.as_ref().and_then(|owners| owners.of(id)).is_some_and(|project| other.contains(&project))
 }
 
 /// A project unit [`differing_units`] compares, in the order warnings name them.

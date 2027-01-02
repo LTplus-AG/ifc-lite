@@ -185,7 +185,9 @@ function buildSimpleIndex(
     const row = rowOf(expressId);
     // No table row means overlay-created: its keys come from its authored
     // attributes, with queued attribute edits applied.
-    const created = row === undefined ? mutationView.getNewEntity(expressId) : null;
+    const created = row === undefined
+      ? (typeof mutationView.readNewEntity === 'function' ? mutationView.readNewEntity(expressId) : mutationView.getNewEntity(expressId))
+      : null;
     let key: string;
     switch (strategy.type) {
       case 'globalId':
@@ -239,17 +241,14 @@ function buildPropertyIndex(
   const valueTypes = new Set<PropertyValueType>();
   const printedNumbers: PrintedNumber[] = [];
 
-  // See `effectiveCandidates` (#5198). `getForEntity` answers an
-  // overlay-created entity's psets as well as a source entity's.
+  // Request only the target pset when the view supports named on-demand reads.
+  const readOptions = { asked: (name: string) => name === strategy.psetName };
   for (const expressId of effectiveCandidates(entities, mutationView).ids) {
-    const psets = mutationView.getForEntity(expressId);
-    // An entity may carry several same-named sets (a type pset and an
-    // occurrence pset), which is exactly why every one of them is scanned.
-    // When two of them hold the SAME value the entity would otherwise be
-    // indexed twice under that key, and a single-entity match would report
-    // itself as ambiguous with confidence 0.5. Duplicates ACROSS entities
-    // stay — that is real ambiguity — so the guard is per entity, per key.
-    const keyed = new Set<string>();
+    const psets = mutationView.getForEntity(expressId, undefined, readOptions);
+    // Scan every same-named set (type + occurrence), deduplicating identical
+    // keys per entity without allocating a Set for 0- or 1-hit entities.
+    let firstKey: string | undefined;
+    let keyed: Set<string> | undefined;
     for (const pset of psets) {
       if (pset.name !== strategy.psetName) continue;
       for (const prop of pset.properties) {
@@ -261,8 +260,10 @@ function buildPropertyIndex(
           : { exact: canonicalPropertyKey(prop.value, prop.type), printed: null };
         if (printed !== null) printedNumbers.push({ type: prop.type, printed, expressId });
         const key = typedKey(prop.type, exact);
-        if (keyed.has(key)) continue;
-        keyed.add(key);
+        if (firstKey === undefined) firstKey = key;
+        else if (key === firstKey) continue;
+        else if (keyed?.has(key)) continue;
+        else (keyed ??= new Set([firstKey])).add(key);
         addToIndex(index, key, expressId);
       }
     }

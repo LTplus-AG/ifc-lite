@@ -28,7 +28,7 @@ type RoomDoc = CollabSession['doc'];
 interface RoomMap { get(key: string): unknown; entries(): IterableIterator<[string, unknown]> }
 interface RoomMutableMap extends RoomMap { set(key: string, value: unknown): void; delete(key: string): void }
 
-const PROPERTY_TYPE_NAMES: Record<number, string> = {
+export const PROPERTY_TYPE_NAMES: Record<number, string> = {
   [PropertyValueType.String]: 'IfcText',
   [PropertyValueType.Real]: 'IfcReal',
   [PropertyValueType.Integer]: 'IfcInteger',
@@ -179,13 +179,13 @@ function sameDeclaration(
   return there.unit.symbol === wanted.unit.symbol && there.unit.siScale === wanted.unit.siScale;
 }
 
-function toScalar(value: unknown): string | number | boolean | null {
+export function toScalar(value: unknown): string | number | boolean | null {
   if (value === null) return null;
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
   return Array.isArray(value) ? JSON.stringify(value) : String(value);
 }
 
-const normalizedUnit = (unit: unknown): string | undefined =>
+export const normalizedUnit = (unit: unknown): string | undefined =>
   typeof unit === 'string' && unit.length > 0 ? unit : undefined;
 
 function propertyAgrees(
@@ -200,7 +200,7 @@ function propertyAgrees(
     : there.type.toUpperCase() === dataType.toUpperCase();
 }
 
-function quantityForRoom(quantity: Quantity, units: SlotUnits | undefined, named: readonly FileUnit[], scale?: number) {
+export function quantityForRoom(quantity: Quantity, units: SlotUnits | undefined, named: readonly FileUnit[], scale?: number) {
   const normalized = withNamedUnit(quantity, named, scale);
   const converted = inUnitOfFile(normalized, units);
   const declaration = converted === null ? declarationOf(normalized)

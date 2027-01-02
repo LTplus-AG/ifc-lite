@@ -60,6 +60,15 @@ test('selected swept-disk bar draws and clears its source centreline (#5778)', a
   test.setTimeout(600_000);
   const gpu = await watchGpuDeviceLoss(page);
   await page.setViewportSize({ width: 1600, height: 1000 });
+  // The renderer compiles its quantized pipelines only after the first loaded
+  // frame, then rebuilds the bar with them, which shades it differently (~5 s
+  // on CI's SwiftShader). Two equal frames before that are not a settled
+  // baseline: no later frame can match them. Listen before startup.
+  const quantized = page.waitForEvent('console', {
+    predicate: (message) => message.text().startsWith('[Viewport] quantized vertices'), timeout: 300_000,
+  });
+  // Handled here so a failed load reports its own error, not a stray rejection.
+  quantized.catch(() => {});
   await page.goto('/');
   await page.locator('#file-input-open').setInputFiles(sweptDiskFixture.path);
   await gpu.raceLoss('the model load', () => page.waitForFunction(() => {
@@ -86,6 +95,7 @@ test('selected swept-disk bar draws and clears its source centreline (#5778)', a
   const capture = () => page.evaluate(() => (globalThis as unknown as {
     __ifc_lite_capture_color_frame__: () => Promise<string | null>;
   }).__ifc_lite_capture_color_frame__());
+  await gpu.raceLoss('the quantized pipeline switchover', () => quantized);
   let before: string | null = null;
   let captureThrew = false;
   try {

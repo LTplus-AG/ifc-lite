@@ -5,9 +5,9 @@ import { PropertyValueType, RelationshipType, type PropertySet } from '@ifc-lite
 import type { IfcDataStore } from './columnar-parser.js';
 import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
+import { hasViewAttributeValue, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { extractPsetsFromIds, extractSourceTypeProperties, type TypePropertyInfo } from './on-demand-extractors.js';
-import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
+import { propertyDefinitionRefsOfValue, readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { namesMember } from './relation-members.js';
 import { inversePropertyRelationships, propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
@@ -22,8 +22,11 @@ type Sets = TypePropertyInfo['properties'];
 function relations(store: IfcDataStore, view: PropertyReadView, subject: number, type: string, edge: RelationshipType): number[] {
   const candidates = new Set(inversePropertyRelationships(store, subject, edge));
   const created = view.getNewEntitiesReferencing?.(subject) ?? view.getNewEntities();
-  const retypes = view.getTypeMutations?.();
-  for (const row of created) if ((retypes?.get(row.expressId)?.newType ?? row.type).toUpperCase() === type) candidates.add(row.expressId);
+  let retypes: ReadonlyMap<number, { readonly newType: string }> | undefined;
+  for (const row of created) {
+    const retype = view.getEntityTypeMutation ? view.getEntityTypeMutation(row.expressId) : (retypes ??= view.getTypeMutations?.())?.get(row.expressId);
+    if ((retype?.newType ?? row.type).toUpperCase() === type) candidates.add(row.expressId);
+  }
   for (const id of view.getAttributeOverrideEntityIds?.([type], subject) ?? []) candidates.add(id);
   // Source relationship order is the source map's order; it decides which
   // same-named set claims an ordinary property edit. Authored ids follow it.
@@ -37,9 +40,10 @@ function relations(store: IfcDataStore, view: PropertyReadView, subject: number,
   });
 }
 
-function definitions(store: IfcDataStore, id: number, view: PropertyReadView): { own: number[]; related: number[]; type: boolean } {
+function definitions(store: IfcDataStore, id: number, view: PropertyReadView): { own: number[]; related: number[]; type: boolean; by: Map<number, number[]> } {
   const record = propertyRecord(store, id, view);
-  if (!record) return { own: [], related: [], type: false };
+  const by = new Map<number, number[]>(); // Set -> the relations that attach it, and the type itself for its own list.
+  if (!record) return { own: [], related: [], type: false, by };
   const type = getInheritanceChain(record.type).includes('IfcTypeObject');
   const count = referenceCounter();
   const refs = (value: unknown) => propertyDefinitionRefsOfValue(value, member => {
@@ -51,11 +55,21 @@ function definitions(store: IfcDataStore, id: number, view: PropertyReadView): {
   const own = !type ? [] : ownSourceRef && store.source.length
     ? typeOwnPropertySetIds(new EntityExtractor(store.source), ownSourceRef, count)
     : refs(record.attributes[5]);
+  const note = (sets: number[], source: number) => {
+    for (const set of sets) {
+      const sources = by.get(set);
+      if (sources) sources.push(source);
+      else by.set(set, [source]);
+    }
+  };
+  note(own, id);
   const related: number[] = [];
   for (const rel of relations(store, view, id, 'IFCRELDEFINESBYPROPERTIES', RelationshipType.DefinesByProperties)) {
-    related.push(...refs(propertyRecord(store, rel, view)?.attributes[5]));
+    const sets = refs(propertyRecord(store, rel, view)?.attributes[5]);
+    note(sets, rel);
+    related.push(...sets);
   }
-  return { own, related, type };
+  return { own, related, type, by };
 }
 
 const typeClassByStore = new WeakMap<IfcDataStore, Map<string, boolean>>();
@@ -104,6 +118,28 @@ export function typeRelatedPropertyIds(store: IfcDataStore, typeId: number): num
   return ids;
 }
 
+/** Seed immutable STEP endpoints on edited attaching relations for `later-set-attachments.ts` when a view has no `attributeSource`. */
+function attachSourceEndpoints(
+  store: IfcDataStore, extractor: EntityExtractor, view: MetadataReadView,
+  ownerId: number, setId: number, sources: number[],
+): void {
+  if (!store.source.length || 'sourceEndpoints' in sources) return;
+  let endpoints: Map<number, { type: string; ownerId: number; owner: boolean; set: boolean }> | undefined;
+  for (const rel of sources) {
+    if (rel === ownerId || endpoints?.has(rel) || viewNewEntity(view, rel)) continue;
+    if (!hasViewAttributeValue(view, rel, 4, 'RelatedObjects')
+      && !hasViewAttributeValue(view, rel, 5, 'RelatingPropertyDefinition')
+      && !view.getEntityTypeMutation?.(rel)) continue;
+    const ref = getEntityRefFromStore(store, rel);
+    if (!ref || ref.byteOffset < 0 || ref.byteLength <= 0 || ref.byteOffset + ref.byteLength > store.source.length) continue;
+    const type = (ref.type || extractor.extractEntity(ref)?.type || '').toUpperCase();
+    const owner = extractor.referencesInList(ref, 4).includes(ownerId);
+    const set = readSourcePropertyDefinitionValue(store.source, ref)?.ids.includes(setId) === true;
+    (endpoints ??= new Map()).set(rel, { type, ownerId, owner, set });
+  }
+  if (endpoints) Object.defineProperty(sources, 'sourceEndpoints', { value: endpoints });
+}
+
 /** Preserve source-only extraction; opt-in views read current raw records. With `asked`, ordinary sets
  * whose current name it refuses may be missing: every other set is read and ordered as without it. */
 export function readPropertySets(store: IfcDataStore, id: number, view?: MetadataReadView, occurrenceId = id, asked?: (setName: string) => boolean): Sets {
@@ -147,6 +183,15 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
     : extractPsetsFromIds(store, extractor, [...related], view, true, asked);
   if (defs.type) appendSetsFromSecondSource(result, ownIds, new Set(result.map(setIdentityKey)), [...related],
     ids => extractPsetsFromIds(store, extractor, ids, view, true, asked));
+  // For `later-sets.ts` of `@ifc-lite/mutations`: a set of a deleted name shows when it was attached later (#15377).
+  for (const set of result) {
+    if (!('expressId' in set) || typeof set.expressId !== 'number') continue;
+    const sources = defs.by.get(set.expressId);
+    if (sources && !('attachedBy' in set)) {
+      attachSourceEndpoints(store, extractor, view, occurrenceId, set.expressId, sources);
+      Object.defineProperty(set, 'attachedBy', { value: sources });
+    }
+  }
   if (store.sourceKind === 'tabular' || !store.source.length) {
     // A table-backed model has no source record to resolve. Preserve its
     // saved definitions alongside raw authored sets; a current raw definition
@@ -161,6 +206,7 @@ function baseSets(sets: Sets): PropertySet[] {
   return sets.map(set => {
     const out = { ...set, globalId: set.globalId ?? '', properties: set.properties.map(prop => ({ ...prop, type: prop.type as PropertyValueType })) };
     if ('expressId' in set) Object.defineProperty(out, 'expressId', { value: set.expressId });
+    if ('attachedBy' in set) Object.defineProperty(out, 'attachedBy', { value: set.attachedBy });
     return out;
   });
 }

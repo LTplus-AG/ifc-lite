@@ -5,7 +5,8 @@
 //! Length-unit admission for the router (#7678, CORE-15).
 //!
 //! A declared conversion-based length unit whose factor is not a positive
-//! finite number (`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),…)`) has no
+//! finite number (`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),…)`), or is
+//! given in a unit that cannot be followed to metres (#15458), has no
 //! right metre scale: meshing against `1.0` draws the model at the wrong size
 //! with nothing to show for it, and against `inf` draws non-finite vertices.
 //! The router refuses instead. A refused router hands out no processor, so

@@ -5,14 +5,15 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { issueText } from '@/lib/site-context/issue-messages';
 
 const SHOWN = 10;
 
-/** Messages in the words of the source: each one once, and after ten how many are left, which shows them. */
+/** Messages of the sources, translated where they are known: each one once, and after ten how many are left, which shows them. */
 export function IssueList({ summary, messages }: { summary: string; messages: readonly string[] }) {
   const { t } = useTranslation();
   const [all, setAll] = useState(false);
-  const unique = [...new Set(messages)];
+  const unique = [...new Set(messages.map(message => issueText(message, t)))];
   if (!unique.length) return null;
   return (
     <details className="text-2xs text-muted-foreground break-words">

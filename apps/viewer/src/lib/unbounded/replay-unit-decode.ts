@@ -356,5 +356,5 @@ export async function resolveReplayUnits(
     }
   }
   options.onStats?.(stats);
-  return scoutUnitScales(units, hasProject);
+  return scoutUnitScales(units, 'indexed');
 }

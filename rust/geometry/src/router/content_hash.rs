@@ -60,6 +60,7 @@ fn fold_bytes(mut state: u128, bytes: &[u8]) -> u128 {
     state = fold(state, bytes.len() as u64);
     let mut chunks = bytes.chunks_exact(8);
     for c in &mut chunks {
+        // `chunks_exact(8)` yields 8 bytes each time.
         state = fold(state, u64::from_le_bytes(c.try_into().unwrap()));
     }
     let rem = chunks.remainder();
@@ -264,9 +265,16 @@ pub(super) fn item_signature_after_failed_brep(
 /// `setTessellationQuality` change on the same worker — would serve a mesh built
 /// under different parameters (e.g. #976: every quality level returns the
 /// first-cached triangle count).
-pub fn key_with_params(structural: u128, quality_index: u8, unit_scale: f64, rtc: (f64, f64, f64)) -> u128 {
+pub fn key_with_params(
+    structural: u128,
+    quality_index: u8,
+    unit_scale: f64,
+    plane_angle_to_radians: f64,
+    rtc: (f64, f64, f64),
+) -> u128 {
     let mut s = fold(structural, quality_index as u64);
     s = fold(s, unit_scale.to_bits());
+    s = fold(s, plane_angle_to_radians.to_bits());
     s = fold(s, rtc.0.to_bits());
     s = fold(s, rtc.1.to_bits());
     fold(s, rtc.2.to_bits())

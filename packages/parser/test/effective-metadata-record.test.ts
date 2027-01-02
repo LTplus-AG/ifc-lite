@@ -328,4 +328,31 @@ describe('effective metadata across edits (#15259)', () => {
     expect(effectiveMetadataRecord(store, 2, view)?.attributes[2]).toBe('Untouched wall');
     expect(decode.mock.calls.filter(([ref]) => ref.expressId === 2)).toHaveLength(1);
   });
+
+  it('reads PredefinedType after a class change as the saved file has it (#15380)', async () => {
+    const guid = '0000000000000000000001';
+    const bytes = new TextEncoder().encode([
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      `#1=IFCSLAB('${guid}',$,'Slab',$,$,$,$,$,.NOTDEFINED.);`,
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n'));
+    const store = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+    const read = (edit: (view: MutablePropertyView, id: number) => void) => [false, true].map((made) => {
+      const view = new MutablePropertyView(store.properties, 'fixture');
+      const id = made ? view.createEntity('IFCSLAB', [guid, null, 'Slab', null, null, null, null, null, '.NOTDEFINED.']).expressId : 1;
+      edit(view, id);
+      const record = effectiveMetadataRecord(store, id, view);
+      return [record?.attributes[4], record?.attributes[8]];
+    });
+    const both = (label: string | null, type: string | null) => [[label, type], [label, type]];
+    // Free text becomes the label of USERDEFINED.
+    expect(read((view, id) => view.setEntityType(id, 'IfcRoof', 'Mansard'))).toEqual(both('Mansard', '.USERDEFINED.'));
+    expect(read((view, id) => { view.setAttribute(id, 'ObjectType', 'Own'); view.setEntityType(id, 'IfcRoof', 'Mansard'); })).toEqual(both('Own', '.USERDEFINED.'));
+    // A column has no ROOF: the edit is left out and the value of the file, which it has, stays.
+    expect(read((view, id) => { view.setAttribute(id, 'PredefinedType', 'ROOF'); view.setEntityType(id, 'IfcColumn'); })).toEqual(both(null, '.NOTDEFINED.'));
+    expect(read((view, id) => { view.setPositionalAttribute(id, 8, '.ROOF.'); view.setEntityType(id, 'IfcColumn'); })).toEqual(both(null, '.NOTDEFINED.'));
+    // Later valid edits and clears still win.
+    expect(read((view, id) => { view.setEntityType(id, 'IfcColumn'); view.setAttribute(id, 'PredefinedType', 'PILASTER'); })).toEqual(both(null, '.PILASTER.'));
+    expect(read((view, id) => { view.setEntityType(id, 'IfcColumn'); view.setAttribute(id, 'PredefinedType', '$'); })).toEqual(both(null, null));
+  });
 });

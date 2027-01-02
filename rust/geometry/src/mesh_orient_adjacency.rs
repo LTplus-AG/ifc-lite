@@ -50,6 +50,8 @@ enum Storage {
 
 pub(super) struct EdgeAdjacency {
     storage: Storage,
+    /// Half-edge pairs that run in opposite directions, on the dense path.
+    opposed: usize,
     #[cfg(test)]
     force_wide: bool,
 }
@@ -63,6 +65,7 @@ impl Default for EdgeAdjacency {
                 other: Vec::new(),
                 links: Vec::new(),
             },
+            opposed: 0,
             #[cfg(test)]
             force_wide: false,
         }
@@ -73,6 +76,7 @@ impl EdgeAdjacency {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn reset(&mut self, triangles: usize, vertices: usize) {
         let slots = triangles.saturating_mul(3);
+        self.opposed = 0;
         #[cfg(any(not(target_arch = "wasm32"), test))]
         {
             let wide = slots > DENSE_MAX_SLOTS || vertices > DENSE_MAX_SLOTS;
@@ -125,6 +129,7 @@ impl EdgeAdjacency {
                             let dir_bit = if same_dir { SAME_DIR_BIT } else { 0 };
                             links[ci] = (slot as u32) | dir_bit;
                             links[slot] = cur | dir_bit;
+                            self.opposed += usize::from(!same_dir);
                         } else {
                             let paired = (existing & PAYLOAD_MASK) as usize;
                             links[ci] = NONMANIFOLD;
@@ -179,9 +184,43 @@ impl EdgeAdjacency {
         }
     }
 
+    /// Every half-edge's link and the number of opposed pairs; `None` for the
+    /// hash-map store. The link of an opposed pair is the partner's plain slot.
+    #[inline]
+    pub(super) fn opposed_links(&self) -> Option<(&[u32], usize)> {
+        match &self.storage {
+            Storage::Dense { links, .. } => Some((links, self.opposed)),
+            #[cfg(any(not(target_arch = "wasm32"), test))]
+            Storage::Wide(_) => None,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn wide_for_test() -> Self {
-        Self { storage: Storage::Wide(FxHashMap::default()), force_wide: true }
+        Self { storage: Storage::Wide(FxHashMap::default()), opposed: 0, force_wide: true }
+    }
+}
+
+pub(super) fn build_edges(
+    edge_tris: &mut EdgeAdjacency,
+    ntri: usize,
+    vertices: usize,
+    tv: super::weld::WeldTris<'_>,
+) {
+    // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
+    edge_tris.reset(ntri, vertices);
+    for t in 0..ntri {
+        let v = tv.tri_ids(t);
+        let base = t * 3;
+        if v[0] != v[1] {
+            edge_tris.push(v[0], v[1], base);
+        }
+        if v[1] != v[2] {
+            edge_tris.push(v[1], v[2], base + 1);
+        }
+        if v[2] != v[0] {
+            edge_tris.push(v[2], v[0], base + 2);
+        }
     }
 }
 

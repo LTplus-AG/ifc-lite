@@ -31,7 +31,8 @@ export interface Write { slot: Slot; before: State | undefined; after: State; fi
 /** `shown` and `quantities`: what was read before or after one write, since many edits ask for the same. `quantities`
  * gives all of the element, for the edits of a whole set; without them a single one is read. */
 export type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & {
-  attributeLayout(entityId: number): readonly string[] | undefined;
+  /** Attribute names of the class now, or of `type`. `null` names the class without a class change. */
+  attributeLayout(entityId: number, type?: string | null): readonly string[] | undefined;
   shown?: Map<string, State>;
   quantities?: () => QuantitySet[] | undefined;
 };
@@ -89,22 +90,27 @@ function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: str
 }
 
 /** Whether the set is masked, and which members the created set of its name has. */
-function setState(masked: boolean, created: { properties: { name: string }[] } | { quantities: { name: string }[] } | null | undefined): State {
+function setState(
+  masked: boolean,
+  created: { properties: { name: string }[] } | { quantities: { name: string }[] } | null | undefined,
+  deletedRecordIds?: Iterable<number>,
+): State {
   const members = !created ? null : 'properties' in created ? created.properties : created.quantities;
-  return set([masked, members && members.map(member => member.name)]);
+  const ids = deletedRecordIds ? [...deletedRecordIds].sort((a, b) => a - b) : [];
+  return set([masked, members && members.map(member => member.name), ids.length ? ids : null]);
 }
 
 /** A whole-set edit writes every row of its set, also those it leaves as they are. */
 function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['setOverlay']>): Write[] {
   const { kind, entityId, setName } = after;
   const maskKey = `${entityId}:${setName}`;
-  const own = { before: setState(before.masked, before.created), after: setState(after.masked, after.created) };
+  const own = { before: setState(before.masked, before.created, before.deletedRecordIds), after: setState(after.masked, after.created, after.deletedRecordIds) };
   const writes: Write[] = [{
     slot: {
       key: '\0set', // no member has this name
       row: () => kind === 'property'
-        ? setState(overlay.deletedPsets.has(maskKey), overlay.newPsets.get(entityId)?.get(setName))
-        : setState(overlay.deletedQsets.has(maskKey), overlay.newQsets.get(entityId)?.get(setName)),
+        ? setState(overlay.deletedPsets.has(maskKey), overlay.newPsets.get(entityId)?.get(setName), overlay.deletedPsetRecords?.get(entityId)?.get(setName))
+        : setState(overlay.deletedQsets.has(maskKey), overlay.newQsets.get(entityId)?.get(setName), overlay.deletedQsetRecords?.get(entityId)?.get(setName)),
     },
     ...own,
   }];
@@ -129,7 +135,10 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
       const retype = overlay.typeMutations.get(entityId);
       return retype ? set(retype.newType, retype.predefinedType ?? null) : NONE;
     };
-    return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null) }];
+    // Undo of the first retype restores an empty class slot even when the
+    // host supplied the original class in oldValue. Redo can start there.
+    return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null),
+      file: record.predefinedBefore?.type === null ? true : undefined }];
   }
   if (attributeName !== undefined && (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE')) {
     const layout = overlay.attributeLayout(entityId);

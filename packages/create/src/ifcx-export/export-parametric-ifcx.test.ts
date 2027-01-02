@@ -66,13 +66,19 @@ describe('exportParametricIfcx: the catalogue example of ifcx-param', () => {
     expect(issues).toEqual([]);
   });
 
-  it('gives one entity the same GlobalId in every export and in both schemas', async () => {
-    const [first, second] = await Promise.all([0, 1].map(async () => (await exportParametricIfcx([structuredClone(catalog)], { schema: 'IFC4' })).content));
-    expect(second).toBe(first);
-    const ids = guids(first);
-    expect(ids).toHaveLength(85);
-    expect(new Set(ids).size).toBe(85);
-    expect(guids((await exportParametricIfcx([catalog], { schema: 'IFC4X3' })).content)).toEqual(ids);
+  it('repeats each schema byte for byte and preserves unique GlobalIds across schemas (ifcx-param#95)', async () => {
+    const repeat = async (schema: typeof SCHEMAS[number]) => {
+      const write = async () => (await exportParametricIfcx([structuredClone(catalog)], { schema })).content;
+      const [first, second] = await Promise.all([write(), write()]);
+      expect(second).toBe(first);
+      const pairs = guids(first);
+      expect(pairs).toHaveLength(85);
+      // An id reused by two different IFC classes is still a collision.
+      expect(new Set(pairs.map(pair => pair.split(' ')[1])).size).toBe(85);
+      return pairs;
+    };
+    const ids = await repeat('IFC4');
+    expect(await repeat('IFC4X3')).toEqual(ids);
     // Pinned against the reference exporter of ifcx-param: a node's own id, and one for an entity that is no node.
     expect(ids).toContain('IFCPROJECT 1BFt2yqnDSZANNYTMiYRmE');
     expect(ids).toContain('IFCSITE 1RluO5E4DJxQatxLDNw$TX');

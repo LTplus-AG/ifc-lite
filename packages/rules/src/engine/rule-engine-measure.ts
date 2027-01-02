@@ -10,6 +10,7 @@
 import type { FailureReasonCode } from '@ifc-lite/ids';
 import type { NumericOp } from '../filter/filter-operator-types.js';
 import { numericOpMatches } from '../filter/filter-ops.js';
+import { offsetToSi, type OffsetUnit } from '../filter/offset-unit.js';
 import type { SubjectValue } from '../filter/read-subject.js';
 import type { AggregateRequirement } from '../rule-set/rule-set.js';
 import type { ValidationOpts } from './rule-engine-requirements.js';
@@ -23,7 +24,8 @@ export interface AggregateAccumulator {
   hasUnitless: boolean;
   unreadableUnit: boolean;
   dimensions: Set<string>;
-  siScales: Set<number>;
+  /** Scale and zero point of each unit, to 12 digits: two units can have one name, and two files can write one unit with different digits. */
+  conversions: Set<string>;
   ambiguous: boolean;
   skipped: number;
   keyLabel: string;
@@ -34,7 +36,7 @@ export function newAggregateAccumulator(keyLabel: string): AggregateAccumulator 
   return {
     count: 0, sum: 0, min: Infinity, max: -Infinity,
     units: new Set(), hasUnitless: false, unreadableUnit: false,
-    dimensions: new Set(), siScales: new Set(), ambiguous: false,
+    dimensions: new Set(), conversions: new Set(), ambiguous: false,
     skipped: 0, keyLabel, members: [],
   };
 }
@@ -43,6 +45,8 @@ export interface ScalarSample {
   value: number;
   unit: string | undefined;
   siScale: number | undefined;
+  /** Instead of `siScale` for a unit with its own zero point (°C, °F). */
+  offsetUnit?: OffsetUnit;
   dimension: string | undefined;
 }
 
@@ -51,8 +55,9 @@ export function recordAggregateSample(acc: AggregateAccumulator, sample: ScalarS
   acc.sum += sample.value;
   if (sample.value < acc.min) acc.min = sample.value;
   if (sample.value > acc.max) acc.max = sample.value;
-  if (Number.isNaN(sample.siScale)) acc.unreadableUnit = true;
-  else if (typeof sample.siScale === 'number' && Number.isFinite(sample.siScale)) acc.siScales.add(sample.siScale);
+  const { scale, offset } = sample.offsetUnit ?? { scale: sample.siScale, offset: 0 };
+  if (Number.isNaN(scale)) acc.unreadableUnit = true;
+  else if (scale !== undefined && Number.isFinite(scale)) acc.conversions.add(`${scale.toPrecision(12)} ${offset.toPrecision(12)}`);
   if (sample.unit !== undefined) acc.units.add(sample.unit);
   else acc.hasUnitless = true;
   if (sample.dimension !== undefined) acc.dimensions.add(sample.dimension);
@@ -72,7 +77,7 @@ export function evaluateAggregateAccumulator(
     || acc.units.size > 1
     || (acc.units.size > 0 && acc.hasUnitless)
     || acc.dimensions.size > 1
-    || acc.siScales.size > 1;
+    || acc.conversions.size > 1;
   const invalid = acc.ambiguous || unitMismatch;
   const unitSuffix = acc.units.size === 1 && !acc.hasUnitless ? ` ${[...acc.units][0]}` : '';
   const passed = !invalid && numericOpMatches(requirement.op, value, requirement.value, opts);
@@ -133,6 +138,8 @@ export function compareNumericSubjects(
   const rightUnit = right.valueUnits?.[0] ?? right.unit;
   const leftScale = left.valueSiScales?.[0];
   const rightScale = right.valueSiScales?.[0];
+  const leftOffset = left.valueOffsetUnits?.[0];
+  const rightOffset = right.valueOffsetUnits?.[0];
   const leftDim = left.valueDimensions?.[0];
   const rightDim = right.valueDimensions?.[0];
 
@@ -151,13 +158,15 @@ export function compareNumericSubjects(
   }
 
   if (leftUnit !== undefined && rightUnit !== undefined) {
-    if (leftUnit === rightUnit && leftScale === rightScale) {
+    if (leftUnit === rightUnit && leftScale === rightScale
+      && leftOffset?.scale === rightOffset?.scale && leftOffset?.offset === rightOffset?.offset) {
       const passed = numericOpMatches(op, lv, rv, opts);
       return { passed, reason: passed ? undefined : 'mismatch', actual };
     }
-    if (typeof leftScale === 'number' && Number.isFinite(leftScale)
-      && typeof rightScale === 'number' && Number.isFinite(rightScale)) {
-      const passed = numericOpMatches(op, lv * leftScale, rv * rightScale, opts);
+    const leftSi = leftOffset ? offsetToSi(lv, leftOffset) : lv * (leftScale ?? NaN);
+    const rightSi = rightOffset ? offsetToSi(rv, rightOffset) : rv * (rightScale ?? NaN);
+    if (Number.isFinite(leftSi) && Number.isFinite(rightSi)) {
+      const passed = numericOpMatches(op, leftSi, rightSi, opts);
       return { passed, reason: passed ? undefined : 'mismatch', actual };
     }
     return { passed: false, reason: 'mismatch', actual };

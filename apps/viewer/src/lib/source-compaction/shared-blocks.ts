@@ -9,8 +9,14 @@ function sharedMemoryAvailable(): boolean {
   return (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated !== false;
 }
 
+function sharedCopy(bytes: Uint8Array): Uint8Array {
+  const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength));
+  shared.set(bytes);
+  return shared;
+}
+
 /**
- * Move the compressed blocks into a SharedArrayBuffer when the realm allows it.
+ * Move the compressed blocks and their reference filter into a SharedArrayBuffer when the realm allows it.
  *
  * A compacted source hands itself to workers as its blocks
  * (`IfcSourceBytes.toTransferable`, used by every overlay parse). An
@@ -21,7 +27,6 @@ function sharedMemoryAvailable(): boolean {
  */
 export function shareCompressedBlocks(payload: CompressedSource): CompressedSource {
   if (!sharedMemoryAvailable() || payload.blocks.buffer instanceof SharedArrayBuffer) return payload;
-  const shared = new Uint8Array(new SharedArrayBuffer(payload.blocks.byteLength));
-  shared.set(payload.blocks);
-  return { ...payload, blocks: shared };
+  const { blocks, refBloom } = payload;
+  return { ...payload, blocks: sharedCopy(blocks), ...(refBloom ? { refBloom: { ...refBloom, bytes: sharedCopy(refBloom.bytes) } } : {}) };
 }

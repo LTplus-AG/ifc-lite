@@ -42,16 +42,40 @@ links, Flow, scripts, extensions and Assistant workflows. Export operations retu
 real artifacts through the same producers used by the viewer. Native source,
 role, geometry and feature refusals remain authoritative.
 
-For example, discover `measurements.distance`, then execute:
+## Create and verify a distance
+
+This example adds a measurement to the current viewer session. You can try it
+before opening a model. In an MCP connection to a browser tab, use the
+`tab_` prefix on the tool names below, for example `tab_viewer_operations`.
+
+1. Call `viewer_operations` with `{"query":"measure distance"}`. To see the
+   exact inputs and effects, call it again with
+   `{"operation_id":"measurements.distance"}`. Discovery leaves the view unchanged.
+2. Finish or cancel any measurement in progress. Check that the viewer tab
+   grants the connection permission to run commands and edits.
+3. Send these arguments to `viewer_operation_execute`. Use a fresh key for
+   each new measurement.
 
 ```json
 {
   "operation_id": "measurements.distance",
   "input": { "start": [0, 0, 0], "end": [3, 4, 0] },
-  "expected_revision": 0,
   "idempotency_key": "distance-request-1"
 }
 ```
+
+Expect `result.distance` to be `5` metres. Keep `result.id`. To check the
+measurement, call `viewer_operation_inspect` with
+`{"operation_id":"measurements.read","input":{}}` and find that ID in
+`result.distances`. To remove only this example, execute
+`measurements.deleteDistance` with the returned ID as `input.id`.
+
+If the reply was lost, retry the **same arguments on the same connection**.
+The key prevents a second measurement. Changing an endpoint requires a new
+key. If execution returns `READ_ONLY`, check the tab's grant and make sure
+you used the execute tool for the write.
+
+## Choosing a model and handling revisions
 
 Coordinates in the viewport operations are renderer **Y-up metres**. Entity
 operations use local `express_ids` scoped by `model_id`; renderer offsets are
@@ -60,8 +84,11 @@ mounted viewport, and script undo/redo needs the script editor mounted. Most oth
 services work with their panels closed; an operation that needs a mounted surface
 says so in its error.
 
-Inspection returns a model revision. Supplying `expected_revision` refuses a
-stale request. Running and completed jobs refuse model replacement, geometry
+For a model edit, inspect the target first and pass the revision you read as
+`expected_revision`. If the viewer refuses a stale request, inspect again and
+review the changes before retrying with the new revision and a fresh key.
+
+Running and completed jobs refuse model replacement, geometry
 replacement and subsequent native edits. Results are limited to 1 MB. The optional
 idempotency key retains an outcome for up to 100 synchronous requests per host;
 once 100 keys are held, a new keyed request is refused until the agent reconnects;

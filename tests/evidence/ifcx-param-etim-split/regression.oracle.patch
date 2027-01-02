@@ -1,0 +1,7 @@
+diff --git a/packages/cli/src/param-etim/packages.ts b/packages/cli/src/param-etim/packages.ts
+--- a/packages/cli/src/param-etim/packages.ts
++++ b/packages/cli/src/param-etim/packages.ts
+@@ -141,2 +141,3 @@
+     if (!PART.test(name)) fail(`--part ${shown(entry)}: ${shown(name)} is no name of a part, which takes small letters, digits and -`);
++    if (out.has(value)) fail(`--part names the value ${shown(value)} twice`);
+     out.set(value, name);

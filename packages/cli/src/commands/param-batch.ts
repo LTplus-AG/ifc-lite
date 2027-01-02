@@ -4,7 +4,7 @@
 
 /** `ifc-lite param batch`: the rows of a data package as evaluated products in IFCX files. */
 
-import { existsSync, lstatSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, opendirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { runBatch, type BatchReport, type BatchRequest } from '../param-batch/batch.js';
 import { loadKernel } from '../param-batch/kernel.js';
@@ -12,6 +12,7 @@ import { loadEvaluator } from '../param/evaluator.js';
 import { forTerminal } from '../param/finding.js';
 import { InputError, readJson } from '../param/json-input.js';
 import { guardOutputs, isSameFile } from '../same-file.js';
+import { withOutputWriter } from './param-output.js';
 import { parseOptions } from './param-options.js';
 
 export const BATCH_HELP = `
@@ -24,7 +25,7 @@ export const BATCH_HELP = `
 
   Rows that do not fit into one file go on in F.part2.ifcx, F.part3.ifcx and so on. Each file is
   complete, and the parts of one run stand beside each other when they are loaded together. The
-  files of two runs overlap.
+  files of two runs overlap. A split catalogue takes one run for each of its packages.
 
     --package F             Data package of the definition
     --rows ID[,ID...]       Write only these rows
@@ -82,35 +83,6 @@ function summary({ counts, definition, rows, notes }: BatchReport, written: read
   ].join('\n') + '\n';
 }
 
-// Track both the inode replaced by rename and the installed file. A later part may
-// be a hard link to the old destination even though that link now has a different name.
-function outputWriter(written: string[]) {
-  const originals = new Map<string, string>();
-  return (path: string, value: string): string => {
-    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    if (stat && !stat.isFile()) throw new InputError(`${path} is not a regular file`);
-    if (stat?.ino) {
-      const key = `${stat.dev}:${stat.ino}`;
-      const prior = originals.get(key);
-      if (prior) throw new InputError(`${path} and ${prior} name the same output file`);
-      // After replacement, the next alias may be the only remaining link.
-      if (stat.nlink > 1n) originals.set(key, path);
-    }
-    const dir = mkdtempSync(join(realpathSync.native(dirname(path)), '.ifcx-batch-'));
-    try {
-      const temp = join(dir, 'part');
-      writeFileSync(temp, value, { flag: 'wx', mode: stat ? Number(stat.mode & 0o777n) : 0o666 });
-      const installed = lstatSync(temp, { bigint: true });
-      renameSync(temp, path);
-      if (installed.ino) originals.set(`${installed.dev}:${installed.ino}`, path);
-      written.push(path);
-      return path;
-    } finally {
-      rmSync(dir, { force: true, recursive: true });
-    }
-  };
-}
-
 /** `limits` lets a test fill a file with few rows. */
 export async function batchCommand(args: readonly string[], limits: Pick<BatchRequest, 'maxPoints'> = {}): Promise<number> {
   const options = parseOptions(args, FLAGS, ['--rows'], 'definition');
@@ -129,29 +101,22 @@ export async function batchCommand(args: readonly string[], limits: Pick<BatchRe
   };
   const [evaluator, bake] = await Promise.all([loadEvaluator(), loadKernel()]);
   const written: string[] = [];
-  const write = outputWriter(written);
-  let report: BatchReport;
-  try {
+  const report = withOutputWriter(written, (write) => {
     if (out !== undefined && reportPath !== undefined) guardRetainedParts(out, reportPath);
-    report = runBatch(request, evaluator, bake, (file, part) => {
+    const result = runBatch(request, evaluator, bake, (file, part) => {
       if (out === undefined) return undefined;
       const path = partPath(out, part);
       guard(path);
       return write(path, `${JSON.stringify(file)}\n`);
     });
     if (out !== undefined) {
-      const next = partPath(out, Math.max(report.parts.length, 1) + 1);
-      if (existsSync(next)) report.notes.push(`${next} is of an earlier run and was not changed`);
-      if (report.parts.length === 0 && existsSync(out)) report.notes.push(`${out} is of an earlier run and was not changed`);
+      const next = partPath(out, Math.max(result.parts.length, 1) + 1);
+      if (existsSync(next)) result.notes.push(`${next} is of an earlier run and was not changed`);
+      if (result.parts.length === 0 && existsSync(out)) result.notes.push(`${out} is of an earlier run and was not changed`);
     }
-    if (reportPath !== undefined) write(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-  } catch (error) {
-    const completed = written.length ? `\nWritten before that: ${written.join(', ')}` : '';
-    if (error instanceof InputError || (error instanceof Error && 'code' in error)) {
-      throw new InputError(error.message + completed);
-    }
-    throw error;
-  }
+    if (reportPath !== undefined) write(reportPath, `${JSON.stringify(result, null, 2)}\n`);
+    return result;
+  });
   process.stdout.write(forTerminal(options.json ? `${JSON.stringify(report, null, 2)}\n` : summary(report, written)));
   return report.counts.refused === 0 ? 0 : 1;
 }

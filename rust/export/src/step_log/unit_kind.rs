@@ -138,8 +138,11 @@ pub(crate) fn edited_psets(o: &Overlay, mut base_sets: Vec<PSet>, e: u32) -> Vec
             }
         }
     }
-    let of_file: HashSet<String> =
-        base_sets.iter().map(|s| s.name.clone()).filter(|name| !o.deleted_psets.contains(&(e, name.clone()))).collect();
+    let of_file: HashSet<String> = base_sets
+        .iter()
+        .filter(|s| !o.is_pset_deleted(e, &s.name, s.source))
+        .map(|s| s.name.clone())
+        .collect();
     let mut sets = psets_for(o, base_sets, e);
     // A whole number typed into a length is still a length: the caller only saw the value.
     let mut shown = HashSet::new();

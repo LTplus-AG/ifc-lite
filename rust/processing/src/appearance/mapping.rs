@@ -280,6 +280,7 @@ pub(super) fn positions_in_frame(source: &mut Source<'_>, product_id: u32, posit
     if !scale.is_finite() || scale <= 0. {
         return Err("Invalid model length unit scale".into());
     }
+    source.check_units(product_id)?;
     let transform = if matches!(frame, MappingFrame::World) {
         // Shared canonical placement resolver (translation in metres).
         let product = source.entity(product_id)?;

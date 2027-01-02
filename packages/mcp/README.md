@@ -46,6 +46,49 @@ Other server options (`npx @ifc-lite/mcp --help` lists them all):
 | `--bsdd <url>` | Override the bSDD endpoint. |
 | `--viewer-port <n>` | Preferred viewer port (`0` = any free port). |
 
+## Find a door and read its properties
+
+After your client initializes the connection, use each JSON object below
+as the `params` field of a `tools/call` request. Read each successful
+result's `structuredContent` before making the next call.
+
+```json
+{"name":"model_list","arguments":{}}
+```
+
+Choose the entry for your file in `models` and copy its `id`. If the list
+is empty, check that your client connected to the server you started. For
+a fresh HTTP session, call `model_load` with an allowed absolute path on
+the **server**. For example, if `--allow ./models` resolves to `/data/models`,
+you can load a file there. Skip this call if the model is already listed.
+
+```json
+{"name":"model_load","arguments":{"file_path":"/data/models/arch.ifc"}}
+```
+
+Use the returned `id` from either step in place of `arch` below. Keep the
+same model ID for both calls, since two files can use the same express ID.
+
+```json
+{"name":"query_entities","arguments":{"model_id":"arch","type":"IfcDoor","limit":5,"offset":0}}
+```
+
+`count` is the total number of matches. The current page is in `entities`.
+If `truncated` is true, add the number of returned entities to `offset`
+and repeat with the same filters. If `count` is zero, check the model ID
+and try a type present in that model before requesting details.
+
+Copy a row's **`expressId`** into **`express_id`** below, replacing `42`.
+
+```json
+{"name":"get_entity","arguments":{"model_id":"arch","express_id":42,"include":["properties","quantities"]}}
+```
+
+Inspect `properties` and `quantities` on the result. For `MODEL_REQUIRED`
+or `MODEL_NOT_FOUND`, repeat `model_list` and supply the current ID as
+`model_id`. For `ENTITY_NOT_FOUND`, repeat the query against that model
+and select an ID from the new page.
+
 ## Building client distribution artifacts
 
 From the repository root:
@@ -196,7 +239,7 @@ The same `npx` command works as a stdio server in any MCP-aware client.
 | BCF | `bcf_topic_list`, `bcf_topic_create`, `bcf_topic_update`, `bcf_topic_close`, `bcf_viewpoint_create`, `bcf_export` |
 | bSDD | `bsdd_search`, `bsdd_class`, `bsdd_property_sets`, `bsdd_match` |
 | Diff | `model_diff` (`by_content` for content-keyed matching), `quantity_diff` |
-| Draft layers and review | `create_draft_layer`, `draft_apply_ops`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `publish_layer`, `request_review`, `respond_to_review`, `add_review_topic`, `add_review_feedback`, `get_review_feedback` |
+| Draft layers and review | `create_draft_layer`, `draft_apply_ops`, `draft_apply_param_ops`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `publish_layer`, `request_review`, `respond_to_review`, `add_review_topic`, `add_review_feedback`, `get_review_feedback` |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
 | Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |
@@ -353,10 +396,16 @@ npx @ifc-lite/mcp --bridge --read-only   # tools the tab marks as mutating stay 
 model open in an ifc-lite browser tab: a model loaded from a cloud source, or
 one with unsaved edits. It adds to the normal stdio server rather than
 replacing it: every headless tool, resource and prompt stays, on models loaded
-in this process. Once a tab pairs, its tools are added as `tab_<name>` (the
-tab's `model_audit` is `tab_model_audit`, next to this server's own
-`model_audit`) and removed when it disconnects, each time with
-`notifications/tools/list_changed`. `tab_*` calls go over a WebSocket on
+in this process. The standard viewer tools (plus `tab_show_ui`) are
+pre-registered statically as `tab_<name>` at startup so MCP clients that do not
+refresh after `notifications/tools/list_changed` still expose them; forwarded
+`tab_*` calls and `tab_show_ui` return `VIEWER_NOT_CONNECTED` until a tab is
+paired (`tab_ui_events` continues to drain clicks queued before disconnect and
+returns `VIEWER_NOT_CONNECTED` once empty). Once a tab pairs, the server
+switches to the paired tab's live tool list (the tab's `model_audit` is
+`tab_model_audit`, next to this server's own `model_audit`) and emits
+`notifications/tools/list_changed` on connect, disconnect, replacement, and
+effective permission or tool-list updates. `tab_*` calls go over a WebSocket on
 `127.0.0.1` to the paired tab, which runs them against its model. `viewer_*`
 tools drive this process's local viewer page. `--transport http` is refused. With the default port, nothing is bound
 until the agent first calls `bridge_status`, so a session that never pairs
@@ -503,12 +552,17 @@ palette. Reads, selection inspection and palette discovery are available initial
   unknown id or an already answered call is ignored. Calls time out after
   120 s (`TIMEOUT`, and the tab gets a `cancel`); closing the socket fails all
   pending calls.
-- **No tab.** No `tab_*` tool is listed (except `tab_ui_events` while it
-  still holds clicks from a tab that went away), and a call to one fails at
-  once with `VIEWER_NOT_CONNECTED`. `notifications/tools/list_changed` is sent when
-  the listed tools can change: on connect, disconnect, replacement, and an
-  `update` that actually changes the effective permission or the tool list. At
-  most one is sent per 200 ms; no-op updates send none.
+- **No tab.** Before pairing and after disconnect, the static viewer `tab_*`
+  catalog (plus `tab_show_ui`, and `tab_ui_events` while it still holds clicks
+  from a tab that went away) stays discoverable in `tools/list` (filtered by
+  `--read-only`). Without a paired tab, forwarded `tab_*` calls and
+  `tab_show_ui` fail at once with `VIEWER_NOT_CONNECTED`
+  (`Viewer not connected`), while `tab_ui_events` remains readable until
+  drained and fails with `VIEWER_NOT_CONNECTED` once empty.
+  `notifications/tools/list_changed` is sent when the listed tools can change:
+  on connect, disconnect, replacement, and an `update` that actually changes
+  the effective permission or the tool list. At most one is sent per 200 ms;
+  no-op updates send none.
 - **Quiet logs.** Repeated stderr lines of one kind (refused connections,
   wrong codes, stray frames) are written once, then summarised as "N more ..."
   every 10 s.

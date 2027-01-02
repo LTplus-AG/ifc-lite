@@ -5,6 +5,7 @@
 use super::outline::trim_polyline;
 use super::ProfileProcessor;
 use crate::curve_source::{trim_bound, CartesianTrimRead, TrimBound};
+use crate::placement::note_substitution;
 use crate::tessellation::scale_segments;
 use crate::{Error, Point3, Result, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -174,11 +175,25 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point3<f64>>> {
         let (radius, radius2) = if basis.ifc_type == IfcType::IfcEllipse {
-            let major = basis.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(1.0);
-            (major, basis.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(major))
+            let major = basis
+                .real_at(slot::IfcEllipse::SEMI_AXIS1)
+                .unwrap_or_else(|| {
+                    note_substitution();
+                    1.0
+                });
+            let minor = basis
+                .real_at(slot::IfcEllipse::SEMI_AXIS2)
+                .unwrap_or_else(|| {
+                    note_substitution();
+                    major
+                });
+            (major, minor)
         } else {
             // The circle reader also falls back here for malformed bases.
-            let radius = basis.real_at(slot::IfcCircle::RADIUS).unwrap_or(1.0);
+            let radius = basis.real_at(slot::IfcCircle::RADIUS).unwrap_or_else(|| {
+                note_substitution();
+                1.0
+            });
             (radius, radius)
         };
 
@@ -204,8 +219,14 @@ impl ProfileProcessor {
                 TrimBound::Parameter(v) => v * angle_scale,
             }))
         };
-        let start_angle = angle(trims.first)?.unwrap_or(0.0);
-        let mut end_angle = angle(trims.second)?.unwrap_or(2.0 * PI);
+        let start_angle = angle(trims.first)?.unwrap_or_else(|| {
+            note_substitution();
+            0.0
+        });
+        let mut end_angle = angle(trims.second)?.unwrap_or_else(|| {
+            note_substitution();
+            2.0 * PI
+        });
 
         // Wrap so a sense-T arc whose end angle dropped below the start (crossed
         // the 0/360° seam) stays the short arc, not its ~360° complement.

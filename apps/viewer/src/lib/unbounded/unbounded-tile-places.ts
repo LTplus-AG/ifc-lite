@@ -29,7 +29,7 @@ export class TilePlaces {
   private first?: Bounds | null;
   private placedDrawable = false;
   /** The first leaf shares the root id, but its measured box must never grow with its siblings. */
-  private readonly leaves = new Map<number, UnboundedTileMeta>();
+  readonly leaves = new Map<number, UnboundedTileMeta>();
 
   constructor(tiles: readonly UnboundedTileMeta[]) {
     this.tiles = tiles.map(tile => {

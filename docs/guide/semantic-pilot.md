@@ -209,7 +209,8 @@ targets. Neither representation proves issuer trust or regulatory compliance.
 ## Reproduce assets and endpoints
 
 From the repository root, after installing dependencies and building workspace
-packages:
+packages, including the WASM runtime (`pnpm build:wasm`, or
+`pnpm build:wasm:fetch` when a published runtime matches your checkout):
 
 ```bash
 pnpm exec tsx --tsconfig apps/viewer/tsconfig.json apps/viewer/scripts/semantic-pilot.ts /tmp/ifc-lite-semantic-pilot

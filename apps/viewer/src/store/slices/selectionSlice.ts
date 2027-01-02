@@ -14,6 +14,13 @@ import type { EntityRef } from '../types.js';
 import type { LandXmlSourceRef } from '../../hooks/ingest/landXmlSemantics.js';
 import { entityRefToString, stringToEntityRef } from '../types.js';
 
+/** Read the last entry in insertion order without copying the whole Set into an Array. */
+function lastSetValue<T>(set: ReadonlySet<T>): T | undefined {
+  let last: T | undefined;
+  for (const value of set) last = value;
+  return last;
+}
+
 export interface SelectionSlice {
   // State (legacy - single model)
   selectedEntityId: number | null;
@@ -146,25 +153,28 @@ export const createSelectionSlice: StateCreator<SelectionSlice, [], [], Selectio
   removeFromSelection: (id) => set((state) => {
     const newSelection = new Set(state.selectedEntityIds);
     newSelection.delete(id);
-    const remaining = Array.from(newSelection);
+    const lastId = lastSetValue(newSelection);
     return {
       selectedEntityIds: newSelection,
-      selectedEntityId: remaining.length > 0 ? remaining[remaining.length - 1] : null,
+      selectedEntityId: lastId !== undefined ? lastId : null,
       selectionRevision: state.selectionRevision + 1,
     };
   }),
 
   toggleSelection: (id) => set((state) => {
     const newSelection = new Set(state.selectedEntityIds);
+    let nextPrimary: number | null;
     if (newSelection.has(id)) {
       newSelection.delete(id);
+      const lastId = lastSetValue(newSelection);
+      nextPrimary = lastId !== undefined ? lastId : null;
     } else {
       newSelection.add(id);
+      nextPrimary = id;
     }
-    const remaining = Array.from(newSelection);
     return {
       selectedEntityIds: newSelection,
-      selectedEntityId: remaining.length > 0 ? remaining[remaining.length - 1] : null,
+      selectedEntityId: nextPrimary,
       selectionRevision: state.selectionRevision + 1,
     };
   }),
@@ -229,9 +239,9 @@ export const createSelectionSlice: StateCreator<SelectionSlice, [], [], Selectio
     let newPrimary: EntityRef | null = state.selectedEntity;
     const removedPrimary = state.selectedEntity?.modelId === ref.modelId && state.selectedEntity?.expressId === ref.expressId;
     if (removedPrimary) {
-      // Primary was removed, pick another if available
-      const remaining = Array.from(newSet);
-      newPrimary = remaining.length > 0 ? stringToEntityRef(remaining[remaining.length - 1]) : null;
+      // Primary was removed, pick another if available without copying the Set.
+      const lastKey = lastSetValue(newSet);
+      newPrimary = lastKey !== undefined ? stringToEntityRef(lastKey) : null;
     }
 
     return {
@@ -253,8 +263,8 @@ export const createSelectionSlice: StateCreator<SelectionSlice, [], [], Selectio
       // Update primary if this was it
       let newPrimary: EntityRef | null = state.selectedEntity;
       if (state.selectedEntity?.modelId === ref.modelId && state.selectedEntity?.expressId === ref.expressId) {
-        const remaining = Array.from(newSet);
-        newPrimary = remaining.length > 0 ? stringToEntityRef(remaining[remaining.length - 1]) : null;
+        const lastKey = lastSetValue(newSet);
+        newPrimary = lastKey !== undefined ? stringToEntityRef(lastKey) : null;
       }
       return {
         selectedEntitiesSet: newSet,
@@ -290,12 +300,22 @@ export const createSelectionSlice: StateCreator<SelectionSlice, [], [], Selectio
   },
 
   getSelectedEntitiesForModel: (modelId) => {
-    const state = get();
+    const selectedSet = get().selectedEntitiesSet;
+    if (selectedSet.size === 0 || modelId.includes(':')) return [];
     const result: number[] = [];
-    for (const key of state.selectedEntitiesSet) {
-      const ref = stringToEntityRef(key);
-      if (ref.modelId === modelId) {
-        result.push(ref.expressId);
+    if (modelId === '') {
+      for (const key of selectedSet) {
+        const ref = stringToEntityRef(key);
+        if (ref.modelId === '') result.push(ref.expressId);
+      }
+      return result;
+    }
+    const prefix = `${modelId}:`;
+    const prefixLen = prefix.length;
+    for (const key of selectedSet) {
+      if (key.startsWith(prefix)) {
+        const expressId = parseInt(key.substring(prefixLen), 10);
+        result.push(Number.isNaN(expressId) ? -1 : expressId);
       }
     }
     return result;

@@ -226,18 +226,14 @@ fn a_half_space_that_covers_the_wall_leaves_nothing() {
     }
 }
 
-/// With the plane exactly on the wall's top nothing solid is left either. An
-/// unbounded half-space still leaves the top itself behind, as a flat sheet.
+/// With the plane exactly on the wall's top nothing is left either, not even
+/// the top itself as a flat sheet (#15161).
 #[test]
-fn a_half_space_up_to_the_walls_top_leaves_no_volume() {
+fn a_half_space_up_to_the_walls_top_leaves_nothing() {
     for unit in UNITS {
         for cutter in [Cutter::Unbounded, Cutter::Bounded] {
             let (mesh, _) = clip(&WALL, 3.0, "T", cutter, unit);
-            let volume = volume_m3(&mesh, unit);
-            assert!(volume.abs() < 1e-6, "unit {unit}, {cutter:?}: {volume} m3");
-            if matches!(cutter, Cutter::Bounded) {
-                assert_eq!(mesh.triangle_count(), 0, "unit {unit}");
-            }
+            assert_eq!(mesh.triangle_count(), 0, "unit {unit}, {cutter:?}");
         }
     }
 }

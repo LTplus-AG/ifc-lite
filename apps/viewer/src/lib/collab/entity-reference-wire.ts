@@ -200,6 +200,20 @@ export function encodeRoomAttributeValue(
   return encoded;
 }
 
+/** The places of all elements that a room value refers to. */
+export function referencedRoomPaths(value: unknown, paths = new Set<string>()): Set<string> {
+  const pending = [value];
+  for (let nodes = 0; pending.length > 0; nodes++) {
+    assertValueBudget(nodes, 0);
+    const item = pending.pop();
+    if (!item || typeof item !== 'object') continue;
+    const path = (item as Record<string, unknown>)[PATH_KEY];
+    if (typeof path === 'string') paths.add(path);
+    else for (const child of Object.values(item)) if (child && typeof child === 'object') pending.push(child);
+  }
+  return paths;
+}
+
 /** Encode a named/positional outbound edit using the entity's schema slot metadata. */
 export function encodeRoomAttributeEdit(
   store: IfcDataStore,
@@ -222,7 +236,7 @@ export function encodeRoomAttributeEdit(
 }
 
 /** Resolve stable room paths into this recipient's local STEP ID space. */
-export function decodeRoomAttributeValue(store: IfcDataStore, value: unknown):
+export function decodeRoomAttributeValue(store: IfcDataStore, value: unknown, resolveId = (path: string) => entityForPath(store, path)):
   { ok: true; value: unknown } | { ok: false; reason: string } {
   let decoded: unknown;
   const pending: TransformFrame[] = [{ value, depth: 0, assign: next => { decoded = next; } }];
@@ -242,7 +256,7 @@ export function decodeRoomAttributeValue(store: IfcDataStore, value: unknown):
       } else if (item && typeof item === 'object' && Object.keys(item).length === 1 && PATH_KEY in item) {
         const path = (item as Record<string, unknown>)[PATH_KEY];
         if (typeof path !== 'string') return { ok: false, reason: 'invalid room reference' };
-        const id = entityForPath(store, path);
+        const id = resolveId(path);
         if (id === null) return { ok: false, reason: `unresolved room reference: ${path}` };
         frame.assign(`#${id}`);
       } else if (item && typeof item === 'object' && !scalarTypedMarker(item)) {

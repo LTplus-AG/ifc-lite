@@ -64,6 +64,15 @@ function subtotalLabel(data: SubtotalRowData): string {
   return count ? `${base}: ${count.value}` : base;
 }
 
+/** One index per rendered schedule. Keep the first match, like findIndex. */
+export function subtotalColumnIndex(columns: ScheduleColumn[]): ReadonlyMap<string, number> {
+  const indices = new Map<string, number>();
+  columns.forEach(({ header }, index) => {
+    if (!indices.has(header)) indices.set(header, index);
+  });
+  return indices;
+}
+
 /**
  * Pick the column that carries the subtotal/total label. A forced choice
  * (the first group column, or column 0 for the grand total) can collide with
@@ -78,19 +87,16 @@ function subtotalLabel(data: SubtotalRowData): string {
  * aggregation is what the label displaces; every other aggregation still
  * lands in its own column).
  */
-function chooseLabelCol(columns: ScheduleColumn[], data: SubtotalRowData): number {
-  const targetIdx = new Set<number>();
-  for (const v of data.values) {
-    if (v.spec === 'count') continue;
-    const header = v.spec.slice(v.spec.indexOf(':') + 1);
-    const idx = columns.findIndex(c => c.header === header);
-    if (idx !== -1) targetIdx.add(idx);
-  }
+function chooseLabelCol(
+  columns: ScheduleColumn[],
+  data: SubtotalRowData,
+  targets: ReadonlyMap<number, SubtotalValue[]>,
+): number {
   for (const g of data.groupValues) {
-    if (!targetIdx.has(g.index)) return g.index;
+    if (!targets.has(g.index)) return g.index;
   }
   for (let i = 0; i < columns.length; i++) {
-    if (!targetIdx.has(i)) return i;
+    if (!targets.has(i)) return i;
   }
   return data.groupValues.length > 0 ? data.groupValues[0].index : 0;
 }
@@ -121,9 +127,12 @@ function chooseLabelCol(columns: ScheduleColumn[], data: SubtotalRowData): numbe
  * `schedule-render-html.ts`) lay out subtotal/total rows identically to CSV —
  * same label, same column placement — instead of re-deriving the shape.
  */
-export function subtotalCells(columns: ScheduleColumn[], data: SubtotalRowData): unknown[] {
+export function subtotalCells(
+  columns: ScheduleColumn[],
+  data: SubtotalRowData,
+  indices = subtotalColumnIndex(columns),
+): unknown[] {
   const cells: unknown[] = columns.map(() => '');
-  const labelCol = chooseLabelCol(columns, data);
 
   // Group every non-count aggregation by its target column index so a
   // collision can be detected before any cell is written. Aggregations
@@ -133,13 +142,14 @@ export function subtotalCells(columns: ScheduleColumn[], data: SubtotalRowData):
   for (const v of data.values) {
     if (v.spec === 'count') continue;
     const header = v.spec.slice(v.spec.indexOf(':') + 1);
-    const idx = columns.findIndex(c => c.header === header);
-    if (idx === -1) continue; // header is not a declared column: nowhere to put it
+    const idx = indices.get(header);
+    if (idx === undefined) continue; // header is not a declared column: nowhere to put it
     const bucket = byIdx.get(idx);
     if (bucket) bucket.push(v);
     else byIdx.set(idx, [v]);
   }
 
+  const labelCol = chooseLabelCol(columns, data, byIdx);
   const label = subtotalLabel(data);
   const displaced = byIdx.get(labelCol);
   cells[labelCol] = displaced ? `${label} (${joinAggValues(displaced)})` : label;
@@ -170,6 +180,7 @@ function joinAggValues(values: SubtotalValue[]): string {
  * Without `--group-by` only the flat rows and the grand total are emitted.
  */
 export function renderScheduleCsvWithSubtotals(columns: ScheduleColumn[], plan: SubtotalPlan): string {
+  const indices = subtotalColumnIndex(columns);
   const sep = ',';
   const escapeRow = (row: unknown[]): string =>
     row.map(value => escapeCsvCell(columnValueToCsv(value), { delimiter: sep })).join(sep);
@@ -178,12 +189,12 @@ export function renderScheduleCsvWithSubtotals(columns: ScheduleColumn[], plan: 
   if (plan.groups.length > 0) {
     for (const group of plan.groups) {
       for (const row of group.rows) lines.push(escapeRow(row));
-      lines.push(escapeRow(subtotalCells(columns, group.subtotal)));
+      lines.push(escapeRow(subtotalCells(columns, group.subtotal, indices)));
     }
   } else {
     for (const row of plan.rows) lines.push(escapeRow(row));
   }
-  lines.push(escapeRow(subtotalCells(columns, plan.total)));
+  lines.push(escapeRow(subtotalCells(columns, plan.total, indices)));
   return lines.join('\n');
 }
 

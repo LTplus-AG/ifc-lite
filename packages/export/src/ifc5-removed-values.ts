@@ -25,8 +25,8 @@ import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 
 type Attributes = Record<string, unknown>;
 const NAME = 'bsi::ifc::prop::Name', LEGACY_NAME = 'bsi::ifc::name';
-const { description: DESCRIPTION, objectType: OBJECT_TYPE, tag: TAG, longName: LONG_NAME } = IFCX_ROOT_ATTR_KEYS;
-const ROOT_ATTR_KEYS: ReadonlySet<string> = new Set([NAME, LEGACY_NAME, DESCRIPTION, OBJECT_TYPE, TAG, LONG_NAME]);
+const { description: DESCRIPTION, objectType: OBJECT_TYPE, elementType: ELEMENT_TYPE, tag: TAG, longName: LONG_NAME, predefinedType: PREDEFINED_TYPE } = IFCX_ROOT_ATTR_KEYS;
+const ROOT_ATTR_KEYS: ReadonlySet<string> = new Set([NAME, LEGACY_NAME, DESCRIPTION, OBJECT_TYPE, ELEMENT_TYPE, TAG, LONG_NAME, PREDEFINED_TYPE]);
 /** The set the IFCX reader gives a quantity whose key names none. */
 const BASE_QUANTITIES = /^(Qto_.*)?BaseQuantities$/;
 
@@ -98,8 +98,11 @@ export function removedValues(
       ...(store.entities.getName(id) && !now.name ? [NAME] : []),
       ...(source.description !== undefined && now.description === undefined ? [DESCRIPTION] : []),
       ...(source.objectType !== undefined && now.objectType === undefined ? [OBJECT_TYPE] : []),
+      ...(source.elementType !== undefined && now.elementType === undefined ? [ELEMENT_TYPE] : []),
       ...(source.tag !== undefined && now.tag === undefined ? [TAG] : []),
       ...(source.longName !== undefined && now.longName === undefined ? [LONG_NAME] : []),
+      // Only a direct clear masks a source choice. Unedited rows also omit this key (#15380).
+      ...(source.predefinedType != null && now.predefinedType === null ? [PREDEFINED_TYPE] : []),
     ];
   };
 

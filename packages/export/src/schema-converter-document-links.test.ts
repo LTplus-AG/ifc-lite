@@ -31,7 +31,7 @@ describe('IfcDocumentInformation <-> IfcDocumentReference link (#10846)', () => 
       disableWorkerScan: true,
       deferPropertyAtomIndex: true,
     });
-    expect(store.entityIndex.byId.get(6)?.type).toBe('IFCDOCUMENTREFERENCE');
+    expect(store.entityIndex.byId.has(6)).toBe(false);
     expect(store.deferredEntityIndex?.get(6)?.type).toBe('IFCPROPERTYSINGLEVALUE');
     const report = analyzeConversionLoss(store, 'IFC4', 'IFC2X3');
     expect(report.entries.find((e) => e.sourceType === 'IFCDOCUMENTREFERENCE'))

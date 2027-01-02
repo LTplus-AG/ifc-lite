@@ -52,7 +52,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     if meshes.len() == 1 {
         return (meshes[0].to_vec(), true);
     }
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap;
     let arr = arrange_many(meshes);
     if super::super::budget::tripped() {
         return (Vec::new(), false);
@@ -67,7 +67,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     let bands: Vec<_> = meshes.iter().map(|m| NearBand::from_tris(m)).collect();
     // Owner map: oriented (winding-preserving) Vid key → lowest mesh index that
     // KEEPS that face. A later mesh's identical co-oriented copy is dropped.
-    let mut owner: HashMap<[Vid; 3], usize> = HashMap::new();
+    let mut owner: FxHashMap<[Vid; 3], usize> = FxHashMap::default();
     // First pass: decide keep per sub-triangle (boundary of the union), recording
     // the canonical owner of each kept oriented face.
     let mut keep: Vec<Vec<bool>> = Vec::with_capacity(meshes.len());
@@ -132,6 +132,11 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
             }
         }
     }
+    if conforming {
+        if let Some(repaired) = super::box_union::repair(meshes, &aabbs, &out) {
+            return (repaired, true);
+        }
+    }
     (out, conforming)
 }
 
@@ -185,7 +190,7 @@ fn point_via_interner_cached(it: &Interner, v: Vid, cache: &mut [Option<[f64; 3]
     }
     // Cache the same quotient as the original union path. A cached lambda
     // has a canonical positive denominator, which can change the sign of zero.
-    let p = super::super::fixed::point_to_f64(pt).unwrap_or_else(|| {
+    let p = it.f64_image(v).unwrap_or_else(|| {
         let q = point_of(pt);
         // `point_of` never divides by zero, and a finite ratio always converts.
         [q[0].to_f64().unwrap(), q[1].to_f64().unwrap(), q[2].to_f64().unwrap()]
@@ -338,6 +343,7 @@ pub fn boolean_topology_hash(a: &[Tri], b: &[Tri], op: BoolOp) -> u64 {
 }
 
 /// Axis-aligned box `[lo,hi]` as 12 outward-wound triangles.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn box_mesh(lo: [f64; 3], hi: [f64; 3]) -> Vec<Tri> {
     let p = [
         [lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], hi[1], lo[2]], [lo[0], hi[1], lo[2]],

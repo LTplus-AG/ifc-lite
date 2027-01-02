@@ -90,17 +90,17 @@ export class StoreyClaims {
   claimThroughSpaces(spaceClaims: SpaceClaim[]): void {
     spaceClaims.sort((a, b) => a.storeyId - b.storeyId);
     for (const { storeyId, childNodes } of spaceClaims) {
-      const walk = (nodes: SpatialNode[]): void => {
-        for (const node of nodes) {
-          if (!isSpaceLikeSpatialType(node.type)) continue;
-          if (!this.elementToStorey.has(node.expressId)) this.elementToStorey.set(node.expressId, storeyId);
-          for (const elementId of node.elements) {
-            if (!this.elementToStorey.has(elementId)) this.claim(elementId, storeyId);
-          }
-          walk(node.children);
+      const stack: SpatialNode[] = [];
+      for (let i = childNodes.length - 1; i >= 0; i--) stack.push(childNodes[i]);
+      while (stack.length > 0) {
+        const node = stack.pop()!;
+        if (!isSpaceLikeSpatialType(node.type)) continue;
+        if (!this.elementToStorey.has(node.expressId)) this.elementToStorey.set(node.expressId, storeyId);
+        for (const elementId of node.elements) {
+          if (!this.elementToStorey.has(elementId)) this.claim(elementId, storeyId);
         }
-      };
-      walk(childNodes);
+        for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
+      }
     }
     this.claimRest();
   }

@@ -6,6 +6,7 @@ import { solarReviewDe } from './de/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionDe } from './de/param-definition';
 import { siteLayersDe } from './de/site-layers';
+import { siteIssuesDe } from './de/site-issues';
 import { noticesDe } from './de/notices';
 import { editRefusalsDe } from './de/edit-refusals';
 import { featureRefusalsDe } from './de/feature-refusals';
@@ -17,6 +18,7 @@ import { terrainRefusalsDe } from './de/terrain-refusals';
 import { exportWarningsDe } from './de/export-warnings';
 import { fileOpeningDe } from './de/file-opening';
 import { captureValidationRefusalsDe } from './de/capture-validation-refusals';
+import { paramPanelDe } from './de/param-panel';
 import { productEditorDe } from './de/product-editor';
 import { ifcrenderDe } from './de/ifcrender';
 import { pack01De } from './de/pack-01';
@@ -61,6 +63,7 @@ import { pack36De } from './de/pack-36';
 import { pack37De } from './de/pack-37';
 import { pack38De } from './de/pack-38';
 import { pack39De } from './de/pack-39';
+import { commandWordsDe } from './de/command-words';
 import { storeyManagerDe } from './de/storey-manager';
 import { lcaPanelDe } from './de/lca-panel';
 import { pack40De } from './de/pack-40';
@@ -116,6 +119,7 @@ export default {
   ...pack37De,
   ...pack38De,
   ...pack39De,
+  ...commandWordsDe,
   ...storeyManagerDe,
   ...lcaPanelDe,
   ...pack40De,
@@ -126,6 +130,7 @@ export default {
   ...pack43De,
   ...paramDefinitionDe,
   ...siteLayersDe,
+  ...siteIssuesDe,
   ...noticesDe,
   ...editRefusalsDe,
   ...featureRefusalsDe,
@@ -137,4 +142,5 @@ export default {
   ...exportWarningsDe,
   ...fileOpeningDe,
   ...captureValidationRefusalsDe,
+  ...paramPanelDe,
 } satisfies Catalogue;

@@ -74,12 +74,12 @@ pub(super) fn local_band_or_parallel(
         || crate::kernel::tritri::exactly_parallel_symbolic_plane(exact, other)
 }
 
-/// First triangle of `others` that carries `c` on its face AND is near-parallel
+/// First triangle of `others`, of those that `faces` names, that carries `c` on its face AND is near-parallel
 /// to the sub-triangle whose raw normal is `n_own` ([`coincident_planes`]).
-pub(super) fn on_surface_normal(c: [f64; 3], n_own: [f64; 3], others: &[Tri]) -> Option<[f64; 3]> {
-    others
+pub(super) fn on_surface_normal(c: [f64; 3], n_own: [f64; 3], others: &[Tri], faces: &[u32]) -> Option<[f64; 3]> {
+    faces
         .iter()
-        .find_map(|t| on_surface_tri(c, t).filter(|n| coincident_planes(n_own, *n)))
+        .find_map(|&i| on_surface_tri(c, &others[i as usize]).filter(|n| coincident_planes(n_own, *n)))
 }
 
 /// The NEAR-coplanar analogue of [`on_surface_normal`], used for any
@@ -134,13 +134,12 @@ pub(super) fn on_surface_normal(c: [f64; 3], n_own: [f64; 3], others: &[Tri]) ->
 /// to the ray-cast. That is a per-face angle test, not a parent-flag gate, so
 /// the discovery remains ungated. The whole-triangle band check (#7292) also
 /// requires the proposed shared patch to fit that same plane envelope.
-pub(super) fn near_on_surface_normal(c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], others: &[Tri], paired_band: &NearBand, adjacency: &OnceCell<AdjacentFaces>) -> Option<[f64; 3]> {
+pub(super) fn near_on_surface_normal(c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], others: &[Tri], faces: &[u32], paired_band: &NearBand, adjacency: &OnceCell<AdjacentFaces>) -> Option<[f64; 3]> {
     let mut band = *paired_band;
     band.observe_point(&c);
-    others
+    faces
         .iter()
-        .enumerate()
-        .find_map(|(i, _)| near_shared_patch(c, n_own, own, own_exact, others, i, &band, adjacency))
+        .find_map(|&i| near_shared_patch(c, n_own, own, own_exact, others, i as usize, &band, adjacency))
 }
 
 /// BVH-accelerated equivalent of `on_surface_normal(c, a).is_some() ||
@@ -184,11 +183,11 @@ pub(super) fn surface_normal_near_a(
 
 
 /// Mixed co-oriented/opposed candidates preserve the established flush policy.
-pub(super) fn has_nonopposed_surface(c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], others: &[Tri], paired_band: &NearBand, adjacency: &OnceCell<AdjacentFaces>) -> bool {
+pub(super) fn has_nonopposed_surface(c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], others: &[Tri], faces: &[u32], paired_band: &NearBand, adjacency: &OnceCell<AdjacentFaces>) -> bool {
     let mut band = *paired_band;
     band.observe_point(&c);
-    others.iter().enumerate().any(|(i, t)| on_surface_tri(c, t)
-        .or_else(|| near_shared_patch(c, n_own, own, own_exact, others, i, &band, adjacency))
+    faces.iter().any(|&i| on_surface_tri(c, &others[i as usize])
+        .or_else(|| near_shared_patch(c, n_own, own, own_exact, others, i as usize, &band, adjacency))
         .is_some_and(|n| coincident_planes(n_own, n) && dot3(n_own, n) >= 0.0))
 }
 

@@ -555,12 +555,12 @@ The hierarchy provides a reverse map from any element to its containing storey, 
 
 ```typescript
 // Find which storey contains an element
-const storeyId = hierarchy.elementToStorey.get(expressId);
+const storeyId = hierarchy?.elementToStorey.get(expressId);
 
 // 3D click → reveal in tree
 function onEntityClicked(expressId: number) {
   applyHighlight(meshDataByExpressId.get(expressId));
-  const storeyId = hierarchy.elementToStorey.get(expressId);
+  const storeyId = hierarchy?.elementToStorey.get(expressId);
   if (storeyId != null) expandTreeNode(storeyId);
   highlightTreeRow(expressId);
 }

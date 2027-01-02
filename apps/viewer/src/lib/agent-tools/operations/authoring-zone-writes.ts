@@ -92,7 +92,6 @@ export const zoneWriteOperations = [
       assertToolActive(c);
       finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, {
         requireLiveSet: Boolean(pinnedSet),
-        checkDisplaced: i.action === 'write',
       });
     } catch (err) {
       assertToolActive(c);
@@ -159,7 +158,6 @@ export const zoneWriteOperations = [
       assertToolActive(c);
       finalizeZoneExecution(pin, candidate.action === 'write' ? ensureZoneAssignmentsCurrent : undefined, waited, {
         requireLiveSet: Boolean(pinnedSet),
-        checkDisplaced: candidate.action === 'write',
       });
       validate(candidate);
       if (candidate.action === 'write') {
@@ -199,7 +197,6 @@ export const zoneWriteOperations = [
       assertToolActive(c);
       const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, {
         requireLiveSet: Boolean(pinnedSet),
-        checkDisplaced: true,
         requireScene: true,
       });
       set = settled.zoneSet ?? zoneSet(i.set_id);

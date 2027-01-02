@@ -9,13 +9,14 @@ import assert from 'node:assert/strict';
 import { IfcParser } from '@ifc-lite/parser';
 import { federationRegistry } from '@ifc-lite/renderer';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { toGlobalIdFromModels } from '@/store/globalId.js';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { buildClassificationTree, isClassificationRow } from './classificationTreeBuilder.js';
 
 const ALL = { has: () => true };
 const LABELS = {
-  noSystem: 'No source', unavailable: 'Unavailable', editionNotSpecified: 'not specified',
+  unclassified: 'Unclassified', noSystem: 'No source', unavailable: 'Unavailable', editionNotSpecified: 'not specified',
   noCode: (source: string) => `${source} (no code)`,
   editions: (name: string, count: number) => `${name} (${count} editions)`,
 };
@@ -33,7 +34,7 @@ const FIXTURE = `
 #14=IFCCLASSIFICATIONREFERENCE($,'E','Doors',#10,$,$);
 #20=IFCRELASSOCIATESCLASSIFICATION('0ccccccccccccccccccc02',$,$,$,(#1,#2),#12);
 #21=IFCRELASSOCIATESCLASSIFICATION('0ccccccccccccccccccc03',$,$,$,(#2,#3),#13);
-#22=IFCRELASSOCIATESCLASSIFICATION('0ccccccccccccccccccc04',$,$,$,(#5),#14);
+#22=IFCRELASSOCIATESCLASSIFICATION('0ccccccccccccccccccc04',$,$,$,(#4),#14);
 `;
 async function parse(data = FIXTURE) {
   const source = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;`;
@@ -70,7 +71,7 @@ describe('classification rows in the Groups tab (#14504)', () => {
       assert.equal(new Set(row.globalIds).size, row.globalIds.length, row.name);
     }
     assert.deepEqual([...tree.find(n => n.name === 'C')!.globalIds].sort(), [1, 2, 3]);
-    assert.deepEqual(tree.find(n => n.name === 'E')!.globalIds, [4], 'the door is classified through its type');
+    assert.deepEqual(tree.find(n => n.name === 'E')!.globalIds, [4], 'direct assignment to the door');
     const collapsed = legacy(store, new Set<string>());
     assert.deepEqual(collapsed.map(n => [n.name, n.globalIds]), [['eBKP-H', tree[0].globalIds]]);
   });
@@ -121,14 +122,57 @@ describe('classification rows in the Groups tab (#14504)', () => {
         const idOffset = useViewerStore.getState().registerModelOffset(`classified-${i}`, 100);
         const model = { ...fixtureModel(`classified-${i}`, { idOffset }), maxExpressId: 100, ifcDataStore: await parse() };
         models.set(model.id, model);
-        for (const id of [1, 2, 3, 4]) geometry.add(idOffset + id);
+        for (const id of [1, 2, 3, 4]) geometry.add(toGlobalIdFromModels(models, model.id, id));
       }
       useViewerStore.setState({ ...fixtureModels(...models.values()) });
       const tree = buildClassificationTree(models, null, ALL, geometry, new Set(models.keys()), LABELS);
       const doors = tree.filter(n => n.name === 'E');
-      assert.equal(doors.length, count);
-      for (const row of doors) assert.deepEqual(row.globalIds, [models.get(row.modelId!)!.idOffset + 4]);
+      assert.equal(doors.length, 1);
+      assert.deepEqual(doors[0].globalIds, [...models.keys()].map(id => toGlobalIdFromModels(models, id, 4)));
+      assert.equal(tree[0].elementCount, 4 * count);
+      assert.equal(tree[0].secondaryName, 'CRB · 2012');
       assert.equal(new Set(tree.map(n => n.id)).size, tree.length);
     });
   }
+});
+
+it('#15849 excludes inherited codes, non-elements and broken chains from confirmed assignments', async () => {
+  const data = FIXTURE.replace('(#4),#14', '(#5),#14');
+  const store = await parse(`${data}
+#15=IFCCLASSIFICATIONREFERENCE($,'X',$,#999,$,$);
+#16=IFCWALL('0aaaaaaaaaaaaaaaaaaa16',$,'Unknown',$,$,$,$,$,$);
+#17=IFCGROUP('0aaaaaaaaaaaaaaaaaaa17',$,'Group',$,$);
+#23=IFCRELASSOCIATESCLASSIFICATION('0ccccccccccccccccccc05',$,$,$,(#16),#15);
+#24=IFCRELASSOCIATESCLASSIFICATION('0ccccccccccccccccccc06',$,$,$,(#17),#12);`);
+  const view = new MutablePropertyView(null, 'legacy');
+  const tree = legacy(store, ALL, view);
+  assert.ok(!tree.some(row => row.name === 'E'));
+  assert.deepEqual(tree.find(row => row.name === 'Unclassified')?.memberGlobalIds, [4]);
+  assert.deepEqual(tree.find(row => row.name === 'Unavailable')?.memberGlobalIds, [16]);
+  assert.deepEqual(new Set(tree[0].memberGlobalIds), new Set([1, 2, 3, 4]));
+  view.deleteEntity(4);
+  assert.ok(!legacy(store, ALL, view).some(row => row.name === 'Unclassified'));
+});
+
+it('#15849 a system assignment or an uncoded reference supplies no code', async () => {
+  const store = await parse(`${FIXTURE.replace('(#4),#14', '(#4),#10')}
+#15=IFCCLASSIFICATIONREFERENCE($,$,'Label only',#10,$,$);
+#16=IFCWALL('0aaaaaaaaaaaaaaaaaaa16',$,'Other',$,$,$,$,$,$);
+#23=IFCRELASSOCIATESCLASSIFICATION('0ccccccccccccccccccc05',$,$,$,(#16),#15);`);
+  const tree = legacy(store);
+  const missing = tree.find(row => row.name === 'Unclassified')!;
+  assert.deepEqual(new Set(missing.memberGlobalIds), new Set([4, 16]));
+  assert.deepEqual(missing.globalIds, [4], 'an undrawn member has no geometry to isolate');
+  assert.equal(tree[0].elementCount, 5);
+});
+
+it('#15849 a declared system without associations still accounts for all occurrences', async () => {
+  const store = await parse(`${FIXTURE}
+#15=IFCCLASSIFICATION('CSI','1998',$,'Uniformat',$,$,$);`);
+  const tree = legacy(store);
+  const index = tree.findIndex(row => row.name === 'Uniformat');
+  assert.ok(index >= 0);
+  assert.equal(tree[index].secondaryName, 'CSI · 1998');
+  assert.equal(tree[index + 1].name, 'Unclassified');
+  assert.deepEqual(new Set(tree[index + 1].memberGlobalIds), new Set([1, 2, 3, 4]));
 });

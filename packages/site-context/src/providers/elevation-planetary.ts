@@ -177,14 +177,14 @@ export async function createElevationGridSampler(
       const c0 = Math.floor(fxRaw), r0 = Math.floor(fyRaw);
       const c1 = Math.min(grid.width - 1, c0 + 1), r1 = Math.min(grid.height - 1, r0 + 1);
       const fx = fxRaw - c0, fy = fyRaw - r0;
-      const idx = [r0 * grid.width + c0, r0 * grid.width + c1, r1 * grid.width + c0, r1 * grid.width + c1];
-      const weights = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy];
       let z = 0;
       let missing = false;
       for (let i = 0; i < 4; i++) {
-        if (weights[i] === 0) continue;
-        if (grid.nodata[idx[i]] !== 0 || !Number.isFinite(grid.elevations[idx[i]])) { missing = true; break; }
-        z += weights[i] * grid.elevations[idx[i]];
+        const weight = (i & 1 ? fx : 1 - fx) * (i >= 2 ? fy : 1 - fy);
+        if (weight === 0) continue;
+        const index = (i >= 2 ? r1 : r0) * grid.width + (i & 1 ? c1 : c0);
+        if (grid.nodata[index] !== 0 || !Number.isFinite(grid.elevations[index])) { missing = true; break; }
+        z += weight * grid.elevations[index];
       }
       if (!missing && Number.isFinite(z)) return z;
     }

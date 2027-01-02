@@ -50,10 +50,9 @@ Selectors are glob-and-union patterns matched against the element `tag`: `IfcDuc
     `createClashEngine({ backend: 'ts' })` uses the in-process TypeScript
     reference engine. A Rust/WASM backend is opt-in via a separate subpath
     import (`@ifc-lite/clash/wasm`) because it needs an async module init.
-    The TS backend honours the optional `maxCandidatePairs` setting, one
-    candidate-pair budget for the whole run (unset means no cap), and reports
-    dropped pairs in `result.truncated`. The WASM kernel ignores it and runs
-    every pair.
+    Both engines (`createClashEngine` and `WasmClashEngine`) honour the optional
+    `maxCandidatePairs` setting, one candidate-pair budget for the whole run
+    (unset means no cap), and report dropped pairs in `result.truncated`.
 
 ### Source adapters
 

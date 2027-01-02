@@ -20,6 +20,11 @@ describe('quantities an IFCX file lacks (#14955)', () => {
 
   it('nothing is missing: no note', () => assert.deepEqual(quantityNotes([]), []));
 
+  it('reports a negative edit once without saying the source quantity is absent (#14820)', () => {
+    const warning = "Element #1, set 'Qto': Quantity 'Length': -2 is negative, and IfcQuantityLength must be at least 0";
+    assert.deepEqual(quantityNotes([{ ...left('Length', 'not-writable'), warning }]), [warning]);
+  });
+
   it('names each quantity once, and the option that includes them', async () => {
     const rows = [left('GrossVolume', 'no-official-name'), left('GrossVolume', 'no-official-name'), left('Length', 'unknown-unit')];
     setLocale('en');

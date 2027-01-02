@@ -93,7 +93,7 @@ function georeferencingIndicators(facts: GeorefFacts, ctx: DiagnosisContext = bu
  */
 export function crsRequirements(facts: GeorefFacts, options: Pick<DiagnoseOptions, 'crsCatalog'> = {}): CrsRequirement[] {
   const ctx = buildContext(facts, options);
-  if (!ctx.operation || !ctx.resolved || !ctx.crs || ctx.crs.source === 'IfcGeographicCRS') return [];
+  if (notJudgedReason(facts) || !ctx.operation || !ctx.resolved || !ctx.crs || ctx.crs.source === 'IfcGeographicCRS') return [];
   const requirement: CrsRequirement = { epsg: ctx.resolved.code };
   if (ctx.crs.name.trim()) requirement.name = ctx.crs.name;
   if (ctx.crs.wellKnownText) requirement.wkt = ctx.crs.wellKnownText;
@@ -111,6 +111,13 @@ export function crsRequirements(facts: GeorefFacts, options: Pick<DiagnoseOption
  */
 export function diagnoseGeoreference(facts: GeorefFacts, options: DiagnoseOptions = {}): GeorefReport {
   const ctx = buildContext(facts, options);
+  const levels = georeferencingLevels(facts);
+  const effectiveSource = ctx.operation?.source ?? (facts.siteLocation && !ctx.crs ? 'IfcSite' : undefined);
+  const notJudged = notJudgedReason(facts);
+  if (notJudged) {
+    const level = levels.length ? levels[levels.length - 1] : 0;
+    return { level, levels, effectiveSource, findings: [], skipped: [], indicators: georeferencingIndicators(facts, ctx), notJudged };
+  }
   const skipped: SkippedCheck[] = [];
   const position = detectPosition(ctx, skipped);
   // A map position already reported as impossible would only be echoed (with
@@ -130,8 +137,6 @@ export function diagnoseGeoreference(facts: GeorefFacts, options: DiagnoseOption
     ...detectConsistency(ctx),
   ].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
 
-  const levels = georeferencingLevels(facts);
-  const effectiveSource = ctx.operation?.source ?? (facts.siteLocation && !ctx.crs ? 'IfcSite' : undefined);
   return {
     level: levels.length ? levels[levels.length - 1] : 0,
     levels,
@@ -140,4 +145,16 @@ export function diagnoseGeoreference(facts: GeorefFacts, options: DiagnoseOption
     skipped,
     indicators: georeferencingIndicators(facts, ctx),
   };
+}
+
+/**
+ * The checks read one length unit for the whole file. A georeference of a later IfcProject in another unit, or of
+ * one whose units cannot be read, is not judged by them (#14634).
+ */
+function notJudgedReason(facts: GeorefFacts): string | undefined {
+  const own = facts.georeferenceLengthUnitScale;
+  if (own === undefined) return undefined;
+  return own === null
+    ? 'The units of the IfcProject the georeference belongs to cannot be read, so the model is not placed on the map and its georeferencing cannot be judged.'
+    : `The georeference belongs to an IfcProject in another length unit (${own} m per unit) than the file (${facts.lengthUnitScale} m per unit), so its georeferencing cannot be judged. Export each project to its own file and check them one by one.`;
 }

@@ -184,10 +184,12 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
     const strMap = new Map<string, number>();
     const names: string[] = [];
     const remaps: Uint16Array[] = [];
+    const identityRemap: boolean[] = [];
     let overflow = false;
     for (let i = 0; i < used; i++) {
       const strs = shards[i].typeStrings!;
       const remap = new Uint16Array(strs.length);
+      let isIdentity = true;
       for (let k = 0; k < strs.length; k++) {
         const name = strs[k];
         let idx = strMap.get(name);
@@ -197,10 +199,12 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
           names.push(name);
           strMap.set(name, idx);
         }
+        if (idx !== k) isIdentity = false;
         remap[k] = idx;
       }
       if (overflow) break;
       remaps.push(remap);
+      identityRemap.push(isIdentity);
     }
     if (!overflow) {
       outTypeIndices = new Uint16Array(sabAvailable ? new SharedArrayBuffer(w * 2) : new ArrayBuffer(w * 2));
@@ -210,8 +214,13 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
         const s = shards[i];
         const p = sliceFrom[i];
         const src = s.typeIndices!;
-        const remap = remaps[i];
-        for (let k = p; k < src.length; k++) outTypeIndices[o++] = remap[src[k]];
+        if (identityRemap[i]) {
+          outTypeIndices.set(p === 0 ? src : src.subarray(p), o);
+          o += src.length - p;
+        } else {
+          const remap = remaps[i];
+          for (let k = p; k < src.length; k++) outTypeIndices[o++] = remap[src[k]];
+        }
       }
     }
   }

@@ -49,9 +49,25 @@ export function projectUnit(
   return id === undefined ? undefined : context.units.get(id);
 }
 
+/** `extraction` as the project of `root`, a cost item or value, writes it: its units and currency (#14634). */
+function inOwnProject(
+  extraction: CostGraphExtraction, root: number,
+): { own: CostGraphExtraction; mixedProjectCurrency: boolean } {
+  const later = extraction.LaterProjects?.find(project =>
+    project.CostItems.includes(root) || project.CostValues.includes(root));
+  if (later) {
+    return { own: { ...extraction, ProjectUnits: later.ProjectUnits, Currency: later.Currency },
+      mixedProjectCurrency: later.MixedCurrency === true };
+  }
+  // The warning about a later project names that project.
+  return { own: extraction, mixedProjectCurrency: extraction.Diagnostics.some(entry =>
+    entry.Code === 'MIXED_CURRENCY' && entry.RelatedExpressId === undefined) };
+}
+
 export function createContext(
-  extraction: CostGraphExtraction, options?: CostEvaluationOptions,
+  graph: CostGraphExtraction, root: number, options?: CostEvaluationOptions,
 ): CostEvaluationContext {
+  const { own: extraction, mixedProjectCurrency } = inOwnProject(graph, root);
   const maximumPrecision = 10_000;
   const requestedPrecision = options?.Precision;
   const invalidOptions = requestedPrecision !== undefined &&
@@ -72,7 +88,7 @@ export function createContext(
     quantities: new Map(extraction.CostQuantities.map(value => [value.expressId, value])),
     units: new Map(extraction.Units.map(value => [value.expressId, value])),
     measures: new Map(extraction.MeasuresWithUnit.map(value => [value.expressId, value])),
-    mixedProjectCurrency: extraction.Diagnostics.some(entry => entry.Code === 'MIXED_CURRENCY'),
+    mixedProjectCurrency,
     quantityCache: quantityEvaluationCache(), diagnostics, invalidOptions,
   };
 }

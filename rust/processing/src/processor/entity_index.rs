@@ -8,12 +8,16 @@
 use std::sync::Arc;
 use ifc_lite_core::{ColumnarEntityIndex, DenseEntityIndex, EntityDecoder, EntityIndex, GridAxisIndex};
 use rustc_hash::FxHashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use ifc_lite_core::RankEntityIndex;
 
 #[derive(Clone)]
 pub(super) enum ProcessingIndex {
     Hash(HashIndex),
     Columnar(Arc<ColumnarEntityIndex>),
     Dense(Arc<DenseEntityIndex>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Rank(Arc<RankEntityIndex>),
 }
 
 /// A bare hash map has nowhere to keep source-scoped lookups, so it travels
@@ -47,6 +51,8 @@ impl ProcessingIndex {
             Self::Hash(index) => index.get(&id).copied(),
             Self::Columnar(index) => index.lookup(id),
             Self::Dense(index) => index.lookup(id),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Rank(index) => index.lookup(id),
         }
     }
 
@@ -61,6 +67,8 @@ impl ProcessingIndex {
                 f((start, start.saturating_add(length as usize)));
             }),
             Self::Dense(index) => index.spans().for_each(f),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Rank(index) => index.spans().for_each(f),
         }
     }
 
@@ -72,6 +80,8 @@ impl ProcessingIndex {
             }
             Self::Columnar(index) => decoder.set_columnar_index(index.clone()),
             Self::Dense(index) => decoder.set_dense_index(index.clone()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Rank(index) => decoder.set_rank_index(index.clone()),
         }
     }
 }
@@ -164,6 +174,11 @@ impl IndexBuilder {
         }
         if let Some(index) = DenseEntityIndex::try_from_sorted_rows(&rows) {
             return ProcessingIndex::Dense(Arc::new(index));
+        }
+        // Most authored files leave gaps in their ids (#16045).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(index) = RankEntityIndex::try_from_sorted_rows(&rows) {
+            return ProcessingIndex::Rank(Arc::new(index));
         }
         let mut ids = Vec::with_capacity(rows.len());
         let mut starts = Vec::with_capacity(rows.len());

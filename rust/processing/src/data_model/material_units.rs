@@ -5,6 +5,7 @@
 //! Per-owner length units for material layers and storeys in multi-project IFC.
 
 use super::types::Relationship;
+use crate::project_units::ProjectUnitPlan;
 use ifc_lite_core::{EntityDecoder, ProjectUnits};
 use std::collections::{HashMap, HashSet};
 
@@ -16,6 +17,8 @@ pub(super) struct MaterialUnitContext {
     aggregation: HashMap<u32, u32>,
     type_objects: HashMap<u32, Vec<u32>>,
     mixed_type_scales: HashSet<u32>,
+    /// Answers instead of the maps above when the caller already has it.
+    plan: Option<ProjectUnitPlan>,
 }
 
 impl MaterialUnitContext {
@@ -100,7 +103,13 @@ impl MaterialUnitContext {
             aggregation: HashMap::new(),
             type_objects: HashMap::new(),
             mixed_type_scales: HashSet::new(),
+            plan: None,
         }
+    }
+
+    /// Every element in the length unit the geometry pass draws it in.
+    pub(super) fn from_plan(plan: &ProjectUnitPlan) -> Self {
+        Self { plan: Some(plan.clone()), ..Self::uniform(None) }
     }
 
     pub(super) fn has_mixed_type_scales(&self, entity_id: u32) -> bool {
@@ -108,6 +117,10 @@ impl MaterialUnitContext {
     }
 
     pub(super) fn scale_for(&self, entity_id: u32) -> Option<f64> {
+        if let Some(plan) = &self.plan {
+            let scales = plan.scales_for(entity_id);
+            return scales.unreadable_length_project().is_none().then_some(scales.length_unit_scale);
+        }
         if self.project_scales.is_empty() {
             return self.default_scale;
         }

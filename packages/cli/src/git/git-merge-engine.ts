@@ -257,6 +257,8 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
 
   await initDiff();
   const baseFp = buildFileFingerprints(base.store);
+  // Its own copy: each side may mesh the base in another frame, see `runGeometryPassPair`.
+  const baseForTheirsFp = baseFp.map((fp) => ({ ...fp }));
   const oursFp = buildFileFingerprints(ours.store);
   const theirsFp = buildFileFingerprints(theirs.store);
 
@@ -265,22 +267,20 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
   if (input.geometry !== false) {
     const scopeOurs = await resolveGeometryScope(true, base.bytes, ours.bytes, baseFp, oursFp, () => {});
     const scopeTheirs = scopeOurs === 'both'
-      ? await resolveGeometryScope(true, base.bytes, theirs.bytes, baseFp, theirsFp, () => {})
+      ? await resolveGeometryScope(true, base.bytes, theirs.bytes, baseForTheirsFp, theirsFp, () => {})
       : 'data';
-    if (scopeOurs === 'both' && scopeTheirs === 'both') {
-      diffScope = 'both';
-    } else {
-      attachStepGeometryFallback(baseFp, base.parsed, buildStyledItemIndex(base.parsed));
-      attachStepGeometryFallback(oursFp, ours.parsed, buildStyledItemIndex(ours.parsed));
-      attachStepGeometryFallback(theirsFp, theirs.parsed, buildStyledItemIndex(theirs.parsed));
-      diffScope = 'both';
+    if (scopeOurs !== 'both' || scopeTheirs !== 'both') {
+      for (const [fps, { parsed }] of [[baseFp, base], [baseForTheirsFp, base], [oursFp, ours], [theirsFp, theirs]] as const) {
+        attachStepGeometryFallback(fps, parsed, buildStyledItemIndex(parsed));
+      }
     }
+    diffScope = 'both';
   }
 
   const contentAlignments: GitMergeContentAlignment[] = [];
   const baseKeyMap = new Map<number, string>(baseFp.map((fp) => [fp.ref, fp.key]));
   const oursKeyMap = resolveCanonicalKeyMap('ours', baseFp, oursFp, diffScope, contentAlignments, warnings);
-  const theirsKeyMap = resolveCanonicalKeyMap('theirs', baseFp, theirsFp, diffScope, contentAlignments, warnings);
+  const theirsKeyMap = resolveCanonicalKeyMap('theirs', baseForTheirsFp, theirsFp, diffScope, contentAlignments, warnings);
 
   const baseCtx = buildMergeModelContext(base, baseKeyMap);
   const oursCtx = buildMergeModelContext(ours, oursKeyMap);

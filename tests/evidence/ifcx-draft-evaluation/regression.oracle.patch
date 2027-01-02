@@ -1,0 +1,8 @@
+diff --git a/packages/ifcx/src/param/writer/bake-occurrence.ts b/packages/ifcx/src/param/writer/bake-occurrence.ts
+--- a/packages/ifcx/src/param/writer/bake-occurrence.ts
++++ b/packages/ifcx/src/param/writer/bake-occurrence.ts
+@@ -184,3 +184,3 @@
+       [PARAM_DERIVED]: derivedRecord({
+-        inputsHash, sourceHash: evaluated.sourceHash, definition: pin.digest, packages: {}, outputDigest,
++        inputsHash, sourceHash: evaluated.sourceHash, definition: pin.digest, packages, outputDigest,
+         ...(definition.readsHandedness && { handedness: 'normal' }), ...(bake.ports && { ports: evaluated.ports ?? {} }),

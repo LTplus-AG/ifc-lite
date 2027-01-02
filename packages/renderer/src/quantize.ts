@@ -44,8 +44,8 @@ export interface QuantizedVertexData {
   step: number;
 }
 
-/** Octahedral-encode a unit normal into two bytes (0..255 each). */
-export function octEncode(nx: number, ny: number, nz: number): [number, number] {
+/** Octahedral-encode a unit normal into one packed u16 (`(bx << 8) | by`), zero allocation. */
+function octEncodePacked(nx: number, ny: number, nz: number): number {
   const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
   let ox: number, oy: number;
   if (l1 < 1e-12) {
@@ -62,7 +62,13 @@ export function octEncode(nx: number, ny: number, nz: number): [number, number] 
   // [-1,1] -> [0,255]
   const bx = Math.max(0, Math.min(255, Math.round((ox * 0.5 + 0.5) * 255)));
   const by = Math.max(0, Math.min(255, Math.round((oy * 0.5 + 0.5) * 255)));
-  return [bx, by];
+  return (bx << 8) | by;
+}
+
+/** Octahedral-encode a unit normal into two bytes (0..255 each). */
+export function octEncode(nx: number, ny: number, nz: number): [number, number] {
+  const packed = octEncodePacked(nx, ny, nz);
+  return [packed >>> 8, packed & 0xFF];
 }
 
 /** Decode (for tests/CPU parity with the WGSL decode). */
@@ -160,12 +166,11 @@ export function quantizeInterleaved(
     const qx = Math.round((vertexData[b] - qminX) / QUANT_STEP);
     const qy = Math.round((vertexData[b + 1] - qminY) / QUANT_STEP);
     const qz = Math.round((vertexData[b + 2] - qminZ) / QUANT_STEP);
-    const [ox, oy] = octEncode(vertexData[b + 3], vertexData[b + 4], vertexData[b + 5]);
     const w16 = v * 6; // 6 u16 per 12-byte record
     u16[w16] = Math.min(65535, Math.max(0, qx));
     u16[w16 + 1] = Math.min(65535, Math.max(0, qy));
     u16[w16 + 2] = Math.min(65535, Math.max(0, qz));
-    u16[w16 + 3] = (ox << 8) | oy;
+    u16[w16 + 3] = octEncodePacked(vertexData[b + 3], vertexData[b + 4], vertexData[b + 5]);
     u32[v * 3 + 2] = srcIds[b + 6]; // entityId lane, verbatim
   }
 

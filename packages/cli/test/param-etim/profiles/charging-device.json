@@ -1,0 +1,211 @@
+{
+  "format": "ifcx-param-etim-profile/0",
+  "status": "draft",
+  "note": "Belongs to the importer, not to the standard. Not tested on real manufacturer data.",
+  "definition": "example.org/electrical/charging-device@1.0.0",
+  "dictionary": {
+    "source": "bSDD API, read by the URI of each class and property",
+    "checked": "2026-12-22"
+  },
+  "classes": {
+    "product": {
+      "code": "EC002883",
+      "version": "4",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/class/EC002883",
+      "alsoAccepted": [
+        "5"
+      ],
+      "note": "ETIM 11.0 has version 5. Compared with its CSV files on 2026-12-22: every feature read here has the same type, unit and values. Version 5 adds EF003532 and EF027041, which are not read."
+    },
+    "modelling": {
+      "code": "MC000481",
+      "version": "1",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000481"
+    }
+  },
+  "axes": {
+    "x": {
+      "from": "x",
+      "sign": 1,
+      "confirmed": false,
+      "note": "Positive x is read as to the right of a viewer in front. If the frame of the class is right-handed with its front on positive y, this sign is -1."
+    },
+    "y": {
+      "from": "y",
+      "sign": -1,
+      "confirmed": false,
+      "note": "Positive y of the class is read as towards the front, from the view arrow of its drawing. The definition has y away from the viewer."
+    },
+    "z": {
+      "from": "z",
+      "sign": 1,
+      "confirmed": false,
+      "note": "Upwards, as every drawing shows. Marked with the others, since no public example file shows any of them."
+    }
+  },
+  "origin": {
+    "at": "centre of the base",
+    "confirmed": true,
+    "source": "The drawing of MC000481, revision of 2023-07-17: the point labelled Origin is on the base line in the front view and at half the depth in the side view."
+  },
+  "readings": [
+    {
+      "id": "direction",
+      "reading": "The cable leaves the body upwards at its top and downwards everywhere else.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "The class gives a point and no direction. A product whose cable enters from the rear or from a side gets the wrong one."
+    },
+    {
+      "id": "portCode",
+      "reading": "The cable connection has the code 1.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "From the drawing code of the cable point, CA1. The dictionary files the feature under port 0."
+    },
+    {
+      "id": "voltage",
+      "reading": "With three phases, EF003840 is the voltage between two phases.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "The dictionary does not say. If it were the voltage to neutral, every voltage would be too low by a factor of 1.73."
+    },
+    {
+      "id": "crossSection",
+      "reading": "The conductor size of the port is the largest conductor that fits.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "The class states a range of conductors that fit and no cable. The planner chooses the cable, which may be smaller."
+    }
+  ],
+  "features": [
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF000008",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000008",
+      "type": "number",
+      "unit": "mm",
+      "to": "width",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF000040",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000040",
+      "type": "number",
+      "unit": "mm",
+      "to": "height",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF000049",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000049",
+      "type": "number",
+      "unit": "mm",
+      "to": "depth",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF010979",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010979",
+      "type": "coordinate",
+      "unit": "mm",
+      "to": {
+        "x": "cableX",
+        "y": "cableY",
+        "z": "cableZ"
+      },
+      "required": false,
+      "zeroIsUndefined": "allParts",
+      "note": "The dictionary files it under port 0; its drawing code names port 1, the port's code in the definition. Three zeros are read as not stated and are reported, though the centre of the base is a possible cable point.",
+      "refuseUnlessAccepted": [
+        "x",
+        "y"
+      ]
+    },
+    {
+      "classOf": "product",
+      "feature": "EF003840",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF003840",
+      "type": "range",
+      "unit": "V",
+      "to": {
+        "min": "voltageMin",
+        "max": "voltageMax"
+      },
+      "required": false,
+      "zeroIsUndefined": "eachEnd",
+      "note": "A range from 0 V to 240 V fills the greatest voltage only, and the zero is reported."
+    },
+    {
+      "classOf": "product",
+      "feature": "EF002991",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF002991",
+      "type": "value",
+      "to": "supply",
+      "required": false,
+      "values": {
+        "EV000460": "ac",
+        "EV000461": "dc",
+        "EV000509": "acdc"
+      }
+    },
+    {
+      "classOf": "product",
+      "feature": "EF025053",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF025053",
+      "type": "value",
+      "to": "phases",
+      "required": false,
+      "values": {
+        "EV008524": "single",
+        "EV007010": "three",
+        "EV000154": "other"
+      },
+      "note": "How a direct current product fills this feature is not confirmed. The definition refuses direct current with one or three phases."
+    },
+    {
+      "classOf": "product",
+      "feature": "EF008200",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF008200",
+      "type": "range",
+      "unit": "mm2",
+      "to": {
+        "min": "conductorMin",
+        "max": "conductorMax"
+      },
+      "required": false,
+      "zeroIsUndefined": "eachEnd"
+    },
+    {
+      "classOf": "product",
+      "feature": "EF002136",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF002136",
+      "type": "number",
+      "unit": "kW",
+      "to": "power",
+      "required": false,
+      "zeroIsUndefined": true
+    }
+  ],
+  "otherFeatures": {
+    "product": "report",
+    "modelling": "refuse"
+  },
+  "notInClass": {
+    "inputs": {
+      "voltageNominal": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/prop/NominalVoltage",
+      "ratedCurrent": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/prop/RatedCurrent"
+    },
+    "note": "No feature of the class states them. The importer leaves the cells empty; the maker adds the values from the data sheet."
+  }
+}

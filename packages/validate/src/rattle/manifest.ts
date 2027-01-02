@@ -8,12 +8,14 @@
  */
 
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { defaultRattleCacheDir } from './locate.js';
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+// v0.2.0 adds exactly one kind of nested artifact. Keep every other path flat.
+const MVD_BUNDLE_RE = /^mvd\/[A-Z][A-Z0-9_]*\.mvdbin$/;
 
 /** A downloaded or local Rattle binary/bundle failed SHA-256 verification. */
 export class RattleIntegrityError extends Error {
@@ -26,7 +28,7 @@ export class RattleIntegrityError extends Error {
 export interface RattleManifestEntry {
   /** Lowercase 64-character hex SHA-256 digest. */
   sha256: string;
-  /** Basename inside the Rattle binary directory (no path separators). */
+  /** Release basename or an mvd/NAME.mvdbin bundle relative to the binary directory. */
   file: string;
 }
 
@@ -74,10 +76,26 @@ function assertValidDigest(digest: string, label: string): string {
 }
 
 function assertSafeFilename(name: string): string {
-  if (!name || name === '.' || name === '..' || !SAFE_FILENAME_RE.test(name)) {
+  if (MVD_BUNDLE_RE.test(name)) return name;
+  if (!name || name === '.' || name === '..' || name.toLowerCase() === 'mvd' || !SAFE_FILENAME_RE.test(name)) {
     throw new RattleIntegrityError(`Unsafe filename in SHA256SUMS manifest: ${JSON.stringify(name)}`);
   }
   return name;
+}
+
+/** Refuse a pre-existing symlink where the release expects a real subdirectory. */
+async function checkMvdDirectory(root: string, create: boolean): Promise<void> {
+  const directory = join(root, 'mvd');
+  if (create) {
+    try {
+      await mkdir(directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+  if (!(await lstat(directory)).isDirectory()) {
+    throw new RattleIntegrityError('Expected a real mvd directory inside the Rattle release');
+  }
 }
 
 function assertAllowedReleaseUrl(releaseUrl: string): string {
@@ -152,6 +170,12 @@ export async function verifyRattleManifest(
     }
     let bytes: Buffer;
     try {
+      if (MVD_BUNDLE_RE.test(file)) {
+        await checkMvdDirectory(root, false);
+        if (!(await lstat(join(root, file))).isFile()) {
+          throw new RattleIntegrityError(`Expected a regular file for ${file}`);
+        }
+      }
       bytes = await readFile(join(root, file));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -238,6 +262,8 @@ export async function installRattleBinaries(options: InstallRattleOptions): Prom
   await mkdir(dirname(destDir), { recursive: true });
   const stagingDir = await mkdtemp(join(dirname(destDir), '.rattle-install-'));
   try {
+    const hasMvd = selectedEntries.some(entry => MVD_BUNDLE_RE.test(entry.file));
+    if (hasMvd) await mkdir(join(stagingDir, 'mvd'));
     const installed: InstallRattleResult['installed'] = [];
     for (const entry of selectedEntries) {
       const bytes = await fetchBytes(fetchFn, `${baseUrl}/${entry.file}`);
@@ -264,6 +290,7 @@ export async function installRattleBinaries(options: InstallRattleOptions): Prom
     }
 
     await mkdir(destDir, { recursive: true });
+    if (hasMvd) await checkMvdDirectory(destDir, true);
     for (const entry of selectedEntries) {
       await rename(join(stagingDir, entry.file), join(destDir, entry.file));
     }

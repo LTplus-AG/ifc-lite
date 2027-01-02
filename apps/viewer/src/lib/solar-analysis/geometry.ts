@@ -4,7 +4,7 @@
 
 
 import { expandTypeNamesToDescendants, getAggregatedChildren, yieldForPaint } from '@ifc-lite/data';
-import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, namedEditsAfterClassChange, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
@@ -40,7 +40,8 @@ function roofReceivers(
       pending.push(id);
       continue;
     }
-    const edited = edits?.getAttributeMutationsForEntity(id).find(m => m.name === 'PredefinedType')?.value;
+    const edited = edits ? namedEditsAfterClassChange(edits.getAttributeMutationsForEntity(id), edits.getEntityTypeMutation?.(id), store.schemaVersion)
+      .find(m => m.name === 'PredefinedType')?.value : undefined;
     const predefined = edited !== undefined
       ? edited.replace(/^\.|\.$/g, '')
       : (store.entities.getPredefinedType?.(id) || resolveEntityPredefinedType(store, id));

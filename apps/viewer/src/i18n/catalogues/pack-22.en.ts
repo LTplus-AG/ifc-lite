@@ -58,7 +58,7 @@ export const pack22En = {
   'comparePanel.panel.loadSecondModel':
     'Load a second model to compare. Open two IFC files (federation), then pick version A and version B here.',
   'comparePanel.panel.backToChangesTitle': 'Back to changes',
-  'comparePanel.panel.topicFor': 'Topic for',
+  'comparePanel.panel.topicFor': 'Issue for',
   'comparePanel.panel.countUnchanged': 'Unchanged',
   // Shared result view (#6925): source, population and coverage lines.
   'comparePanel.result.source': 'Comparison · {scope} scope',
@@ -70,9 +70,9 @@ export const pack22En = {
   // Shared across CompareMatchGroups / CompareResultsList / CompareSuggestions
   'comparePanel.moreNotShown': '+{count} more not shown',
   // BcfFromChange
-  'comparePanel.bcfFromChange.created': 'BCF topic created: “{title}”',
-  'comparePanel.bcfFromChange.openBcf': 'Open BCF',
-  'comparePanel.bcfFromChange.createButton': 'Create BCF topic',
+  'comparePanel.bcfFromChange.created': 'Issue created: “{title}”',
+  'comparePanel.bcfFromChange.openBcf': 'Open issues',
+  'comparePanel.bcfFromChange.createButton': 'Create issue',
   // ChangeDetailView
   'comparePanel.changeDetail.geometryLabel': 'Geometry',
   'comparePanel.changeDetail.dataLabel': 'Data',
@@ -167,7 +167,7 @@ export const pack22En = {
   'compareAnalysis.source.clash': 'Clashes',
   'compareAnalysis.source.validation': 'Validation failures',
   'compareAnalysis.source.list': 'List rows',
-  'compareAnalysis.source.bcf': 'BCF topics',
+  'compareAnalysis.source.bcf': 'Issues',
   'compareAnalysis.status.available': { one: '{count} touched', other: '{count} touched' },
   'compareAnalysis.status.stale': { one: '{count} touched · run before later edits', other: '{count} touched · run before later edits' },
   'compareAnalysis.status.unverified': { one: '{count} touched · not known to be current', other: '{count} touched · not known to be current' },

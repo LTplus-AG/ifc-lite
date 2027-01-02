@@ -1,0 +1,11 @@
+diff --git a/apps/viewer/src/components/viewer/properties/location-map-gate.tsx b/apps/viewer/src/components/viewer/properties/location-map-gate.tsx
+--- a/apps/viewer/src/components/viewer/properties/location-map-gate.tsx
++++ b/apps/viewer/src/components/viewer/properties/location-map-gate.tsx
+@@ -27,6 +27,6 @@
+   const google = useViewerStore(showsGoogleMaps);
+   if (!isFeatureEnabled('privacy.third-party')) return null;
+   // Google Maps may not be shown beside another map.
+-  if (google && !props) return <p className="px-3 py-2 text-2xs text-muted-foreground">{t('cesiumGeo.google.otherMaps')}</p>;
++  if (google) return <p className="px-3 py-2 text-2xs text-muted-foreground">{t('cesiumGeo.google.otherMaps')}</p>;
+   return <Suspense fallback={null}><HostedLocationMap {...props} /></Suspense>;
+ }

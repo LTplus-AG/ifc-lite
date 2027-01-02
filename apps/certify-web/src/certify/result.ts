@@ -7,7 +7,7 @@
 import { DEFAULT_ISSUER, TRUSTED_ISSUERS, verifyReceipt, type CertifyReceipt } from '@ifc-lite/certify-receipt/browser';
 import { certificate, publishedKeys, type Health } from '../api.js';
 import { download, fill, h, tabs } from '../dom.js';
-import { coverageView, facts, verdictBanner } from '../receipt-view.js';
+import { coverageView, facts, reasonsFirst, verdictBanner } from '../receipt-view.js';
 import { steps } from '../signature.js';
 import { diffView } from './diff.js';
 import { findingsView } from './findings.js';
@@ -57,6 +57,8 @@ export function resultView(checked: Checked): HTMLElement {
       }
     },
   }, receipt.verdict === 'pass' ? 'Certificate (PDF)' : 'Report (PDF)');
+  const findings = { name: `Findings (${receipt.findingsTotal})`, build: () => findingsView(receipt, source) };
+  const coverage = { name: 'Coverage', build: () => coverageView(receipt) };
   const headline = h('p', { role: 'status' }, 'Checking the signature.');
   const signature = h('div', { class: 'stack' });
   void verifyHere(checked, signature, headline);
@@ -69,8 +71,7 @@ export function resultView(checked: Checked): HTMLElement {
       h('button', { type: 'button', class: 'ifl-btn ifl-btn--primary', click: () => download(`${base}.receipt.json`, text, 'application/json') }, 'Signed receipt (JSON)'), pdf),
     problem,
     tabs('Details of the result', [
-      { name: `Findings (${receipt.findingsTotal})`, build: () => findingsView(receipt, source) },
-      { name: 'Coverage', build: () => coverageView(receipt) },
+      ...(reasonsFirst(receipt) ? [coverage, findings] : [findings, coverage]),
       { name: 'buildingSMART diff', build: () => diffView(source, health.comparison) },
       {
         name: 'Signature',

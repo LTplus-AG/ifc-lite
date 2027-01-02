@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getAttributeXsdTypes } from '@ifc-lite/data';
+import { getAttributeXsdTypes, recordSchemaOf } from '@ifc-lite/data';
 import { effectiveCreatedRecord, effectiveSourceRecord } from '@ifc-lite/export/step-records';
 import { iterateEffectiveEntityIds, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor, getAttributeNamesForSchema, namedMetadataValue, positionalMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
@@ -87,8 +87,9 @@ export function createStyleEntityReader(
   const decodePositional = mode === 'exported' ? positionalMetadataValue
     : mode === 'copy' ? copyPositionalValue : (value: unknown) => value;
   const view = editor.getMutationView();
-  const version = store.schemaVersion === 'IFC2X3' ? 'IFC2X3'
-    : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';
+  // A model rebuilt from a shared room is IFC5 itself; its records are in the schema of the shared file.
+  const schema = recordSchemaOf(store);
+  const version = schema === 'IFC2X3' ? 'IFC2X3' : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4';
   const snapshot = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(version));
   const extractor = store.source.byteLength > 0 ? new EntityExtractor(store.source) : null;
   const encoder = new TextEncoder();
@@ -121,7 +122,9 @@ export function createStyleEntityReader(
     return evaluated;
   };
   return (id) => {
-    if (!editor.hasEntity(id)) return null;
+    // Only a copy, which leaves its source as it is, reads the records of a room model: they have no STEP bytes to edit.
+    const shared = mode === 'copy' && !editor.hasEntity(id) && !view.isDeleted(id) ? store.sharedFile?.records.get(id) : undefined;
+    if (!shared && !editor.hasEntity(id)) return null;
     const created = view.readNewEntity?.(id) ?? view.getNewEntity(id);
     // @raw-entity-enumeration-ok point lookup for one effective candidate's source attributes
     const ref = created ? undefined : (
@@ -131,7 +134,7 @@ export function createStyleEntityReader(
     const retype = retypeMutation?.newType;
     let named = view.getAttributeMutationsForEntity(id);
     const positional = view.getPositionalMutationsForEntity(id);
-    const type = retype ?? created?.type ?? ref?.type;
+    const type = retype ?? created?.type ?? ref?.type ?? shared?.type;
     // A bare authored 1 can be a factor, while a parsed 1 can be a reference.
     // Let the writer qualify SELECTs before decoding the rendering for recolouring.
     const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
@@ -169,7 +172,8 @@ export function createStyleEntityReader(
       named = named.filter(edit => !declined.has(edit.name));
     }
     const source = ref && extractor ? extractor.extractEntity(ref) : null;
-    const entity = created ? { type: created.type, attributes: created.attributes.map(decodePositional) } : source;
+    const authored = created ?? shared;
+    const entity = authored ? { type: authored.type, attributes: authored.attributes.map(decodePositional) } : source;
     if (!entity) return null;
     return resolveEffectiveEntityRecord(entity, {
       retype,

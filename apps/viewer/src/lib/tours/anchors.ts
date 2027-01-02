@@ -58,7 +58,7 @@ export const TOUR_ANCHORS = {
   clashResults: 'clash-results',
   /** ClashPanel "On select" focus-mode toggle group (result with clashes). */
   clashFocusMode: 'clash-focus-mode',
-  /** ClashPanel "BCF topic" button in the results toolbar (result with clashes). */
+  /** ClashPanel "Issue" button in the results toolbar (result with clashes). */
   clashBcf: 'clash-bcf',
   /** LayersPanel empty-state "Load demo stack" button (only while no stack). */
   layersDemo: 'layers-demo',

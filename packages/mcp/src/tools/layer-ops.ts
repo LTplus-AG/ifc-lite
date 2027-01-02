@@ -15,7 +15,7 @@
 
 import { findCoveringClaim, parseScopeClaims } from '@ifc-lite/extensions';
 import type { ScopeClaim, ScopeOpDescriptor } from '@ifc-lite/extensions';
-import { extractStackState } from '@ifc-lite/merge';
+import { componentKeyForAttribute, extractStackState, type StackState } from '@ifc-lite/merge';
 import { IFCLITE_ATTR } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
@@ -74,7 +74,7 @@ export function assertOpWithinClaims(
   claims: readonly ScopeClaim[],
   rawClaims: readonly string[],
   descriptor: ScopeOpDescriptor,
-  op: DraftOpInput,
+  op: DraftOpInput | { op: 'draft_apply_param_ops'; path: string },
 ): void {
   if (claims.length === 0) return;
   if (findCoveringClaim(claims, descriptor)) return;
@@ -103,8 +103,7 @@ export interface ScopeVerification {
 }
 
 /**
- * Publish-time descriptors from a frozen layer's data nodes (same mapping
- * as the CLI's `deriveScopeOps`):
+ * Write and publish descriptors for every opinion in a layer's data nodes:
  *   - tombstone opinion (`ifclite::deleted`) → model.delete
  *   - path absent from the base stack state  → model.create
  *   - attribute keys on existing entities    → model.mutate:<target>
@@ -125,11 +124,11 @@ export function deriveLayerDescriptors(
       ifcClassOfAttributes(baseClassAttrs) ?? ifcClassOfAttributes(node.attributes);
     const typed = ifcType !== undefined ? { ifcType } : {};
 
-    if (node.attributes?.[IFCLITE_ATTR.DELETED] === true) {
+    // Deletion can share a node with persisted mutations from earlier operations in the batch.
+    const deleting = node.attributes?.[IFCLITE_ATTR.DELETED] === true;
+    if (deleting) {
       out.push({ capability: 'model.delete', path: node.path, ...typed });
-      continue;
-    }
-    if (baseEntity === undefined || baseEntity.deleted) {
+    } else if (baseEntity === undefined || baseEntity.deleted) {
       out.push({ capability: 'model.create', path: node.path, ...typed });
       continue;
     }
@@ -137,16 +136,11 @@ export function deriveLayerDescriptors(
       if (key === IFCLITE_ATTR.DELETED || key.startsWith(IFCLITE_ATTR.DERIVED)) continue;
       out.push({ capability: `model.mutate:${mutationTarget(key)}`, path: node.path, ...typed });
     }
-    // Structural edits are write capabilities too: a delta that only
-    // touches children/inherits must not bypass scope verification. Mirrors
-    // the CLI's `deriveScopeOps` (`layer-publish.ts`) exactly — a layer
-    // published from a source other than `draft_apply_ops` (import, merge)
-    // can carry a pure reparent with no attribute edits at all, and that
-    // must still require `model.mutate:children`/`:inherits` coverage.
-    if (hierarchyChanged(node.children, baseEntity.children)) {
+    // A reparent can change only structural slots and still needs mutation coverage.
+    if (hierarchyChanged(node.children, baseEntity?.children, deleting ? baseState : undefined)) {
       out.push({ capability: 'model.mutate:children', path: node.path, ...typed });
     }
-    if (hierarchyChanged(node.inherits, baseEntity.inherits)) {
+    if (hierarchyChanged(node.inherits, baseEntity?.inherits)) {
       out.push({ capability: 'model.mutate:inherits', path: node.path, ...typed });
     }
   }
@@ -156,15 +150,24 @@ export function deriveLayerDescriptors(
 /** True when a children/inherits delta differs from the base slots. */
 function hierarchyChanged(
   delta: Record<string, string | null> | undefined,
-  base: Map<string, string>,
+  base: Map<string, string> | undefined,
+  deletingChildrenFrom?: StackState,
 ): boolean {
   if (!delta) return false;
   for (const [role, target] of Object.entries(delta)) {
+    const previous = base?.get(role);
     if (target === null) {
-      if (base.has(role)) return true;
-    } else if (base.get(role) !== target) {
+      if (previous === undefined) continue;
+      // Deletion detaches baked outputs so its tombstone cannot hide a shared shape.
+      // Other child removals, replacements and inheritance edits still need their own grant.
+      if (deletingChildrenFrom) {
+        const key = 'ifcxparam::baked';
+        const bake = deletingChildrenFrom.get(previous)?.components.get(componentKeyForAttribute(key))?.[key];
+        if (bake && typeof bake === 'object' && !Array.isArray(bake)) continue;
+      }
       return true;
     }
+    if (previous !== target) return true;
   }
   return false;
 }

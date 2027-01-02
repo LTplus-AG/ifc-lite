@@ -152,6 +152,49 @@ END-ISO-10303-21;
     }
 }
 
+// #14625 companion to #15076: deleting P on #1 and then renaming #11 to R must
+// drop #11 from #1's multi-set relation (typed or bare) while #40 keeps #11 as R.
+#[test]
+fn removing_one_definition_then_renaming_it_retains_the_other_attachment_14625() {
+    for defs in ["IFCPROPERTYSETDEFINITIONSET((#11,#31))", "(#11,#31)"] {
+        let source = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+             #1=IFCWALL('1AAAAAAAAAAAAAAAAAA001',$,'Wall 1',$,$,$,$,$,$);\n\
+             #2=IFCWALL('1AAAAAAAAAAAAAAAAAA002',$,'Wall 2',$,$,$,$,$,$);\n\
+             #10=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);\n\
+             #11=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA011',$,'P',$,(#10));\n\
+             #12=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA012',$,$,$,(#1),{defs});\n\
+             #30=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);\n\
+             #31=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA031',$,'P2',$,(#30));\n\
+             #40=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA040',$,$,$,(#2),#11);\n\
+             ENDSEC;\nEND-ISO-10303-21;\n"
+        );
+        for overlay in ["", r#","setOverlay":{"after":{"entityId":1,"deletedRecordIds":[11]}}"#] {
+            for rename in [
+                r#"{"type":"UPDATE_ATTRIBUTE","entityId":11,"attributeName":"Name","newValue":"R"}"#,
+                r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":11,"attributeName":"@2","newValue":"R"}"#,
+            ] {
+                let log = MutationLog::from_json(&format!(
+                    r#"{{"mutations":[{{"type":"DELETE_PROPERTY_SET","entityId":1,"psetName":"P"{overlay}}},{rename}]}}"#
+                ))
+                .unwrap();
+                let (step, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).unwrap();
+                // A third relation could silently reattach #11 to wall #1.
+                assert_eq!(
+                    step.lines().filter(|line| line.contains("=IFCRELDEFINESBYPROPERTIES(")).count(),
+                    2,
+                    "{step}"
+                );
+                let relation = step.lines().find(|line| line.starts_with("#12=")).unwrap();
+                assert!(relation.ends_with(",(#1),#31);"), "{step}");
+                assert!(step.contains("#40=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA040',$,$,$,(#2),#11);"), "{step}");
+                assert!(step.contains("#11=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA011',$,'R',$,(#10));"), "{step}");
+                assert!(step.contains("#31=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA031',$,'P2',$,(#30));"), "{step}");
+            }
+        }
+    }
+}
+
 #[test]
 fn newly_attached_owner_inherits_untouched_quantities_14625() {
     // The replay base has no quantities on #3. The effective relationship

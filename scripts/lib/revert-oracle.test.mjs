@@ -425,6 +425,9 @@ test('classifyPath: a test-support module that only registers assertions for a t
   // scripts/test-wasm-contract.mjs imports it and nothing else does; editing it
   // changes what that suite asserts, so it must not read as production.
   assert.equal(classifyPath('scripts/lib/shard-refusal-boundary.mjs'), 'test');
+  assert.equal(classifyPath('scripts/lib/prepass-class-boundary.mjs'), 'test');
+  // The workflow runner behind the review-lane tests, held by its directory.
+  assert.equal(classifyPath('scripts/review/test-fixtures/workflow-lane.mjs'), 'test');
   // Only the two source-text gate tests import this one; reverting it as
   // production took both down at load time, an attribution gap (#4536).
   assert.equal(classifyPath('scripts/lib/relocated-gate-source.mjs'), 'test');

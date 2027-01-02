@@ -115,11 +115,11 @@ export const pack25Fr = {
   "spaceMousePanel.driverConnecting": "Connexion au pilote 3Dconnexion…",
   "spaceMousePanel.driverConnected": "Connecté via le pilote 3Dconnexion",
   "spaceMousePanel.driverUnavailable": "Le pilote 3Dconnexion est injoignable, WebHID reste donc utilisé. Vérifiez que 3DxWare 10 est lancé.",
-  'federationSetupControls.saved': 'Configuration de fédération enregistrée.',
-  'federationSetupControls.invalid': 'Fichier de configuration de fédération non valide : {reason}',
+  'federationSetupControls.saved': 'Configuration du projet enregistrée.',
+  'federationSetupControls.invalid': 'Fichier de configuration de projet non valide : {reason}',
   'federationSetupControls.chooseSources': 'Choisir les fichiers source',
   'federationSetupControls.readFailed': 'Lecture impossible. Sélectionnez à nouveau les fichiers.',
-  'federationSetupControls.restoreFailed': 'La restauration de la fédération a échoué. Les modèles déjà chargés restent ouverts. {reason}',
+  'federationSetupControls.restoreFailed': 'La restauration du projet a échoué. Les modèles déjà chargés restent ouverts. {reason}',
   'federationSetupControls.pickSources': 'Configuration chargée avec {count} emplacements de modèle — choisissez maintenant les fichiers source correspondants.',
   'federationSetupControls.result.restored': '{restored}/{total} modèles restaurés',
   'federationSetupControls.result.missing': 'fichiers source manquants : {names}',
@@ -197,11 +197,11 @@ export const pack25Fr = {
     other: '{count} étiquettes de cette règle n’existent plus — la règle ne correspond à rien tant qu’elle n’est pas corrigée.',
   },
   // ---- FederationSetupControls.tsx
-  'federationSetupControls.reopenTitle': 'Rouvrir une configuration de fédération',
+  'federationSetupControls.reopenTitle': 'Rouvrir une configuration de projet',
   'federationSetupControls.reopenDescription':
     'Vérifiez la correspondance entre chaque emplacement de modèle enregistré et vos fichiers locaux avant de restaurer.',
   'federationSetupControls.restoringButton': 'Restauration…',
-  'federationSetupControls.restoreButton': 'Restaurer la fédération',
+  'federationSetupControls.restoreButton': 'Restaurer le projet',
   'federationSetupControls.confidence.content': 'Correspondant',
   'federationSetupControls.confidence.nameSize': 'Correspondant (par nom)',
   'federationSetupControls.confidence.nameOnly': 'Même nom, fichier différent',
@@ -293,6 +293,10 @@ export const pack25Fr = {
   'loadReportPanel.mixedUnitsFirstUnreadable':
     '« {name} » contient des projets dans des unités différentes ({units}), et l’unité du premier projet est illisible. La vue 3D utilise une seule unité pour tout le fichier ; les objets peuvent donc avoir une taille, une position ou une forme incorrecte.',
   'loadReportPanel.unreadableUnit': 'unité illisible',
+  'loadReportPanel.unreadableOwnLength':
+    '« {name} » contient des projets dans des unités différentes, et l’unité de longueur d’au moins un projet est illisible. La vue 3D dessine ce projet en {drawn} ; ses objets peuvent donc avoir une taille et une position incorrectes. Tous les autres projets sont dessinés dans leur propre unité.',
+  'loadReportPanel.unreadableOwnAngle':
+    '« {name} » contient des projets dans des unités différentes, et l’unité d’angle d’au moins un projet est illisible. La vue 3D dessine ce projet en {drawn} ; ses arcs et ses pentes peuvent donc être incorrects. Tous les autres projets sont dessinés dans leur propre unité.',
   // ---- GeometryModeBanner.tsx
   'geometryModeBanner.detailPinRemoved': 'Épingle de détail supprimée',
   'geometryModeBanner.fastEnabled': 'Géométrie rapide activée',
@@ -313,7 +317,6 @@ export const pack25Fr = {
   'entityContextMenu.duplicateDefaultTitle': 'Dupliquer d’une largeur de boîte englobante selon +X (par défaut)',
   'entityContextMenu.duplicateLabel': 'Dupliquer',
   'entityContextMenu.duplicateDirectionLabel': 'Dupliquer dans la direction',
-  'entityContextMenu.frameSelection': 'Cadrer la sélection',
   'entityContextMenu.hide': 'Masquer',
   'entityContextMenu.setBasket': 'Définir la collection',
   'entityContextMenu.addToBasket': 'Ajouter à la collection',

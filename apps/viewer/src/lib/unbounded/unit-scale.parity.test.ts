@@ -83,15 +83,28 @@ describe('units of a streamed file (#14664)', () => {
     }
   });
 
-  it('assumes a metre and a degree as before when a record lies in neither slice, and refuses nothing', () => {
+  it('defers length warnings and refusal until the index resolves a scout gap (#15458)', t => {
+    const warn = t.mock.method(console, 'warn', (..._args: unknown[]) => undefined);
     const length = chain('LENGTHUNIT', 'METRE');
-    const angle = chain('PLANEANGLEUNIT', 'RADIAN');
-    // Each record of the chain but the project, which the next test leaves out.
+    // Leave the project in place and omit each link of its chain in turn.
     for (let gap = 1; gap < length.length; gap++) {
       const without = (records: string[]) => records.filter((_, k) => k !== gap);
       const units = read([], without(length));
-      assert.deepEqual([units.lengthScale, units.lengthUnitRefused], [1, false], length[gap]);
-      assert.equal(read([], without(angle)).planeAngleToRadians, Math.PI / 180, angle[gap]);
+      assert.equal(units.lengthUnitPending, true, length[gap]);
+      assert.equal(warn.mock.callCount(), 0, length[gap]);
+      assert.deepEqual([units.lengthScale, units.lengthUnitRefused, units.unitReports], [1, false, []], length[gap]);
+    }
+    const whole = detectUnitsFromHeadTail(enc.encode(header + length.slice(0, -1).join('\n') + 'ENDSEC;'), new Uint8Array());
+    assert.equal(whole.lengthUnitPending, undefined);
+    assert.equal(whole.lengthUnitRefused, true);
+    assert.equal(whole.unitReports.length, 1);
+    assert.equal(warn.mock.callCount(), 1);
+  });
+
+  it('assumes a degree when an angle record lies in neither slice', () => {
+    const angle = chain('PLANEANGLEUNIT', 'RADIAN');
+    for (let gap = 1; gap < angle.length; gap++) {
+      assert.equal(read([], angle.filter((_, k) => k !== gap)).planeAngleToRadians, Math.PI / 180, angle[gap]);
     }
   });
 
@@ -167,15 +180,22 @@ describe('units of a streamed file (#14664)', () => {
     assert.deepEqual([[project, two, degree], [two, degree]].map(records => read([], records).lengthScale), [1, 1]);
   });
 
-  it('takes the units it can find when the project lies in neither slice', () => {
+  it('keeps units provisional when the project lies in neither slice (#15458)', () => {
+    assert.equal(read([], []).lengthUnitPending, true);
     const length = chain('LENGTHUNIT', 'METRE');
     const assigned = read([], length.slice(1));
+    assert.equal(assigned.lengthUnitPending, true);
     // It cannot know that the project has no angle unit.
     assert.deepEqual([assigned.lengthScale, assigned.planeAngleToRadians], [8, Math.PI / 180]);
     const zero = [...length.slice(1, 3), '#4=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#80);', length.at(-1)!];
-    assert.equal(read([], zero).lengthUnitRefused, true);
+    const pending = read([], zero);
+    assert.equal(pending.lengthUnitPending, true);
+    assert.equal(pending.lengthUnitRefused, false);
+    const whole = (records: string[]) => detectUnitsFromHeadTail(enc.encode(header + records.join('\n') + 'ENDSEC;'), new Uint8Array());
+    assert.equal(whole(zero).lengthUnitPending, undefined);
+    assert.equal(whole(zero).lengthUnitRefused, true);
     // A unit that nothing assigns may be that of one property.
-    assert.equal(read([], zero.slice(1)).lengthUnitRefused, false);
+    assert.equal(whole(zero.slice(1)).lengthUnitRefused, false);
   });
 
   it('knows that a project without an angle unit uses the radian once it has seen all of its units', () => {
@@ -193,8 +213,9 @@ describe('units of a streamed file (#14664)', () => {
       "#1=IFCPROJECT($,$,$,$,$,$,$,$,#2);#2=IFCUNITASSIGNMENT((#70,#3,#5));",
       '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);', '#5=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);',
     ];
-    const { lengthScale, planeAngleToRadians, lengthUnitRefused } = read([], units);
+    const { lengthScale, planeAngleToRadians, lengthUnitRefused, lengthUnitPending } = read([], units);
     assert.deepEqual([lengthScale, planeAngleToRadians, lengthUnitRefused], [0.001, 1, false]);
+    assert.equal(lengthUnitPending, true, '#15458 the unread #70 may be the first length unit');
   });
 
   it('never draws in a product that overflows or rounds to zero: a length is refused, an angle unit skipped', () => {

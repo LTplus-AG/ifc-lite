@@ -55,7 +55,7 @@ export class GeometryCompressionSession {
       const id = ++this.nextId;
       this.pending.set(id, { length, inflate, resolve, reject });
       try {
-        this.start().postMessage(inflate ? { id, op: 'inflate', buffer } : { id, buffer }, [buffer]);
+        this.start().postMessage(inflate ? { id, op: 'inflate', buffer, rawLength: length } : { id, buffer }, [buffer]);
       } catch (error) {
         this.fail(error instanceof Error ? error : new Error(String(error)));
       }

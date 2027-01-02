@@ -32,7 +32,7 @@
 import { columnValueToCsv } from './export.js';
 import type { ScheduleColumn } from './schedule-columns.js';
 import type { SubtotalPlan, SubtotalRowData } from './schedule-aggregate.js';
-import { subtotalCells } from './schedule-render.js';
+import { subtotalCells, subtotalColumnIndex } from './schedule-render.js';
 import type { ScheduleRow } from './schedule-render.js';
 
 /** Escape one cell's text for HTML text content (and safe inside a quoted attribute). */
@@ -91,16 +91,17 @@ export function renderScheduleHtml(columns: ScheduleColumn[], rows: ScheduleRow[
  * produces.
  */
 export function renderScheduleHtmlWithSubtotals(columns: ScheduleColumn[], plan: SubtotalPlan): string {
+  const indices = subtotalColumnIndex(columns);
   const bodyRows: string[] = [];
   const subtotalClass = (data: SubtotalRowData) => (data.kind === 'total' ? 'total' : 'subtotal');
   if (plan.groups.length > 0) {
     for (const group of plan.groups) {
       for (const row of group.rows) bodyRows.push(tr(row));
-      bodyRows.push(tr(subtotalCells(columns, group.subtotal), subtotalClass(group.subtotal)));
+      bodyRows.push(tr(subtotalCells(columns, group.subtotal, indices), subtotalClass(group.subtotal)));
     }
   } else {
     for (const row of plan.rows) bodyRows.push(tr(row));
   }
-  bodyRows.push(tr(subtotalCells(columns, plan.total), subtotalClass(plan.total)));
+  bodyRows.push(tr(subtotalCells(columns, plan.total, indices), subtotalClass(plan.total)));
   return documentShell(columns, bodyRows);
 }

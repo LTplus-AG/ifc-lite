@@ -14,6 +14,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { TOUR_ANCHORS } from '../anchors';
 import { ensureTourModel, loadDemoProject } from '../demo-kit';
 import { EVENT_CAMERA_INTERACTED } from '../events';
+import { WELCOME_TOUR_VERSION } from '../tour-meta';
 import type { TourDefinition, ViewerStoreApi } from '../types';
 
 /**
@@ -70,7 +71,7 @@ export const WELCOME_TOUR: TourDefinition = {
   description: 'Load a model, look around, and read BIM data. The core loop in about two minutes.',
   minutes: 2,
   // 2: right-drag became fly navigation (#4864); completed users see the new orbit step.
-  version: 2,
+  version: WELCOME_TOUR_VERSION,
   // The element the user selects in "Select an element" (and any storey they
   // focus) is their outcome: a normal finish keeps it instead of restoring
   // the pre-tour selection. The tour's OWN auto-selection is still dropped

@@ -190,7 +190,7 @@ impl<'a> Sampler<'a> {
             found.push(self.descend(target, seed));
         }
         found.retain(|d| d.distance <= reach.off);
-        found.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        crate::stable_sort_by(&mut found, |a, b| a.distance.total_cmp(&b.distance));
         let Some(best) = found.first() else { return Inversion::Off };
         let near = reach.on.max(4.0 * best.distance);
         let rivals: Vec<&Descent> = found[1..].iter().filter(|d| d.distance <= near && self.apart(target, best, d, reach.on)).collect();

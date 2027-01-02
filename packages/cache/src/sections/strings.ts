@@ -88,6 +88,11 @@ export function readStrings(reader: BufferReader): StringTable {
       `Corrupt cache StringTable: first offset is ${offsets[0]}, expected 0`,
     );
   }
+  if (count > 0 && offsets[1] !== 0) {
+    throw new Error(
+      `Corrupt cache StringTable: slot 0 must be empty string (offset[1]=${offsets[1]})`,
+    );
+  }
   for (let i = 0; i < count; i++) {
     if (offsets[i] > offsets[i + 1]) {
       throw new Error(

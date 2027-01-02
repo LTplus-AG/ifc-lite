@@ -12,7 +12,33 @@ const DropdownMenu = DropdownMenuPrimitive.Root;
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 const DropdownMenuGroup = DropdownMenuPrimitive.Group;
 const DropdownMenuPortal = DropdownMenuPrimitive.Portal;
-const DropdownMenuSub = DropdownMenuPrimitive.Sub;
+/** How long a submenu stays after the pointer has left its row for another one. */
+const SUB_CLOSE_DELAY_MS = 400;
+
+const KeepSubOpen = React.createContext<() => void>(() => {});
+
+/**
+ * A submenu that waits a moment before it closes. Radix closes it as soon as
+ * the pointer has crossed other rows for 300 ms, which a slow diagonal move
+ * towards a row of the submenu does; arriving there, by pointer or by arrow
+ * key, keeps it open.
+ */
+function DropdownMenuSub({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = React.useState(false);
+  const closing = React.useRef<number | undefined>(undefined);
+  const keepOpen = React.useCallback(() => window.clearTimeout(closing.current), []);
+  const onOpenChange = (next: boolean) => {
+    keepOpen();
+    if (next) setOpen(true);
+    else closing.current = window.setTimeout(() => setOpen(false), SUB_CLOSE_DELAY_MS);
+  };
+  return (
+    <KeepSubOpen.Provider value={keepOpen}>
+      <DropdownMenuPrimitive.Sub open={open} onOpenChange={onOpenChange}>{children}</DropdownMenuPrimitive.Sub>
+    </KeepSubOpen.Provider>
+  );
+}
+
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
 
 const DropdownMenuSubTrigger = React.forwardRef<
@@ -58,17 +84,22 @@ const MENU_BODY_FIT =
 const DropdownMenuSubContent = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>
->(({ className, ...props }, ref) => (
-  <DropdownMenuPrimitive.SubContent
-    ref={ref}
-    className={cn(
-      MENU_BODY_FIT,
-      'z-50 min-w-[8rem] border border-line-strong bg-popover p-1 text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
-      className
-    )}
-    {...props}
-  />
-));
+>(({ className, onPointerMove, onFocus, ...props }, ref) => {
+  const keepOpen = React.useContext(KeepSubOpen);
+  return (
+    <DropdownMenuPrimitive.SubContent
+      ref={ref}
+      onPointerMove={(event) => { onPointerMove?.(event); keepOpen(); }}
+      onFocus={(event) => { onFocus?.(event); keepOpen(); }}
+      className={cn(
+        MENU_BODY_FIT,
+        'z-50 min-w-[8rem] border border-line-strong bg-popover p-1 text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+        className
+      )}
+      {...props}
+    />
+  );
+});
 DropdownMenuSubContent.displayName = DropdownMenuPrimitive.SubContent.displayName;
 
 const DropdownMenuContent = React.forwardRef<

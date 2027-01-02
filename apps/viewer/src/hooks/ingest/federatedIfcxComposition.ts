@@ -12,9 +12,11 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import type { ParametricScene } from '@ifc-lite/ifcx';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toast } from '../../components/ui/toast.js';
 import { layerStackEntry } from '../../lib/layers/stack.js';
+import { loadedSources } from '../../lib/param-draft/loaded-source.js';
 import { useViewerStore } from '../../store/index.js';
 import type { LayerStackEntry } from '../../store/slices/layerStackSlice.js';
 import { withIfcxParamEvaluation } from './ifcxParamEvaluation.js';
@@ -24,6 +26,8 @@ import { ifcxLoadProgress, ifcxViewerPayload, type ViewerModelPayload } from './
 export interface IfcxDataStore extends IfcDataStore {
   schemaVersion: 'IFC5';
   productPaths?: ReadonlyMap<string, number>;
+  /** The parametric occurrences of the file, for the parameter panel. */
+  parametric?: ParametricScene;
   /** Original buffers for re-composition when adding overlays */
   _federatedBuffers?: Array<{ buffer: ArrayBuffer; name: string }>;
 }
@@ -53,7 +57,9 @@ export async function composeIfcxViewerModel(
   const payload = ifcxViewerPayload(result, inputs[0].buffer, { allowEmptyGeometry: true });
   // getLayers() is strongest-first.
   const composed = result.layerStack.getLayers();
-  return { ...payload, layerStack: [...composed].reverse().map((layer) => layerStackEntry(layer)) };
+  const layerStack = [...composed].reverse().map((layer) => layerStackEntry(layer));
+  loadedSources.set(payload.dataStore, { kind: 'stack', files: layerStack.map(entry => entry.file) });
+  return { ...payload, layerStack };
 }
 
 /**

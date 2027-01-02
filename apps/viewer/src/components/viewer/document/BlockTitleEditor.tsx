@@ -5,6 +5,7 @@
 import { chartFontScale } from '@ifc-lite/charts';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
+import { PRINT_INK, PRINT_PAPER } from '@/lib/print-colors';
 import { BLOCK_TITLE_SIZE_DEFAULT, BLOCK_TITLE_SIZE_MAX, BLOCK_TITLE_SIZE_MIN, blockTitleContrast, blockTitleStyle, type BlockTitle } from '@/lib/document/block-title';
 import { blockScale } from '@/lib/document/types';
 import { ClampedNumberInput, field } from './BlockEditor.parts';
@@ -37,10 +38,10 @@ export function BlockTitleEditor<T extends BlockTitle>({ block, onChange, placeh
           onCommit={(titleFontSize) => onChange({ ...block, titleFontSize })} />
       </label>
       <OptionalColorPicker label={t('document.block.titleTextColorLabel')} resetLabel={t('document.block.titleTextColorReset')}
-        value={block.titleTextColor} defaultValue={style.textColor ?? '#000000'}
+        value={block.titleTextColor} defaultValue={style.textColor ?? PRINT_INK}
         onChange={(titleTextColor) => onChange({ ...block, titleTextColor })} />
       <OptionalColorPicker label={t('document.block.titleBackgroundColorLabel')} resetLabel={t('document.block.titleBackgroundColorReset')}
-        value={block.titleBackgroundColor} defaultValue="#ffffff"
+        value={block.titleBackgroundColor} defaultValue={PRINT_PAPER}
         onChange={(titleBackgroundColor) => onChange({ ...block, titleBackgroundColor })} />
     </div>
     {contrast.ratio < contrast.minimum && <output className="block text-xs text-warn" data-block-title-contrast>

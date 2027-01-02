@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { useInlineCommandDemand, usePublishInlineCommands } from './inline-command-source';
 import { photorealRequested, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 import { registerAgentCommandHost } from '@/lib/agent-bridge/command-host';
 import { useAgentBridgeState } from '@/lib/agent-bridge/state';
@@ -16,6 +17,7 @@ import { usePersistentToolHosts } from './PersistentToolHosts';
  *  halves (#4918 slice 3) — this file is search/keyboard/rendering only. */
 
 import { useContext, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useMountedRef } from '@/hooks/useMountedRef';
 import { useChanged } from '@/hooks/useChanged';
 import { Dialog, DialogClose, DialogContent } from '@/components/ui/dialog';
 import { PaletteLauncherContext } from './command-palette-launcher';
@@ -33,7 +35,7 @@ import { useWebGPU } from '@/hooks/useWebGPU';
 import type { SurfaceCommandContext } from './surface-command-types';
 import { useViewerStore } from '@/store';
 import { liftStartFold } from './welcome/useEmptyStartFold';
-import { useTranslation, type TranslationKey } from '@/i18n';
+import { useTranslation } from '@/i18n';
 import { useSandbox } from '@/hooks/useSandbox';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
 import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
@@ -48,8 +50,9 @@ import { DynamicPaletteOption, RegisteredPaletteOption, registeredPaletteId } fr
 import { useExtensionDockDestinations } from '@/components/extensions/useExtensionDockDestinations';
 import { useExportRunner } from './useExportRunner';
 import {
-  type Command,
+  CATEGORY_LABEL_KEY,
   type Category,
+  type Command,
   type FlatItem,
   browseCommands,
   searchCommands,
@@ -63,22 +66,6 @@ function activateRightPanel(panel: RightPanel) {
   liftStartFold('right');
   useViewerStore.getState().openPanelInHome(panel, 'palette');
 }
-
-/** Category header text, browse mode (#4918 slice 3). Exhaustive by type: a
- *  new `Category` value doesn't compile until it has a translation key. */
-const CATEGORY_LABEL_KEY: Record<Category, TranslationKey> = {
-  Recent: 'commandPalette.category.recent',
-  File: 'commandPalette.category.file',
-  View: 'commandPalette.category.view',
-  Tools: 'commandPalette.category.tools',
-  Visibility: 'commandPalette.category.visibility',
-  Panels: 'commandPalette.category.panels',
-  Export: 'commandPalette.category.export',
-  Automation: 'commandPalette.category.automation',
-  Preferences: 'commandPalette.category.preferences',
-  Extensions: 'commandPalette.category.extensions',
-  Learn: 'commandPalette.category.learn',
-};
 
 /** Reveal the bottom destination; repeated invocation keeps its body open. */
 function activateBottomPanel(panel: BottomPanelId) {
@@ -98,10 +85,10 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuery = '' }: CommandPaletteProps) {
+  const inline = useInlineCommandDemand() && !open;
   const agentActive = useAgentBridgeState().status.kind === 'connected';
   const hostLauncher = useContext(PaletteLauncherContext);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const mounted = useMountedRef();
   const [query, setQuery] = useState(initialQuery);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const listId = useId();
@@ -159,7 +146,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   const copyClipboard = useSyncExternalStore(subscribeCopyClipboard, readCopyClipboard, readCopyClipboard);
   const historyDenial = useTransientMutationDenialReason();
   const prerequisites = useViewerStore(useShallow(s =>
-    open || agentActive ? { ...palettePrerequisites(s), historyDenial } : null,
+    open || agentActive || inline ? { ...palettePrerequisites(s), historyDenial } : null,
   ));
   const collabRole = prerequisites?.role ?? null;
   const canEditInSession = collabRole === null || collabRole === 'editor' || collabRole === 'admin';
@@ -170,7 +157,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   const { runExport, dialog: exportDialog, extensionExporters } = useExportRunner();
 
   // ── Command definitions ── (data table: `commandPaletteCommands.ts`)
-  const commands = useMemo<Command[]>(() => !open && !agentActive ? [] : [...buildCommandPaletteCommands({
+  const commands = useMemo<Command[]>(() => !open && !agentActive && !inline ? [] : [...buildCommandPaletteCommands({
     execute,
     surfaceContext: { ...toolHosts, ...surfaceContext,
       openBulkProperties: (surfaceContext?.openBulkProperties ?? toolHosts.openBulkProperties)
@@ -194,7 +181,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     runExport,
     extensionExporters,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the availability checks read these hosts, stores and the catalogue live, so each one marks a possible change
-  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, renderStatus, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, revision]);
+  }), ...dockDestinations.commands], [open, agentActive, inline, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, renderStatus, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, revision]);
   useLayoutEffect(() => {
     if (!agentActive) return;
     return registerAgentCommandHost(() => commands);
@@ -257,6 +244,13 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
       cmd.action();
       return true;
     };
+    if (inline) {
+      // No dialog to close. File pickers still need the original user gesture.
+      paletteLauncher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      useViewerStore.getState().resetSearch();
+      activate();
+      return;
+    }
     // The destination takes focus only after Radix releases its closing scope.
     // A frame callback alone does not order its delayed close-focus timer.
     closeFocusAction.current = cmd.id === 'search:inline' || cmd.id === 'elements:entity-actions' ? activate : null;
@@ -265,7 +259,8 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     // File picker activation stays in the trusted event stack.
     if (cmd.immediate) activate();
     else requestAnimationFrame(activate);
-  }, [onOpenChange, t]);
+  }, [inline, mounted, onOpenChange, t]);
+  usePublishInlineCommands(inline, commands, runCommand);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Enter confirms an IME candidate, not a command (#8946). keyCode 229

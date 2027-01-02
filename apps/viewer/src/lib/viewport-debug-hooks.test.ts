@@ -59,3 +59,29 @@ it('only the frame rig can request immediate pipeline validation before loading 
   clearViewportDebugHooks();
   assert.equal(host.__ifc_lite_prepare_frame_pipelines__, undefined);
 });
+
+it('reports the grid line vertices apart from the annotation lines until teardown (#14634)', (t) => {
+  const renderer = new Renderer(document.createElement('canvas'));
+  t.after(() => { clearViewportDebugHooks(); renderer.destroy(); });
+  const host = globalThis as {
+    __ifc_lite_annotation_line_vertices__?: () => number;
+    __ifc_lite_grid_line_vertices__?: () => number;
+  };
+  type Visibility = Parameters<typeof installViewportDebugHooks>[1];
+  const install: (renderer: Renderer, visibility: Visibility, annotation: () => number, grid?: () => number) => void = installViewportDebugHooks;
+  const visibility: Visibility = () => ({ hiddenIds: new Set<number>(), isolatedIds: null });
+
+  let gridVertices = 0;
+  install(renderer, visibility, () => 2, () => gridVertices);
+  assert.equal(host.__ifc_lite_grid_line_vertices__?.(), 0, 'no grid line is uploaded yet');
+  gridVertices = 4;
+  assert.equal(host.__ifc_lite_grid_line_vertices__?.(), 4, 'the hook reads the live count');
+  gridVertices = 0;
+  assert.equal(host.__ifc_lite_grid_line_vertices__?.(), 0, 'a hidden or empty grid drops back to none');
+  assert.equal(host.__ifc_lite_annotation_line_vertices__?.(), 2, 'annotation lines keep their own count');
+
+  clearViewportDebugHooks();
+  assert.equal('__ifc_lite_grid_line_vertices__' in host, false, 'teardown removes the hook');
+  install(renderer, visibility, () => 2);
+  assert.equal(host.__ifc_lite_grid_line_vertices__?.(), 0, 'a host without a grid count reports none');
+});

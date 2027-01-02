@@ -25,25 +25,32 @@ The viewer enforces three things for every extension:
 
 1. Open the viewer.
 2. Open the **Command Palette** (`Ctrl+K` / `Cmd+K`) and run **"Extensions"** — the Extensions panel docks on the right.
-3. Drag a `.iflx` file onto the panel (or click **Import**).
+3. Click **Import** and choose the `.iflx` file, or drag it onto the **Installed** tab’s list area.
 4. The **Capability Review** dialog opens:
 
     - The header shows the overall risk tier (green / yellow / red).
     - Each requested capability has a per-row description and risk badge.
     - Uncheck any capability you don't want to grant — the extension still installs, but methods that need the denied capability will fail loudly at runtime.
     - Click **Source** to read the bundle's code before approving.
-    - Red-tier capabilities require typing `approve` as friction.
+    - If you keep a red-tier capability checked, type `approve` to confirm.
 
-5. Click **Install**. The extension's contributions register immediately; commands appear in the Command Palette under the extension's name.
+5. Click **Install**. Under **Installed**, check the extension ID, version
+   and enabled switch. To try the [starter bundle](extension-authoring.md#quick-start),
+   find `com.example.my-tool` and choose **Run tests**. The starter checks
+   that the command returns `hello` without changing the model.
 
-!!! tip "Upgrade vs. fresh install"
-    If the bundle id matches one you already have installed, the review screen shows a **Capability changes since v1.x.y** banner highlighting newly-requested or dropped capabilities — re-consent only kicks in for new red-tier grants.
+!!! tip "Review grants again when updating"
+    When the bundle ID matches an installed extension, the review compares
+    the new requests with your previous **grants**. A capability you declined
+    before can appear as new. The checkboxes start selected, so uncheck any
+    permissions you still want to withhold. Confirmation depends on which
+    red-tier permissions remain selected, including ones you granted before.
 
 ### Run an extension command
 
 Any way you'd run a built-in command works for extensions:
 
-- **Command Palette** (`Ctrl+K`) → type the command title
+- **Command Palette** (`Ctrl+K` / `Cmd+K`) → search by command title, command ID or extension ID. Check the extension ID in the result before running it.
 - **Toolbar** — if the extension contributes a `toolbar.right` button it sits next to the built-in tools
 - **Keybinding** — if the extension declares one
 - **Context menu** — right-click on an entity / canvas surfaces contributed items the extension declared with a matching `when` clause
@@ -58,8 +65,8 @@ In the Extensions panel each row has:
 
 | Control | What it does |
 |---------|-------------|
-| ![fork] Fork | Seed the chat with the bundle's manifest + source as an editing prompt (see [Authoring](extension-authoring.md#forking-an-existing-extension)) |
-| ![tests] Run tests | Execute every test in `manifest.tests` against the bundle |
+| ![fork] Fork | Open the bundle in chat for [editing](extension-authoring.md#forking-an-existing-extension). Requires AI chat and an enabled extension. |
+| ![tests] Run tests | Run the enabled extension’s declared tests. The button is disabled while tests run. |
 | Switch | Enable / disable without uninstalling — the bundle stays on disk, contributions register on enable |
 | ![trash] Trash | Uninstall — removes the bundle bytes, the install record, and revokes all grants |
 
@@ -73,7 +80,7 @@ Four tabs across the header. **Ideas** appears only when the viewer's AI chat is
 
 === "Installed"
 
-    The default view — every installed extension as a row. Lists granted capabilities (collapsed to 4 with an overflow count), install date, and the four per-row controls above.
+    Check **Unavailable extension placements** above the list for any controls the viewer cannot display. Each installed row shows the ID, version, installation date, grant count and up to four granted capabilities.
 
 === "Ideas"
 
@@ -150,10 +157,20 @@ https://your-viewer.example.com/?safe=1
 ## Troubleshooting
 
 ??? question "An extension doesn't appear after install"
-    Refresh the page. The install hot-registers contributions but a few slot types (status bar items, dock panels) only mount on the next render pass.
+    Open **Extensions → Installed** and check the ID and enabled switch.
+    If a button is missing, look under **Unavailable extension placements**
+    for its slot and reason. For example, the viewer renders `toolbar.right`
+    but leaves `toolbar.left` and `toolbar.center` unavailable. Search for
+    the command in the palette by extension ID. If you own the bundle,
+    [choose a supported placement](extension-authoring.md#contribution-slots)
+    and repack it.
 
 ??? question "A command throws `CapabilityDeniedError`"
-    The extension is calling a method that requires a capability you denied during install. Open the Extensions panel, click the row's Audit entry, and re-install with the capability granted — or read the source first to decide whether the call is reasonable.
+    Review the extension's grants under **Installed**. Use **Import** with
+    the same bundle to inspect **Source** and the requested permissions.
+    If you trust the operation, select the required permission and install
+    again. If the bundle never requested that permission, ask the author
+    for an updated bundle. You can disable the extension in the meantime.
 
 ??? question "Tests fail with `Referenced file "src/foo.js" not found in bundle.`"
     The manifest declares an entry that isn't packed into the `.iflx`. If you authored the bundle, run `ifc-lite ext validate <bundle-dir>` to catch this before packing.

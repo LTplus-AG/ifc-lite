@@ -10,15 +10,14 @@ import {
 } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
+import { effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
 import { entityOwnership } from '@/utils/entity-ownership';
 import type { NodeType } from './types';
 
 function collectDescendantSpaceElements(
   spatialNode: SpatialNode,
-  dataStore: IfcDataStore,
   cache: Map<number, Set<number>>,
-  view?: MutablePropertyView | null,
+  membersOf: (id: number) => number[],
 ): Set<number> {
   const cached = cache.get(spatialNode.expressId);
   if (cached) return cached;
@@ -26,11 +25,11 @@ function collectDescendantSpaceElements(
   const elementIds = new Set<number>();
   for (const child of spatialNode.children ?? []) {
     if (isSpaceLikeSpatialType(child.type)) {
-      for (const elementId of effectiveSpatialMembers(dataStore, view, child.expressId)) {
+      for (const elementId of membersOf(child.expressId)) {
         elementIds.add(elementId);
       }
     }
-    for (const elementId of collectDescendantSpaceElements(child, dataStore, cache, view)) {
+    for (const elementId of collectDescendantSpaceElements(child, cache, membersOf)) {
       elementIds.add(elementId);
     }
   }
@@ -59,8 +58,9 @@ export function getSpatialNodeElements(
   nodeType: NodeType,
   descendantSpaceCache: Map<number, Set<number>>,
   view?: MutablePropertyView | null,
+  membersOf = effectiveSpatialMembersReader(dataStore, view),
 ): number[] {
-  const elements = directSpatialElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view);
+  const elements = directSpatialElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view, membersOf);
   if (!elements.length || !spatialNode.children?.length) return elements;
   // A contained room retyped to a product already has a row of its own (#14441).
   const containers = new Set(spatialNode.children.map((child) => child.expressId));
@@ -78,25 +78,25 @@ export function directSpatialElements(
   nodeType: NodeType,
   descendantSpaceCache: Map<number, Set<number>>,
   view?: MutablePropertyView | null,
+  membersOf = effectiveSpatialMembersReader(dataStore, view),
 ): number[] {
   if (isSpaceLikeSpatialType(spatialNode.type)) {
-    return effectiveSpatialMembers(dataStore, view, spatialNode.expressId);
+    return membersOf(spatialNode.expressId);
   }
   if (!isStoreyLikeSpatialType(spatialNode.type)) {
     if (!isSpatialStructureType(spatialNode.type)) return [];
     const members = view?.hasPendingChanges()
-      ? effectiveSpatialMembers(dataStore, view, spatialNode.expressId)
+      ? membersOf(spatialNode.expressId)
       : spatialNode.elements || [];
     return members.filter(entityOwnership(dataStore, view));
   }
   if (nodeType !== 'IfcBuildingStorey') return [];
 
-  const storeyElements = effectiveSpatialMembers(dataStore, view, spatialNode.expressId);
+  const storeyElements = membersOf(spatialNode.expressId);
   const descendantSpaceElements = collectDescendantSpaceElements(
     spatialNode,
-    dataStore,
     descendantSpaceCache,
-    view,
+    membersOf,
   );
   return storeyElements.filter((elementId) => !descendantSpaceElements.has(elementId));
 }

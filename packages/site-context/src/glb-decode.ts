@@ -28,6 +28,8 @@ import { finiteTriplet, readFrameJson, SiteContextFormatError } from './glb-fram
 import { validateMeshBudget } from './glb-mesh-budget.js';
 export { SiteContextFormatError } from './glb-frame.js';
 
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
 export function readContextGlb<T extends GltfContainerJson>(bytes: Uint8Array, validateJson: (value: unknown) => T): { json: T; bin: Uint8Array | null } {
   if (bytes.byteLength < 20) throw new SiteContextFormatError('too short to be a GLB');
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -47,7 +49,7 @@ export function readContextGlb<T extends GltfContainerJson>(bytes: Uint8Array, v
       if (json || at !== 12) throw new SiteContextFormatError('GLB must have exactly one leading JSON chunk');
       let parsed: unknown;
       try {
-        parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+        parsed = JSON.parse(utf8Decoder.decode(body));
       } catch (error) {
         throw new SiteContextFormatError(`invalid GLB JSON: ${String(error)}`);
       }
@@ -91,15 +93,20 @@ function readAccessor<T extends Float32Array | Uint32Array>(json: GltfContainerJ
   return (kind === 'f32' ? new Float32Array(slice.buffer) : new Uint32Array(slice.buffer)) as T;
 }
 
-/** glTF (east, up, −north) → site frame (east, north, up). Exact. */
-function fromGltfAxes(src: Float32Array): Float32Array {
-  const out = new Float32Array(src.length);
-  for (let i = 0; i < src.length; i += 3) {
-    out[i] = src[i];
-    out[i + 1] = -src[i + 2];
-    out[i + 2] = src[i + 1];
+/** glTF (east, up, −north) → site frame (east, north, up) in place on a freshly owned buffer. Exact. */
+function fromGltfAxesInPlace(arr: Float32Array): Float32Array {
+  for (let i = 0; i < arr.length; i += 3) {
+    const y = arr[i + 1];
+    arr[i + 1] = -arr[i + 2];
+    arr[i + 2] = y;
   }
-  return out;
+  return arr;
+}
+
+function assertAllFinite(values: Float32Array, index: number): void {
+  for (let i = 0; i < values.length; i++) {
+    if (!Number.isFinite(values[i])) throw new SiteContextFormatError(`mesh ${index}: nonfinite attribute`);
+  }
 }
 
 function readMesh(json: GltfContainerJson, bin: Uint8Array | null, index: number): SiteContextMesh {
@@ -107,20 +114,24 @@ function readMesh(json: GltfContainerJson, bin: Uint8Array | null, index: number
   const prim = gltfMesh?.primitives[0];
   if (!prim) throw new SiteContextFormatError(`mesh ${index} has no primitive`);
   const mesh: SiteContextMesh = {
-    positions: fromGltfAxes(readAccessor<Float32Array>(json, bin, prim.attributes.POSITION, 'f32', 'VEC3')),
-    normals: fromGltfAxes(readAccessor<Float32Array>(json, bin, prim.attributes.NORMAL, 'f32', 'VEC3')),
+    positions: fromGltfAxesInPlace(readAccessor<Float32Array>(json, bin, prim.attributes.POSITION, 'f32', 'VEC3')),
+    normals: fromGltfAxesInPlace(readAccessor<Float32Array>(json, bin, prim.attributes.NORMAL, 'f32', 'VEC3')),
     indices: readAccessor<Uint32Array>(json, bin, prim.indices, 'u32', 'SCALAR'),
   };
   if (prim.attributes.TEXCOORD_0 !== undefined) mesh.uvs = readAccessor<Float32Array>(json, bin, prim.attributes.TEXCOORD_0, 'f32', 'VEC2');
   const vertices = mesh.positions.length / 3;
-  for (const values of [mesh.positions, mesh.normals, ...(mesh.uvs ? [mesh.uvs] : [])]) {
-    for (const value of values) if (!Number.isFinite(value)) throw new SiteContextFormatError(`mesh ${index}: nonfinite attribute`);
-  }
+  assertAllFinite(mesh.positions, index);
+  assertAllFinite(mesh.normals, index);
+  if (mesh.uvs) assertAllFinite(mesh.uvs, index);
   if (mesh.normals.length !== mesh.positions.length || (mesh.uvs && mesh.uvs.length / 2 !== vertices)) {
     throw new SiteContextFormatError(`mesh ${index}: attribute counts differ`);
   }
   if (mesh.indices.length % 3 !== 0) throw new SiteContextFormatError(`mesh ${index}: ${mesh.indices.length} indices is not whole triangles`);
-  for (const i of mesh.indices) if (i >= vertices) throw new SiteContextFormatError(`mesh ${index}: index ${i} is past its ${vertices} vertices`);
+  const indices = mesh.indices;
+  for (let i = 0; i < indices.length; i++) {
+    const v = indices[i];
+    if (v >= vertices) throw new SiteContextFormatError(`mesh ${index}: index ${v} is past its ${vertices} vertices`);
+  }
   const parts = gltfMesh?.extras?.[EXTRAS_KEY]?.parts;
   if (parts) {
     let next = 0;

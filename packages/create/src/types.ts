@@ -5,7 +5,7 @@
 /**
  * Types for IFC creation from scratch.
  *
- * All coordinate values are in metres. All angles are in radians.
+ * IfcCreator takes coordinates in project units (metres by default). Angles are in radians.
  * Uses IFC PascalCase names per AGENTS.md.
  */
 
@@ -112,8 +112,10 @@ export type QuantityKind = 'IfcQuantityLength' | 'IfcQuantityArea' | 'IfcQuantit
 export interface QuantityDef {
   Name: string;
   /**
-   * A finite number. An IfcQuantityCount can have a fraction in IFC2X3 and IFC4;
-   * IFC4X3 allows whole numbers only, so a fraction is refused there.
+   * A finite number. A physical quantity must be at least 0; only the
+   * dimensionless IFC4X3 IfcQuantityNumber may be negative.
+   * An IfcQuantityCount can have a fraction in IFC2X3 and IFC4; IFC4X3 allows
+   * whole numbers only, so a fraction is refused there.
    */
   Value: number;
   Kind: QuantityKind;
@@ -133,7 +135,7 @@ export interface QuantitySetDef {
 export interface MaterialLayerDef {
   /** Material name for this layer */
   Name: string;
-  /** Layer thickness in metres */
+  /** Layer thickness in project length units */
   Thickness: number;
   /** Category (e.g. 'Structural', 'Insulation', 'Finish') */
   Category?: string;
@@ -160,7 +162,7 @@ export interface ProjectParams {
   Name?: string;
   Description?: string;
   Schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3';
-  /** Length unit: 'METRE' (default), 'MILLIMETRE', 'FOOT' */
+  /** Unit for coordinates and lengths. Use 'METRE' (default), 'MILLIMETRE' or 'FOOT'. */
   LengthUnit?: string;
   /**
    * Project currency (e.g. 'CHF'), written as an IfcMonetaryUnit in the

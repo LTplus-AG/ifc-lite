@@ -352,7 +352,7 @@ fn overlays_are_rebased_by_the_bounds_fallback_frame_the_meshes_use() {
     let meta = resolve_stream_meta(
         MetaMode::SmallFileSingle,
         bytes,
-        pre_pass.project_id,
+        pre_pass.project_ids.first().copied(),
         pre_pass.site_position,
         &mut decoder,
     );

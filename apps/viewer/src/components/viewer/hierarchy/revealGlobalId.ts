@@ -66,9 +66,11 @@ export function buildTreeForGrouping(
     // Their owner IDs obey the same hide/show contract as meshed products.
     return presentationLayerBuilder?.(models, ifcDataStore, expansion, classTreeIds, geometryReadyModelIds, treeOverlay, layerGrouping, unclassified, unavailable, noCode) ?? [];
   }
-  if (groupingMode === 'groups') {
-    const groups = buildGroupTree(models, ifcDataStore, expansion, isMultiModel, geometricIds, groupFilter, treeOverlay);
-    if (!classificationLabels || (groupFilter !== 'all' && groupFilter !== 'classifications')) return groups;
+  if (groupingMode === 'groups' || groupingMode === 'classifications') {
+    const filter = groupingMode === 'classifications' ? 'classifications' : groupFilter;
+    const groups: TreeNode[] = filter === 'classifications' ? [] : buildGroupTree(
+      models, ifcDataStore, expansion, isMultiModel, geometricIds, filter, treeOverlay);
+    if (!classificationLabels || (filter !== 'all' && filter !== 'classifications')) return groups;
     return groups.concat(buildClassificationTree(models, ifcDataStore, expansion, geometricIds, geometryReadyModelIds, classificationLabels, treeOverlay));
   }
   return buildTreeData(models, ifcDataStore, expansion, isMultiModel, unifiedStoreys, sortMode, geometricIds, geometryReadyModelIds, georefMutations, treeOverlay);

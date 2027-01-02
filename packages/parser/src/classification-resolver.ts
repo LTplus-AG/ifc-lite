@@ -56,6 +56,7 @@ export function associatedClassificationIds(
     store: IfcDataStore,
     entityId: number,
     view?: ClassificationReadView,
+    includeTypes = true,
 ): AssociatedClassificationIds {
     if (view?.isDeleted(entityId)) return { references: [], authored: [], authoredOnLoadedType: [], unresolvedSource: false };
     const overlayEdges = view ? classificationEdges(store, view, entityId) : null;
@@ -75,7 +76,7 @@ export function associatedClassificationIds(
     }
 
     // Also check type-level classifications via IfcRelDefinesByType
-    if (effectiveEdges || store.relationships) {
+    if (includeTypes && (effectiveEdges || store.relationships)) {
         const typeIds = effectiveEdges ? subjects.flatMap(id => classificationEdges(store, view!, id, entityId).types.get(id) ?? []) : store.relationships?.getRelated(baseId, RelationshipType.DefinesByType, 'inverse') ?? [];
         for (const typeId of typeIds) {
             let typeClassRefs: number[] | undefined;
@@ -95,10 +96,10 @@ export function associatedClassificationIds(
 
     const authoredRefIds = !store.source?.length && overlayEdges
         ? subjects.flatMap(id => [...(overlayEdges.references.get(id) ?? []),
-            ...(overlayEdges.types.get(id) ?? []).flatMap(typeId => overlayEdges.references.get(typeId) ?? [])])
+            ...(includeTypes ? overlayEdges.types.get(id) ?? [] : []).flatMap(typeId => overlayEdges.references.get(typeId) ?? [])])
         : [];
     // Without source bytes the loaded type relations are only in the graph, not among the session's edges.
-    const authoredOnLoadedType = !store.source?.length && overlayEdges
+    const authoredOnLoadedType = includeTypes && !store.source?.length && overlayEdges
         ? (store.relationships?.getRelated(baseId, RelationshipType.DefinesByType, 'inverse') ?? [])
             .filter(typeId => !subjects.some(id => overlayEdges.types.get(id)?.includes(typeId)))
             .flatMap(typeId => overlayEdges.references.get(typeId) ?? [])
@@ -118,8 +119,17 @@ export function extractClassificationsOnDemand(
     entityId: number,
     view?: ClassificationReadView,
 ): ClassificationInfo[] {
+    return readClassifications(store, entityId, view, true);
+}
+
+export function readClassifications(
+    store: IfcDataStore,
+    entityId: number,
+    view: ClassificationReadView | undefined,
+    includeTypes: boolean,
+): ClassificationInfo[] {
     if (view?.isDeleted(entityId)) return [];
-    const { references: classRefIds, authored: authoredRefIds, authoredOnLoadedType, unresolvedSource } = associatedClassificationIds(store, entityId, view);
+    const { references: classRefIds, authored: authoredRefIds, authoredOnLoadedType, unresolvedSource } = associatedClassificationIds(store, entityId, view, includeTypes);
     const authored = authoredRefIds.concat(unresolvedSource ? [] : authoredOnLoadedType).flatMap(id => {
         const info = classificationInfoForRef(store, id, view);
         return info ? [info] : [];
@@ -141,7 +151,7 @@ export function extractClassificationsOnDemand(
         // not dropped.
         if (store.resolvedClassifications) {
             const resolved: ClassificationInfo[] = [...(store.resolvedClassifications.get(entityId) || [])];
-            if (store.relationships) {
+            if (includeTypes && store.relationships) {
                 const typeIds = store.relationships.getRelated(entityId, RelationshipType.DefinesByType, 'inverse');
                 for (const typeId of typeIds) {
                     const typeResolved = store.resolvedClassifications.get(typeId);

@@ -5,7 +5,8 @@ import { automationInput, automationButton } from './editor-styles';
 import { refusalFrom, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { detailedFlowRefusal, flowError, parsedForFlow } from '@/lib/flow/flow-refusals';
 import { FLOW_FILE_INPUT } from '../flow-button';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useMountedRef } from '@/hooks/useMountedRef';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -43,8 +44,7 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
     && job.source !== null && typeof job.source === 'object'
     && (job.source.kind === 'embedded' || (job.source.kind === 'slot' && typeof job.source.slotId === 'string'))
     && (job.targets === undefined || (Array.isArray(job.targets) && job.targets.every(editableSelector)))) : [];
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const mounted = useMountedRef();
   const latest = useRef({ jobs, onChange, scopeKey }); latest.current = { jobs, onChange, scopeKey };
   const update = (index: number, patch: Partial<CheckJob>) => onChange(jobs.map((job, i) => i === index ? { ...job, ...patch } : job));
   const importFile = async (index: number, file: File) => {

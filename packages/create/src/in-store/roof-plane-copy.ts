@@ -35,11 +35,12 @@ export function copyRoofPlaneParts(store: IfcDataStore, editor: StoreEditor, sou
     .map(set => ({ ...set, globalId: set.globalId ?? '' }));
   const measurementRecord = (id: number): FileRecord | null => {
     const created = view.getNewEntity(id);
-    if (!created) return readFileRecord(store, view, id);
+    const authored = created ?? store.sharedFile?.records.get(id);
+    if (!authored) return readFileRecord(store, view, id);
     if (view.isDeleted(id)) return null;
-    const attributes = [...created.attributes];
+    const attributes = [...authored.attributes] as IfcAttributeValue[];
     for (const [index, value] of view.getPositionalMutationsForEntity(id) ?? []) attributes[index] = value as IfcAttributeValue;
-    return { type: view.getEntityTypeMutation(id)?.newType ?? created.type, attributes };
+    return { type: view.getEntityTypeMutation(id)?.newType ?? authored.type, attributes };
   };
   const definitionForCopy = (definition: number, original: number): number | null => {
     const record = measurementRecord(definition);

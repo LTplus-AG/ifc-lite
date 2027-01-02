@@ -131,8 +131,8 @@ fn axis_planes(tris: &[Tri], k: usize) -> AxisPlanes {
     // Deterministic order: by coordinate. Distinct planes have distinct
     // coordinates, and the signed zero is one plane, so this is a total order.
     let by_coordinate = |x: &AxisPlane, y: &AxisPlane| x.c.total_cmp(&y.c);
-    plus.sort_by(by_coordinate);
-    minus.sort_by(by_coordinate);
+    crate::stable_sort_by(&mut plus, by_coordinate);
+    crate::stable_sort_by(&mut minus, by_coordinate);
     (plus, minus)
 }
 

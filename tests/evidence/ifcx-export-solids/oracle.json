@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "LTplus-AG/ifcx-param#95: Keep the revolution axis unchanged in a mirrored occurrence. The writer test checks both sweep endpoints in the storey frame.",
+  "key": "packages/create/src/ifcx-export/solids.ts",
+  "mutation": "tests/evidence/ifcx-export-solids/regression.oracle.patch",
+  "test": "packages/create/src/ifcx-export/evaluated-geometry.test.ts"
+}

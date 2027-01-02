@@ -28,6 +28,7 @@ import { chainOn, defaultsField, planeZ } from './placement-shared.js';
 import type { CommandContext, CommandField, ModelingCommand } from '../types.js';
 import { joinPlacedWallIn } from '@/store/slices/mutation-wall-joins';
 import { authoringDim, type AuthoringDefaults } from '@/store/slices/authoringDefaultsSlice';
+import { noticeUnjoinedWall } from '../shared-wall-notice.js';
 import { resolveWallTop, recordWallTop, typeWallHeight } from '../wall-top.js';
 
 const wallDims = (d: AuthoringDefaults) => ({ Thickness: authoringDim(d, 'wall', 'Thickness'), Height: authoringDim(d, 'wall', 'Height') });
@@ -114,6 +115,7 @@ export const WALL_PLACE: ModelingCommand<WallPlaceGesture> = {
     const joins = joinPlacedWallIn(tx.api, tx.modelId, tx.storeyId, wall.expressId, chainPartners(g).partners);
     if (!joins.ok) console.warn(`[modeling] wall.place: #${wall.expressId} left unjoined: ${joins.reason}`);
     else for (const { wallId, reason } of joins.skipped) console.warn(`[modeling] wall.place: #${wall.expressId} not joined to #${wallId}: ${reason}`);
+    if (joins.ok) noticeUnjoinedWall(joins.skipped);
     const joined = joins.ok ? joins.joined : [];
     return { created: [wall.expressId], authored: [wall.expressId], deleted: [], remesh: [wall.expressId, ...joined], select: [wall.expressId] };
   },

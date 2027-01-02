@@ -24,6 +24,7 @@
 import { useMemo } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
+import { DEFAULT_USER_COLOR } from '@/lib/collab/identity';
 import { resolve } from '@/i18n/registry';
 import { Pin, AnchoredCard } from '@/components/viewport-ui/scene';
 import type { PresenceState } from '@ifc-lite/collab';
@@ -69,7 +70,7 @@ export function PeerPresenceLayer() {
   return (
     <div aria-label={t('peerPresenceLayer.cursorsAriaLabel')}>
       {drawablePeers.map((peer) => {
-        const color = peer.user?.color ?? '#5b8def';
+        const color = peer.user?.color ?? DEFAULT_USER_COLOR;
         const opacity = peerOpacity(peer, now);
         const label = peerLabel(peer, t);
         return (

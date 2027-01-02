@@ -104,7 +104,9 @@ export function followTypeLayersOnRetypeInStore(target: EditTarget, newTypeId: n
     if (oldType === undefined || oldType === newTypeId || material === undefined) continue;
     const oldSet = typeLayerSetInStore(target, oldType, own);
     if (oldSet === null || oldSet === newSet || usageSet(target, material) !== oldSet) continue;
-    byOldSet.set(oldSet, [...(byOldSet.get(oldSet) ?? []), id]);
+    let ids = byOldSet.get(oldSet);
+    if (!ids) byOldSet.set(oldSet, ids = []);
+    ids.push(id);
   }
   return [...byOldSet].flatMap(([oldSet, ids]) => repointUsages(target, ids, oldSet, newSet, own));
 }
@@ -117,7 +119,10 @@ function repointUsages(target: EditTarget, followers: readonly number[], oldSetI
   const inheriting = new Set(followers);
   const users = new Map<number, number[]>();
   for (const rel of readRelatedLists(target.dataStore, 'IfcRelAssociatesMaterial', target.view)) {
-    if (rel.relatingId !== undefined) users.set(rel.relatingId, [...(users.get(rel.relatingId) ?? []), ...rel.relatedIds]);
+    if (rel.relatingId === undefined) continue;
+    let ids = users.get(rel.relatingId);
+    if (!ids) users.set(rel.relatingId, ids = []);
+    for (const id of rel.relatedIds) ids.push(id);
   }
   const oldTotal = nativeTotal(target, oldSetId), newTotal = nativeTotal(target, newLayerSetId);
   /**

@@ -20,6 +20,8 @@ import { StepTokenizer } from './tokenizer.js';
 
 export { IfcInputError, type IfcInputErrorCode };
 
+// Fall back to the full parser before reaching V8's Set limit on unordered input.
+const MAX_TRACKED_IDS = 16_777_215;
 const LATIN1 = new TextDecoder('latin1');
 const STEP_START = new RegExp(`^${STEP_TRIVIA}ISO-10303-21${STEP_TRIVIA};`);
 
@@ -95,7 +97,24 @@ export async function plainStepModelBytes(input: Uint8Array | ArrayBuffer): Prom
   if (readHeader(bytes) === 'damaged' || !namesPlainSchema(bytes)) return undefined;
   const tokenizer = new StepTokenizer(bytes);
   let start = -1;
-  for (const { offset } of tokenizer.scanEntitiesFast()) {
+  let prevId = -1;
+  let seenIds: Set<number> | undefined;
+  for (const { expressId, offset } of tokenizer.scanEntitiesFast()) {
+    if (seenIds === undefined && expressId <= prevId) {
+      if (expressId === prevId) return undefined;
+      seenIds = new Set<number>();
+      for (const prior of new StepTokenizer(bytes).scanEntitiesFast()) {
+        if (prior.offset >= offset) break;
+        if (seenIds.size >= MAX_TRACKED_IDS) return undefined;
+        seenIds.add(prior.expressId);
+      }
+    }
+    if (seenIds !== undefined) {
+      if (seenIds.size >= MAX_TRACKED_IDS || seenIds.has(expressId)) return undefined;
+      seenIds.add(expressId);
+    } else {
+      prevId = expressId;
+    }
     if (start >= 0 && mayBeRefused(bytes, start, offset)) return undefined;
     start = offset;
   }

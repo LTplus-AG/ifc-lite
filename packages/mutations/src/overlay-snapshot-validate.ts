@@ -27,7 +27,7 @@ function edit(value: unknown): void {
   const row = record(value);
   if (row.operation !== 'SET' && row.operation !== 'DELETE') throw new TypeError('Invalid snapshot mutation operation.');
   optionalText(row.unit); optionalText(row.dataType); optionalEnum(row.valueType); optionalEnum(row.quantityType);
-  optionalFlag(row.unitRemoved); optionalFlag(row.blindRename);
+  optionalFlag(row.unitRemoved); optionalFlag(row.blindRename); optionalFlag(row.laterSet);
   if (row.blindFrom !== undefined) { const pair = tuple(row.blindFrom, 2); text(pair[0]); text(pair[1]); }
   if (row.blindDetached !== undefined) for (const item of list(row.blindDetached)) text(item);
   if (row.unitSiScale !== undefined && !(typeof row.unitSiScale === 'number' && Number.isFinite(row.unitSiScale))) {
@@ -142,6 +142,22 @@ function journal(value: unknown): void {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
     validateListOrder(row.earlierLists);
     optionalText(row.psetName); optionalText(row.propName);
+    optionalText(row.entityType);
+    if (row.predefinedType !== null) optionalText(row.predefinedType);
+    if (row.predefinedBefore !== undefined) {
+      const before = record(row.predefinedBefore);
+      if (before.type !== null) {
+        const type = record(before.type);
+        text(type.newType); optionalText(type.oldType);
+        if (type.predefinedType !== null) optionalText(type.predefinedType);
+      }
+      if (before.named !== null) attributes([[row.entityId, 'PredefinedType', before.named]]);
+      if (before.positional !== undefined) {
+        const pos = record(before.positional);
+        id(pos.index, 0);
+        validateAttributeValue(pos.value);
+      }
+    }
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
     if (row.besidePredefined !== undefined && (row.besidePredefined !== true
@@ -233,6 +249,12 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
   for (const kind of ['property', 'quantity'] as const) {
     for (const item of list(created[kind])) { const row = tuple(item, 2); id(row[0]); sets(row[1], kind); }
     for (const item of list(deleted[kind])) { const row = tuple(item, 2); id(row[0]); text(row[1]); }
+  }
+  if (state.deletedSetRecords !== undefined) {
+    const bound = record(state.deletedSetRecords);
+    for (const kind of ['property', 'quantity'] as const) {
+      for (const item of list(bound[kind])) { const row = tuple(item, 3); id(row[0]); text(row[1]); for (const rec of list(row[2])) id(rec); }
+    }
   }
   for (const item of list(state.detachedSets ?? [])) { const row = tuple(item, 2); id(row[0]); detached(row[1]); }
   for (const item of list(state.createdEntities)) entity(item);

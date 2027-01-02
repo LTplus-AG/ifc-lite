@@ -11,12 +11,13 @@ export function parseResults(value: unknown): SparqlResults {
     throw new Error('Expected bounded SPARQL SELECT JSON results');
   }
   const columns: string[] = value.head.vars;
-  if (new Set(columns).size !== columns.length || columns.some(v => !v || v.length > 1024)) throw new Error('Invalid SPARQL columns');
+  const names = new Set(columns);
+  if (names.size !== columns.length || columns.some(v => !v || v.length > 1024)) throw new Error('Invalid SPARQL columns');
   const rows = value.results.bindings.map((row: unknown) => {
     if (!isObject(row)) throw new Error('Invalid SPARQL result row');
     const result: Record<string, RdfBinding> = Object.create(null) as Record<string, RdfBinding>;
     for (const [name, raw] of Object.entries(row)) {
-      if (!columns.includes(name) || !isObject(raw) || typeof raw.value !== 'string'
+      if (!names.has(name) || !isObject(raw) || typeof raw.value !== 'string'
         || !['uri', 'literal', 'bnode'].includes(String(raw.type))) throw new Error(`Invalid RDF binding: ${name}`);
       const type = raw.type as RdfBinding['type'];
       if ((raw.datatype !== undefined && typeof raw.datatype !== 'string')

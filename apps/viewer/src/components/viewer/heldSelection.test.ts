@@ -100,4 +100,26 @@ describe('tree selection while geometry restore is held', () => {
     assert.deepEqual(framed, [800], 'the production-style callback frames exactly once after B is ready');
     reset();
   });
+
+  it('#16015 drops a deferred frame once something else is selected, and still frames a later request', () => {
+    const framed: (number | undefined)[] = [];
+    const store = () => useViewerStore.getState();
+    const setHeld = (held: boolean) => useViewerStore.setState({
+      models: new Map([['A', { geometryRestorePending: held, loadState: 'complete' }]]) as never });
+    store().resetViewerState();
+    setHeld(true);
+    useViewerStore.setState({ cameraCallbacks: { frameSelection: (duration) => { framed.push(duration); } } });
+
+    store().setSelectedEntityIds([42]);
+    assert.equal(deferSelectionFrameWhileHeld(500), true);
+    store().setSelectedEntityIds([43]);
+    setHeld(false);
+    assert.deepEqual(framed, [], 'the frame belonged to the earlier selection');
+
+    setHeld(true);
+    assert.equal(deferSelectionFrameWhileHeld(600), true);
+    setHeld(false);
+    assert.deepEqual(framed, [600]);
+    store().resetViewerState();
+  });
 });

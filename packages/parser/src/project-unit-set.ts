@@ -13,7 +13,8 @@ export interface ResolvedUnit {
   symbol: string;
   siScale: number;
   /** Additive SI offset, present only for an `IfcConversionBasedUnitWithOffset`
-   *  (°F over kelvin): `si = value * siScale + siOffset`. */
+   *  (°F over kelvin): `si = value * siScale + siOffset`. An `IfcSIUnit` in °C
+   *  has none here: `unitSiOffset` answers for both. */
   siOffset?: number;
 }
 

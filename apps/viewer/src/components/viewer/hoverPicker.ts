@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { PickResult } from '@ifc-lite/renderer';
+import { pickSolidFirst } from './solidFirstPick.js';
 import { captureViewportPick, invalidateViewportPick } from './viewportPickOwnership.js';
 
 type Position = { x: number; y: number; clientX: number; clientY: number };
@@ -30,7 +31,7 @@ export function createHoverPicker(options: {
       if (disposed || !request.current()) return;
       options.lastCheck.current = Date.now();
       try {
-        const result = await options.owner.renderer.pick(position.x, position.y, request.pickOptions);
+        const result = await pickSolidFirst(options.owner.renderer, position.x, position.y, request.pickOptions, () => false);
         if (disposed || !request.current()) return;
         if (result) options.commit(result, position);
         else options.clear();

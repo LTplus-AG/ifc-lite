@@ -8,12 +8,12 @@ import { expect, test } from '@playwright/test';
 test.use({ viewport: { width: 1280, height: 900 } });
 
 const TAB_BUTTON_COUNTS = [
-  ['File', 17], // Model, Federation (Reposition + setup/tags), IFC split + everyday exports + More formats (incl. #12437, #12438), Help
-  ['Home', 9], // Select #1, Walk split button, Measure/Section/Annotate, Home/Fit all/Show all
+  ['File', 15], // Model, Federation (Reposition + setup/tags), IFC split + everyday exports + More formats (incl. #12437, #12438). Help is in the header
+  ['Home', 11], // Select #1, Walk split button, Measure/Section/Floor plan/Annotate, Home/Fit all/Show all/Color by
   ['View', 19], // Camera (Orthographic, Views menu, 2x2 zoom/rotate), Display (incl. Sun study), Site (incl. Site panel), Structural menu, Interface
   ['Elements', 14], // Selection-first (Isolate/Hide/Frame/Show all + Transparent/Opacity/Reset transparency #13179 + Copy/Actions), Visibility + Tree view menu
-  ['Analyze', 20], // Browse panels + 1:1 PANEL_GROUPS shortcuts (incl. BCF Topics in Check, Lists in Quantify, IDS Studio, and Solar analysis)
-  ['Author', 9], // Edit (Undo/Redo/Change sets/Changes), Surface, Properties, Customize (Extensions + Profiles); Model stays in tab row (#9296)
+  ['Analyze', 20], // All panels + 1:1 PANEL_GROUPS shortcuts (incl. BCF Topics in Check, Lists in Quantify, IDS Studio, and Solar analysis)
+  ['Author', 8], // Edit (Change sets/Changes; Undo/Redo are in the header), Surface, Definitions, Properties, Customize (Extensions + Profiles). Model stays in tab row (#9296).
 ] as const;
 
 // A ribbon change edits only its tab's count above; the total follows.
@@ -58,6 +58,10 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
     await expect(band).toBeVisible();
     const buttons = band.locator('button');
     await expect(buttons).toHaveCount(expectedCount);
+    if (tabName === 'Author') {
+      // #15935: the definition editor must be available even with an ordinary IFC open.
+      await expect(band.getByRole('button', { name: 'Parametric', exact: true })).toBeEnabled();
+    }
     const names: string[] = [];
 
     for (let index = 0; index < expectedCount; index++) {
@@ -95,7 +99,7 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
 
   const settings = page.locator('button[data-command-id="pref:settings"]');
   visited.Header = [await settings.getAttribute('aria-label') ?? ''];
-  const browserCount = visited.Analyze.filter((name) => name === 'Browse panels').length;
+  const browserCount = visited.Analyze.filter((name) => name === 'All panels').length;
   expect(visited.View, 'View includes the selected-source centreline command (#5778)').toContain('Centreline');
   expect(visited.View, 'View includes the Sun study command').toContain('Sun study');
   expect(visited.View, 'View includes the Site panel command').toContain('Site');
@@ -120,7 +124,7 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
   // Lists remains directly reachable in Analyze -> Quantify beside the right-rail pin.
   expect(visited.Analyze.filter((name) => name === 'Lists')).toHaveLength(1);
   // #13298: BCF Topics stays directly reachable in Analyze -> Check beside the right-rail pin.
-  expect(visited.Analyze.filter((name) => name === 'BCF Topics')).toHaveLength(1);
+  expect(visited.Analyze.filter((name) => name === 'Issues')).toHaveLength(1);
   // Solar analysis stays directly reachable in Analyze -> Quantify.
   expect(visited.Analyze.filter((name) => name === 'Solar analysis')).toHaveLength(1);
   // #6643: the new command is unique and opens the actual linked-records panel.

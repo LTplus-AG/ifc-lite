@@ -183,6 +183,23 @@ describe('StepExporter header round-trip (no mutations)', () => {
   });
 });
 
+describe('StepExporter with an empty author and organization list in the source', () => {
+  // `()` is not a valid LIST [1:?]; the reader keeps it, the writer must not.
+  const model = IFC4_REFERENCE_MODEL.replace("('Author'),('Org')", '(),()');
+
+  it("writes ('') into a new header", async () => {
+    const store = await parse(model);
+    expect(store.sourceHeader?.author).toEqual([]);
+    const out = dec(new StepExporter(store).export({ schema: 'IFC4', timeStamp: '2026-01-02T00:00:00' }).content);
+    expect(out).toContain("FILE_NAME('export.ifc','2026-01-02T00:00:00',(''),(''),'ifc-lite','System','');");
+  });
+
+  it('returns the source bytes unchanged when they are kept', async () => {
+    const out = dec(new StepExporter(await parse(model)).export({ schema: 'IFC4', preserveSource: true }).content);
+    expect(out).toBe(model);
+  });
+});
+
 describe('StepExporter header round-trip of an IFC 4.4 draft', () => {
   const draft = IFC4_REFERENCE_MODEL.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X4_DEV_20250101'))");
 

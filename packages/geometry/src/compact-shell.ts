@@ -27,9 +27,10 @@
  * in the eager bundle is compact-mesh.ts.
  */
 
-import { shiftMeshInPlace } from './coordinate-bounds.js';
-import { compactBounds, compactRow, compactStep, COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, type CompactPayload, type CompactRef, type CompactWireRef } from './compact-geometry.js';
+import { getCompactBoundsHandler, shiftMeshInPlace } from './coordinate-bounds.js';
+import { compactBounds, compactStep, COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, type CompactPayload, type CompactRef, type CompactWireRef } from './compact-geometry.js';
 import { GEOMETRY_KEYS, materializeCompactMesh, noteCompactHydration } from './compact-mesh.js';
+import { compactBatchInferLocal, compactBatchMajority, onOneSideAt, scanBatchCompact } from './compact-batch-bounds.js';
 import { decodeCompactPositions } from './compact-shell-decode.js';
 import type { MeshData } from './types.js';
 
@@ -45,6 +46,15 @@ interface ShellCell {
   origin: readonly [number, number, number];
   decoded?: DecodedGeometry;
 }
+
+const MAX_DECODE_SCRATCH = 65_536;
+let decodeStamp = new Int32Array(0);
+let decodeVert = new Int32Array(0);
+let decodeGen = 0;
+const cornerScratch = new Float64Array(9);
+const storedScratch = new Float64Array(9);
+const EMPTY_F32 = new Float32Array(0);
+const EMPTY_U32 = new Uint32Array(0);
 
 /** The renderer's `octDecode` (quantize.ts): two bytes to a unit normal. */
 function octDecode(bx: number, by: number, out: Float64Array, at = 0): void {
@@ -68,47 +78,146 @@ function octDecode(bx: number, by: number, out: Float64Array, at = 0): void {
  * normal on the side their welded sums witness.
  */
 export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, number, number] = [0, 0, 0]): DecodedGeometry {
-  const { vertexStart, indexStart, indexCount, level } = compactRow(ref);
-  const { records, indices: source, windows } = ref.payload;
-  const view = new DataView(records.buffer, records.byteOffset + vertexStart * COMPACT_RECORD_BYTES);
-  const step = compactStep(level);
+  const { table, records, indices: source, windows } = ref.payload;
+  const tBase = ref.row * COMPACT_TABLE_STRIDE;
+  if (!Number.isInteger(ref.row) || ref.row < 0 || tBase + COMPACT_TABLE_STRIDE > table.length) {
+    throw new RangeError(`Compact row ${ref.row} out of table bounds`);
+  }
+  const vertexStart = table[tBase + 1];
+  const vertexCount = table[tBase + 2];
+  const indexStart = table[tBase + 3];
+  const indexCount = table[tBase + 4];
+  const byteStart = vertexStart * COMPACT_RECORD_BYTES;
+  const byteLen = vertexCount * COMPACT_RECORD_BYTES;
+  if (byteStart < 0 || byteLen < 0 || byteStart + byteLen > records.byteLength) {
+    throw new RangeError(`Compact row ${ref.row} records out of bounds`);
+  }
   const w = ref.row * 3;
+  if (w + 2 >= windows.length) {
+    throw new RangeError(`Compact row ${ref.row} window out of bounds`);
+  }
+  if (indexStart + indexCount > source.length) {
+    throw new RangeError(`Compact row ${ref.row} indices out of bounds`);
+  }
+  const step = compactStep(table[tBase + 5]);
+  const wx = windows[w], wy = windows[w + 1], wz = windows[w + 2];
+  const ox = origin[0], oy = origin[1], oz = origin[2];
   let positions = new Float32Array(indexCount * 3);
   let normals = new Float32Array(indexCount * 3);
   const indices = new Uint32Array(indexCount);
-  const corner = new Float64Array(9), stored = new Float64Array(9);
-  const modes = ref.payload.normalModes === true;
-  // Modes: one vertex per (record, the record its normal comes from); both are under 2^16 in a row.
-  const shared = modes ? new Map<number, number>() : null;
+
+  if (ref.payload.normalModes === true) {
+    let stamp = decodeStamp;
+    let vert = decodeVert;
+    let gen = 1;
+    if (vertexCount > MAX_DECODE_SCRATCH) {
+      stamp = new Int32Array(vertexCount);
+      vert = new Int32Array(vertexCount);
+    } else {
+      if (decodeStamp.length < vertexCount) {
+        const cap = Math.min(MAX_DECODE_SCRATCH, Math.max(vertexCount, decodeStamp.length * 2, 1024));
+        decodeStamp = new Int32Array(cap);
+        decodeVert = new Int32Array(cap);
+        decodeGen = 0;
+      }
+      decodeGen += 1;
+      if (decodeGen >= 0x7fff_fffe) {
+        decodeStamp.fill(0);
+        decodeGen = 1;
+      }
+      stamp = decodeStamp;
+      vert = decodeVert;
+      gen = decodeGen;
+    }
+    let flatShared: Map<number, number> | null = null;
+    let vertices = 0;
+    for (let t = 0; t < indexCount; t += 3) {
+      const leadRecord = source[indexStart + t];
+      if (leadRecord === undefined || leadRecord >= vertexCount) {
+        throw new RangeError(`Compact index ${leadRecord} out of vertex bounds (${vertexCount})`);
+      }
+      const leadAt = byteStart + leadRecord * COMPACT_RECORD_BYTES;
+      const leadOct = records[leadAt + 6] | (records[leadAt + 7] << 8);
+      if ((leadOct & COMPACT_FLAT_NORMAL_BIT) !== 0) {
+        octDecode(leadOct >> 8, leadOct & 0xff, storedScratch, 0);
+        const len = Math.hypot(storedScratch[0], storedScratch[1], storedScratch[2]) || 1;
+        const fnx = storedScratch[0] / len, fny = storedScratch[1] / len, fnz = storedScratch[2] / len;
+        for (let k = 0; k < 3; k++) {
+          const record = source[indexStart + t + k];
+          if (record === undefined || record >= vertexCount) {
+            throw new RangeError(`Compact index ${record} out of vertex bounds (${vertexCount})`);
+          }
+          if (record === leadRecord) {
+            if (stamp[record] === gen) { indices[t + k] = vert[record]; continue; }
+            stamp[record] = gen;
+            vert[record] = vertices;
+          } else {
+            if (!flatShared) flatShared = new Map<number, number>();
+            const key = record * 0x10000 + leadRecord;
+            const known = flatShared.get(key);
+            if (known !== undefined) { indices[t + k] = known; continue; }
+            flatShared.set(key, vertices);
+          }
+          const at = byteStart + record * COMPACT_RECORD_BYTES;
+          const o = vertices * 3;
+          positions[o] = (wx + (records[at] | (records[at + 1] << 8))) * step - ox;
+          positions[o + 1] = (wy + (records[at + 2] | (records[at + 3] << 8))) * step - oy;
+          positions[o + 2] = (wz + (records[at + 4] | (records[at + 5] << 8))) * step - oz;
+          normals[o] = fnx; normals[o + 1] = fny; normals[o + 2] = fnz;
+          indices[t + k] = vertices++;
+        }
+      } else {
+        for (let k = 0; k < 3; k++) {
+          const record = source[indexStart + t + k];
+          if (record === undefined || record >= vertexCount) {
+            throw new RangeError(`Compact index ${record} out of vertex bounds (${vertexCount})`);
+          }
+          if (stamp[record] === gen) { indices[t + k] = vert[record]; continue; }
+          stamp[record] = gen;
+          vert[record] = vertices;
+          const at = byteStart + record * COMPACT_RECORD_BYTES;
+          const oct = records[at + 6] | (records[at + 7] << 8);
+          octDecode(oct >> 8, oct & 0xff, storedScratch, 0);
+          const len = Math.hypot(storedScratch[0], storedScratch[1], storedScratch[2]) || 1;
+          const o = vertices * 3;
+          positions[o] = (wx + (records[at] | (records[at + 1] << 8))) * step - ox;
+          positions[o + 1] = (wy + (records[at + 2] | (records[at + 3] << 8))) * step - oy;
+          positions[o + 2] = (wz + (records[at + 4] | (records[at + 5] << 8))) * step - oz;
+          normals[o] = storedScratch[0] / len; normals[o + 1] = storedScratch[1] / len; normals[o + 2] = storedScratch[2] / len;
+          indices[t + k] = vertices++;
+        }
+      }
+    }
+    if (vertices < indexCount) { positions = positions.slice(0, vertices * 3); normals = normals.slice(0, vertices * 3); }
+    return { positions, normals, indices };
+  }
+
   let vertices = 0;
   for (let t = 0; t < indexCount; t += 3) {
     for (let k = 0; k < 3; k++) {
-      const at = source[indexStart + t + k] * COMPACT_RECORD_BYTES;
-      for (let axis = 0; axis < 3; axis++) {
-        corner[k * 3 + axis] = (windows[w + axis] + view.getUint16(at + axis * 2, true)) * step;
-      }
-      const oct = view.getUint16(at + 6, true);
-      octDecode(oct >> 8, oct & 0xff, stored, k * 3);
-    }
-    const leadRecord = source[indexStart + t];
-    const flat = (view.getUint16(leadRecord * COMPACT_RECORD_BYTES + 6, true) & COMPACT_FLAT_NORMAL_BIT) !== 0;
-    if (modes) cornerNormals(stored, flat);
-    else faceNormal(corner, stored);
-    for (let k = 0; k < 3; k++) {
       const record = source[indexStart + t + k];
-      const key = record * 0x10000 + (flat ? leadRecord : record);
-      const known = shared?.get(key);
-      if (known !== undefined) { indices[t + k] = known; continue; }
+      if (record === undefined || record >= vertexCount) {
+        throw new RangeError(`Compact index ${record} out of vertex bounds (${vertexCount})`);
+      }
+      const at = byteStart + record * COMPACT_RECORD_BYTES;
+      const c = k * 3;
+      cornerScratch[c] = (wx + (records[at] | (records[at + 1] << 8))) * step;
+      cornerScratch[c + 1] = (wy + (records[at + 2] | (records[at + 3] << 8))) * step;
+      cornerScratch[c + 2] = (wz + (records[at + 4] | (records[at + 5] << 8))) * step;
+      const oct = records[at + 6] | (records[at + 7] << 8);
+      octDecode(oct >> 8, oct & 0xff, storedScratch, c);
+    }
+    faceNormal(cornerScratch, storedScratch);
+    for (let k = 0; k < 3; k++) {
       const o = vertices * 3;
-      positions[o] = corner[k * 3] - origin[0];
-      positions[o + 1] = corner[k * 3 + 1] - origin[1];
-      positions[o + 2] = corner[k * 3 + 2] - origin[2];
-      normals[o] = stored[k * 3]; normals[o + 1] = stored[k * 3 + 1]; normals[o + 2] = stored[k * 3 + 2];
-      shared?.set(key, vertices);
+      const c = k * 3;
+      positions[o] = cornerScratch[c] - ox;
+      positions[o + 1] = cornerScratch[c + 1] - oy;
+      positions[o + 2] = cornerScratch[c + 2] - oz;
+      normals[o] = storedScratch[c]; normals[o + 1] = storedScratch[c + 1]; normals[o + 2] = storedScratch[c + 2];
       indices[t + k] = vertices++;
     }
   }
-  if (vertices < indexCount) { positions = positions.slice(0, vertices * 3); normals = normals.slice(0, vertices * 3); }
   return { positions, normals, indices };
 }
 
@@ -118,15 +227,6 @@ export {
   decodeCompactPositionsIndicesInto,
   type CompactDecodeArena,
 } from './compact-shell-decode.js';
-
-/** Unit corner normals from orientation-mode records: the leading corner's for all three under the flat bit. */
-function cornerNormals(n: Float64Array, flat: boolean): void {
-  for (let k = 0; k < 3; k++) {
-    const from = flat ? 0 : k * 3;
-    const length = Math.hypot(n[from], n[from + 1], n[from + 2]) || 1;
-    for (let axis = 0; axis < 3; axis++) n[k * 3 + axis] = n[from + axis] / length;
-  }
-}
 
 /** The face normal of `corner`'s triangle on the side the summed stored normals `n` witness, into all three. */
 function faceNormal(corner: Float64Array, n: Float64Array): void {
@@ -203,19 +303,6 @@ export function adoptCompactMeshes(meshes: readonly MeshData[], payloads: readon
 }
 
 /**
- * True when `box` (min x, y, z, max x, y, z) lies wholly within or wholly
- * beyond `limit`, so that its two corners are kept or left out as its vertices are.
- */
-function onOneSide(box: ArrayLike<number>, limit: number): boolean {
-  let within = true;
-  for (let axis = 0; axis < 3; axis++) {
-    if (box[axis] >= limit || box[axis + 3] <= -limit) return true;
-    if (box[axis] <= -limit || box[axis + 3] >= limit) within = false;
-  }
-  return within;
-}
-
-/**
  * The batch as a bounds pass may read it: every compact shell replaced by a
  * two-vertex stand-in spanning its box (`origin` = box minimum in f64, so the
  * corners are exact), every other mesh itself. A shell that reaches across one
@@ -224,22 +311,33 @@ function onOneSide(box: ArrayLike<number>, limit: number): boolean {
  * its box. Returns `meshes` when it holds no shell.
  */
 export function boundsView(meshes: MeshData[], limits: readonly number[] = []): MeshData[] {
-  if (!meshes.some((mesh) => mesh.compact)) return meshes;
-  return meshes.map((mesh) => {
-    if (!mesh.compact) return mesh;
+  let hasCompact = false;
+  for (let i = 0; i < meshes.length; i++) {
+    if (meshes[i].compact) { hasCompact = true; break; }
+  }
+  if (!hasCompact) return meshes;
+  const out = new Array<MeshData>(meshes.length);
+  for (let i = 0; i < meshes.length; i++) {
+    const mesh = meshes[i];
+    if (!mesh.compact) { out[i] = mesh; continue; }
     const b = compactBounds(mesh.compact);
-    const cornersDo = limits.every((limit) => onOneSide(b, limit));
-    return {
+    let cornersDo = true;
+    for (let l = 0; l < limits.length; l++) {
+      if (!onOneSideAt(b, 0, limits[l])) { cornersDo = false; break; }
+    }
+    const origin: [number, number, number] = [b[0], b[1], b[2]];
+    out[i] = {
       expressId: mesh.expressId,
       positions: cornersDo
-        ? new Float32Array([0, 0, 0, b[3] - b[0], b[4] - b[1], b[5] - b[2]])
-        : decodeCompactPositions(mesh.compact, [b[0], b[1], b[2]]),
-      normals: new Float32Array(0),
-      indices: new Uint32Array(0),
+        ? Float32Array.of(0, 0, 0, b[3] - b[0], b[4] - b[1], b[5] - b[2])
+        : decodeCompactPositions(mesh.compact, origin),
+      normals: EMPTY_F32,
+      indices: EMPTY_U32,
       color: mesh.color,
-      origin: [b[0], b[1], b[2]],
+      origin,
     };
-  });
+  }
+  return out;
 }
 
 /** The part of `CoordinateHandler` a streamed batch goes through. */
@@ -258,6 +356,32 @@ interface BatchBoundsHandler {
  * shells become ordinary f32 meshes and are shifted like the rest.
  */
 export function processBatchBounds(handler: BatchBoundsHandler, meshes: MeshData[]): void {
+  let hasCompact = false;
+  for (let i = 0; i < meshes.length; i++) {
+    if (meshes[i].compact) { hasCompact = true; break; }
+  }
+  if (!hasCompact) {
+    handler.processMeshesIncremental(meshes);
+    return;
+  }
+  const fast = getCompactBoundsHandler(handler);
+  if (fast) {
+    const limits = handler.boundsLimits?.() ?? [];
+    const shifted = fast(
+      (limit) => scanBatchCompact(meshes, limit, limits),
+      (threshold) => compactBatchMajority(meshes, limits, threshold),
+      (threshold) => compactBatchInferLocal(meshes, limits, threshold),
+    );
+    if (!shifted) return;
+    const shift = handler.getOriginShift();
+    const shiftPos = (positions: Float32Array, by: { x: number; y: number; z: number }) => handler.shiftPositions(positions, by);
+    for (let i = 0; i < meshes.length; i++) {
+      const mesh = meshes[i];
+      if (mesh.compact) materializeCompactMesh(mesh);
+      shiftMeshInPlace(mesh, shift, shiftPos);
+    }
+    return;
+  }
   const view = boundsView(meshes, handler.boundsLimits?.());
   handler.processMeshesIncremental(view);
   if (view === meshes) return;

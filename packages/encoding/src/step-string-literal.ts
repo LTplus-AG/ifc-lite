@@ -52,54 +52,16 @@ import { decodeIfcString } from './ifc-string.js';
 
 /**
  * Decode the inner text of a STEP string literal (outer `'…'` already
- * stripped) to its Unicode value.
+ * stripped) to its Unicode value, mirroring Rust `decode_step_literal_inner`.
+ *
+ * `decodeIfcString` resolves both backslash directives and `\\` doublings in
+ * one directive-first left-to-right scan, so only `''` quote undoubling runs
+ * beforehand.
  *
  * @param inner the literal's contents, still carrying `''` / `\\` doublings and
  *   any backslash directives.
  */
 export function decodeStepStringLiteral(inner: string): string {
-  const value = inner.replace(/''/g, "'");
-  let out = '';
-  let activePage = '';
-  let seg = ''; // pending directive-bearing text, flushed through decodeIfcString
-  let i = 0;
-  while (i < value.length) {
-    if (value[i] === '\\') {
-      // Whole directive spans move into `seg` atomically so their own
-      // backslashes (terminators, \S\ operands) never match the pair escape.
-      if (value.startsWith('\\X2\\', i) || value.startsWith('\\X4\\', i)) {
-        const end = value.indexOf('\\X0\\', i + 4);
-        if (end !== -1) {
-          seg += value.slice(i, end + 4);
-          i = end + 4;
-          continue;
-        }
-      } else if (value.startsWith('\\S\\', i) && i + 3 < value.length) {
-        seg += value.slice(i, i + 4); // \S\ + operand char (may itself be '\')
-        i += 4;
-        continue;
-      } else if (value.startsWith('\\X\\', i)) {
-        seg += value.slice(i, i + 5); // \X\ + two hex digits
-        i += 5;
-        continue;
-      } else if (/^\\P[A-Z]\\/.test(value.slice(i, i + 4))) {
-        const directive = value.slice(i, i + 4);
-        // Unknown pages leave the current selection unchanged in decodeIfcString.
-        if (directive[2] >= 'A' && directive[2] <= 'I') activePage = directive;
-        seg += directive;
-        i += 4;
-        continue;
-      }
-      if (value[i + 1] === '\\') {
-        out += decodeIfcString(seg) + '\\';
-        // Each decodeIfcString call starts on page A. Replay the last valid selection.
-        seg = activePage;
-        i += 2;
-        continue;
-      }
-    }
-    seg += value[i];
-    i += 1;
-  }
-  return out + decodeIfcString(seg);
+  if (!inner || typeof inner !== 'string') return inner;
+  return decodeIfcString(inner.includes("''") ? inner.replace(/''/g, "'") : inner);
 }

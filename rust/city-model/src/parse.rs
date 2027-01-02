@@ -4,7 +4,7 @@
 
 use crate::bag::{self, SourcePrecision};
 use crate::limits::{check, preflight, Budget};
-use crate::tessellate::append_surface;
+use crate::tessellate::{append_surface, Rounding};
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, ParseOptions};
 use serde_json::{Map, Value};
 
@@ -281,6 +281,7 @@ fn process_geometry(
             return Ok(());
         }
     };
+    let rounding = precision.map_or(Rounding::Unknown, Rounding::Page);
     let mut stack = vec![(&geometry["boundaries"], Vec::new(), depth)];
     let mut ordinal = 0;
     while let Some((node, path, remaining)) = stack.pop() {
@@ -298,7 +299,7 @@ fn process_geometry(
         budget.surface()?;
         let semantic = semantic(geometry, &path)?;
         let first_index = mesh.indices.len();
-        match append_surface(node, vertices, origin, mesh, budget, precision) {
+        match append_surface(node, vertices, origin, mesh, budget, rounding) {
             Ok(surface) => {
                 if let Some(band) = surface.accepted_band {
                     let message = format!("Geometry {geometry_index} surface {ordinal}: {band}");

@@ -136,7 +136,7 @@ fn emit_extrusion(
     let Ok(plan) = proc.lower(item, decoder, quality) else {
         return false;
     };
-    let ExtrusionPlan::Regions { regions, direction, depth, position, .. } = &plan else {
+    let ExtrusionPlan::Regions { regions, direction, depth, position, recentered, .. } = &plan else {
         return false;
     };
     let (direction, depth) = (*direction, *depth);
@@ -178,10 +178,11 @@ fn emit_extrusion(
         let widths = Vector3::new(width, height, depth);
         // The sampled check matches one CPU vertex to one GPU vertex at
         // both ends of the extrusion, so it needs contours shared by both.
+        let (cpu_local, cpu_position) = if *recentered { (&item, None) } else { (&local, position.as_ref()) };
         if !within_volume_budget(error * 2.0, widths)
             && (!same_sampled_contours(region, &sanitized)
                 || !sampled_contour_matches_cpu(
-                    &sanitized, &local, position.as_ref(), base_world, &rebased,
+                    &sanitized, cpu_local, cpu_position, base_world, &rebased,
                     [cx, cy, depth], router, widths,
                 ))
         {

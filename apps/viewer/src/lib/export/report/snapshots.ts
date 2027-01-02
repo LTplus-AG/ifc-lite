@@ -13,8 +13,7 @@
  */
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { captureEntityViewportFrame } from '@/lib/export/entity-viewport-capture';
-import { resolveEntityRef, useViewerStore } from '@/store';
-import { storedShapeOutOfPlace } from '@/lib/geometry-backing/stored-flat-evidence';
+import { useViewerStore } from '@/store';
 import { dataUrlToBytes } from '@/lib/export/download';
 import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
 import { combineEntityBounds } from '@/lib/visibility/visible-bounds';
@@ -49,9 +48,6 @@ export function createSnapshotCapture(signal?: AbortSignal): { capture: Snapshot
 
   const capture: SnapshotCapture = async (ids) => {
     if (ids.length === 0) return undefined;
-    // Its walls and its repeated parts are not where they belong together: no picture rather than one of the wrong place (#14770).
-    const state = useViewerStore.getState();
-    if (ids.some((id) => storedShapeOutOfPlace(state, resolveEntityRef(id).modelId, id))) return undefined;
     // Read for each picture: a model can be moved between two. Also finds the elements a reopened model keeps in its stored copy.
     const placedBounds = createPlacedEntityBoundsLookup(allMeshes());
     const bounds = unionEntityBounds(null, [...ids], (id) => combineEntityBounds(placedBounds(id), scene.getInstancedEntityBounds(id)));

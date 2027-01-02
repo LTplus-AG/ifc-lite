@@ -17,6 +17,7 @@
  * Protocol (one run per worker; the host terminates it afterwards):
  *   prewarm { wasmModule, warmBytes[], settings } -> ready { warmMs, wasmMemoryBytes } | error
  *   run { file, settings, workerCountOverride }   -> event { event }* then end | error
+ *                                                    entity-index { index } at most once, for the load's parser
  *   cancel                                        -> (the run stops; nothing more is posted)
  */
 
@@ -51,7 +52,12 @@ self.onmessage = async (event: MessageEvent<Inbound>) => {
       const controller = new AbortController();
       running = controller;
       const bytes = new Uint8Array(await message.file.arrayBuffer());
-      for await (const ev of fastRunEvents(bytes, message.settings, message.workerCountOverride, controller.signal)) {
+      const events = fastRunEvents(bytes, message.settings, message.workerCountOverride, controller.signal,
+        (ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings) => {
+          if (controller.signal.aborted) return;
+          post({ type: 'entity-index', index: { ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings } });
+        });
+      for await (const ev of events) {
         if (controller.signal.aborted) return;
         post({ type: 'event', event: ev });
       }

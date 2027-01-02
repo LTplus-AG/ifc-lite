@@ -42,9 +42,9 @@ pub(super) fn restore(s: Snapshot) {
     OP.with(|v| v.set(s.op)); ELEMENT.with(|v| v.set(s.element));
     ACTIVE.with(|v| v.set(s.active)); LIMIT.with(|v| v.set(s.limit));
 }
-pub(super) fn tripped() -> bool {
-    OP.with(Cell::get) > LIMIT.with(Cell::get)
-        || (ACTIVE.with(Cell::get) && ELEMENT.with(Cell::get) > ELEMENT_LIMIT)
+pub(super) fn tripped() -> bool { OP.with(Cell::get) > LIMIT.with(Cell::get) || element_tripped() }
+pub(super) fn element_tripped() -> bool {
+    ACTIVE.with(Cell::get) && ELEMENT.with(Cell::get) > ELEMENT_LIMIT
 }
 
 /// The allowance that ran out, for the diagnostics of the refused cut.

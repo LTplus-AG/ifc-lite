@@ -53,6 +53,44 @@ export interface SerializedSpatialHierarchy {
   reachableSpatialNodes?: PayloadRef;
 }
 
+const EMPTY_ID_LIST_MAP = new Map<number, number[]>();
+const EMPTY_INT_MAP = new Map<number, number>();
+
+/**
+ * Materialize `target[key]` on first read, then replace the accessor with a
+ * plain writable, enumerable, configurable data property so subsequent reads
+ * pay zero getter cost and the builder closure can be collected.
+ */
+function defineOnFirstRead<T extends object, K extends keyof T>(
+  target: T,
+  key: K,
+  build: () => T[K],
+): void {
+  const settle = (value: T[K]): T[K] => {
+    Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+    return value;
+  };
+  Object.defineProperty(target, key, {
+    get: () => settle(build()),
+    set: settle,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
+function lazyReadonlyMap<K, V>(getMap: () => ReadonlyMap<K, V>): ReadonlyMap<K, V> {
+  return {
+    get size() { return getMap().size; },
+    get: (key) => getMap().get(key),
+    has: (key) => getMap().has(key),
+    forEach: (callbackfn, thisArg) => { getMap().forEach(callbackfn, thisArg); },
+    entries: () => getMap().entries(),
+    keys: () => getMap().keys(),
+    values: () => getMap().values(),
+    [Symbol.iterator]: () => getMap()[Symbol.iterator](),
+  };
+}
+
 function packIdListMap(packer: PayloadPacker, map: Map<number, number[]>): SerializedIdListMap {
   const keys: number[] = [];
   const starts: number[] = [];
@@ -70,24 +108,31 @@ function packIdListMap(packer: PayloadPacker, map: Map<number, number[]>): Seria
   return { keys, starts, counts, values: packer.place(flat) };
 }
 
-function unpackIdListMap(
+function prepareIdListMap(
   buffer: ArrayBuffer,
   payloadStart: number,
   payloadBytes: number,
   meta: SerializedIdListMap,
-): Map<number, number[]> | null {
+): (() => Map<number, number[]>) | null {
   if (!meta || !Array.isArray(meta.keys) || !Array.isArray(meta.starts) || !Array.isArray(meta.counts)) return null;
   if (meta.keys.length !== meta.starts.length || meta.keys.length !== meta.counts.length) return null;
   if (!validPayloadRef(meta.values, payloadBytes, 4)) return null;
   const flat = new Uint32Array(buffer, payloadStart + meta.values[0], meta.values[1] / 4);
-  const map = new Map<number, number[]>();
-  for (let i = 0; i < meta.keys.length; i++) {
-    const start = meta.starts[i];
-    const count = meta.counts[i];
+  const { keys, starts, counts } = meta;
+  for (let i = 0; i < keys.length; i++) {
+    const start = starts[i];
+    const count = counts[i];
     if (start < 0 || count < 0 || start + count > flat.length) return null;
-    map.set(meta.keys[i], Array.from(flat.subarray(start, start + count)));
   }
-  return map;
+  return () => {
+    const map = new Map<number, number[]>();
+    for (let i = 0; i < keys.length; i++) {
+      const start = starts[i];
+      const count = counts[i];
+      map.set(keys[i], count === 0 ? [] : Array.from(flat.subarray(start, start + count)));
+    }
+    return map;
+  };
 }
 
 function packIntMap(packer: PayloadPacker, map: Map<number, number>): [PayloadRef, PayloadRef] {
@@ -98,19 +143,21 @@ function packIntMap(packer: PayloadPacker, map: Map<number, number>): [PayloadRe
   return [packer.place(keys), packer.place(vals)];
 }
 
-function unpackIntMap(
+function prepareIntMap(
   buffer: ArrayBuffer,
   payloadStart: number,
   payloadBytes: number,
   kRef: PayloadRef,
   vRef: PayloadRef,
-): Map<number, number> | null {
+): (() => Map<number, number>) | null {
   if (!validPayloadRef(kRef, payloadBytes, 4) || !validPayloadRef(vRef, payloadBytes, 4) || kRef[1] !== vRef[1]) return null;
   const keys = new Uint32Array(buffer, payloadStart + kRef[0], kRef[1] / 4);
   const vals = new Uint32Array(buffer, payloadStart + vRef[0], vRef[1] / 4);
-  const map = new Map<number, number>();
-  for (let i = 0; i < keys.length; i++) map.set(keys[i], vals[i]);
-  return map;
+  return () => {
+    const map = new Map<number, number>();
+    for (let i = 0; i < keys.length; i++) map.set(keys[i], vals[i]);
+    return map;
+  };
 }
 
 /** Pack a complete `SpatialHierarchy` into aligned payloads + JSON skeleton. */
@@ -166,54 +213,85 @@ export function unpackSpatialHierarchy(
       bad = true;
       return { expressId: 0, type: 0 as IfcTypeEnum, name: '', children: [], elements: [] };
     }
-    return {
+    const node: SpatialNode = {
       expressId: n.expressId,
       type: n.type,
       name: n.name,
       ...(n.longName !== undefined ? { longName: n.longName } : {}),
       ...(n.elevation !== undefined ? { elevation: n.elevation } : {}),
-      elements: Array.from(flatEls.subarray(n.elStart, n.elStart + n.elCount)),
+      elements: [],
       children: n.children.map(decodeNode),
     };
+    if (n.elCount > 0) {
+      const slice = flatEls.subarray(n.elStart, n.elStart + n.elCount);
+      defineOnFirstRead(node, 'elements', () => Array.from(slice));
+    }
+    return node;
   };
   const project = decodeNode(meta.project);
   if (bad) return null;
-  const byStorey = unpackIdListMap(buffer, payloadStart, payloadBytes, meta.byStorey);
-  const byBuilding = unpackIdListMap(buffer, payloadStart, payloadBytes, meta.byBuilding);
-  const bySite = unpackIdListMap(buffer, payloadStart, payloadBytes, meta.bySite);
-  const bySpace = unpackIdListMap(buffer, payloadStart, payloadBytes, meta.bySpace);
-  const elementToStorey = unpackIntMap(buffer, payloadStart, payloadBytes, meta.elementToStoreyKeys, meta.elementToStoreyVals);
-  if (!byStorey || !byBuilding || !bySite || !bySpace || !elementToStorey) return null;
-  const elementToContainer = meta.elementToContainerKeys && meta.elementToContainerVals
-    ? unpackIntMap(buffer, payloadStart, payloadBytes, meta.elementToContainerKeys, meta.elementToContainerVals)
+
+  const buildByStorey = prepareIdListMap(buffer, payloadStart, payloadBytes, meta.byStorey);
+  const buildByBuilding = prepareIdListMap(buffer, payloadStart, payloadBytes, meta.byBuilding);
+  const buildBySite = prepareIdListMap(buffer, payloadStart, payloadBytes, meta.bySite);
+  const buildBySpace = prepareIdListMap(buffer, payloadStart, payloadBytes, meta.bySpace);
+  const buildElementToStorey = prepareIntMap(buffer, payloadStart, payloadBytes, meta.elementToStoreyKeys, meta.elementToStoreyVals);
+  if (!buildByStorey || !buildByBuilding || !buildBySite || !buildBySpace || !buildElementToStorey) return null;
+
+  const buildElementToContainer = meta.elementToContainerKeys && meta.elementToContainerVals
+    ? prepareIntMap(buffer, payloadStart, payloadBytes, meta.elementToContainerKeys, meta.elementToContainerVals)
     : undefined;
-  if (elementToContainer === null) return null;
+  if (buildElementToContainer === null) return null;
+
   const storeyElevations = new Map<number, number>(meta.storeyElevations);
   const storeyHeights = new Map<number, number>(meta.storeyHeights);
-  let ambiguousStorey: Set<number> | undefined;
+
+  let buildAmbiguousStorey: (() => Set<number>) | undefined;
   if (meta.ambiguousStorey) {
     if (!validPayloadRef(meta.ambiguousStorey, payloadBytes, 4)) return null;
-    ambiguousStorey = new Set(new Uint32Array(buffer, payloadStart + meta.ambiguousStorey[0], meta.ambiguousStorey[1] / 4));
+    const view = new Uint32Array(buffer, payloadStart + meta.ambiguousStorey[0], meta.ambiguousStorey[1] / 4);
+    buildAmbiguousStorey = () => new Set(view);
   }
-  let reachableSpatialNodes: Set<number> | undefined;
+  let buildReachableSpatialNodes: (() => Set<number>) | undefined;
   if (meta.reachableSpatialNodes) {
     if (!validPayloadRef(meta.reachableSpatialNodes, payloadBytes, 4)) return null;
-    reachableSpatialNodes = new Set(new Uint32Array(buffer, payloadStart + meta.reachableSpatialNodes[0], meta.reachableSpatialNodes[1] / 4));
+    const view = new Uint32Array(buffer, payloadStart + meta.reachableSpatialNodes[0], meta.reachableSpatialNodes[1] / 4);
+    buildReachableSpatialNodes = () => new Set(view);
   }
-  return {
+
+  const lazyBySpace = lazyReadonlyMap(() => hierarchy.bySpace);
+  const legacyLookups = spatialLookups(project, lazyBySpace);
+  const indexedLookups = spatialLookups(project, lazyBySpace, {
+    get: (elementId) => hierarchy.elementToContainer?.get(elementId),
+  });
+
+  const hierarchy: SpatialHierarchy = {
     project,
-    byStorey,
-    byBuilding,
-    bySite,
-    bySpace,
+    byStorey: EMPTY_ID_LIST_MAP,
+    byBuilding: EMPTY_ID_LIST_MAP,
+    bySite: EMPTY_ID_LIST_MAP,
+    bySpace: EMPTY_ID_LIST_MAP,
     storeyElevations,
     storeyHeights,
-    elementToStorey,
-    ...(elementToContainer ? { elementToContainer } : {}),
-    ...(ambiguousStorey ? { ambiguousStorey } : {}),
-    ...(reachableSpatialNodes ? { reachableSpatialNodes } : {}),
-    getStoreyElements: (storeyId) => byStorey.get(storeyId) ?? [],
+    elementToStorey: EMPTY_INT_MAP,
+    getStoreyElements: (storeyId) => hierarchy.byStorey.get(storeyId) ?? [],
     getStoreyByElevation: (z) => findStoreyByElevation(storeyElevations, z),
-    ...spatialLookups(project, bySpace, elementToContainer),
+    getPath: legacyLookups.getPath,
+    getContainingSpace: (elementId) => (
+      hierarchy.elementToContainer
+        ? indexedLookups.getContainingSpace(elementId)
+        : legacyLookups.getContainingSpace(elementId)
+    ),
   };
+
+  defineOnFirstRead(hierarchy, 'byStorey', buildByStorey);
+  defineOnFirstRead(hierarchy, 'byBuilding', buildByBuilding);
+  defineOnFirstRead(hierarchy, 'bySite', buildBySite);
+  defineOnFirstRead(hierarchy, 'bySpace', buildBySpace);
+  defineOnFirstRead(hierarchy, 'elementToStorey', buildElementToStorey);
+  if (buildElementToContainer) defineOnFirstRead(hierarchy, 'elementToContainer', buildElementToContainer);
+  if (buildAmbiguousStorey) defineOnFirstRead(hierarchy, 'ambiguousStorey', buildAmbiguousStorey);
+  if (buildReachableSpatialNodes) defineOnFirstRead(hierarchy, 'reachableSpatialNodes', buildReachableSpatialNodes);
+
+  return hierarchy;
 }

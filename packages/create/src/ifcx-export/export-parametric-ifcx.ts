@@ -4,12 +4,12 @@
 
 /**
  * IFC4 and IFC4.3 export of IFCX files with ifcx-param data: types, occurrences, stored geometry, placements, values,
- * catalog entries, ports and materials, from the file alone. The rules are the export mapping of ifcx-param
- * (docs/export-ifc4.md).
+ * catalog entries, ports and materials, from the file alone, or with solids from an evaluator. The rules are the
+ * export mapping of ifcx-param (docs/export-ifc4.md).
  */
 
 import { fileSchemaIdentifier, generateHeader } from '@ifc-lite/data';
-import { readExportScene, type ExportIssue, type ExportScene, type IfcxFile } from '@ifc-lite/ifcx';
+import { readEvaluatedExportScene, readExportScene, type DefinitionEvaluator, type ExportIssue, type ExportScene, type IfcxFile } from '@ifc-lite/ifcx';
 import { append } from './append.js';
 import { Placements } from './frames.js';
 import { nodeGuid, roleGuid } from './identity.js';
@@ -28,6 +28,12 @@ import { Units } from './units.js';
 export interface ParametricIfcxExportOptions {
   /** `IFC4` is IFC4 ADD2 TC1, and `IFC4X3` is IFC4.3 ADD2. */
   schema: ExportSchemaName;
+  /**
+   * Write extruded and revolved solids where the definitions make them, and not the triangles that the file stores.
+   * `ifcxParamEvaluator` of `@ifc-lite/ifcx` makes one of the package `ifcx-param`. Everything but the geometry stays
+   * the same, except that an instance whose evaluation has another `sourceHash` than its record is left out too.
+   */
+  evaluator?: DefinitionEvaluator;
 }
 
 export interface ParametricIfcxExportResult {
@@ -78,18 +84,18 @@ function headerOf({ header, projectPath, issues }: ExportScene, schema: TargetSc
 }
 
 /**
- * Write the layers of one IFCX model, the weakest first, as an IFC4 or IFC4.3 STEP file. Nothing is evaluated: the
- * geometry is what the file stores, and only where its digest matches. An instance whose stored geometry and values
- * can disagree is left out. `issues` names everything that is.
+ * Write the layers of one IFCX model, the weakest first, as an IFC4 or IFC4.3 STEP file. Without an `evaluator` the
+ * geometry is what the file stores, and only where its digest matches. An instance whose stored geometry and values can
+ * disagree is left out. `issues` names everything that is.
  *
  * The result is a promise because tables of the target schema load on demand. It rejects when the file has no
  * `IfcProject`, or a spatial node with a transform IFC cannot hold, and when two entities would have one GlobalId.
  */
 export async function exportParametricIfcx(
-  layers: readonly IfcxFile[], { schema: name }: ParametricIfcxExportOptions,
+  layers: readonly IfcxFile[], { schema: name, evaluator }: ParametricIfcxExportOptions,
 ): Promise<ParametricIfcxExportResult> {
   const schema = targetSchema(name);
-  const scene = readExportScene(layers);
+  const scene = evaluator ? await readEvaluatedExportScene(layers, evaluator) : readExportScene(layers);
   const { types, occurrences, materials } = planExport(scene, schema, await StandardSets.load(schema));
 
   const records = new StepRecords(schema);

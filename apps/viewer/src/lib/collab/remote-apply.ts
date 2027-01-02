@@ -7,6 +7,7 @@
 import { isInstantiable } from '@ifc-lite/parser';
 import type { CollabSession } from '@ifc-lite/collab';
 import { entityForPath } from './entity-paths';
+import { handlesRoomInput } from './param-inputs.js';
 import { CARRY_KEY } from './placement-carry';
 import { attachQuantityTypesObserver, dispatchNewEntitySets, dispatchQuantitySets, dispatchSetEvent, hasEntitySets } from './remote-apply-sets';
 import { applyCreatedEntityData, reportRejectedUnits } from './remote-create-data';
@@ -15,6 +16,8 @@ import { replayEarlier, wholeSetEvents, type RoomChangeEvent } from './remote-se
 import { attemptNewElement, guardTombstonedWrites } from './remote-write-guard';
 import { RoomHosts } from './room-hosted';
 import type { CollabDocApi, RemoteApplyHandlers, RoomEntityResolver, RoomEntityTarget } from './mutation-bridge';
+
+export { attachRoomInputs, createRoomInputDraft, type RoomDraftOptions, type RoomInputSnapshot } from './param-inputs.js';
 
 /** Attributes that decide whether a hosted element can still be shown in its wall. */
 const HOST_ATTRIBUTES = ['bsi::ifc::prop::Representation', 'bsi::ifc::prop::ObjectPlacement', 'bsi::ifc::class'];
@@ -40,7 +43,7 @@ export function attachRemoteApply(
     dispatchedQuantitiesInTxn!.add(JSON.stringify([entityPath, qset, qty]));
   };
 
-  const hosts = new RoomHosts(entities);
+  const hosts = new RoomHosts(entities, path => resolve(path)?.store.lengthUnitScale);
   hosts.refresh();
   const apply = (events: readonly RoomChangeEvent[], txn: { readonly local: boolean }): void => {
     // A receive may create elements and edit others. The viewer has one
@@ -128,6 +131,7 @@ export function attachRemoteApply(
       } else if (path[1] === 'attributes' && path.length === 2) {
         for (const [attrName, change] of ev.changes.keys) {
           if (change.action === 'delete') continue;
+          if (handlesRoomInput(ev.target, hit, entityId, attrName)) continue;
           // The placement handler moves the mesh using the structured matrix.
           if (attrName === api.XFORMOP_KEY) {
             const placement = api.placementFromXformOp(target.get(attrName));

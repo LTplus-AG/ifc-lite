@@ -121,6 +121,7 @@ function extractSpaceFloor(meshes: readonly MeshData[]): {
       const p0 = viewerPointToRadianceZUp(pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2], m.origin);
       const p1 = viewerPointToRadianceZUp(pos[i1 * 3], pos[i1 * 3 + 1], pos[i1 * 3 + 2], m.origin);
       const p2 = viewerPointToRadianceZUp(pos[i2 * 3], pos[i2 * 3 + 1], pos[i2 * 3 + 2], m.origin);
+      if (!p0.every(Number.isFinite) || !p1.every(Number.isFinite) || !p2.every(Number.isFinite)) continue;
       const k0 = vKey(p0), k1 = vKey(p1), k2 = vKey(p2);
       for (const [a, b] of [[k0, k1], [k1, k2], [k2, k0]] as const) {
         if (a === b) continue;
@@ -255,9 +256,22 @@ export function generateSpaceSensorGrids(
     const hasCeiling = floor.maxZ - floor.floorZ > 1e-4;
     let workplaneAboveCeiling = false;
 
-    const nx = Math.max(0, Math.floor((spanX - 2 * wallOffset) / config.gridSpacing) + 1);
-    const ny = Math.max(0, Math.floor((spanY - 2 * wallOffset) / config.gridSpacing) + 1);
-    if (nx * ny > config.maxSensorPoints * 4) {
+    const startX = floor.minX + wallOffset + config.gridSpacing * 0.5;
+    const startY = floor.minY + wallOffset + config.gridSpacing * 0.5;
+    const endX = floor.maxX - wallOffset, endY = floor.maxY - wallOffset;
+    const availX = endX - startX, availY = endY - startY;
+    const nx = !Number.isFinite(spanX) || !Number.isFinite(availX) || availX < -1e-6
+      ? 0
+      : Math.floor((availX + 1e-6) / config.gridSpacing) + 1;
+    const ny = !Number.isFinite(spanY) || !Number.isFinite(availY) || availY < -1e-6
+      ? 0
+      : Math.floor((availY + 1e-6) / config.gridSpacing) + 1;
+    const maxCells = config.maxSensorPoints * 4;
+    if (
+      !Number.isFinite(spanX) || !Number.isFinite(spanY)
+      || !Number.isFinite(nx) || !Number.isFinite(ny)
+      || nx > maxCells || ny > maxCells || nx * ny > maxCells
+    ) {
       throw new RadianceExportError(
         'LIMIT_EXCEEDED',
         `Sensor grid for IfcSpace #${spaceId} (${nx}x${ny} cells at ${config.gridSpacing} m) exceeds maxSensorPoints budget (${config.maxSensorPoints}).`,
@@ -265,12 +279,12 @@ export function generateSpaceSensorGrids(
     }
 
     const points: RadianceSensorPoint[] = [];
-    const startX = floor.minX + wallOffset + config.gridSpacing * 0.5;
-    const startY = floor.minY + wallOffset + config.gridSpacing * 0.5;
-    const endX = floor.maxX - wallOffset, endY = floor.maxY - wallOffset;
-
-    for (let x = startX; x <= endX + 1e-6; x += config.gridSpacing) {
-      for (let y = startY; y <= endY + 1e-6; y += config.gridSpacing) {
+    for (let ix = 0; ny > 0 && ix < nx; ix++) {
+      const x = startX + ix * config.gridSpacing;
+      if (x > endX + 1e-6) break;
+      for (let iy = 0; iy < ny; iy++) {
+        const y = startY + iy * config.gridSpacing;
+        if (y > endY + 1e-6) break;
         if (!pointClearedOfPerimeter(x, y, floor.floorTris, boundaryEdges, wallOffset)) continue;
         for (const zFloor of floorElevationsAt(x, y, floor.floorTris)) {
           totalPoints++;

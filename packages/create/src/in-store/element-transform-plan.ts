@@ -27,7 +27,9 @@ import { IfcTypeEnum, IfcTypeEnumFromString } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveReferencers, expandAffectedSet, gridPlacementDependents } from '@ifc-lite/export';
+import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { placementGraph } from './edit/placement-graph.js';
+import { elementLengthUnitScale } from './element-length-unit.js';
 import { readPlacementAttributes } from './edit/placement-read.js';
 import { asExpressIdRef } from './edit/placement-reference.js';
 import { readWallJoinRels } from './wall-join-read.js';
@@ -242,10 +244,12 @@ export function readElementTransformPlacement(
   expressId: number,
   storeyId: number | null,
 ): TransformRoot | TransformRefusal {
-  const reader: PlacementReader = input;
   const placement = placementOf(input, expressId);
   if (placement === null) return { expressId, reason: 'noPlacement' };
   if (storeyId === null) return { expressId, reason: 'noStorey' };
+  const lengthUnitScale = elementLengthUnitScale(input.dataStore, expressId, getModelLengthUnitScale(input.dataStore));
+  if (lengthUnitScale === null) return { expressId, reason: 'offStorey' };
+  const reader: PlacementReader = { dataStore: input.dataStore, view: input.view, lengthUnitScale };
   const ancestors = placementAncestors(reader, placement);
   const storeyPlacement = objectPlacementOf(reader, storeyId);
   const parentId = ancestors[0] ?? null;

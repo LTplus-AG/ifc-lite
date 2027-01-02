@@ -234,3 +234,60 @@ it('leaves out a mesh whose face counts do not cover its indices, and takes an e
   assert.deepEqual(elements.map(({ path, meshes }) => [path, meshes.length]), [['few', 0], ['many', 0], ['hollow', 0], ['none', 0], ['bare', 0], ['empty', 1], ['all', 1]]);
   assert.deepEqual(issues.map(({ path, code }) => [path, code]), ['few', 'many', 'hollow'].map(path => [path, 'geometryNotWritten']));
 });
+
+it('drops an occurrence with another pin than its type, and keeps one that repeats it', () => {
+  for (const [pinOf, faults] of [['Elbow_1', ['instanceStatus']], ['Basin_3', []]] as const) {
+    const file = structuredClone(catalog);
+    const basin = nodeOf(file, 'Basin_1');
+    const other = file.data.find(({ path }) => path === Object.values(nodeOf(file, pinOf).inherits!)[0])!;
+    basin.attributes![REF] = other.attributes![REF];
+    // The record fits what the occurrence reads, so that the pin alone is wrong.
+    const type = file.data.find(({ path }) => path === basin.inherits!.sanitaryTerminalType)!;
+    const inputs = new Map(Object.entries({ ...type.attributes, ...basin.attributes }).filter(([key]) => /^ifcxparam::(ref$|row$|value::)/.test(key)));
+    (basin.attributes!['ifcxparam::derived'] as Record<string, unknown>).inputsHash = storedInputsHash(inputs);
+    const { fault } = readExportScene([file]).elements.find(({ name }) => name === 'Basin_1')!;
+    assert.deepEqual(fault ? [fault.code] : [], faults, pinOf);
+    if (fault) assert.match(fault.message, /pins another definition than its type/);
+  }
+});
+
+it('takes the inputs, pin, row and catalogue entry of a type from its edges, and nothing else', () => {
+  const file = structuredClone(catalog);
+  const path = nodeOf(file, 'Basin_1').inherits!.sanitaryTerminalType!;
+  const type = file.data.find(node => node.path === path)!;
+  const own = type.attributes!;
+  const ofBase = Object.fromEntries(Object.entries(own).filter(([key]) => key !== 'bsi::ifc::class'));
+  type.attributes = { 'bsi::ifc::class': own['bsi::ifc::class'] };
+  type.inherits = { base: 'base' };
+  file.data.push({ path: 'base', attributes: { ...ofBase, 'bsi::ifc::prop::TypeName': 'Other', 'bsi::ifc::prop::Colour': 'red', 'ifcxparam::ifc': { type: { ElementType: 'x' } } } });
+  const typeOf = (layers: IfcxFile): ReturnType<typeof readExportScene>['types'][number] | undefined => readExportScene([layers]).types.find(entry => entry.path === path);
+  const read = typeOf(file)!;
+  assert.deepEqual([read.name, read.row, read.catalog.articleNumber], ['B600', 'B600', 'WB-600-450']);
+  assert.ok(read.library && read.values.some(({ source }) => source === 'width'));
+  assert.deepEqual([read.classifications, read.attributes, read.values.filter(({ source }) => source.includes('Colour'))], [[], {}, []]);
+  // A class that only the base has makes it no type.
+  delete type.attributes['bsi::ifc::class'];
+  file.data.at(-1)!.attributes!['bsi::ifc::class'] = own['bsi::ifc::class'];
+  assert.equal(typeOf(file), undefined);
+});
+
+it('ifcx-param#34 a missing node above an instance hides no fault of its type edge', () => {
+  const elbow = nodeOf(catalog, 'Elbow_1');
+  const [[edge, type]] = Object.entries(elbow.inherits!);
+  assert.ok(type);
+  const read = (change: IfcxNode[]) => {
+    const element = readExportScene([catalog, layer(...change)]).elements.find(({ path }) => path === elbow.path)!;
+    return [element.fault?.message, element.typePath];
+  };
+  const above = (path: string): IfcxNode => ({ path, inherits: { layer: 'gone' } });
+  // The stored inputs still have the hash of the record in each case.
+  assert.deepEqual(read([above(elbow.path)]), [undefined, type]);
+  assert.deepEqual(read([above(type)]), [undefined, type]);
+  assert.match(read([above(type), { path: 'other' }, { path: elbow.path, inherits: { otherType: 'other' } }])[0]!, /typeAmbiguous.*otherType/);
+  const file = structuredClone(catalog);
+  const node = nodeOf(file, 'Elbow_1');
+  const { attributes } = file.data.find(({ path }) => path === type)!;
+  node.attributes = { ...Object.fromEntries(Object.entries(attributes!).filter(([key]) => key.startsWith('ifcxparam::'))), ...node.attributes };
+  node.inherits = { layer: 'gone', [edge]: 'gone too' };
+  assert.match(readExportScene([file]).elements.find(({ path }) => path === node.path)!.fault!.message, new RegExp(`inheritsMissing.*${edge}`));
+});

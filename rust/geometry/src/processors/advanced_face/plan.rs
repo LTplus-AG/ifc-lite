@@ -10,11 +10,11 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 #[derive(Debug, Clone)]
 pub(crate) struct FacePlan {
-    geometry: FaceGeometry,
-    reverse: bool,
-    #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+    pub(super) geometry: FaceGeometry,
+    pub(super) reverse: bool,
+    #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     face_id: u32,
-    #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+    #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     surface_type: String,
 }
 
@@ -30,10 +30,21 @@ pub(super) enum FaceGeometry {
     Cylinder(CylinderPlan),
     Patch(Box<super::parametric::Patch>),
     Revolution(RevolutionPlan),
+    /// A round face stepped evenly, whatever its neighbours do.
+    Even(super::even_steps::EvenGrid),
     /// A face on a surface of linear extrusion, meshed on that surface.
     Extrusion(ExtrusionMesh),
 }
 impl FaceGeometry {
+    /// One region is a face as before; several are the disjoint outer bounds of one face (#9945).
+    pub(super) fn of_plane(mut plans: Vec<PlanarPlan>) -> Self {
+        match plans.len() {
+            0 => Self::Empty,
+            1 => Self::Planar(plans.remove(0)),
+            _ => Self::PlanarRegions(plans),
+        }
+    }
+
     pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
         match self {
             Self::Empty => Ok((Vec::new(), Vec::new())),
@@ -50,15 +61,16 @@ impl FaceGeometry {
             }
             Self::BSpline(plan) => plan.evaluate(),
             Self::TrimmedBSpline(plan) => plan.evaluate(),
-            Self::Cylinder(plan) => Ok(plan.evaluate()),
+            Self::Cylinder(plan) => plan.evaluate(),
             Self::Patch(plan) => plan.evaluate(),
-            Self::Revolution(plan) => Ok(plan.evaluate()),
+            Self::Revolution(plan) => plan.evaluate(),
+            Self::Even(grid) => Ok(grid.evaluate()),
             Self::Extrusion(mesh) => Ok(mesh.evaluate()),
         }
     }
 }
 impl FacePlan {
-    #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+    #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     pub(crate) fn surface_kind(&self) -> &str {
         &self.surface_type
     }
@@ -71,7 +83,7 @@ impl FacePlan {
             }
             (positions, indices)
         });
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         if let Ok((ref pos, ref idx)) = result {
             if pos.is_empty() || idx.is_empty() {
                 crate::diag::diag_debug!(
@@ -134,9 +146,9 @@ pub(crate) fn lower_face(
                 .and_then(|value| value.as_bool())
                 .unwrap_or(true)
                 == flipped,
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         face_id: face.id,
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         surface_type,
     })
 }
@@ -267,9 +279,9 @@ pub(crate) fn lower_planar_regions(
         .map(|geometry| FacePlan {
             geometry,
             reverse: false,
-            #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+            #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
             face_id: face.id,
-            #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+            #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
             surface_type: format!("{} (planar region)", face.ifc_type.as_str().to_uppercase()),
         })
         .collect())
@@ -315,9 +327,9 @@ pub(in crate::processors) fn lower_bounded_item(
     Ok(FacePlan {
         geometry: super::bounded::lower_item_geometry(surface, decoder, quality, rtc)?,
         reverse: false,
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         face_id: surface.id,
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         surface_type: surface.ifc_type.as_str().to_owned(),
     })
 }

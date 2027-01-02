@@ -208,14 +208,14 @@ impl MappingControl<'_> {
             // item is a root occurrence, as when it was walked on its own.
             let depth = self.levels.len() - usize::from(self.walk == Walk::TypeMap);
             if depth >= MAX_MAPPED_ITEM_DEPTH as usize {
-                let error = Error::geometry(format!(
+                let error = Error::geometry_fmt(format_args!(
                     "MappedItem nesting exceeded maximum depth of {} at #{}",
                     MAX_MAPPED_ITEM_DEPTH, item.id
                 ));
                 return Some(Event::Deliver { item_id: item.id, truncated: false, value: Err(error) });
             }
             if self.levels.iter().any(|level| level.item_id == item.id) {
-                let error = Error::geometry(format!("Detected cyclic IfcMappedItem reference at #{}", item.id));
+                let error = Error::geometry_fmt(format_args!("Detected cyclic IfcMappedItem reference at #{}", item.id));
                 return Some(Event::Deliver { item_id: item.id, truncated: false, value: Err(error) });
             }
             self.action = Action::Enter(Reached::Nested(item));
@@ -238,12 +238,12 @@ impl MappingControl<'_> {
             return self.select_plain(Reached::Nested(item), router);
         }
         let error = if self.levels.len() >= MAX_MAPPED_ITEM_DEPTH as usize {
-            Error::geometry(format!(
+            Error::geometry_fmt(format_args!(
                 "MappedItem nesting exceeded maximum depth of {} at #{}",
                 MAX_MAPPED_ITEM_DEPTH, item.id
             ))
         } else if self.levels.iter().any(|level| level.item_id == item.id) {
-            Error::geometry(format!("Detected cyclic IfcMappedItem reference at #{}", item.id))
+            Error::geometry_fmt(format_args!("Detected cyclic IfcMappedItem reference at #{}", item.id))
         } else {
             self.action = Action::EnterStyled(Reached::Nested(item));
             return None;

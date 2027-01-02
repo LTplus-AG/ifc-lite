@@ -8,8 +8,10 @@
 //! The sweep writes f32 vertices in the profile's frame and `Position` then
 //! moves them, so a coordinate that is large in either place is rounded to the
 //! f32 grid there (0.25 m at 2,600,000 m) and no later subtraction gets it
-//! back. Both translations are therefore combined with the RTC offset here, in
-//! f64: `Position * T(anchor) - rtc`, with the profile moved by `-anchor`.
+//! back. The RTC offset is therefore subtracted from `Position` here, in f64.
+//! An extrusion then centres a profile the placement brings back from afar
+//! (`extrusion_frame.rs`); a revolved solid, whose axis lies in the same plane,
+//! moves both by one anchor: `Position * T(anchor) - rtc`.
 
 use crate::profile::Profile2D;
 use ifc_lite_core::EntityDecoder;

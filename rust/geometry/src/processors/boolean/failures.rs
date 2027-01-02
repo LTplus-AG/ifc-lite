@@ -11,7 +11,7 @@
 
 use super::BooleanClippingProcessor;
 use crate::diagnostics::{BoolFailure, BoolFailureReason, BoolOp};
-use crate::placement::substituted_axes;
+use crate::placement::substitutions;
 use crate::router::GeometryProcessor;
 use crate::{Mesh, Result, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
@@ -92,12 +92,12 @@ impl BooleanClippingProcessor {
         self.doubts.set(self.doubts.get() + 1);
     }
 
-    /// Read an operand with `read`: in [`Self::doubt`] when a frame in it uses a
-    /// direction the file does not give.
+    /// Read an operand with `read`: in [`Self::doubt`] when a required value in
+    /// it is replaced with a fallback.
     pub(crate) fn reading<T>(&self, read: impl FnOnce() -> T) -> T {
-        let before = substituted_axes();
+        let before = substitutions();
         let value = read();
-        if substituted_axes() != before {
+        if substitutions() != before {
             self.doubt();
         }
         value

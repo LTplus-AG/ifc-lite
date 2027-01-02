@@ -34,6 +34,7 @@ import type { ViewerState } from '../index.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
+import { canPlaceRoomFill } from './roomElementGeometry.js';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 
 export type HostedFillSpec = HostedElementInStoreSpec;
@@ -71,8 +72,11 @@ export function addHostedFillIn(
   options: HostedFillOptions = {},
 ): HostedFillOutcome {
   const get = store.getState;
-  const refusal = mutationRefusal(get(), modelId) ?? hostedFillRefusal(get(), modelId);
-  if (refusal) return failedEdit(refusal);
+  const blocked = mutationRefusal(get(), modelId) ?? hostedFillRefusal(get(), modelId);
+  if (blocked) return failedEdit(blocked);
+  if (spec.kind !== 'opening' && !canPlaceRoomFill(get(), modelId, hostExpressId)) {
+    return failedEdit(refusal('notices.edit.roomFillPlacement'));
+  }
   const undoBefore = get().undoStacks.get(modelId)?.length ?? 0;
   let expressId: number;
   try {

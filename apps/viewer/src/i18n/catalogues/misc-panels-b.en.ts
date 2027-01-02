@@ -60,11 +60,11 @@ import type { TranslationValue } from '../types';
  * rule as an IFC class/property/tag NAME anywhere else in this sweep.
  */
 export const miscPanelsBEn = {
-  "federationSetupControls.saved": "Federation setup saved.",
-  "federationSetupControls.invalid": "Not a valid federation setup file: {reason}",
+  "federationSetupControls.saved": "Project setup saved.",
+  "federationSetupControls.invalid": "Not a valid project setup file: {reason}",
   'federationSetupControls.chooseSources': 'Choose source files',
   'federationSetupControls.readFailed': 'Could not read the selection. Choose the files again.',
-  'federationSetupControls.restoreFailed': 'Could not finish restoring the federation. Any models already loaded remain open. {reason}',
+  'federationSetupControls.restoreFailed': 'Could not finish restoring the project. Any models already loaded remain open. {reason}',
   "federationSetupControls.pickSources": "Loaded a setup with {count} model slots — now pick the source files to match.",
   "federationSetupControls.result.restored": "Restored {restored}/{total} models",
   "federationSetupControls.result.missing": "source files missing: {names}",
@@ -145,11 +145,11 @@ export const miscPanelsBEn = {
   },
 
   // ---- FederationSetupControls.tsx --------------------------------------
-  'federationSetupControls.reopenTitle': 'Reopen federation setup',
+  'federationSetupControls.reopenTitle': 'Reopen project setup',
   'federationSetupControls.reopenDescription':
     'Review how each saved model slot matched your local files before restoring.',
   'federationSetupControls.restoringButton': 'Restoring…',
-  'federationSetupControls.restoreButton': 'Restore federation',
+  'federationSetupControls.restoreButton': 'Restore project',
   'federationSetupControls.confidence.content': 'Matched',
   'federationSetupControls.confidence.nameSize': 'Matched (by name)',
   'federationSetupControls.confidence.nameOnly': 'Same name, different file',
@@ -246,6 +246,10 @@ export const miscPanelsBEn = {
   'loadReportPanel.mixedUnitsFirstUnreadable':
     '"{name}" holds projects in different units ({units}), and the first project’s unit cannot be read. The 3D view uses one unit for the whole file, so objects can have the wrong size, position or shape.',
   'loadReportPanel.unreadableUnit': 'unreadable unit',
+  'loadReportPanel.unreadableOwnLength':
+    '"{name}" holds projects in different units, and the length unit of at least one of them cannot be read. The 3D view draws that project in {drawn}, so its objects can have the wrong size and position. All other projects are drawn in their own unit.',
+  'loadReportPanel.unreadableOwnAngle':
+    '"{name}" holds projects in different units, and the angle unit of at least one of them cannot be read. The 3D view draws that project in {drawn}, so its arcs and slopes can be wrong. All other projects are drawn in their own unit.',
 
   // ---- GeometryModeBanner.tsx ---------------------------------------------
   'geometryModeBanner.detailPinRemoved': 'Detail pin removed',
@@ -270,7 +274,6 @@ export const miscPanelsBEn = {
   'entityContextMenu.duplicateDefaultTitle': 'Duplicate one bbox-width along +X (default)',
   'entityContextMenu.duplicateLabel': 'Duplicate',
   'entityContextMenu.duplicateDirectionLabel': 'Duplicate in direction',
-  'entityContextMenu.frameSelection': 'Frame selection',
   'entityContextMenu.hide': 'Hide',
   'entityContextMenu.transparent': 'Make transparent / solid',
   'entityContextMenu.opacity': 'Opacity',

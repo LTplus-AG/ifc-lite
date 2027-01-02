@@ -20,6 +20,8 @@ pub(super) fn metadata_fp(h: &mut Fp, m: &ModelMetadata) {
         length_unit_scale,
         length_unit_refused,
         georeferencing,
+        georeferencing_length_unit_scale,
+        georeferencing_units_refused,
         area_unit_scale,
         area_unit_status,
         volume_unit_scale,
@@ -39,6 +41,11 @@ pub(super) fn metadata_fp(h: &mut Fp, m: &ModelMetadata) {
     h.opt(*length_unit_scale, |h, v| h.f64s(&[v]));
     h.opt(*length_unit_refused, |h, v| h.u32(v));
     h.opt(georeferencing.as_ref(), georef_fp);
+    // Only when present, so every other model keeps its fingerprint (#14634).
+    if georeferencing_length_unit_scale.is_some() || georeferencing_units_refused.is_some() {
+        h.opt(*georeferencing_length_unit_scale, |h, v| h.f64s(&[v]));
+        h.opt(*georeferencing_units_refused, |h, v| h.u32(v));
+    }
     h.opt(*area_unit_scale, |h, v| h.f64s(&[v]));
     h.opt_str(area_unit_status);
     h.opt(*volume_unit_scale, |h, v| h.f64s(&[v]));

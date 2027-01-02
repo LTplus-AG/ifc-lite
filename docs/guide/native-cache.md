@@ -1,6 +1,6 @@
 # Native Cache Builder
 
-`ifc-build-cache` builds the binary `.ifclite` cache of an IFC file natively, outside the browser, in the format `@ifc-lite/cache` reads (format v30). A server, a build step or a function can prepare the cache once, and a browser then only downloads and reads it with `BinaryCacheReader` instead of parsing and tessellating the model itself.
+`ifc-build-cache` builds the binary `.ifclite` cache of an IFC file natively, outside the browser, in the format `@ifc-lite/cache` reads (format v31). A server, a build step or a function can prepare the cache once, and a browser then only downloads and reads it with `BinaryCacheReader` instead of parsing and tessellating the model itself.
 
 The format is specified in [`packages/cache/SPEC.md`](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/cache/SPEC.md). The native writer lives in the `rust/cache` crate (`ifc-lite-cache`) and runs the canonical Rust processing pipeline (`ifc-lite-processing`); it adds no ingest or geometry of its own.
 
@@ -38,10 +38,10 @@ cargo install --locked --path rust/cache
 Without a checkout, pinned to a commit:
 
 ```bash
-cargo install --locked --git https://github.com/LTplus-AG/ifc-lite --rev 58d278b3b88e4484ccef336f024b4ca1051dd221 ifc-lite-cache
+cargo install --locked --git https://github.com/LTplus-AG/ifc-lite --rev f7ab742a358fe00eded1d4c0ab3ceba1309f18c1 ifc-lite-cache
 ```
 
-That revision writes format v28. To build a different one, replace the hash with any commit on `main` whose format version your readers accept (see [Reader compatibility](#reader-compatibility)); `FORMAT_VERSION` in `rust/cache/src/format.rs` at that commit is the version it writes.
+That revision writes format v31. To build a different one, replace the hash with any commit on `main` whose format version your readers accept (see [Reader compatibility](#reader-compatibility)); `FORMAT_VERSION` in `rust/cache/src/format.rs` at that commit is the version it writes.
 
 Pin a commit rather than a branch: the commit decides which format version the tool writes (see [Reader compatibility](#reader-compatibility)), and `--locked` then builds it with the `Cargo.lock` of that commit.
 
@@ -55,9 +55,26 @@ Choose a release or source commit that writes a format version at or below the `
 
 ## Usage
 
+Use distinct input and output paths. The command replaces an existing output
+on success. To keep the build report alongside a local STEP file, run
+
 ```bash
-ifc-build-cache model.ifc model.ifclite
+ifc-build-cache --version
+ifc-build-cache model.ifc model.ifclite > model.stats.json &&
+  cat model.stats.json &&
+  wc -c < model.ifclite
 ```
+
+Check that the byte count matches `cacheBytes` and that `formatVersion` matches
+the writer's reported format. A nonzero `skippedMeshes` means the writer
+dropped meshes during validation. Inspect the model before publishing the
+cache. For a data-only build with `--no-geometry`, expect `meshCount` and
+`chunkCount` to be zero.
+
+If the browser reports `Unsupported format version`, compare the reported
+maximum with `formatVersion`. Upgrade the reader or rebuild from the IFC
+with a compatible writer. Changing compression leaves the format version
+unchanged.
 
 Run `ifc-build-cache --version` (or `-V`) to check the installed crate version and the cache format it writes. The command prints one line to stdout in the form `ifc-build-cache <crate-version> (format v<format-version>)` and exits 0.
 

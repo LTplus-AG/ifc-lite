@@ -142,9 +142,10 @@ export function parsePlaywrightReport(report, run) {
   }
 
   const foreign = tests.filter(({ file }) => !run.sameFile(file));
-  const identities = [], evidence = [], nonAssertion = [];
-  let passed = 0, failed = 0, assertions = 0;
-  for (const { title, project, test } of tests) {
+  const identities = [], evidence = [], nonAssertion = [], failedTests = [];
+  let passed = 0, failed = 0, assertions = 0, ownAssertions = 0;
+  for (const { file, title, project, test } of tests) {
+    const own = run.sameFile(file);
     const last = test.results?.at(-1);
     const ran = test.status !== 'skipped';
     identities.push(`${project} > ${title} [${ran ? 'ran' : 'skipped'}]`);
@@ -155,9 +156,11 @@ export function parsePlaywrightReport(report, run) {
     }
     if (test.status === 'expected') { passed += 1; continue; }
     failed += 1;
+    if (own) failedTests.push(title);
     const errors = last?.errors?.length ? last.errors : last?.error ? [last.error] : [];
     if (test.status === 'unexpected' && errors.length > 0 && errors.every(isAssertionError)) {
       assertions += 1;
+      if (own) ownAssertions += 1;
       evidence.push(`assertion failed: ${title}: ${assertionSummary(errors[0].message)}`);
     } else {
       nonAssertion.push(title);
@@ -173,5 +176,5 @@ export function parsePlaywrightReport(report, run) {
     return { kind: infra ? 'runner-missing' : 'unparseable', ...counted, evidence: [`no failing test failed on an expect() assertion (${nonAssertion.length} non-assertion failure(s))`, ...evidence] };
   }
   const executed = classifyExecuted({ ...counted, evidence: [] });
-  return { ...counted, ...executed, identities, evidence: [...executed.evidence, ...evidence] };
+  return { ...counted, ...executed, identities, failedTests: ownAssertions > 0 ? failedTests : [], evidence: [...executed.evidence, ...evidence] };
 }

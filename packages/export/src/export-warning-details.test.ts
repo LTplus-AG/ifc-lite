@@ -45,6 +45,13 @@ describe('stats.warningDetails (#14777)', () => {
       { code: 'georefFactorsOnUnscaled' }],
     ['map units that cannot be read', ["#40=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#99);", '#41=IFCMAPCONVERSION(#14,#40,1.,2.,3.,$,$,$);'], { schema: 'IFC4', normalizeMapUnitsToMetres: true },
       { code: 'mapUnitsUnknownUnit', params: { id: 40 } }],
+    ['legacy georeferencing sets kept beside written records', [
+      "#40=IFCSITE('0Site00000000000000001',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);",
+      "#50=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),#2);",
+      "#51=IFCPROPERTYSET('0Conv00000000000000001',$,'ePSet_MapConversion',$,(#50));",
+      "#52=IFCRELDEFINESBYPROPERTIES('0ConvRel00000000000001',$,$,$,(#40),#51);",
+    ], { schema: 'IFC4', georefMutations: { projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' }, mapConversion: POSITION } },
+      { code: 'georefSetsExplicitUnit', params: { sets: 'ePSet_MapConversion' } }],
   ];
   it.each(cases)('says which warning a line is: %s', async (_name, records, options, expected) => {
     const { stats } = new StepExporter(await model(records)).export(options);

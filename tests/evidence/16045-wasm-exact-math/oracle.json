@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For WASM exact-math deduplication, turning rational_ops::sub into addition breaks exact subtraction used by the rational height-span oracle in source_boundary_tests.rs.",
+  "key": "rust/geometry/src/kernel/rational_ops.rs",
+  "mutation": "tests/evidence/16045-wasm-exact-math/behaviour.oracle.patch",
+  "test": "rust/geometry/src/csg/consolidate/source_boundary_tests.rs"
+}

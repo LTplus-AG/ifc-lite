@@ -11,7 +11,6 @@ use super::{
 use crate::mesh::Mesh;
 use nalgebra::Vector3;
 use rustc_hash::FxHashSet;
-use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConsolidationUse {
@@ -59,7 +58,7 @@ pub(super) struct Planned {
 // every bucket, is kept nowhere, and is never re-inserted.
 pub(super) fn build(
     buckets: &Buckets,
-    merged_bucket_keys: &HashSet<BucketKey>,
+    merged_bucket_keys: &FxHashSet<BucketKey>,
     supported: &supported_cells::Supported,
     length_unit_scale: f64,
     usage: ConsolidationUse,
@@ -70,7 +69,7 @@ pub(super) fn build(
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn build_with_cache(
     buckets: &Buckets,
-    merged_bucket_keys: &HashSet<BucketKey>,
+    merged_bucket_keys: &FxHashSet<BucketKey>,
     supported: &supported_cells::Supported,
     length_unit_scale: f64,
     usage: ConsolidationUse,

@@ -29,12 +29,19 @@ impl<'a> MappingControl<'a> {
             logical_stopped: false,
             probe: false,
             member: None,
+            folding: Folding::Off,
         }
     }
 
     /// Mesh for `element`: a structural member's items take its rule.
     pub(in crate::program) fn for_element(mut self, element: &'a DecodedEntity) -> Self {
         self.member = element.ifc_type.is_subtype_of(ifc_lite_core::IfcType::IfcStructuralMember).then_some(element);
+        self
+    }
+
+    /// Fold mapped booleans, for a product bound for the watertight cleanup.
+    pub(in crate::program) fn folding(mut self, on: bool) -> Self {
+        self.folding = if on { Folding::Items } else { Folding::Off };
         self
     }
 

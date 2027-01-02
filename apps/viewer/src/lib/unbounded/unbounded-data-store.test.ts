@@ -296,6 +296,9 @@ describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', ()
       [95, { expressId: 95, upperType: 'IFCMEASUREWITHUNIT', body: '(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.5555555555555556),#96)', localOffset: 0 }],
       [94, { expressId: 94, upperType: 'IFCCONVERSIONBASEDUNITWITHOFFSET', body: "(#1,.THERMODYNAMICTEMPERATUREUNIT.,'DEGREE FAHRENHEIT',#95,-459.67)", localOffset: 0 }],
       [93, { expressId: 93, upperType: 'IFCCONVERSIONBASEDUNITWITHOFFSET', body: "(#1,.THERMODYNAMICTEMPERATUREUNIT.,'BAD FAHRENHEIT',#95,$)", localOffset: 0 }],
+      [92, { expressId: 92, upperType: 'IFCSIUNIT', body: '(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.)', localOffset: 0 }],
+      [91, { expressId: 91, upperType: 'IFCMEASUREWITHUNIT', body: '(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.5555555555555556),#92)', localOffset: 0 }],
+      [90, { expressId: 90, upperType: 'IFCCONVERSIONBASEDUNITWITHOFFSET', body: "(#1,.THERMODYNAMICTEMPERATUREUNIT.,'DEGREE FAHRENHEIT',#91,32.)", localOffset: 0 }],
     ]);
 
     const single = decodePropertyRecord({
@@ -354,6 +357,16 @@ describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', ()
     assert.equal(singleBadOffset?.unit, '#93');
     assert.equal(singleBadOffset?.unitSiScale, undefined);
     assert.equal(singleBadOffset?.unitSiOffset, undefined);
+
+    // °F over °C would need two offsets: unknown, not 68 °F = 20 K.
+    const overCelsius = decodePropertyRecord({
+      expressId: 19,
+      upperType: 'IFCPROPERTYSINGLEVALUE',
+      body: "('OverCelsius',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(68.),#90)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.equal(overCelsius?.unit, '#90');
+    assert.equal(overCelsius?.unitSiScale, undefined);
 
     // Regression (#13194): IfcComplexProperty must not misread UsageName as a scalar value.
     const complex = decodePropertyRecord({
@@ -865,6 +878,90 @@ ${afterScout ? '' : "#9=IFCLABEL('Force a third natural block');\n"}ENDSEC;END-I
     assert.match((await store.fetchStepRecord(100))?.body ?? '', /'Final wall'/);
   });
 
+  it('refuses a cube whose project and cyclic length chain lie between the scout windows (#15458)', async t => {
+    const wasm = await import('@ifc-lite/wasm');
+    wasm.initSync({ module: readFileSync(replayWasm) });
+    const { scoutFile } = await import('./unbounded-file-scan.js');
+    const { scanWithDuplicateReplay } = await import('./unbounded-duplicate-replay.js');
+    const fixtures = new URL('../../../../../rust/core/tests/fixtures/', import.meta.url);
+    const { cube }: { cube: string[] } = JSON.parse(readFileSync(new URL('offset_length_15457.json', fixtures), 'utf8'));
+    const { refused }: { refused: Record<string, string> } = JSON.parse(
+      readFileSync(new URL('length_chain_15458.json', fixtures), 'utf8'),
+    );
+    const cycle = refused['two units defined through each other'];
+    assert.ok(cycle);
+    const geometryStart = cube.findIndex(line => line.startsWith('#20='));
+    const geometry = cube.slice(geometryStart, cube.lastIndexOf('ENDSEC;'));
+    // Keep the context at #20 and move the project and units after the cube and filler points.
+    const project = cube.slice(cube.indexOf('DATA;') + 1, geometryStart).join('\n')
+      .replace('{unit}', cycle).replace(/#(\d+)/g, (ref, id: string) => id === '20' ? ref : `#${100 + Number(id)}`);
+    const spaces = ' '.repeat(1024 * 1024);
+    const points = Array.from({ length: 16 }, (_, i) => `${spaces}#${51 + i}=IFCCARTESIANPOINT((0.,0.,0.));\n`);
+    const file = new File([header, geometry.join('\n'), ...points, project, spaces.repeat(5), 'ENDSEC;END-ISO-10303-21;'], 'cube.ifc');
+    const scout = await scoutFile(file);
+    assert.ok(scout.firstProductIds.includes(50));
+    assert.equal(scout.lengthUnitPending, true);
+    const warn = t.mock.method(console, 'warn', (..._args: unknown[]) => undefined);
+    const host = new MemoryOpfsHost();
+    const scanned = scanWithDuplicateReplay(file, scout, () => host.getKeyDir('cube', true), async scan => {
+      let next = await scan.next();
+      while (!next.done) next = await scan.next();
+      return next.value;
+    }, async () => assert.fail('an unusable scale must stop before rebuilding tiles'));
+    await assert.rejects(scanned, { name: 'UnusableLengthUnitError' });
+    assert.ok(warn.mock.calls.some(call => String(call.arguments[0]).includes('cannot be followed to metres')));
+  });
+
+  it('resolves a length component beyond both scout slices even without duplicates (#15458)', async t => {
+    const wasm = await import('@ifc-lite/wasm');
+    wasm.initSync({ module: readFileSync(replayWasm) });
+    const { scoutFile } = await import('./unbounded-file-scan.js');
+    const { scanWithDuplicateReplay } = await import('./unbounded-duplicate-replay.js');
+    const head = `#1=IFCPROJECT('7123456789abcdefghijkl',$,'Project',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUBIT',#4);
+#4=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(2.),#5);
+`;
+    const wall = `#6=IFCCARTESIANPOINT((500.,0.,0.));
+#7=IFCAXIS2PLACEMENT3D(#6,$,$);
+#8=IFCLOCALPLACEMENT($,#7);
+#9=IFCDIRECTION((0.,0.,1.));
+#10=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.1);
+#11=IFCEXTRUDEDAREASOLID(#10,$,#9,2.);
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14=IFCWALL('0123456789abcdefghijkl',$,'Wall',$,$,#8,#13,$,$);
+`;
+    const hole = ' '.repeat(16 * 1024 * 1024);
+    const tail = ' '.repeat(5 * 1024 * 1024);
+    const warn = t.mock.method(console, 'warn', (..._args: unknown[]) => undefined);
+    for (const component of ['#5=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n', '']) {
+      const file = new File([header, head, hole, component, wall, tail, 'ENDSEC;END-ISO-10303-21;'], 'gap.ifc');
+      const scout = await scoutFile(file);
+      assert.equal(scout.lengthUnitPending, true);
+      assert.equal(warn.mock.callCount(), 0);
+      let resets = 0;
+      const scanned = scanWithDuplicateReplay(file, scout, async () => assert.fail('unique ordered ids'), async scan => {
+        let next = await scan.next();
+        while (!next.done) next = await scan.next();
+        return next.value;
+      }, async () => { resets++; });
+      if (!component) {
+        await assert.rejects(scanned, { name: 'UnusableLengthUnitError' });
+        assert.equal(warn.mock.callCount(), 1);
+        assert.equal(resets, 0);
+        continue;
+      }
+      const result = await scanned;
+      assert.equal(resets, 1);
+      assert.equal(result.shadowedRecords, undefined);
+      assert.equal(result.replayUnits?.lengthScale, 0.002);
+      assert.equal(warn.mock.callCount(), 0);
+      // The spatial index must be rebuilt too. The wall is 500 cubits (one metre) from the origin.
+      assert.equal((result.boundsMinYup[0] + result.boundsMaxYup[0]) / 2, 1);
+    }
+  });
+
   it('resolves final chained units and refuses an unusable final factor after replay (#14979, #14664)', async () => {
     const wasm = await import('@ifc-lite/wasm');
     wasm.initSync({ module: readFileSync(replayWasm) });
@@ -1305,6 +1402,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     ['as written', {}, true],
     ['of version 2 with the current geometry revision', { version: 2, geometryRevision: current }, false],
     ['of version 6, which reads chained units as metres or degrees (#14664),', { version: 6 }, false],
+    ['of version 9, which may use metres for a gap in the length chain (#15458),', { version: 9 }, false],
+    ['of version 10, which lacks drawn bounds for displaced face sets (#14545),', { version: 10 }, false],
     ['of the previous geometry revision', { geometryRevision: current - 1 }, false],
     ['of a later geometry revision', { geometryRevision: current + 1 }, false],
     ['with the geometry revision as a string', { geometryRevision: String(current) }, false],

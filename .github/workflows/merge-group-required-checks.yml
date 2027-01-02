@@ -20,7 +20,7 @@ name: Merge-group required checks
 # `check-success=PR review signal` in .mergify.yml never held and no PR could
 # enter the queue (2026-11-17), and a skipped twin can mask a red required
 # check. A workflow that only triggers on merge_group creates no run on a PR.
-# Pinned by scripts/check-pr-review-signal.test.mjs.
+# Pinned by scripts/pr-review-signal-workflow.test.mjs.
 on:
   merge_group:
     types: [checks_requested]

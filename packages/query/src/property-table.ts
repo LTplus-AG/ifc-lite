@@ -75,6 +75,7 @@ export class PropertyTable {
     const propertySetIds = this.entityPropertyMap.get(entityId);
     if (!propertySetIds) return result;
 
+    let duplicates: Map<string, PropertySet[]> | undefined;
     for (const setId of propertySetIds) {
       const pset = this.propertySets.get(setId);
       if (!pset) continue;
@@ -83,12 +84,25 @@ export class PropertyTable {
         result.set(pset.name, pset);
         continue;
       }
-      if (existing === pset) continue; // same pset shared across entities
-      const merged = new Map(pset.properties);
-      for (const [key, value] of existing.properties) merged.set(key, value); // earlier wins
-      result.set(pset.name, { name: pset.name, properties: merged });
+      const group = duplicates?.get(pset.name);
+      if (group) group.push(pset);
+      else if (existing !== pset) {
+        duplicates ??= new Map();
+        duplicates.set(pset.name, [existing, pset]);
+      }
     }
 
+    if (!duplicates) return result;
+    // Each old pairwise merge prepended the newer set, overwriting its
+    // values with earlier ones. Traverse newest first to get the same key
+    // order and winners without copying an ever-growing prefix.
+    for (const [name, group] of duplicates) {
+      const properties = new Map<string, PropertyValue>();
+      for (let i = group.length - 1; i >= 0; i--) {
+        for (const [key, value] of group[i].properties) properties.set(key, value);
+      }
+      result.set(name, { name, properties });
+    }
     return result;
   }
 

@@ -39,8 +39,11 @@ pub const PREPASS_CLASS_PROJECT: u8 = 2;
 pub const PREPASS_CLASS_SITE: u8 = 3;
 /// `IFCMATERIALLAYERSET` / `IFCMATERIALLAYERSETUSAGE` (arms the layer index).
 pub const PREPASS_CLASS_MATERIAL_LAYER_SET: u8 = 13;
+/// `IFCBLOBTEXTURE` (signals the browser to load lazy raster decoding).
+/// Crate-internal so it does not expand `ifc-lite-processing`'s public API surface.
+pub(crate) const PREPASS_CLASS_BLOB_TEXTURE: u8 = 14;
 /// FLAG bit: geometry-bearing entity (`has_geometry_by_name`) — a pre-pass
-/// geometry job. Composes with the named codes' nibble range (2..=13) and
+/// geometry job. Composes with the named codes' nibble range (2..=14) and
 /// with [`PREPASS_CLASS_FLAG_TYPE_CANDIDATE`].
 pub const PREPASS_CLASS_FLAG_GEOMETRY_JOB: u8 = 0x80;
 /// FLAG bit: `IfcTypeProduct` subtype candidate (name ends TYPE/STYLE) for the
@@ -215,6 +218,7 @@ mod tests {
             ("IFCRELDEFINESBYTYPE", PREPASS_CLASS_REL_DEFINES_BY_TYPE),
             ("IFCMATERIALLAYERSET", PREPASS_CLASS_MATERIAL_LAYER_SET),
             ("IFCMATERIALLAYERSETUSAGE", PREPASS_CLASS_MATERIAL_LAYER_SET),
+            ("IFCBLOBTEXTURE", PREPASS_CLASS_BLOB_TEXTURE),
         ];
         for (keyword, expected) in cases {
             assert_eq!(
@@ -231,7 +235,7 @@ mod tests {
         // not just an aggregate that a swap could still satisfy.
         let distinct_codes: std::collections::HashSet<u8> =
             cases.iter().map(|(_, c)| *c).collect();
-        assert_eq!(distinct_codes.len(), 12, "expected 12 distinct codes across 13 keywords (2 share MATERIAL_LAYER_SET)");
+        assert_eq!(distinct_codes.len(), 13, "expected 13 distinct codes across 14 keywords (2 share MATERIAL_LAYER_SET)");
 
         // An unrecognised keyword with no geometry/type-candidate signal is NONE.
         assert_eq!(classify_type_name("IFCUNKNOWNTHING"), PREPASS_CLASS_NONE);

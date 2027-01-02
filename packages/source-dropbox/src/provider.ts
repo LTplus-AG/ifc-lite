@@ -196,27 +196,25 @@ export class DropboxProvider implements FileSourceProvider {
     const fileMatches = result.matches.filter(
       (match): match is { metadata: Extract<typeof match.metadata, { readonly ['.tag']: 'file' }> } => match.metadata['.tag'] === 'file',
     );
+    // Filter the mapped files so browse and search use the same name and MIME fields.
+    // An empty parent path represents an account-root match until its id is assigned.
+    const files = applyFileFilter(fileMatches.map(({ metadata }) =>
+      toSourceFile(metadata, searchResultParentPath(metadata.path_lower) ?? ''),
+    ), filter);
 
     // Dropbox's search response carries no parent-id field (see
     // `searchResultParentPath`'s doc comment in `mapping.ts`), so resolving
     // a match's real container id needs a `files/get_metadata` round trip —
-    // one per *distinct* parent path across this page, not one per match, so
-    // ten results from the same folder cost one extra call, not ten.
-    const parentPaths = new Set(
-      fileMatches
-        .map((match) => searchResultParentPath(match.metadata.path_lower))
-        .filter((path): path is string => path !== undefined),
-    );
+    // one per distinct parent path among the retained files on this page.
+    const parentPaths = new Set(files.map((file) => file.containerId).filter(Boolean));
     const containerIdByParentPath = await resolveContainerIdsByParentPath(client, ctx, parentPaths, options?.signal);
-
-    let files = fileMatches.map((match) => {
-      const parentPath = searchResultParentPath(match.metadata.path_lower);
-      const containerId = parentPath === undefined ? ROOT_CONTAINER_ID : (containerIdByParentPath.get(parentPath) ?? parentPath);
-      return toSourceFile(match.metadata, containerId);
-    });
-    files = applyFileFilter(files, filter);
-
-    return { items: files, cursor: result.has_more ? result.cursor : undefined };
+    return {
+      items: files.map((file) => ({
+        ...file,
+        containerId: file.containerId ? (containerIdByParentPath.get(file.containerId) ?? file.containerId) : ROOT_CONTAINER_ID,
+      })),
+      cursor: result.has_more ? result.cursor : undefined,
+    };
   }
 
   /**

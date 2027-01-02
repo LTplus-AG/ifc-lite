@@ -280,8 +280,8 @@ fn issue_7955_j5_a_tint_the_viewer_hides_is_hidden_in_gltf_too() {
 
 #[test]
 fn issue_7955_j5_tints_either_side_of_the_hide_threshold_never_share_a_material() {
-    // Alphas 0.006 (hidden by the viewer) and 0.014 (visible) round to the
-    // same colour key, but their MASK cutoffs differ (1.0 vs 0.004 * 0.014):
+    // Alphas 0.006 (hidden by the viewer) and 0.014 (visible) have
+    // different MASK cutoffs (1.0 vs 0.004 * 0.014):
     // a shared material would show one mesh wrongly or hide the other (#8120).
     let Some(bytes) = annex_e("tessellation-with-blob-texture.ifc") else { return };
     let mut result = meshes(&bytes);

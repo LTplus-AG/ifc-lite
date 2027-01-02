@@ -23,6 +23,7 @@
  */
 
 import type { CrsFact, FixApplication, GeorefFacts, GeorefFinding, OperationFact, SuggestedFix } from '@ifc-lite/georef-check';
+import type { GeoreferencingSetInput, GeoreferencingUpdateInput } from '../types.js';
 import { derivationUsable } from './site-derivation.js';
 import type { GeorefCheckReport, GeorefFixPlan, GeorefFixPlanOptions, GeorefPlannedFix, GeorefPlannedWrite } from './types.js';
 
@@ -123,10 +124,10 @@ function buildWrite(apply: Write, report: GeorefCheckReport, options: GeorefFixP
   if (crs.MapUnit === undefined && !needs.includes('ProjectedCRS.MapUnit') && (apply.via === 'georef.set' || !current?.mapUnit)) {
     fill('ProjectedCRS', 'MapUnit', null);
   }
-  const input = { ...(Object.keys(crs).length ? { ProjectedCRS: crs } : {}), ...(Object.keys(mc).length ? { MapConversion: mc } : {}) };
+  const input: GeoreferencingUpdateInput = { ...(Object.keys(crs).length ? { ProjectedCRS: crs } : {}), ...(Object.keys(mc).length ? { MapConversion: mc } : {}) };
   // May still miss values: `needs` lists them, and the write API refuses an incomplete `set`.
   const write = apply.via === 'georef.set'
-    ? { via: 'georef.set' as const, input: input as unknown as Extract<GeorefPlannedWrite, { via: 'georef.set' }>['input'] }
+    ? { via: 'georef.set' as const, input: input as GeoreferencingSetInput }
     : { via: 'georef.update' as const, input };
   return { write, needs, reprojected: false };
 }

@@ -10,10 +10,10 @@
 
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
+import { extractGeoreferenceCandidatesOnDemand, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { epsgFields } from '@/components/viewer/properties/georef-authoring';
-import { ifcDefinitionPosition, rawMapConversionScale } from '@/test/ifc-definition-position';
+import { ifcDefinitionPosition, propertySetPosition, rawMapConversionScale } from '@/test/ifc-definition-position';
 import { ePsets, exportText, LOCAL, model, near, parse, placed, viewerPosition, withModels, type Metres } from '@/test/georef-roundtrip-fixture';
 import {
   createRoomSpatialContext, decodeRoomSpatialContext, receivedGeorefMutations, restoreRoomSpatialFacts,
@@ -79,6 +79,37 @@ for (const from of ['IFC2X3', 'IFC4'] as const) {
   it(`${from} property sets in millimetres to a metre CRS`, () => staysPut(model({ schema: from, unit: 'mm', georef: ePsets(
     { Eastings: 2600000000, Northings: 1200000000, OrthogonalHeight: 400000, XAxisAbscissa: Math.cos(Math.PI / 6), XAxisOrdinate: 0.5, Scale: 1 }, { Name: 'EPSG:21781' }) }), METRE, HERE, 0.001, 'IFC4'));
 }
+
+it('#14602 a metre CRS pick converts the second CRS and its matching site sets together', async () => {
+  const first = "#70=IFCPROJECTEDCRS('EPSG:32632',$,$,$,$,$,#68);";
+  const site = ePsets({
+    Eastings: 2600000000, Northings: 1200000000, OrthogonalHeight: 400000,
+    XAxisAbscissa: Math.cos(Math.PI / 6), XAxisOrdinate: 0.5, Scale: 1,
+  }, { Name: 'EPSG:21781', MapUnit: 'MILLIMETRE' });
+  const store = await parse(model({ unit: 'mm', georef: `#68=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+${UNITS.mm}
+${first}
+#71=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,#69);
+#72=IFCMAPCONVERSION(#20,#71,2600000000.,1200000000.,400000.,${TURN},1.);
+${site}` }));
+  await withModels({ m: store }, async () => {
+    pick(store, METRE);
+    const text = await exportText('m', store);
+    assert.ok(text.includes(first), 'the other CRS keeps its identity and unit');
+    assert.equal(rawMapConversionScale(text), '0.001');
+    near(ifcDefinitionPosition(text), HERE, 'IFC placement');
+    near(propertySetPosition(text), HERE, 'placement from the sets alone');
+    const reopened = await parse(text);
+    near(viewerPosition(reopened), HERE, 'reopened');
+    const readings = extractGeoreferenceCandidatesOnDemand(reopened);
+    assert.equal(readings?.entities.mapConversion?.targetCRS, 71);
+    for (const reading of [readings?.entities, readings?.ePSetMapConversion]) {
+      assert.equal(reading?.projectedCRS?.name, 'EPSG:2056');
+      assert.equal(reading?.projectedCRS?.mapUnitScale, 1);
+      assert.equal(reading?.mapConversion?.scale, 0.001);
+    }
+  });
+});
 
 it('a CRS in the same unit leaves the conversion alone', async () => {
   const store = await parse(model({ unit: 'mm', georef: native('m', '1.') }));
@@ -705,6 +736,7 @@ it('#14603 inch project with ePSet_MapConversion writes INCH MapUnit and convert
     const text = await exportText('m', storeA, { schema: 'IFC4' });
     assert.match(text, /IFCCONVERSIONBASEDUNIT\(#\d+,\.LENGTHUNIT\.,'INCH',#\d+\);/);
     near(ifcDefinitionPosition(text), moved, 'IFC definition keeps inch coordinates exact');
+    near(propertySetPosition(text), moved, 'synced ePSet agrees on inch coordinates');
     near(viewerPosition(await parse(text)), moved, 'reopened inch export is not 39.37x off');
   });
 
@@ -715,6 +747,7 @@ it('#14603 inch project with ePSet_MapConversion writes INCH MapUnit and convert
     const text = await exportText('m', storeB, { schema: 'IFC4' });
     assert.equal(rawMapConversionScale(text), '0.0254');
     near(ifcDefinitionPosition(text), basePos, 'IFC definition after inch-to-metre pick');
+    near(propertySetPosition(text), basePos, 'synced ePSet after inch-to-metre pick');
     near(viewerPosition(await parse(text)), basePos, 'reopened metre conversion');
   });
 });
@@ -738,4 +771,25 @@ it('#14603 all 12 uncommon EPSG unit codes (32 projected CRSs) map to writable I
   ] as const) {
     await staysPut(model({ unit: 'mm', georef: native('m', '0.001') }), crs, HERE, scale);
   }
+});
+
+it('#14603 editing an IFC2X3 ePSet model and exporting as IFC4 synchronizes native and ePSet readings', async () => {
+  const source = model({ schema: 'IFC2X3', unit: 'mm', georef: ePsets(
+    { Eastings: 2600000000, Northings: 1200000000, OrthogonalHeight: 400000, Scale: 1 },
+    { Name: 'EPSG:2056' },
+  ) });
+  const expected = placed(2600500, 1200000, 400, 0);
+  const store = await parse(source);
+  let text = '';
+  await withModels({ m: store }, async () => {
+    edit('mapConversion', { eastings: 2600500000 });
+    text = await exportText('m', store, { schema: 'IFC4' });
+  });
+  near(ifcDefinitionPosition(text), expected, 'IFC4 record position');
+  near(propertySetPosition(text), expected, 'parallel ePSet position');
+  const reopened = await parse(text);
+  near(viewerPosition(reopened), expected, 'reopened viewer position');
+  const readings = extractGeoreferenceCandidatesOnDemand(reopened);
+  assert.equal(readings?.entities.mapConversion?.eastings, 2600500000);
+  assert.equal(readings?.ePSetMapConversion?.mapConversion?.eastings, 2600500000);
 });

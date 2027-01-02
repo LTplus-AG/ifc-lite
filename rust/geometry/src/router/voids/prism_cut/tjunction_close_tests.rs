@@ -128,3 +128,57 @@ fn collapsing_a_short_edge_remaps_restored_needles_14552() {
     assert_eq!(out.triangle_count(), 4);
     assert_eq!(out.restored_needles, vec![0, 2], "marker 3 goes with its sliver, 4 becomes 2");
 }
+
+/// Two unit boxes on top of each other, as two wall layers. In the shared plane
+/// each has a face that spans an edge its side face splits at half its length.
+/// The upper box is `x` deep, the lower one 1.0.
+fn touching_layers_with_split_edges(x: f64) -> Mesh {
+    let mut mesh = Mesh::new();
+    for (base, (x, low, high)) in [(0, (x, 0.0, 1.0)), (9, (1.0, -1.0, 0.0))] {
+        for z in [low, high] {
+            for (px, py) in [(0.0, 0.0), (x, 0.0), (x, 1.0), (0.0, 1.0)] {
+                mesh.add_vertex(Point3::new(px, py, z), Vector3::zeros());
+            }
+        }
+        mesh.add_vertex(Point3::new(x, 0.5, 0.0), Vector3::zeros());
+        let split = if low == 0.0 { [[1, 8, 5], [8, 2, 6], [8, 6, 5]] } else { [[1, 2, 8], [1, 8, 5], [2, 6, 8]] };
+        let rest = [
+            [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5],
+            [0, 5, 4], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7],
+        ];
+        for t in rest.into_iter().chain(split) {
+            mesh.add_triangle(base + t[0], base + t[1], base + t[2]);
+        }
+    }
+    mesh
+}
+
+/// rvt01 #7834: the corners of two touching layers lay 0.12 um apart, and one
+/// refused split left every seam of the wall open.
+#[test]
+fn a_touching_layer_a_rounding_step_away_does_not_keep_the_seams_open_14136() {
+    let exact = VertexKey::BitsZeroFolded;
+    let is_closed = |mesh: &Mesh| EdgeLedger::build(mesh, exact, Degenerate::SkipTriangle).directed_closed();
+    for x in [1.0_f32.next_up(), 1.0_f32.next_down()] {
+        let host = touching_layers_with_split_edges(f64::from(x));
+        assert!(!is_closed(&host), "premise: the split edges leave it open");
+        let closed = close_dropped_slivers(&host).expect("the seams close");
+        assert!(is_closed(&closed));
+        assert_eq!(closed.positions[..host.positions.len()], host.positions, "no vertex moves");
+        assert_eq!(closed.triangle_count(), host.triangle_count() + 2, "one split for each layer");
+    }
+    // Premise: with the neighbour's corner taken as well, one of the two is refused.
+    let refused = [1.0_f32.next_up(), 1.0_f32.next_down()].into_iter().any(|x| {
+        let host = touching_layers_with_split_edges(f64::from(x));
+        close_t_junctions(&host, crate::kernel::mesh_bridge::SNAP_GRID, exact, None, usize::MAX, false)
+            .is_none_or(|closed| !is_closed(&closed))
+    });
+    assert!(refused, "the fixture no longer needs the second pass");
+}
+
+#[test]
+fn a_hole_is_not_closed_by_the_edges_own_points_14136() {
+    let mut host = t_junction_tetrahedron(0.0);
+    host.indices.truncate(host.indices.len() - 3);
+    assert!(close_dropped_slivers(&host).is_none());
+}

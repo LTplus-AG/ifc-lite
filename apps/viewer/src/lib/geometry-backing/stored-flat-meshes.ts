@@ -27,13 +27,12 @@ import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { partitionResidentSharedMesh, remapStoredEntityIds, splitLiveSharedMesh, type SharedMeshState } from './shared-mesh-partition';
-import { storedShapesDisplaced } from './stored-shapes-frame';
 
 export { liveFlatMeshesForCpu, remapStoredEntityIds } from './shared-mesh-partition';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
 
-type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesDisplaced' | 'modelLoad.shapesChanged';
+type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesChanged';
 
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
@@ -128,11 +127,6 @@ export function mergeStoredFlatMeshes(
   stored: readonly MeshData[], resident: readonly MeshData[],
   preserveSharedForRenderer = false,
 ): MeshData[] {
-  const model = state.models.get(modelId)
-    ?? (state.models.size === 0 && modelId === '__legacy__' && state.geometryResult
-      ? { id: '__legacy__', name: '', ifcDataStore: state.ifcDataStore ?? null, geometryResult: state.geometryResult }
-      : undefined);
-  if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
   const edited = new Set(resident.map((mesh) => mesh.expressId));
   const edits = state.getMutationView(modelId), modelIndex = modelIndices(state.models).get(modelId);
   const merged: MeshData[] = [];
@@ -296,7 +290,6 @@ export function assertBoundInPlace(bound: StoredBinding | undefined, only?: stri
   for (const entry of bound?.values() ?? []) {
     if (only !== undefined && entry.model.id !== only) continue;
     assertStillBound(entry);
-    if (storedShapesDisplaced(state, entry.model)) throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
     if (findStoredOwner(state, entry.model.id)?.geometryResult?.coordinateInfo !== entry.frame
       || !placementSnapshotIsCurrent(entry.place, state)) throw new ModelShapesChangedError(entry.model);
   }

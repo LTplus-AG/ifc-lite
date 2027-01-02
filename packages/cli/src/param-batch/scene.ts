@@ -195,7 +195,7 @@ export function createScene(definition: BatchDefinition, pack: { id: string; tex
           'bsi::ifc::class': code,
           'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [tx, 0, 0, 1]] },
           'ifcxparam::derived': {
-            inputsHash: inputsHash(type), sourceHash,
+            inputsHash: inputsHash(type), sourceHash, bakeProfileDigest: definition.bakeProfileDigest,
             ...(definition.readsHandedness && { context: { handedness: 'normal' } }),
             dependencies: { definition: definition.digest, uses: {}, packages: {} },
             outputDigest: Object.fromEntries(children.map((child) => [child.name, child.outputDigest])),

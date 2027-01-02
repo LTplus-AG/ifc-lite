@@ -23,8 +23,9 @@
 use ifc_lite_core::slot::{IfcIndexedTriangleTextureMap as TriangleMap, IfcTextureVertexList};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, EntityScanner};
 
-mod raster;
+pub(crate) mod raster;
 mod raster_header;
+#[cfg(any(not(target_arch = "wasm32"), feature = "raster-decode"))]
 mod raster_size;
 mod source;
 pub use raster::{embedded_raster_dimensions, MAX_TEX_DIM as MAX_TEXTURE_DIMENSION};

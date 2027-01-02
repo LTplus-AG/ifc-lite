@@ -19,6 +19,7 @@ import { processStreamingBytes } from './geometry-wasm-streaming.js';
 import { snapshotWorkerWasm } from './geometry-worker-init.js';
 import { initMainThreadEngine } from './main-engine-init.js';
 import { omittedTypeRecordsField } from './omitted-type-records.js';
+import { watchPackedParts } from './packed-parts-warning.js';
 import type { StallPhaseHandle } from './stall-phase.js';
 import type { MeshData } from './types.js';
 import { acquireWasmStreamingOperation } from './wasm-streaming-guard.js';
@@ -270,7 +271,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
     }
     // Initialize main-thread bridge unless caller explicitly opted into deferring it.
     if (!this.deferMainThreadInit && !this.bridge?.isInitialized()) await this.init();
-    yield* processParallel(buffer, new CoordinateHandler(), sharedRtcOffset, existingSab, {
+    yield* watchPackedParts(processParallel(buffer, new CoordinateHandler(), sharedRtcOffset, existingSab, {
       onEntityIndex,
       sourceFingerprint,
       signal,
@@ -280,7 +281,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
       compactCellSize: this.compactCellSize, globalInstancing: this.globalInstancing, onGlobalInstancingDecision: this.onGlobalInstancingDecision,
       ...this.workerOptions, wasmUrls, workerCountOverride,
       ...fileOptions,
-    });
+    }));
   }
 
   /**

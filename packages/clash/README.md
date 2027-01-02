@@ -26,8 +26,9 @@ import { elementsFromStep } from '@ifc-lite/clash/step';
 // Start from a store returned by parseModel after report.completeness === 'complete', and meshes from the geometry README example.
 const { elements, exclusions } = elementsFromStep({ store, meshes, modelId: 'm1' });
 const engine = createClashEngine({ backend: 'auto' });
+// Selectors match exact IFC class names unless a trailing `*` wildcard is used.
 const result = await engine.run(elements, [
-  { id: 'mep-str', name: 'MEP vs Structure', a: 'IfcPipe*|IfcDuct*', b: 'IfcBeam|IfcColumn|IfcSlab', mode: 'hard' },
+  { id: 'mep-str', name: 'MEP vs Structure', a: 'IfcPipe*|IfcDuct*', b: 'IfcBeam*|IfcColumn*|IfcSlab*', mode: 'hard' },
 ], { exclusions });
 
 console.log(result.summary.total, 'clashes');

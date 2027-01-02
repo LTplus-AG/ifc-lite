@@ -77,6 +77,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "approx"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28ac12ddbd5e72509982e9f80db596a54bbf212bf464cfffd33a91c19f210c49"
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1917,7 +1923,7 @@ dependencies = [
 name = "ifc-lite-geometry"
 version = "41.1.0"
 dependencies = [
- "approx",
+ "approx 0.7.2",
  "bnum",
  "earcut",
  "earcutr",
@@ -2555,7 +2561,7 @@ version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adc43a60c217b0c6ff46e47f26911015ad8d2e5a8be1af668c67e370d99a4346"
 dependencies = [
- "approx",
+ "approx 0.5.1",
  "glam 0.30.10",
  "glam 0.31.1",
  "glam 0.32.1",
@@ -2742,7 +2748,7 @@ dependencies = [
  "oxiri",
  "oxsdatatypes",
  "rand",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
 ]
 
@@ -3566,7 +3572,7 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f45c644a9f3a386f9288625d9f0c1e999e1acf07a37df35d0516c7f199d9cb2"
 dependencies = [
- "approx",
+ "approx 0.5.1",
  "num-complex",
  "num-traits",
  "wide",
@@ -3647,7 +3653,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "sha1",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "sparesults",
  "spargebra",
  "sparopt",

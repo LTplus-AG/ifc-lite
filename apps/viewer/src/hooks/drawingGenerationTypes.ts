@@ -195,22 +195,19 @@ export async function resolveCachedProfiles(params: {
     setDrawingProgress,
   } = params;
   if (profilesNeeded && ifcDataStore?.source && modelCacheKey !== null) {
+    // The symbolic parse key tracks RTC, but a change to originShift alone
+    // also moves the cached profiles relative to the cut.
+    const shift = drawingRenderShift(coordinateInfo);
+    const sourceId = JSON.stringify([modelCacheKey, shift.x, shift.y, shift.z]);
     const pcache = profileCacheRef.current;
-    if (pcache && pcache.sourceId === modelCacheKey) return pcache.profiles;
+    if (pcache && pcache.sourceId === sourceId) return pcache.profiles;
     if (!isRegenerate) setDrawingProgress(10, 'Extracting profiles...');
     try {
       const flat = await parseProfilesFlat(getWholeSourceForWorker(ifcDataStore));
-      // Profiles come back in UNSHIFTED WebGL world space, but the meshes
-      // and the section position live in the render frame (issue #945 RTC /
-      // large-coordinate shift). Subtract the same shift so projection lines
-      // land on the cut geometry for georeferenced models — a no-op for
-      // small-coordinate models (AC20). The WASM mesh path subtracts the RTC
-      // offset in IFC Z-up then converts to Y-up via (x,y,z)→(x,z,−y), so
-      // the Y-up shift is (rtc.x, rtc.z, −rtc.y); the TS path instead
-      // subtracts `originShift`, already in Y-up. It stays main-side because
-      // `coordinateInfo` is main-thread state the worker cannot see.
-      const profiles = buildProfileEntries(flat, drawingRenderShift(coordinateInfo), 0);
-      profileCacheRef.current = { profiles, sourceId: modelCacheKey };
+      // Profiles arrive in absolute Y-up coordinates. Move them into the
+      // render frame once, including both RTC and the viewer's shift.
+      const profiles = buildProfileEntries(flat, shift, 0);
+      profileCacheRef.current = { profiles, sourceId };
       warnAboutSkippedProfiles(flat); // #3691-class silent-drop signal, one layer over
       return profiles;
     } catch (error) {

@@ -16,6 +16,7 @@ import type { ValidationReport } from '@ifc-lite/ids';
 import type { EntityBoundsInput, IDSBCFExportOptions } from '@ifc-lite/bcf';
 import { createBCFFromIDSReport, writeBCF } from '@ifc-lite/bcf';
 import type { GeometryResult } from '@ifc-lite/geometry';
+import { ifcToViewerAxes } from '@ifc-lite/geometry/world-frame';
 import { bcfExportFilename, downloadBlob } from '@/lib/export/download';
 import { IDS_BCF_MAX_TOPICS } from '@/lib/ids/bcf-topic-estimate';
 import { fileScene } from '@/lib/file-scene';
@@ -25,8 +26,6 @@ import { bcfWorldOffset, projectViewpointsToWorld } from '@/hooks/bcf/viewpoint-
 import type { FederatedModel } from '@/store';
 import { useViewerStore } from '@/store';
 import { assertDrawnModelsCurrent, drawnModels } from '@/lib/geometry-backing/drawn-models';
-import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
-import { combineEntityBounds } from '@/lib/visibility/visible-bounds';
 import { completeIdsBcfViewpoints } from './idsBcfViewpoints';
 import { featureRefusal } from '@/lib/feature-refusals';
 import type { IDSBCFExportSettings, IDSExportProgress } from '@/components/viewer/IDSExportDialog';
@@ -104,6 +103,8 @@ export async function runIdsBcfExport({
     : includeSnapshots ? 'required' : 'off';
 
   // Phase 1: Collect entity bounds (needed for both camera and snapshots)
+  // Snapshot once. An unrelated model can leave while the viewpoints are written.
+  const worldOffset = bcfWorldOffset(models, legacyGeometryResult);
   let entityBounds: Map<string, EntityBoundsInput> | undefined;
   // Every camera is built from these bounds, before the first picture. A model that moves while the pictures are
   // taken would be shown where it was, so the export is refused, as a GLB or a view PDF is (#14845).
@@ -114,11 +115,11 @@ export async function runIdsBcfExport({
 
     assertInPlace = reportedModelsWatch(report);
     const scene = getGlobalRenderer()?.getScene();
-    const storedBounds = createPlacedEntityBoundsLookup(null); // elements of a model reopened from its stored copy (#14770)
     entityBounds = collectIdsBcfEntityBounds(
       report, includePassingEntities, models, legacyGeometryResult, toViewerGlobalId,
-      (id) => (scene && fileScene(scene).getEntityBoundingBox(id)) ?? combineEntityBounds(storedBounds(id), scene?.getInstancedEntityBounds(id)),
-      useViewerStore.getState().cameraCallbacks.resolveHighlightIds,
+      (id) => scene && fileScene(scene).getEntityBoundingBox(id),
+      useViewerStore.getState().cameraCallbacks.resolveHighlightIds, undefined,
+      (id) => scene?.getInstancedEntityBounds(id), ifcToViewerAxes(worldOffset),
     );
   }
 
@@ -173,7 +174,7 @@ export async function runIdsBcfExport({
     { includeCamera, snapshots }, setBcfExportProgress, signal, assertInPlace,
   );
   // Entity bounds (and so the framing cameras) are in the render frame; BCF is world (#4806).
-  projectViewpointsToWorld(bcfProject, bcfWorldOffset(models, legacyGeometryResult));
+  projectViewpointsToWorld(bcfProject, worldOffset);
 
   signal?.throwIfAborted();
   // Phase 4: Write BCF and download

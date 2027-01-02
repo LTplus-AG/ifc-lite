@@ -8,9 +8,16 @@ import assert from 'node:assert/strict';
 import { createBCFFromIDSReport, readBCF, writeBCF } from '@ifc-lite/bcf';
 import type { BCFPerspectiveCamera, EntityBoundsInput, IDSReportInput } from '@ifc-lite/bcf';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { setOpfsAnalysisBacking, clearOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { projectViewpointsToWorld } from '../bcf/viewpoint-world-frame';
 import { collectIdsBcfEntityBounds } from './idsBcfBounds.js';
 
 type Geometry = Pick<GeometryResult, 'meshes' | 'instancedGeometryAabbs'>;
+const zero = { x: 0, y: 0, z: 0 };
 const near = { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 3, z: 1 } };
 const far = { min: { x: 50, y: 10, z: -20 }, max: { x: 52, y: 13, z: -19 } };
 const guids = ['2O2Fr$t4X7Zf8NOew3FL01', '3P3Gs$u5Y8Ag9OPfx4GM02'];
@@ -75,7 +82,7 @@ describe('#7974 grouped IDS BCF cameras', () => {
         if (federated) models.set('B', { geometryResult: second });
         const bounds = collectIdsBcfEntityBounds(input, false, models, null,
           (model, id) => federated ? (model === 'A' ? 1_000_000 : 2_000_000) + id : id,
-          () => undefined);
+          () => undefined, undefined, undefined, () => undefined, zero);
         const project = createBCFFromIDSReport(input, { topicGrouping: 'per-specification', entityBounds: bounds, version });
         const archive = await writeBCF(project);
         const restored = await readBCF(new Uint8Array(await archive.arrayBuffer()));
@@ -99,7 +106,7 @@ describe('#7974 grouped IDS BCF cameras', () => {
     const bounds = collectIdsBcfEntityBounds(report(), false, new Map([['A', {}]]), null, (_model, id) => id, id => {
       calls.push(id);
       return id === 10 ? near : far;
-    });
+    }, undefined, undefined, () => undefined, zero);
     const project = createBCFFromIDSReport(report(), { topicGrouping: 'per-specification', entityBounds: bounds });
     const camera = [...project.topics.values()][0].viewpoints[0].perspectiveCamera;
     assert.ok(camera);
@@ -112,7 +119,7 @@ describe('#7974 grouped IDS BCF cameras', () => {
     const input = report('B');
     const bounds = collectIdsBcfEntityBounds(input, false,
       new Map([['A', { geometryResult: { meshes: [mesh(10), mesh(20)] } }], ['B', {}]]),
-      null, (_model, id) => id, () => undefined);
+      null, (_model, id) => id, () => undefined, undefined, undefined, () => undefined, zero);
     assert.ok(bounds.has('A:10'));
     assert.equal(bounds.has('B:20'), false, 'never borrow a different loaded model\'s meshes');
     const project = createBCFFromIDSReport(input, { topicGrouping: 'per-specification', entityBounds: bounds });
@@ -123,10 +130,73 @@ describe('#7974 grouped IDS BCF cameras', () => {
     const whole = { min: { x: 0, y: 0, z: -20 }, max: { x: 52, y: 13, z: 1 } };
     const bounds = collectIdsBcfEntityBounds(report(), false,
       new Map([['A', { geometryResult: { meshes: [mesh(10)] } }]]), null,
-      (_model, id) => id, id => id === 10 ? whole : far);
+      (_model, id) => id, id => id === 10 ? whole : far, undefined, undefined, () => undefined, zero);
     const project = createBCFFromIDSReport(report(), { topicGrouping: 'per-specification', entityBounds: bounds });
     const camera = [...project.topics.values()][0].viewpoints[0].perspectiveCamera;
     assert.ok(camera);
     assertFramed(camera, whole);
   });
+});
+
+// #16113. Every source describes the same placed boxes, regardless of which
+// pieces reached the scene or were retained when reopening a stored copy.
+it('frames a group in one shared frame before computing its camera (#16113)', async (t) => {
+  const a = fixtureModel('A', { entities: [{ expressId: 10, type: 'IfcWall' }] });
+  const b = fixtureModel('B', { idOffset: 1_000_000, entities: [{ expressId: 20, type: 'IfcWall' }] });
+  const { models } = fixtureModels(a, b);
+  const previous = useViewerStore.getState();
+  const store = b.ifcDataStore!;
+  t.after(() => {
+    clearOpfsAnalysisBacking(store);
+    useViewerStore.setState(previous);
+  });
+  useViewerStore.setState({ models, modelPlacement: importPlacements(emptyPlacementState(),
+    new Map([['B', { translation: [5, 4, 3], locked: false }]])) });
+  const globalId = (model: string, id: number) => toGlobalIdFromModels(models, model, id);
+  const id = globalId('B', 20);
+  const shared = { x: 100, y: 30, z: -200 };
+  // B has a different origin. Its placed flat piece starts at (50,10,-20)
+  // in absolute Y-up. A repeated piece of the same wall extends it to x=60.
+  const info = (originShift: typeof shared) => ({
+    originShift, originalBounds: near, shiftedBounds: near, hasLargeCoordinates: true,
+  });
+  a.geometryResult = { meshes: [mesh(10)], coordinateInfo: info(shared), totalVertices: 3, totalTriangles: 1 };
+  b.geometryResult = { meshes: [mesh(id)], coordinateInfo: info({ x: 45, y: 7, z: -16 }),
+    totalVertices: 3, totalTriangles: 1,
+    instancedGeometryAabbs: new Map([[id, { min: [53, 7, -16], max: [55, 10, -15] }]]) };
+  const input = report('B');
+  const whole = { min: { x: -50, y: -20, z: 180 }, max: { x: -40, y: -17, z: 181 } };
+  const read = (live?: EntityBoundsInput, instance?: EntityBoundsInput) => collectIdsBcfEntityBounds(
+    input, false, models, null, globalId, key => key === id ? live : undefined,
+    undefined, undefined, key => key === id ? instance : undefined, shared,
+  );
+  const resident = read();
+  assert.deepEqual(resident.get('A:10'), near);
+  assert.deepEqual(resident.get('B:20'), whole);
+  assert.deepEqual(read(near).get('B:20'), near, 'a complete scene box is already shared');
+  b.geometryResult.meshes = [];
+  setOpfsAnalysisBacking(store, {
+    flatEvidence: [{ expressId: 20, placementAabb: { min: [45, 7, -16], max: [47, 10, -15] } }],
+    async readMeshes() { throw new Error('a stored box needs no hydration'); },
+  });
+  assert.deepEqual(read(), resident, 'stored flat and absolute instance');
+  assert.deepEqual(read(undefined, { min: { x: -42, y: -20, z: 180 }, max: whole.max }), resident,
+    'stored flat and already placed live instance');
+
+  const project = createBCFFromIDSReport(input, { topicGrouping: 'per-specification', entityBounds: resident });
+  projectViewpointsToWorld(project, { x: 100, y: 200, z: 30 });
+  const archive = await readBCF(await (await writeBCF(project)).arrayBuffer());
+  const camera = [...archive.topics.values()][0].viewpoints[0].perspectiveCamera;
+  assert.ok(camera);
+  const worldA = { min: { x: 100, y: 30, z: -200 }, max: { x: 102, y: 33, z: -199 } };
+  const worldB = { min: far.min, max: { ...far.max, x: 60 } };
+  assertFramed(camera, worldA);
+  assertFramed(camera, worldB);
+  const control = createBCFFromIDSReport(input, {
+    topicGrouping: 'per-specification', entityBounds: new Map([['A:10', worldA], ['B:20', worldB]]),
+  });
+  const expected = [...control.topics.values()][0].viewpoints[0].perspectiveCamera!;
+  for (const axis of ['x', 'y', 'z'] as const) {
+    assert.ok(Math.abs(camera.cameraViewPoint[axis] - expected.cameraViewPoint[axis]) < 1e-6);
+  }
 });

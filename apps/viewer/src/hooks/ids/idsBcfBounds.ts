@@ -4,12 +4,25 @@
 
 import type { EntityBoundsInput, IDSReportInput } from '@ifc-lite/bcf';
 import { isSpatialStructureTypeName } from '@ifc-lite/data';
-import type { GeometryResult } from '@ifc-lite/geometry';
+import type { EntityWorldAabb, GeometryResult, Vec3 } from '@ifc-lite/geometry';
+import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
+import { storedFlatWorldBox } from '@/lib/geometry-backing/stored-flat-evidence';
+import { displayedTranslation } from '@/lib/model-placement/state';
+import { toRenderTranslation } from '@/lib/model-placement/translation';
+import { useViewerStore } from '@/store';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { worldBoxToRenderFrame } from '@/lib/render-frame/world-box';
 import { createEntityBoundsLookup } from '@/utils/viewportUtils';
 
 type BoundsGeometry = Pick<GeometryResult, 'meshes' | 'instancedGeometryAabbs'> & Partial<Pick<GeometryResult, 'coordinateInfo'>>;
+
+// Raw occurrence and stored boxes are absolute. Bring them to the owner's
+// frame first, just like the resident vertices, then place all three alike.
+function placedBox(box: EntityWorldAabb, geometry: BoundsGeometry | null | undefined, delta: Vec3): EntityBoundsInput {
+  const local = worldBoxToRenderFrame(box, geometry);
+  const move = ([x, y, z]: readonly number[]) => ({ x: x + delta.x, y: y + delta.y, z: z + delta.z });
+  return { min: move(local.min), max: move(local.max) };
+}
 
 /**
  * Every grouped failure needs bounds: one missing box removes the group's
@@ -24,10 +37,13 @@ export function collectIdsBcfEntityBounds(
   legacyGeometry: BoundsGeometry | null,
   toViewerGlobalId: (modelId: string, expressId: number) => number | undefined,
   sceneBounds: (id: number) => EntityBoundsInput | null | undefined,
-  resolveHighlightIds?: (ids: number[]) => number[],
+  resolveHighlightIds: ((ids: number[]) => number[]) | undefined,
   /** A part whose place is not known: the element gets no bounds, rather than those of its other parts (#14770). */
-  outOfPlace?: (id: number) => boolean,
+  outOfPlace: ((id: number) => boolean) | undefined,
+  instancedBounds: (id: number) => EntityBoundsInput | null | undefined,
+  shared: Vec3,
 ): Map<string, EntityBoundsInput> {
+  const state = useViewerStore.getState();
   const result = new Map<string, EntityBoundsInput>();
   const seen = new Set<string>();
   const meshReaders = new Map<BoundsGeometry, ReturnType<typeof createEntityBoundsLookup>>();
@@ -56,26 +72,40 @@ export function collectIdsBcfEntityBounds(
       const presentationIds = isSpatialStructureTypeName(entity.entityType)
         ? [id] : resolvePresentationIds(resolveHighlightIds, [id]);
       if (outOfPlace && presentationIds.some(outOfPlace)) continue;
+      const owner = models.size === 1 ? models.keys().next().value ?? entity.modelId : entity.modelId;
+      const [dx, dy, dz] = toRenderTranslation(displayedTranslation(state.modelPlacement, owner));
+      // Every camera in the archive gets the same final world translation.
+      // Move the model's local pieces into that frame before the first union.
+      const offset = totalYupOffset(geometry?.coordinateInfo);
+      const delta = { x: offset.x - shared.x + dx, y: offset.y - shared.y + dy, z: offset.z - shared.z + dz };
       for (const presentationId of presentationIds) {
-        let bounds = sceneBounds(presentationId);
-        if (!bounds && geometry) {
+        const scene = sceneBounds(presentationId);
+        if (scene) {
+          boxes.push(scene);
+          continue;
+        }
+        let flat: EntityBoundsInput | null = null;
+        if (geometry) {
           let read = meshReaders.get(geometry);
           if (!read) {
             read = createEntityBoundsLookup(geometry.meshes);
             meshReaders.set(geometry, read);
           }
-          bounds = read(presentationId);
-          const worldBox = geometry.instancedGeometryAabbs?.get(presentationId);
-          if (worldBox) {
-            if (bounds) boxes.push(bounds);
-            const occurrence = worldBoxToRenderFrame(worldBox, geometry);
-            bounds = {
-              min: { x: occurrence.min[0], y: occurrence.min[1], z: occurrence.min[2] },
-              max: { x: occurrence.max[0], y: occurrence.max[1], z: occurrence.max[2] },
-            };
-          }
+          flat = read(presentationId);
         }
-        if (bounds) boxes.push(bounds);
+        if (flat) {
+          const move = (p: Vec3) => ({ x: p.x + delta.x, y: p.y + delta.y, z: p.z + delta.z });
+          boxes.push({ min: move(flat.min), max: move(flat.max) });
+        } else {
+          const stored = storedFlatWorldBox(state, owner, presentationId);
+          if (stored) boxes.push(placedBox(stored, geometry, delta));
+        }
+        const instance = instancedBounds(presentationId);
+        if (instance) boxes.push(instance);
+        else {
+          const world = geometry?.instancedGeometryAabbs?.get(presentationId);
+          if (world) boxes.push(placedBox(world, geometry, delta));
+        }
       }
       const bounds = unionIdsBcfBounds(boxes);
       if (bounds) result.set(key, bounds);

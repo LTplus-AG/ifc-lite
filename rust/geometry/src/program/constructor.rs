@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Common owned payloads used by reached production and optional construction graphs.
-use crate::processors::{csg_primitive::plan::{BlockPlan, SpherePlan},
+use crate::processors::{csg_primitive::plan::{BlockPlan, PrimitivePlan, SpherePlan},
     extrusion::plan::ExtrusionPlan, extrusion_tapered::plan::TaperedExtrusionPlan,
     swept::RevolvedPlan, SweptDiskPlan, SurfaceCurveSweepPlan,
     polygonal_plan::PolygonalFaceSetPlan, triangulated_plan::TriangulatedFaceSetPlan};
@@ -20,6 +20,7 @@ pub(crate) enum Constructor {
     SweptArea(SurfaceCurveSweepPlan),
     Block(BlockPlan),
     Sphere(SpherePlan),
+    Primitive(PrimitivePlan),
     Triangles(TriangulatedFaceSetPlan),
     Polygons(PolygonalFaceSetPlan),
     FacetedBrep(FacetedBrepPlan),

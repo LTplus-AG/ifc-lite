@@ -63,7 +63,7 @@ processor_families! { schema;
     FaceSurfaceModel => [IfcFaceBasedSurfaceModel] => FaceBasedSurfaceModelProcessor::new();
     Block => [IfcBlock] => BlockProcessor::new();
     Sphere => [IfcSphere] => SphereProcessor::new();
-    CsgSolid => [IfcCsgSolid] => CsgSolidProcessor::new();
+    CsgSolid => [IfcCsgSolid, IfcRightCircularCylinder, IfcRightCircularCone, IfcRectangularPyramid] => CsgSolidProcessor::new();
     Alignment => [IfcAlignment] => IfcAlignmentProcessor::new();
     Edge => [IfcEdge, IfcEdgeCurve, IfcOrientedEdge] => IfcEdgeProcessor::new();
     FaceSurface => [IfcFaceSurface, IfcAdvancedFace] => IfcFaceSurfaceProcessor::new();

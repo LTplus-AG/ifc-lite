@@ -1257,6 +1257,30 @@ const FALLBACK: &str = "#40=IFCMAPPEDITEM(#500,#2);\
     #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#100));\
     #301=IFCWALL('0123456789abcdefghijk1',$,'Body',$,$,$,#201,$);";
 
+// #16095: a bare solid must win over a mapped fallback even across chunk boundaries.
+#[test]
+fn bare_csg_primitives_beat_a_mapped_fallback() {
+    for (item, expected_map) in [
+        ("IFCRIGHTCIRCULARCYLINDER(#2,4.,2.)", 0),
+        ("IFCRIGHTCIRCULARCONE(#2,4.,2.)", 0),
+        ("IFCRECTANGULARPYRAMID(#2,2.,3.,4.)", 0),
+        ("IFCPLANE(#2)", 500),
+    ] {
+        let src = format!("#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#90={item};{}",
+            FALLBACK.replace("'SweptSolid'", "'CSG'"));
+        for width in [1, src.len()] {
+            let mut scanner = UnboundedStreamScanner::new(true);
+            let mut maps = Vec::new();
+            for (i, chunk) in src.as_bytes().chunks(width).enumerate() {
+                let out = scanner.process_chunk_internal(chunk, (i * width) as u64, false);
+                maps.extend_from_slice(out.col(COL_PROD_REP_MAP_IDS));
+                assert_eq!(out.truncated_record_count, 0);
+            }
+            assert_eq!(maps, [expected_map], "{item} at chunk size {width}");
+        }
+    }
+}
+
 // #13169 r4897468318: only the dependencies seen by the end of pushChunk
 // can inform that chunk's product rows. A later push cannot replay a product.
 #[test]

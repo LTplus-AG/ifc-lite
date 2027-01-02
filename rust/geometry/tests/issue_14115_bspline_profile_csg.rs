@@ -373,9 +373,9 @@ fn issue_14115_an_unmeshable_first_operand_in_a_cutter_drops_alone_too() {
 
 #[test]
 fn issue_14115_a_csg_cutter_whose_root_does_not_mesh_keeps_the_host() {
-    // `resolve_tree_root` refuses an IfcRightCircularCylinder root.
+    // A plane is readable but cannot be an IfcCsgSolid root (#16095).
     let data = format!(
-        "{HOST}#59=IFCRIGHTCIRCULARCYLINDER(#4,3.,0.5);\n#60=IFCCSGSOLID(#59);\n\
+        "{HOST}#59=IFCPLANE(#4);\n#60=IFCCSGSOLID(#59);\n\
 #46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#60);\n"
     );
     let meshed = mesh_item(&data, 46);

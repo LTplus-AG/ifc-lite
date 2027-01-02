@@ -119,7 +119,7 @@ fn a_malformed_solid_falls_back_alike_mapped_or_direct() {
     let src = include_bytes!("fixtures/body_fallback.ifc");
     let mut decoder = EntityDecoder::new(src);
     let router = GeometryRouter::new();
-    // Zero-depth extrusion, then an unsupported CSG primitive: each Body,
+    // Zero-depth extrusion, then a plane used as an invalid CSG root: each Body,
     // mapped or direct, falls back to the 12-triangle Body-FallBack box.
     for (mapped, direct) in [(127, 129), (134, 136)] {
         assert_eq!(triangles(mapped, &mut decoder, &router), (12, 12), "mapped #{mapped}");
@@ -196,7 +196,7 @@ fn profiles_never_come_from_body_fallback_when_body_draws() {
 
 #[test]
 fn profiles_come_from_body_fallback_when_body_is_predicted_not_to_draw() {
-    // Body: a bare IfcRectangularPyramid, which no processor meshes.
+    // Body: a bare IfcPlane, which no processor meshes (#16095).
     // Body-FallBack: the 2x2x1 extrusion #15, whose profile the drawing takes.
     let model = with_product_210("#212,#120", "#212=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#10));\n");
     let (profiles, skipped) = ifc_lite_geometry::extract_profiles_with_diagnostics(&model, 0);

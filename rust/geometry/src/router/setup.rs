@@ -210,8 +210,10 @@ impl GeometryRouter {
             Box::new(BooleanClippingProcessor::with_skip_small_cuts(self.config.skip_small_cuts)),
             ProcessorOrigin::ConfiguredBuiltin,
         );
-        self.register_with_origin(
-            Box::new(CsgSolidProcessor::with_skip_small_cuts(self.config.skip_small_cuts)),
+        // Only the wrapper needs the cut policy. Leave custom primitive handlers alone.
+        self.processors.insert(
+            ifc_lite_core::IfcType::IfcCsgSolid,
+            std::rc::Rc::new(CsgSolidProcessor::with_skip_small_cuts(self.config.skip_small_cuts)),
             ProcessorOrigin::ConfiguredBuiltin,
         );
     }

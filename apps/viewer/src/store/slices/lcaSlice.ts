@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * LCA panel state (#13356): the what-if overrides with their undo history,
- * the indicator shown, and whether elements are coloured by it. The
- * assessment itself is derived from the loaded models, not stored.
+ * LCA panel state (#13356): active data source (`kbob` | `oekobaudat`),
+ * per-source what-if overrides with independent undo/redo history, the
+ * indicator shown, and whether elements are coloured by it. The assessment
+ * itself is derived from the loaded models, not stored.
  */
 
 import type { StateCreator } from 'zustand';
@@ -13,11 +14,22 @@ import type { IndicatorKey, Override } from '@ifc-lite/lca';
 import { commit, EMPTY_HISTORY, redo, undo, withOverride, withoutOverride, type OverrideHistory } from '@/lib/lca/override-history';
 import { defineSliceTeardown, type TeardownState } from '../teardown.js';
 
+export type LcaSourceId = 'kbob' | 'oekobaudat';
+
+const EMPTY_BY_SOURCE: Readonly<Record<LcaSourceId, OverrideHistory>> = {
+  kbob: EMPTY_HISTORY,
+  oekobaudat: EMPTY_HISTORY,
+};
+
 export interface LcaSlice {
+  lcaSource: LcaSourceId;
+  lcaOverridesBySource: Readonly<Record<LcaSourceId, OverrideHistory>>;
+  /** Active source's override history (kept in sync with `lcaOverridesBySource[lcaSource]`). */
   lcaOverrides: OverrideHistory;
   lcaIndicator: IndicatorKey;
   lcaColoursShown: boolean;
 
+  setLcaSource: (source: LcaSourceId) => void;
   setLcaOverride: (override: Override) => void;
   removeLcaOverride: (materialName: string) => void;
   clearLcaOverrides: () => void;
@@ -30,15 +42,36 @@ export interface LcaSlice {
 export const createLcaSlice: StateCreator<LcaSlice, [], [], LcaSlice> = (set, get) => {
   // A step that changes nothing returns the same history, and stores nothing.
   const step = (next: (history: OverrideHistory) => OverrideHistory) => {
-    const history = get().lcaOverrides;
-    const stepped = next(history);
-    if (stepped !== history) set({ lcaOverrides: stepped });
+    const { lcaSource, lcaOverrides, lcaOverridesBySource } = get();
+    const stepped = next(lcaOverrides);
+    if (stepped !== lcaOverrides) {
+      set({
+        lcaOverrides: stepped,
+        lcaOverridesBySource: { ...lcaOverridesBySource, [lcaSource]: stepped },
+      });
+    }
   };
   return {
+    lcaSource: 'kbob',
+    lcaOverridesBySource: EMPTY_BY_SOURCE,
     lcaOverrides: EMPTY_HISTORY,
     lcaIndicator: 'gwp',
     lcaColoursShown: false,
 
+    setLcaSource: (nextSource) => {
+      const { lcaSource, lcaOverrides, lcaOverridesBySource, lcaIndicator } = get();
+      if (nextSource === lcaSource) return;
+      const saved = { ...lcaOverridesBySource, [lcaSource]: lcaOverrides };
+      const restored = saved[nextSource] ?? EMPTY_HISTORY;
+      // ÖKOBAUDAT only publishes GWP among panel indicators; reset unavailable indicators to gwp.
+      const nextIndicator = nextSource === 'oekobaudat' ? 'gwp' : lcaIndicator;
+      set({
+        lcaSource: nextSource,
+        lcaOverridesBySource: saved,
+        lcaOverrides: restored,
+        lcaIndicator: nextIndicator,
+      });
+    },
     setLcaOverride: (override) => {
       const valid = validOverride(override);
       if (valid) step((h) => commit(h, withOverride(h.present, valid)));
@@ -70,21 +103,19 @@ export const LCA_OVERLAY_LAYER_ID = 'lca-impact';
 
 /** Also drops the impact colours, which outlive the panel while they are on; other overlay layers stay. */
 const reset = (_: unknown, { overlayLayers }: TeardownState) => {
-  if (!overlayLayers?.has(LCA_OVERLAY_LAYER_ID)) return { lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false };
+  const base = { lcaOverrides: EMPTY_HISTORY, lcaOverridesBySource: EMPTY_BY_SOURCE, lcaColoursShown: false };
+  if (!overlayLayers?.has(LCA_OVERLAY_LAYER_ID)) return base;
   const layers = new Map(overlayLayers);
   layers.delete(LCA_OVERLAY_LAYER_ID);
-  return { lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false, overlayLayers: layers };
+  return { ...base, overlayLayers: layers };
 };
 
-/** Overrides name the assessed models' materials: they go with those models. The indicator is a preference. */
+/** Overrides name the assessed models' materials: they go with those models. Source and indicator stay preferences. */
 export const lcaTeardown = defineSliceTeardown(
   'lcaSlice',
-  ['lcaOverrides', 'lcaColoursShown', 'overlayLayers'],
+  ['lcaOverrides', 'lcaOverridesBySource', 'lcaColoursShown', 'overlayLayers'],
   {
     'session-reset': reset,
-    // Overrides are keyed by material name, which the remaining models may
-    // still use; with the last model gone they name nothing.
-    // Decided from the models left, not the active id, which can be null with models loaded.
     'model-removed': (scope, state) => ([...(state.models?.keys() ?? [])].some((id) => id !== scope.modelId) ? {} : reset(scope, state)),
     'all-models-cleared': reset,
   },

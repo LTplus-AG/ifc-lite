@@ -2,7 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { lcadataSource, type LcaDataset } from '@ifc-lite/lca';
+import {
+  DEFAULT_OEKOBAUDAT_RELEASE,
+  lcadataSource,
+  oekobaudatSource,
+  type LcaDataset,
+  type LcaDataSource,
+} from '@ifc-lite/lca';
+import type { LcaSourceId } from '@/store/slices/lcaSlice';
 
 interface InFlight {
   promise: Promise<LcaDataset>;
@@ -10,25 +17,45 @@ interface InFlight {
   waiters: number;
 }
 
-let cached: LcaDataset | undefined;
-let inFlight: InFlight | undefined;
+const cached = new Map<LcaSourceId, LcaDataset>();
+const inFlight = new Map<LcaSourceId, InFlight>();
 
 const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
 
-function startLoad(): InFlight {
+function readViteEnv(key: string): string | undefined {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const val = env?.[key]?.trim();
+  return val ? val : undefined;
+}
+
+function sourceFor(id: LcaSourceId): LcaDataSource {
+  if (id === 'oekobaudat') {
+    const url = readViteEnv('VITE_OEKOBAUDAT_URL');
+    const baseUrl = readViteEnv('VITE_OEKOBAUDAT_BASE_URL');
+    const skipSha = readViteEnv('VITE_OEKOBAUDAT_SKIP_SHA256') === 'true';
+    return oekobaudatSource({
+      release: DEFAULT_OEKOBAUDAT_RELEASE,
+      ...(url ? { url } : baseUrl ? { baseUrl } : {}),
+      ...(skipSha ? { sha256: false } : {}),
+    });
+  }
+  return lcadataSource({ version: '2009-1-2022-v9.0' });
+}
+
+function startLoad(sourceId: LcaSourceId): InFlight {
   const controller = new AbortController();
   const entry: InFlight = {
     controller,
     waiters: 0,
-    promise: lcadataSource({ version: '2009-1-2022-v9.0' }).load(controller.signal).then(
+    promise: sourceFor(sourceId).load(controller.signal).then(
       (value) => {
-        if (!controller.signal.aborted) cached = value;
-        if (inFlight === entry) inFlight = undefined;
+        if (!controller.signal.aborted) cached.set(sourceId, value);
+        if (inFlight.get(sourceId) === entry) inFlight.delete(sourceId);
         return value;
       },
       (err: unknown) => {
-        if (inFlight === entry) inFlight = undefined;
+        if (inFlight.get(sourceId) === entry) inFlight.delete(sourceId);
         throw err;
       },
     ),
@@ -37,15 +64,28 @@ function startLoad(): InFlight {
   entry.promise.catch(() => {
     /* swallow-ok: active callers observe the rejection directly; last-waiter abort discards the entry */
   });
-  inFlight = entry;
+  inFlight.set(sourceId, entry);
   return entry;
 }
 
-/** Load the pinned edition on demand; retries after failure or when all active callers cancel. */
-export function loadLcaDataset(signal?: AbortSignal): Promise<LcaDataset> {
+/** Clear cached datasets (intended for tests). */
+export function clearLcaDatasetCache(sourceId?: LcaSourceId): void {
+  if (sourceId) {
+    cached.delete(sourceId);
+    inFlight.delete(sourceId);
+  } else {
+    cached.clear();
+    inFlight.clear();
+  }
+}
+
+/** Load the pinned edition for `sourceId` on demand; retries after failure or when all active callers cancel. */
+export function loadLcaDataset(signal?: AbortSignal, sourceId: LcaSourceId = 'kbob'): Promise<LcaDataset> {
   if (signal?.aborted) return Promise.reject(abortReason(signal));
-  if (cached) return Promise.resolve(cached);
-  const entry = (inFlight ??= startLoad());
+  const hit = cached.get(sourceId);
+  if (hit) return Promise.resolve(hit);
+  let entry = inFlight.get(sourceId);
+  if (!entry) entry = startLoad(sourceId);
   entry.waiters++;
   if (!signal) {
     return entry.promise.finally(() => {
@@ -65,10 +105,10 @@ export function loadLcaDataset(signal?: AbortSignal): Promise<LcaDataset> {
       // Defer aborting to a microtask before rejecting so a synchronous re-subscription
       // (e.g. React effect cleanup followed by the next effect) reuses the in-flight request,
       // while any caller resuming after the rejection sees the stalled entry already cleared.
-      if (entry.waiters === 0 && inFlight === entry) {
+      if (entry.waiters === 0 && inFlight.get(sourceId) === entry) {
         queueMicrotask(() => {
-          if (entry.waiters === 0 && inFlight === entry) {
-            inFlight = undefined;
+          if (entry.waiters === 0 && inFlight.get(sourceId) === entry) {
+            inFlight.delete(sourceId);
             entry.controller.abort();
           }
         });

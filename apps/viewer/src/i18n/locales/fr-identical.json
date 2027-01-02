@@ -1,71 +1,15 @@
 {
-  "solarAnalysis.acUnit": {
-    "value": "kWh AC",
-    "reason": "The French solar study retains the international unit notation kWh AC."
+  "a2ui.card.classifications": {
+    "value": "Classifications",
+    "reason": "The French word for classification systems is spelled the same as the English one."
   },
-  "solarAnalysis.metreUnit": {
-    "value": "m",
-    "reason": "The French solar study retains the international unit notation m."
+  "a2ui.noValue": {
+    "value": "—",
+    "reason": "Placeholder dash for an empty cell in an A2UI table or card; a symbol, not English prose."
   },
-  "solarAnalysis.minuteUnit": {
-    "value": "min",
-    "reason": "The French solar study retains the international unit notation min."
-  },
-  "solarAnalysis.reviewEast": {
-    "value": "E",
-    "reason": "The French compass uses E for this cardinal direction."
-  },
-  "solarAnalysis.reviewNorth": {
-    "value": "N",
-    "reason": "The French compass uses N for this cardinal direction."
-  },
-  "solarAnalysis.reviewSouth": {
-    "value": "S",
-    "reason": "The French compass uses S for this cardinal direction."
-  },
-  "solarAnalysis.roof": {
-    "value": "Surface",
-    "reason": "Surface is the standard French label for the measured roof surface."
-  },
-  "solarAnalysis.stationUnit": {
-    "value": "km · UTC",
-    "reason": "The French solar study retains the international unit notation km · UTC."
-  },
-  "properties.studyLocation.latitude": {
-    "value": "Latitude",
-    "reason": "Latitude is the standard French geographical term for this coordinate."
-  },
-  "properties.studyLocation.longitude": {
-    "value": "Longitude",
-    "reason": "Longitude is the standard French geographical term for this coordinate."
-  },
-  "ifcrender.perspective": {
-    "value": "Perspective",
-    "reason": "“Perspective” is the French projection mode paired with Orthographique."
-  },
-  "ifcrender.image": {
-    "value": "Image ",
-    "reason": "French uses “Image” before the preview number, with a trailing space for the number."
-  },
-  "ifcrender.images": {
-    "value": "Images",
-    "reason": "“Images” is the French plural for the number of images to generate."
-  },
-  "ribbon.view.ifcrender": {
-    "value": "IFCRender",
-    "reason": "IFCRender is the product name in all locales."
-  },
-  "renderPanel.quality.standard": {
-    "value": "Standard",
-    "reason": "renderPanel.quality.standard: “Standard” is the usual French label for the middle quality preset, between Brouillon and Élevée."
-  },
-  "renderPanel.look.saturation": {
-    "value": "Saturation",
-    "reason": "renderPanel.look.saturation: “Saturation” is the French colour-grading term, spelled the same as in English."
-  },
-  "renderPanel.scene.background.transparent": {
-    "value": "Transparent",
-    "reason": "renderPanel.scene.background.transparent: “Transparent” is the French adjective for a see-through background, spelled the same as in English."
+  "a2ui.table.group": {
+    "value": "{group} ({count})",
+    "reason": "Group header made only of runtime placeholders (the group value and its row count); no English prose."
   },
   "agentBridge.panel.duration": {
     "value": "{ms} ms",
@@ -283,13 +227,13 @@
     "value": "https://…/licence",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
-  "cesiumGeo.google.logo": {
-    "value": "Google Maps",
-    "reason": "Google Maps is the product name that the logo shows."
-  },
   "cesiumGeo.basemap.urlPlaceholder": {
     "value": "https://example.org/tiles/{z}/{x}/{y}.png",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
+  },
+  "cesiumGeo.google.logo": {
+    "value": "Google Maps",
+    "reason": "Google Maps is the product name that the logo shows."
   },
   "cesiumGeo.placement.deltaELabel": {
     "value": "Delta E",
@@ -410,6 +354,14 @@
   "checkAuthoring.unsupportedReason": {
     "value": "({reason})",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
+  },
+  "cityJsonExport.document": {
+    "value": "CityJSON (.city.json)",
+    "reason": "Canonical interoperable file format name and extension."
+  },
+  "cityJsonExport.sequence": {
+    "value": "CityJSONSeq (.city.jsonl)",
+    "reason": "Canonical interoperable file format name and extension."
   },
   "clashGroups.clashSummary": {
     "value": "{clashes}",
@@ -719,6 +671,10 @@
     "value": "{type} #{id} — {name}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
   },
+  "exportCommands.cityjson.label": {
+    "value": "CityJSON",
+    "reason": "Canonical interoperable file format name and extension."
+  },
   "exportCommands.csv.label": {
     "value": "CSV",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
@@ -758,6 +714,18 @@
   "exportCommands.usd.label": {
     "value": "USD",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
+  },
+  "exportWarning.andAlso": {
+    "value": "{line} {next}",
+    "reason": "Composition of two already translated sentences separated by a space; no English sentence is embedded."
+  },
+  "exportWarning.unit.list": {
+    "value": "{units}, {next}",
+    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
+  },
+  "exportWarning.unit.volume": {
+    "value": "volume",
+    "reason": "The French word for this quantity is spelled like the English one."
   },
   "extensionsFlavors.extensionsPanel.heading": {
     "value": "Extensions",
@@ -871,12 +839,12 @@
     "value": "Attribution",
     "reason": "French uses the same spelling « Attribution » for this contextual label; reviewed against its feature meaning."
   },
-  "gaussianCapture.format.splat": {
-    "value": ".splat",
-    "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
-  },
   "gaussianCapture.format.gltf": {
     "value": "glTF",
+    "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
+  },
+  "gaussianCapture.format.splat": {
+    "value": ".splat",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "gaussianCapture.heading.capture": {
@@ -922,6 +890,14 @@
   "geometryExport.kmz.outputFormat": {
     "value": "Google Earth",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
+  },
+  "geometryExport.renderStill.size.1080p": {
+    "value": "1080p (1920 × 1080)",
+    "reason": "geometryExport.renderStill.size.1080p: French uses the same video resolution name and pixel dimensions."
+  },
+  "geometryExport.renderStill.size.4k": {
+    "value": "4K (3840 × 2160)",
+    "reason": "geometryExport.renderStill.size.4k: French uses the same video resolution name and pixel dimensions."
   },
   "geometryExport.usd.fileExtension": {
     "value": ".usda",
@@ -1047,6 +1023,22 @@
     "value": "SI",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
+  "ifcClass.plural.IfcAnnotation": {
+    "value": "Annotations",
+    "reason": "French uses the same spelling « Annotations » for this class name in the plural; reviewed against its feature meaning."
+  },
+  "ifcrender.image": {
+    "value": "Image ",
+    "reason": "French uses “Image” before the preview number, with a trailing space for the number."
+  },
+  "ifcrender.images": {
+    "value": "Images",
+    "reason": "“Images” is the French plural for the number of images to generate."
+  },
+  "ifcrender.perspective": {
+    "value": "Perspective",
+    "reason": "“Perspective” is the French projection mode paired with Orthographique."
+  },
   "influx.bucket": {
     "value": "Bucket",
     "reason": "InfluxDB names its schema concept Bucket; retain the external technical term used by its API."
@@ -1150,6 +1142,30 @@
   "layoutPresets.active": {
     "value": "Active",
     "reason": "French uses the same spelling « Active » for this contextual label; reviewed against its feature meaning."
+  },
+  "lcaPanel.col.impact": {
+    "value": "Impact",
+    "reason": "\"Impact\" is the same word in this language."
+  },
+  "lcaPanel.indicator.ubp21": {
+    "value": "UBP",
+    "reason": "UBP (Umweltbelastungspunkte) is the method name KBOB publishes in every language."
+  },
+  "lcaPanel.source.kbob": {
+    "value": "KBOB",
+    "reason": "KBOB is the Swiss proper-noun database abbreviation used unchanged in every language."
+  },
+  "lcaPanel.source.oekobaudat": {
+    "value": "ÖKOBAUDAT",
+    "reason": "ÖKOBAUDAT is the official proper name of the German federal construction LCA database."
+  },
+  "lcaPanel.total": {
+    "value": "Total",
+    "reason": "\"Total\" is the standard word for a sum in this language too."
+  },
+  "lcaPanel.totalEn15804": {
+    "value": "Total (A1–A3 + C3 + C4)",
+    "reason": "French uses the same word Total and EN 15804 module notation."
   },
   "lensPanel.autoColor.psetLabel": {
     "value": "Pset",
@@ -1455,6 +1471,14 @@
     "value": "Pivot",
     "reason": "French uses the same spelling « Pivot » for this contextual label; reviewed against its feature meaning."
   },
+  "paramDefinition.messages": {
+    "value": "Messages",
+    "reason": "“Messages” is the same word in French for a list of check results."
+  },
+  "paramDefinition.mode.script": {
+    "value": "Script",
+    "reason": "“Script” is the standard French term for a program written in the editor."
+  },
   "peerPresenceLayer.nameWithTool": {
     "value": "{name} — {tool}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
@@ -1494,6 +1518,10 @@
   "profileSection.picker.label": {
     "value": "Section",
     "reason": "French uses the same spelling « Section » for this contextual label; reviewed against its feature meaning."
+  },
+  "properties.address.description": {
+    "value": "Description",
+    "reason": "The French word for this address part is spelled the same as in English."
   },
   "properties.classification.heading": {
     "value": "Classification",
@@ -1631,6 +1659,14 @@
     "value": "{components} @ {location}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
   },
+  "properties.studyLocation.latitude": {
+    "value": "Latitude",
+    "reason": "Latitude is the standard French geographical term for this coordinate."
+  },
+  "properties.studyLocation.longitude": {
+    "value": "Longitude",
+    "reason": "Longitude is the standard French geographical term for this coordinate."
+  },
   "properties.sweptDisk.solid": {
     "value": "IfcSweptDiskSolid #{id}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
@@ -1678,6 +1714,18 @@
   "registry.release": {
     "value": "Version",
     "reason": "The French noun « Version » has the same spelling as English and identifies a published model version."
+  },
+  "renderPanel.look.saturation": {
+    "value": "Saturation",
+    "reason": "renderPanel.look.saturation: “Saturation” is the French colour-grading term, spelled the same as in English."
+  },
+  "renderPanel.quality.standard": {
+    "value": "Standard",
+    "reason": "renderPanel.quality.standard: “Standard” is the usual French label for the middle quality preset, between Brouillon and Élevée."
+  },
+  "renderPanel.scene.background.transparent": {
+    "value": "Transparent",
+    "reason": "renderPanel.scene.background.transparent: “Transparent” is the French adjective for a see-through background, spelled the same as in English."
   },
   "reportExportDialog.orientationAriaLabel": {
     "value": "Orientation",
@@ -1803,6 +1851,10 @@
     "value": "Surface",
     "reason": "French uses the same spelling « Surface » for this contextual label; reviewed against its feature meaning."
   },
+  "ribbon.elements.transparent": {
+    "value": "Transparent",
+    "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
+  },
   "ribbon.elements.type": {
     "value": "Type",
     "reason": "French uses the same spelling « Type » for this contextual label; reviewed against its feature meaning."
@@ -1810,6 +1862,10 @@
   "ribbon.file.exportGroup": {
     "value": "Export",
     "reason": "French uses the same spelling « Export » for this contextual label; reviewed against its feature meaning."
+  },
+  "ribbon.view.ifcrender": {
+    "value": "IFCRender",
+    "reason": "IFCRender is the product name in all locales."
   },
   "ribbon.view.interfaceGroup": {
     "value": "Interface",
@@ -1963,10 +2019,6 @@
     "value": "{name} · {cut}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
   },
-  "ifcClass.plural.IfcAnnotation": {
-    "value": "Annotations",
-    "reason": "French uses the same spelling « Annotations » for this class name in the plural; reviewed against its feature meaning."
-  },
   "section2d.display.ifcAnnotations": {
     "value": "Annotations",
     "reason": "French uses the same spelling « Annotations » for this contextual label; reviewed against its feature meaning."
@@ -2107,6 +2159,62 @@
     "value": "WebGPU",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
+  "siteContext.category.terrain": {
+    "value": "Terrain",
+    "reason": "French uses the same spelling « Terrain » for this contextual label; reviewed against its feature meaning."
+  },
+  "siteContext.plan.label": {
+    "value": "{layer} · {count}",
+    "reason": "The placeholders already contain localized labels and counts."
+  },
+  "siteContext.section.radiusValue": {
+    "value": "{radius} m",
+    "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
+  },
+  "siteContext.style.topo": {
+    "value": "Topo",
+    "reason": "Short cartography label shared with the English interface."
+  },
+  "siteContext.trust.rmse": {
+    "value": "RMSE {xy} m XY / {z} m Z",
+    "reason": "International error acronym, SI units and axis notation."
+  },
+  "siteContext.world3d.osm": {
+    "value": "OSM 3D",
+    "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
+  },
+  "solarAnalysis.acUnit": {
+    "value": "kWh AC",
+    "reason": "The French solar study retains the international unit notation kWh AC."
+  },
+  "solarAnalysis.metreUnit": {
+    "value": "m",
+    "reason": "The French solar study retains the international unit notation m."
+  },
+  "solarAnalysis.minuteUnit": {
+    "value": "min",
+    "reason": "The French solar study retains the international unit notation min."
+  },
+  "solarAnalysis.reviewEast": {
+    "value": "E",
+    "reason": "The French compass uses E for this cardinal direction."
+  },
+  "solarAnalysis.reviewNorth": {
+    "value": "N",
+    "reason": "The French compass uses N for this cardinal direction."
+  },
+  "solarAnalysis.reviewSouth": {
+    "value": "S",
+    "reason": "The French compass uses S for this cardinal direction."
+  },
+  "solarAnalysis.roof": {
+    "value": "Surface",
+    "reason": "Surface is the standard French label for the measured roof surface."
+  },
+  "solarAnalysis.stationUnit": {
+    "value": "km · UTC",
+    "reason": "The French solar study retains the international unit notation km · UTC."
+  },
   "spaceMousePanel.deviceNameFallback": {
     "value": "SpaceMouse",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
@@ -2194,6 +2302,10 @@
   "viewportLighting.container.emptyState.formats.ifc": {
     "value": "IFC",
     "reason": "Format family name on the welcome card: IFC is the schema acronym and is not localized in any language."
+  },
+  "viewportLighting.container.emptyState.formats.rhino": {
+    "value": "Rhino",
+    "reason": "Format family name on the welcome card: Rhino is the product name of the authoring tool behind .3dm and is not localized in any language."
   },
   "viewportLighting.container.emptyState.formats.splats": {
     "value": "Splats",
@@ -2310,105 +2422,5 @@
   "zonesPanel.zoneRow.rotationLabel": {
     "value": "Rotation (°)",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
-  },
-  "viewportLighting.container.emptyState.formats.rhino": {
-    "value": "Rhino",
-    "reason": "Format family name on the welcome card: Rhino is the product name of the authoring tool behind .3dm and is not localized in any language."
-  },
-  "siteContext.category.terrain": {
-    "value": "Terrain",
-    "reason": "French uses the same spelling « Terrain » for this contextual label; reviewed against its feature meaning."
-  },
-  "siteContext.plan.label": {
-    "value": "{layer} · {count}",
-    "reason": "The placeholders already contain localized labels and counts."
-  },
-  "siteContext.section.radiusValue": {
-    "value": "{radius} m",
-    "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
-  },
-  "exportCommands.cityjson.label": {
-    "value": "CityJSON",
-    "reason": "Canonical interoperable file format name and extension."
-  },
-  "exportWarning.unit.list": {
-    "value": "{units}, {next}",
-    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
-  },
-  "exportWarning.unit.volume": {
-    "value": "volume",
-    "reason": "The French word for this quantity is spelled like the English one."
-  },
-  "exportWarning.andAlso": {
-    "value": "{line} {next}",
-    "reason": "Composition of two already translated sentences separated by a space; no English sentence is embedded."
-  },
-  "cityJsonExport.document": {
-    "value": "CityJSON (.city.json)",
-    "reason": "Canonical interoperable file format name and extension."
-  },
-  "cityJsonExport.sequence": {
-    "value": "CityJSONSeq (.city.jsonl)",
-    "reason": "Canonical interoperable file format name and extension."
-  },
-  "a2ui.noValue": {
-    "value": "—",
-    "reason": "Placeholder dash for an empty cell in an A2UI table or card; a symbol, not English prose."
-  },
-  "a2ui.table.group": {
-    "value": "{group} ({count})",
-    "reason": "Group header made only of runtime placeholders (the group value and its row count); no English prose."
-  },
-  "a2ui.card.classifications": {
-    "value": "Classifications",
-    "reason": "The French word for classification systems is spelled the same as the English one."
-  },
-  "geometryExport.renderStill.size.1080p": {
-    "value": "1080p (1920 × 1080)",
-    "reason": "geometryExport.renderStill.size.1080p: French uses the same video resolution name and pixel dimensions."
-  },
-  "geometryExport.renderStill.size.4k": {
-    "value": "4K (3840 × 2160)",
-    "reason": "geometryExport.renderStill.size.4k: French uses the same video resolution name and pixel dimensions."
-  },
-  "ribbon.elements.transparent": {
-    "value": "Transparent",
-    "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
-  },
-  "lcaPanel.indicator.ubp21": {
-    "value": "UBP",
-    "reason": "UBP (Umweltbelastungspunkte) is the method name KBOB publishes in every language."
-  },
-  "lcaPanel.total": {
-    "value": "Total",
-    "reason": "\"Total\" is the standard word for a sum in this language too."
-  },
-  "lcaPanel.col.impact": {
-    "value": "Impact",
-    "reason": "\"Impact\" is the same word in this language."
-  },
-  "paramDefinition.messages": {
-    "value": "Messages",
-    "reason": "“Messages” is the same word in French for a list of check results."
-  },
-  "paramDefinition.mode.script": {
-    "value": "Script",
-    "reason": "“Script” is the standard French term for a program written in the editor."
-  },
-  "siteContext.style.topo": {
-    "value": "Topo",
-    "reason": "Short cartography label shared with the English interface."
-  },
-  "siteContext.trust.rmse": {
-    "value": "RMSE {xy} m XY / {z} m Z",
-    "reason": "International error acronym, SI units and axis notation."
-  },
-  "siteContext.world3d.osm": {
-    "value": "OSM 3D",
-    "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
-  },
-  "properties.address.description": {
-    "value": "Description",
-    "reason": "The French word for this address part is spelled the same as in English."
   }
 }

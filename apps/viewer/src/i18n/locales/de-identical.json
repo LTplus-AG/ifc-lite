@@ -2063,6 +2063,14 @@
     "value": "UBP",
     "reason": "UBP (Umweltbelastungspunkte) is the method name KBOB publishes in every language."
   },
+  "lcaPanel.source.kbob": {
+    "value": "KBOB",
+    "reason": "KBOB is the Swiss proper-noun database abbreviation used unchanged in every language."
+  },
+  "lcaPanel.source.oekobaudat": {
+    "value": "ÖKOBAUDAT",
+    "reason": "ÖKOBAUDAT is the official proper name of the German federal construction LCA database."
+  },
   "lcaPanel.total": {
     "value": "Total",
     "reason": "\"Total\" is the standard word for a sum in this language too."

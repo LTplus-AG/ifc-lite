@@ -34,7 +34,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextRunModelId', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', 'swissContextChoice', 'worldwideContextChoice', // site context: the fetch, its context models, and visual style reset with the session
   'siteRoadsVisible', 'siteTerrainRoads', 'siteTreesVisible', 'siteTerrainTrees', // #14522 roads on the terrain: what is drawn belongs to the loaded terrain
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
-  'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the assessed models' materials
+  'lcaOverrides', 'lcaOverridesBySource', 'lcaColoursShown', // #13356 LCA: overrides name the assessed models' materials
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey
   'documentPanelVisible', // #4594 documents: templates survive, the panel closes
   'flowPanelVisible', 'flowLastRun', 'flowLastError', 'flowLastRunWindow', // #5167 flow: graphs survive, the last run holds handles of the outgoing model
@@ -117,7 +117,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
   'siteContextAbort', 'siteContextCategories', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', // site context: every context-model record goes with the models, no category stays reported loaded, a running fetch ends, and the visual style returns to its default (#10481 review)
   'siteTerrainRoads', 'siteTerrainTrees', // #14522 roads on the terrain go with it
   'floodCheck', // flood check: the result and its verdict colours go with the checked model
-  'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the cleared models' materials
+  'lcaOverrides', 'lcaOverridesBySource', 'lcaColoursShown', // #13356 LCA: overrides name the cleared models' materials
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'pendingPresentationLayerReveal', // #9273 one-shot layer reveal belongs to the outgoing model
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
@@ -262,7 +262,7 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextRunModelId', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', 'swissContextChoice', 'worldwideContextChoice', // site context: the fetch, its context models, and visual style reset with the session
   'siteRoadsVisible', 'siteTerrainRoads', 'siteTreesVisible', 'siteTerrainTrees', // #14522 roads on the terrain: what is drawn belongs to the loaded terrain
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
-  'lcaOverrides', 'lcaColoursShown', 'overlayLayers', // #13356 LCA: overrides name the assessed models' materials; the impact layer goes with them
+  'lcaOverrides', 'lcaOverridesBySource', 'lcaColoursShown', 'overlayLayers', // #13356 LCA: overrides name the assessed models' materials; the impact layer goes with them
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey
   'authoringDefaults', // #6232 M2: type / layer-set picks name one model's entities; dimensions survive
   'documentPanelVisible', // #4594 documents

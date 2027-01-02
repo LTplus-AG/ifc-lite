@@ -4,14 +4,14 @@
 
 /**
  * The LCA panel (#13356): impacts of every loaded model's materials from the
- * pinned KBOB edition, with the edition shown, what-if overrides with undo
- * and redo, colour by impact, and every share that could not be calculated
- * listed by reason, so a partial total never reads as complete.
+ * selected source (KBOB or ÖKOBAUDAT), with edition and attribution visible,
+ * per-source indicators and EN 15804 modules, per-source what-if overrides with
+ * undo and redo, colour by impact, and uncalculated shares listed by reason.
  */
 
 import { useMemo } from 'react';
 import { Eraser, Leaf, Palette, Redo2, Undo2 } from 'lucide-react';
-import type { IndicatorKey, RowIssue } from '@ifc-lite/lca';
+import { datasetCapabilities, hasIndicator, type IndicatorKey, type RowIssue } from '@ifc-lite/lca';
 import { Button } from '@/components/ui/button';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -19,9 +19,11 @@ import { useTranslation } from '@/i18n/useTranslation';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
+import type { LcaSourceId } from '@/store/slices/lcaSlice';
 import { CREDIT_COLOUR, IMPACT_RAMP, NOT_ASSESSED_COLOUR, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
-import { assumedEqualShares, issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
+import { assumedEqualShares, availablePanelIndicators, issueCounts, sourceDisplayName } from '@/lib/lca/labels';
 import type { RGBA } from '@/store/slices/overlaySlice';
+import { LcaEn15804Summary } from './LcaEn15804Summary';
 import { LcaMaterialTable } from './LcaMaterialTable';
 import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
 import { useLcaAssessment } from './useLcaAssessment';
@@ -34,6 +36,11 @@ const GAP_KEYS: Record<RowIssue, TranslationKey> = {
   'mass-range': 'lcaPanel.gap.massRange', 'invalid-quantity': 'lcaPanel.gap.invalidQuantity', overflow: 'lcaPanel.gap.overflow',
 };
 
+const SOURCES: readonly { value: LcaSourceId; labelKey: TranslationKey }[] = [
+  { value: 'kbob', labelKey: 'lcaPanel.source.kbob' },
+  { value: 'oekobaudat', labelKey: 'lcaPanel.source.oekobaudat' },
+];
+
 const css = ([r, g, b]: RGBA) => `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)})`;
 
 function Swatch({ colour }: { colour: RGBA }) {
@@ -44,7 +51,9 @@ function Swatch({ colour }: { colour: RGBA }) {
 export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readVolumes?: ReadElementVolumes }) {
   const { t, locale } = useTranslation();
   const assessment = useLcaAssessment(readVolumes);
-  const indicator = useViewerStore((s) => s.lcaIndicator);
+  const source = useViewerStore((s) => s.lcaSource);
+  const setSource = useViewerStore((s) => s.setLcaSource);
+  const storedIndicator = useViewerStore((s) => s.lcaIndicator);
   const setIndicator = useViewerStore((s) => s.setLcaIndicator);
   const shown = useViewerStore((s) => s.lcaColoursShown);
   const setShown = useViewerStore((s) => s.setLcaColoursShown);
@@ -53,10 +62,15 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
   const redo = useViewerStore((s) => s.redoLcaOverride);
   const clear = useViewerStore((s) => s.clearLcaOverrides);
   const result = assessment.status === 'ready' ? assessment.result : null;
+  const dataset = assessment.status === 'ready' ? assessment.dataset : null;
+  const indicator: IndicatorKey = dataset && !hasIndicator(dataset, storedIndicator) ? 'gwp' : storedIndicator;
   const thresholds = useLcaImpactColours(result, indicator);
   const format = (value: number) => formatLocaleNumber(locale, value, { maximumSignificantDigits: 3 });
-  const assumed = useMemo(() => result ? assumedEqualShares(result) : 0, [result]);
+  const assumed = useMemo(() => (result ? assumedEqualShares(result) : 0), [result]);
   const gaps = useMemo(() => (result ? issueCounts(result) : []), [result]);
+  const caps = dataset ? datasetCapabilities(dataset) : null;
+  const indicators = useMemo(() => (dataset ? availablePanelIndicators(dataset) : []), [dataset]);
+  const totalValue = result?.indicatorTotals?.[indicator]?.total ?? result?.totals[indicator]?.total;
 
   return (
     <section aria-label={t('lcaPanel.title')} className="flex h-full flex-col text-sm">
@@ -72,6 +86,13 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
         ]}
       />
       <div className="flex-1 space-y-3 overflow-auto p-3">
+        <SegmentedControl
+          label={t('lcaPanel.source.label')}
+          size="sm"
+          value={source}
+          onValueChange={setSource}
+          options={SOURCES.map((s) => ({ value: s.value, label: t(s.labelKey) }))}
+        />
         {assessment.status === 'loading' && <p className="text-muted-foreground">{t('lcaPanel.loading')}</p>}
         {assessment.status === 'error' && (
           <div role="alert" className="space-y-2">
@@ -79,27 +100,53 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
             <Button size="sm" variant="outline" onClick={assessment.retry}>{t('lcaPanel.retry')}</Button>
           </div>
         )}
-        {assessment.status === 'ready' && (
+        {assessment.status === 'ready' && dataset && result && caps && (
           <>
-            <p className="text-xs text-muted-foreground" title={assessment.dataset.attribution}>
-              {t('lcaPanel.edition', { source: assessment.dataset.source.toUpperCase(), version: assessment.result.datasetVersion })}
-            </p>
-            <SegmentedControl label={t('lcaPanel.indicator.label')} size="sm" value={indicator} onValueChange={setIndicator}
-              options={PANEL_INDICATORS.map((key) => ({ value: key, label: t(`lcaPanel.indicator.${key}`) }))} />
-            {assessment.result.rows.length === 0 ? <p className="text-muted-foreground">{t('lcaPanel.empty')}</p> : (
+            <div className="space-y-0.5 break-words text-xs text-muted-foreground" data-testid="lca-edition">
+              <p title={dataset.attribution}>
+                {t('lcaPanel.edition', { source: sourceDisplayName(dataset.source), version: result.datasetVersion })}
+              </p>
+              <p className="text-[11px] leading-snug" data-testid="lca-attribution">{dataset.attribution}</p>
+              {caps.scopeNote && (
+                <p className="text-[11px] leading-snug text-muted-foreground/90" data-testid="lca-scope-note">{caps.scopeNote}</p>
+              )}
+            </div>
+            {indicators.length > 1 && (
+              <SegmentedControl
+                label={t('lcaPanel.indicator.label')}
+                size="sm"
+                value={indicator}
+                onValueChange={setIndicator}
+                options={indicators.map((key) => ({ value: key, label: t(`lcaPanel.indicator.${key}`) }))}
+              />
+            )}
+            {result.rows.length === 0 ? <p className="text-muted-foreground">{t('lcaPanel.empty')}</p> : (
               <>
                 <div>
                   <div className="flex items-baseline justify-between">
-                    <span className="font-semibold">{t('lcaPanel.total')}</span>
-                    <span className="tabular-nums" data-testid="lca-total">{`${format(assessment.result.totals[indicator].total)} ${UNITS[indicator]}`}</span>
+                    <span className="font-semibold">
+                      {caps.system === 'en15804' ? t('lcaPanel.totalEn15804') : t('lcaPanel.total')}
+                    </span>
+                    <span className="tabular-nums" data-testid="lca-total">
+                      {totalValue !== undefined && Number.isFinite(totalValue)
+                        ? `${format(totalValue)} ${UNITS[indicator]}`
+                        : t('lcaPanel.notAvailable')}
+                    </span>
                   </div>
+                  {caps.system === 'kbob' && result.biogenicCarbon && (
+                    <div className="mt-0.5 flex items-baseline justify-between text-xs text-muted-foreground">
+                      <span>{t('lcaPanel.biogenicCarbon')}</span>
+                      <span className="tabular-nums" data-testid="lca-biogenic">{`${format(result.biogenicCarbon.total)} ${result.biogenicCarbon.unit}`}</span>
+                    </div>
+                  )}
                   {assumed > 0 && (
                     <p className="text-xs text-muted-foreground">{t('lcaPanel.assumedEqualShares', { count: assumed })}</p>
                   )}
-                  {assessment.result.incompleteRows > 0 && (
-                    <p className="text-xs text-warn">{t('lcaPanel.partial', { count: assessment.result.incompleteRows })}</p>
+                  {result.incompleteRows > 0 && (
+                    <p className="text-xs text-warn">{t('lcaPanel.partial', { count: result.incompleteRows })}</p>
                   )}
                 </div>
+                {caps.system === 'en15804' && <LcaEn15804Summary result={result} format={format} />}
                 {gaps.length > 0 && (
                   <div data-testid="lca-gaps">
                     <h3 className="text-xs font-semibold">{t('lcaPanel.gaps.title')}</h3>
@@ -112,7 +159,6 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
                 )}
                 {shown && (
                   <ul className="space-y-0.5 text-xs" aria-label={t('lcaPanel.colourBy')}>
-                    {/* With few elements several bins share a bound; only the first of them colours anything. */}
                     {thresholds.map((value, i) => (i > 0 && value === thresholds[i - 1] ? null : (
                       <li key={i} className="flex items-center gap-2"><Swatch colour={IMPACT_RAMP[i]} />{t('lcaPanel.legend.upTo', { value: `${format(value)} ${UNITS[indicator]}` })}</li>
                     )))}
@@ -121,7 +167,7 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
                     ))}
                   </ul>
                 )}
-                <LcaMaterialTable result={assessment.result} dataset={assessment.dataset} indicator={indicator} overrides={history.present} format={format} />
+                <LcaMaterialTable result={result} dataset={dataset} indicator={indicator} overrides={history.present} format={format} />
               </>
             )}
           </>

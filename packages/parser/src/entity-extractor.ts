@@ -8,7 +8,7 @@
 
 import { createLogger, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { decodedStepArray, keepIntegerDigits } from './decoded-step-kind.js';
+import { decodedStepArray, keepIntegerDigits, nominalTargets } from './decoded-step-kind.js';
 import { isIndexableExpressId } from './express-id.js';
 import { reportedRecords, reportTooWide } from './record-width.js';
 import { entityParameters } from './step-entity-parameters.js';
@@ -138,7 +138,7 @@ export class EntityExtractor {
       if (paramsText === undefined) return null;
 
       // Parse attributes (simplified - handles basic types)
-      const { attributes, enumAttrIndices } = this.parseAttributes(paramsText);
+      const { attributes, enumAttrIndices } = this.parseAttributes(paramsText, type === 'IFCPROPERTYSINGLEVALUE');
 
       const entity: IfcEntity = {
         expressId,
@@ -189,7 +189,7 @@ export class EntityExtractor {
       .filter((id): id is number => id !== undefined);
   }
 
-  private parseAttributes(paramsText: string): {
+  private parseAttributes(paramsText: string, single: boolean): {
     attributes: IfcAttributeValue[];
     enumAttrIndices?: number[];
   } {
@@ -202,6 +202,11 @@ export class EntityExtractor {
     // quotes, so `'.USERDEFINED.'` (a genuine string) is never flagged (#1799).
     let enumAttrIndices: number[] | undefined;
     const tokens = splitTopLevelItems(paramsText);
+    if (single) {
+      const token = tokens[2];
+      const id = token?.includes('#') ? completeStepRefId(token, true, MAX_PARSE_DEPTH, splitTopLevelItems) : undefined;
+      if (id !== undefined) nominalTargets.set(attributes, id);
+    }
     tokens.forEach((token, index) => {
       // A trailing empty token is not an attribute; an empty slot (`,,`) is.
       if (!token && index === tokens.length - 1) return;

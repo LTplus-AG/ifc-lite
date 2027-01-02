@@ -47,7 +47,7 @@ unrelated models separate storage keys. For a disposable Node example, use
 
 ### Connect a second editor
 
-Start the [sync server](#running-the-sync-server). Serve the page locally over HTTP for this test. Use a fresh
+Start the [collaboration server](collab-server.md#quick-start-local). Serve the page locally over HTTP for this test. Use a fresh
 room ID in both browser profiles, give each editor a distinct `user.id` and
 set `provider: 'indexeddb+websocket'` and `serverUrl: 'ws://127.0.0.1:1234'`
 in the session options.
@@ -67,35 +67,7 @@ sessions open so you can see changes arrive.
 
 ## Running the Sync Server
 
-For a local test, bind the Node server to loopback. Without a token secret
-anyone who can reach the server can edit its rooms.
-
-```sh
-COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 npx @ifc-lite/collab-server
-```
-
-Leave it running. In another terminal, `curl -f http://127.0.0.1:1234/healthz`
-should return JSON with `"ok":true`. This checks the listener. Verify room
-sync separately with the second editor. If the port is busy, use another
-`COLLAB_PORT` and update both clients' `serverUrl`. Room files persist under
-the server's working directory by default.
-
-Configuration is via environment variables:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `COLLAB_PORT` | `1234` | Listen port |
-| `COLLAB_HOST` | `0.0.0.0` | Bind address |
-| `COLLAB_DATA_DIR` | `./.collab-data` | Room persistence directory |
-| `COLLAB_MAX_ROOMS` | `1024` | Maximum loaded rooms |
-| `COLLAB_METRICS_TOKEN` | unset | Token protecting the `/metrics` endpoint |
-| `COLLAB_TOKEN_SECRET` | unset | Enables signed room links; unset runs the server open (anonymous editor) |
-
-The [Collaboration Server](collab-server.md#configuration) guide lists every variable, including blob GC, idle unload and the layer registry.
-
-The server also exposes `/healthz`, Prometheus `/metrics`, and a content-addressed blob store under `/blobs/`.
-
-For programmatic use, import `startCollabServer(opts)` from `@ifc-lite/collab-server`. Pluggable persistence backends include `FilePersistence`, `MemoryPersistence`, `S3Persistence`, and `RedisPersistence`. For production hardening (TLS, JWT authentication, per-role rate limits, path locks, JSONL audit logging), use `startSecureCollabServer` - see [Testing collab end-to-end](../contributing/collaboration-testing.md#7-run-the-server-with-tls-locks-audit) for a full example.
+See [Collaboration Server](collab-server.md#quick-start-local) for local startup, configuration, access control, HTTP routes and embedding with `startCollabServer` or `startSecureCollabServer`.
 
 ## Beyond Basic Sync
 

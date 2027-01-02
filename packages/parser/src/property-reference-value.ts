@@ -11,8 +11,7 @@
  * placeholder it always showed, so the property still reads as present.
  */
 
-import type { MetadataReadView } from './effective-metadata-record.js';
-import { propertyRecord, propertyReference } from './current-property-record.js';
+import { propertyRecord, propertyReference, type PropertyRecordView } from './current-property-record.js';
 import type { EntityExtractor } from './entity-extractor.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { IfcEntity } from './types.js';
@@ -25,7 +24,7 @@ const LABEL_ATTRIBUTES = ['Name', 'Identification'] as const;
 /** `[Name, Description, UsageName, PropertyReference]` in IFC2X3, IFC4 and IFC4X3 alike: the reference is slot 3. */
 const PROPERTY_REFERENCE_SLOT = 3;
 
-function referencedLabel(store: IfcDataStore, extractor: EntityExtractor, refId: number, view?: MetadataReadView): string | undefined {
+function referencedLabel(store: IfcDataStore, extractor: EntityExtractor, refId: number, view?: PropertyRecordView): string | undefined {
   const entity = propertyRecord(store, refId, view, extractor);
   if (!entity) return undefined;
   const names = getAttributeNamesAcrossSchemas(entity.type);
@@ -41,7 +40,7 @@ function referencedLabel(store: IfcDataStore, extractor: EntityExtractor, refId:
 export function resolvePropertyReferenceValue(
   store: IfcDataStore,
   extractor: EntityExtractor,
-  propEntity: IfcEntity, view?: MetadataReadView,
+  propEntity: IfcEntity, view?: PropertyRecordView,
 ): ParsedIfcPropertyValue {
   const raw = propEntity.attributes?.[PROPERTY_REFERENCE_SLOT];
   const refId = view ? propertyReference(raw) : raw;

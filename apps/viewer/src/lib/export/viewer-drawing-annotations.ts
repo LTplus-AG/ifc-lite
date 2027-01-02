@@ -5,16 +5,30 @@ import { totalYupOffset, viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { absorbedEmbeddedMarkupFor } from '@/lib/drawing2d-markup/drawing-markup-absorbed';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { resolveElementTagLabel } from '@/lib/drawing/element-tags';
 import { dimensionPaperScale } from '@/lib/drawing2d-markup/dimension-markup-save';
 import { prepareDrawingAnnotations } from './drawing-annotations';
 
+/** The model the drawing on screen belongs to. */
+const drawingOwner = (state: ViewerState) => state.activeModelId ?? (state.models.size === 0 ? '__legacy__' : null);
+
+/**
+ * What `viewerDrawingAnnotations` writes into the files of `modelIds`, and which annotations of them it replaces, as it is
+ * now. Another drawing gives another list (#16106).
+ */
+export function drawingEdits(state: ViewerState, modelIds: readonly string[]): readonly unknown[] {
+  const owner = drawingOwner(state), { drawing2DPlane, activeStorey, measure2DResults, dimensions2D, tagAnnotations2D } = state;
+  if (owner === null || !drawing2DPlane || !modelIds.includes(owner)) return [];
+  const marks = [measure2DResults, dimensions2D, tagAnnotations2D], replaced = [...absorbedEmbeddedMarkupFor(owner)];
+  const drawn = marks.some(({ length }) => length > 0) ? [...marks, JSON.stringify([drawing2DPlane, activeStorey, dimensionPaperScale(state)])] : [];
+  return drawn.length > 0 || replaced.length > 0 ? [...drawn, JSON.stringify([owner, replaced])] : [];
+}
+
 /** Only the active drawing owns the flat markup arrays. Never copy it to a federation peer. */
 export function viewerDrawingAnnotations(modelId: string, store: IfcDataStore, view: MutablePropertyView | undefined, toSourceId: (id: number) => number | undefined = id => id) {
   const state = useViewerStore.getState();
-  const owner = state.activeModelId ?? (state.models.size === 0 ? '__legacy__' : null);
-  if (modelId !== owner) return prepareDrawingAnnotations(store, view, null);
+  if (modelId !== drawingOwner(state)) return prepareDrawingAnnotations(store, view, null);
   const plane = state.drawing2DPlane;
   if (!plane) return prepareDrawingAnnotations(store, view, null);
   let requestedStorey: number | undefined;

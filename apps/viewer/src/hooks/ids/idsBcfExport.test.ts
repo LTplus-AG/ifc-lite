@@ -267,6 +267,29 @@ describe('#7974 actual viewer IDS BCF export', () => {
     await assert.rejects(runIdsBcfExport(run.params), /camera|renderer/i);
   });
 
+  for (const where of ['without a 3D view', 'before it reaches the 3D view'] as const) {
+    it(`#16113 puts the camera on a repeated element of a far model ${where}`, async () => {
+      // One element, two placements of its site: the boxes of repeated elements are absolute, in Y-up axes.
+      const camera = async (shift: { x: number; y: number; z: number }) => {
+        const { params, exported } = setup(false);
+        if (where === 'without a 3D view') setGlobalRendererRef({ current: null });
+        else mock.method(getGlobalRenderer()!, 'getScene', () => ({ getEntityBoundingBox: () => null, getInstancedEntityBounds: () => null }));
+        params.report.specificationResults[0].entityResults.length = 1;
+        const model = params.models.get('A')!;
+        model.geometryResult = { ...model.geometryResult!,
+          coordinateInfo: { ...model.geometryResult!.coordinateInfo, originShift: { x: 0, y: 0, z: 0 }, wasmRtcOffset: shift },
+          instancedGeometryAabbs: new Map([[10, { min: [50 + shift.x, 10 + shift.z, -20 - shift.y], max: [52 + shift.x, 13 + shift.z, -19 - shift.y] }]]) };
+        await runIdsBcfExport({ ...params, models: new Map([['A', model]]) });
+        const point = [...exported().topics.values()][0].viewpoints[0].perspectiveCamera?.cameraViewPoint;
+        assert.ok(point);
+        dispose?.();
+        return point;
+      };
+      const near = await camera({ x: 0, y: 0, z: 0 }), far = await camera({ x: 1_600_000, y: 1_200_000, z: 400 });
+      assert.deepEqual([far.x - near.x, far.y - near.y, far.z - near.z].map((v) => Number(v.toFixed(6))), [1_600_000, 1_200_000, 400]);
+    });
+  }
+
   it('reports a failed requested snapshot instead of silently downloading an incomplete archive', async () => {
     const run = setup(true, true);
     run.params.settings.topicGrouping = 'per-entity';

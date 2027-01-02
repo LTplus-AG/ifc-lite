@@ -280,10 +280,19 @@ export abstract class RendererState {
     // cloud upload, mesh load, overlay upload, and the public setModelBounds —
     // share one owner instead of a private field. Camera notification stays at
     // the call sites: they do not all push under the same policy.
-    /* @internal */ protected readonly modelBoundsTracker = new ModelBoundsTracker({
+    private readonly trackedBounds = new ModelBoundsTracker({
         meshBounds: () => this.computeMeshBounds(),
         pointCloudBounds: () => this.pointCloudRenderer?.getBounds() ?? null,
     });
+    private boundsEpoch = 0;
+    /* @internal */ protected get modelBoundsTracker(): ModelBoundsTracker {
+        // Refresh once on first use after a full clear when no extent-defining overlay survived.
+        if (this.boundsEpoch !== this.scene.clearEpoch) {
+            if (!this.overlays.hasExtentOverlays()) this.trackedBounds.recompute();
+            this.boundsEpoch = this.scene.clearEpoch;
+        }
+        return this.trackedBounds;
+    }
 
     /** Read-only view of the tracked scene AABB (live reference, not a copy). */
     /* @internal */ protected get modelBounds(): ModelBoundsBox | null {

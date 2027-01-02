@@ -20,6 +20,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { GeometryProcessor, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
 import { EMPTY_SOURCE_BYTES } from '@ifc-lite/parser';
 import type { Clash } from '@ifc-lite/clash';
+import { createMCPServer, ToolErrorCode } from '../index.js';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
 import { fullScope } from '../auth/scope.js';
@@ -225,6 +226,24 @@ describe('meshModel WASM disposal (#1959 P1 leak)', () => {
       'No mesh geometry could be produced',
     );
     expect(disposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports CANCELLED for a direct clash call cancelled during engine startup (#16128)', async () => {
+    const { context, id } = await loadedModel();
+    const server = createMCPServer({ registry: context.registry, scope: context.scope });
+    const controller = new AbortController();
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockImplementationOnce(async () => {
+      await Promise.resolve();
+      controller.abort();
+    });
+    const result = await server.callTool(
+      { name: 'clash_check', arguments: { model_id: id } },
+      { signal: controller.signal, progress: NOOP_PROGRESS },
+    );
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      code: ToolErrorCode.CANCELLED, message: 'Clash run cancelled before meshing.',
+    });
   });
 
   it('disposes the GeometryProcessor handle when the run is already aborted (cancellation throw)', async () => {

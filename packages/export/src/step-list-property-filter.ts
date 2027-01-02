@@ -33,7 +33,7 @@ function sourceListIsEmpty(live: ReadonlyMap<string, readonly LiveMember[]>, set
 
 /** Leave out invalid list edits in the plain case (unique set name, unrenamed); warn and keep existing output otherwise. */
 export function writableListPropertySets(
-  view: MutablePropertyView, entityId: number, sets: PropertySet[], sourceOf: () => PropertySet[],
+  view: MutablePropertyView, entityId: number, sets: ReadonlyArray<PropertySet & { readonly renamedFrom?: string }>, sourceOf: () => PropertySet[],
   sourceOfferCounts: ReadonlyMap<string, number>, live: ReadonlyMap<string, readonly LiveMember[]>,
   hasRenames: boolean, target: IfcSchemaVersion, report?: (warning: string) => void,
 ): { sets: PropertySet[]; rejected: Map<string, Set<string>>; untouched: Set<string> } {
@@ -45,7 +45,7 @@ export function writableListPropertySets(
     if (typeof view.getPropertyMutation === 'function' && mut?.operation !== 'SET') return null;
     return { reason, renamed: mut?.renamedFrom !== undefined };
   };
-  if (!sets.some(s => s.properties.some(p => badEdit(s.name, p) !== null))) return { sets, rejected, untouched };
+  if (!sets.some(s => s.properties.some(p => badEdit(s.name, p) !== null))) return { sets: [...sets], rejected, untouched };
   const setCounts = new Map<string, number>(), byName = new Map<string, PropertySet[]>();
   for (const s of sets) setCounts.set(s.name, (setCounts.get(s.name) ?? 0) + 1);
   for (const s of sourceOf()) (byName.get(s.name) ?? byName.set(s.name, []).get(s.name)!).push(s);

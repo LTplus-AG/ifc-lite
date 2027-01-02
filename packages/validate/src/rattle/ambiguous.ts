@@ -20,3 +20,14 @@ export function ambiguousReport(because: Ambiguity, attestation: RattleAttestati
     stats: { instances: 0, entityRuleEvaluations: 0, typeRuleEvaluations: 0, milliseconds: Date.now() - started },
   };
 }
+
+/** Report when a v0.3.0+ program refuses the file with exit status 65 (`NOT SUPPORTED`). */
+export function programUnsupportedReport(attestation: RattleAttestation, started: number): RattleValidationReport {
+  const checks = Object.fromEntries(Object.keys(attestation.checks).map(check => [check, 'refused' satisfies RattleCheckStatus])) as RattleAttestation['checks'];
+  return {
+    schema: 'unsupported', schemaIdentifiers: ['not read, because the verified programs refused the file as unsupported'], valid: false, findings: [],
+    notEvaluated: [{ scope: 'schema', owner: 'rattle', label: 'whole file', reason: 'The verified programs do not support this file (NOT SUPPORTED). The file was therefore not checked.' }],
+    attestation: { ...attestation, schemaFamily: null, checks, notCovered: ['every rule, because the verified programs refused the file as unsupported'] },
+    stats: { instances: 0, entityRuleEvaluations: 0, typeRuleEvaluations: 0, milliseconds: Date.now() - started },
+  };
+}

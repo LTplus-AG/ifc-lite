@@ -26,9 +26,9 @@ use serde::{Deserialize, Serialize};
 /// `v2` with the geometry fixes behind `-parquet-v10` / `-parquet-v11` (#14116,
 /// #14195, #14198, ...): `POST /parse/parquet` writes geometry but no
 /// checkpoints, so `v1` ones could otherwise replay beside new meshes.
-/// `v3` with `-parquet-v12` / `-parquet-v13`, for the same reason. `v4` to `v12` with viewer output revisions 9 to 17.
+/// `v3` with `-parquet-v12` / `-parquet-v13`, for the same reason. `v4` to `v13` with viewer output revisions 9 to 18.
 pub(super) fn stream_progress_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-progress-v12")
+    format!("{cache_key}-parquet-progress-v13")
 }
 
 /// What a live parse reported, in job units.

@@ -20,7 +20,7 @@ import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { CREDIT_COLOUR, IMPACT_RAMP, NOT_ASSESSED_COLOUR, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
-import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
+import { assumedEqualShares, issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
 import type { RGBA } from '@/store/slices/overlaySlice';
 import { LcaMaterialTable } from './LcaMaterialTable';
 import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
@@ -55,6 +55,7 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
   const result = assessment.status === 'ready' ? assessment.result : null;
   const thresholds = useLcaImpactColours(result, indicator);
   const format = (value: number) => formatLocaleNumber(locale, value, { maximumSignificantDigits: 3 });
+  const assumed = useMemo(() => result ? assumedEqualShares(result) : 0, [result]);
   const gaps = useMemo(() => (result ? issueCounts(result) : []), [result]);
 
   return (
@@ -92,6 +93,9 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
                     <span className="font-semibold">{t('lcaPanel.total')}</span>
                     <span className="tabular-nums" data-testid="lca-total">{`${format(assessment.result.totals[indicator].total)} ${UNITS[indicator]}`}</span>
                   </div>
+                  {assumed > 0 && (
+                    <p className="text-xs text-muted-foreground">{t('lcaPanel.assumedEqualShares', { count: assumed })}</p>
+                  )}
                   {assessment.result.incompleteRows > 0 && (
                     <p className="text-xs text-warn">{t('lcaPanel.partial', { count: assessment.result.incompleteRows })}</p>
                   )}

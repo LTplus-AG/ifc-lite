@@ -42,3 +42,17 @@ export function typedIntegerDigits(value: unknown): string | null {
   if (!Array.isArray(value) || value.length !== 2) return null;
   return roundedDigits.get(value) ?? (holdsInteger(String(value[0])) ? largeIntegerDigits(value[1]) : null);
 }
+
+// #16153. Only malformed SingleValue records have an entry. Carry it over
+// when a material or metadata view copies the attributes of an existing row.
+export const nominalTargets = new WeakMap<readonly unknown[], number>();
+export function carryNominalTarget(
+  original: readonly unknown[], copy: readonly unknown[],
+  named: readonly (readonly [string, unknown])[], positional: readonly (readonly [number, unknown])[],
+): void {
+  const target = nominalTargets.get(original);
+  // Replacing #999 with the number 999 changes the token even though the
+  // decoded slot compares equal. Renaming the property leaves the token alone.
+  if (target === undefined || named.some(([name]) => name === 'NominalValue') || positional.some(([i]) => i === 2)) return;
+  nominalTargets.set(copy, target);
+}

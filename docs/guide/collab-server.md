@@ -8,9 +8,15 @@ tab-to-tab without one.
 
 ## Quick start (local)
 
-From the repository root with workspace dependencies installed, start the
-relay in one terminal. Bind it to loopback for this anonymous example. The
-default host `0.0.0.0` exposes the relay on every IPv4 interface.
+Bind the relay to loopback for a local anonymous test (the default host
+`0.0.0.0` exposes the relay on every IPv4 interface). With a published npm
+package:
+
+```sh
+COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 npx @ifc-lite/collab-server
+```
+
+Inside a checkout of this repository with workspace dependencies installed:
 
 ```sh
 COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 pnpm collab:server
@@ -18,18 +24,27 @@ COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 pnpm collab:server
 
 Wait for the listening message. With `COLLAB_TOKEN_SECRET` unset, expect an
 open-access warning and `auth: anonymous`. In a second terminal, check the
-relay, then start the viewer.
+relay:
 
 ```sh
 curl -fsS http://127.0.0.1:1234/healthz
-VITE_COLLAB_ENABLED=true VITE_COLLAB_SERVER_URL=ws://127.0.0.1:1234 pnpm dev
 ```
 
 A fresh relay returns `{"ok":true,"rooms":0}`. With `COLLAB_METRICS_TOKEN`
-set, the same unauthenticated probe returns only `{"ok":true}`. If port
-1234 is busy, change `COLLAB_PORT` and both URLs together, then restart
-the relay and viewer. For a viewer on another machine, follow
-[Deploying to production](#deploying-to-production).
+set, the same unauthenticated probe returns only `{"ok":true}`. This checks
+the listener. To verify room sync,
+[connect a second editor](collaboration-api.md#connect-a-second-editor). Room
+files persist under the relay’s working directory by default. If you change
+`COLLAB_PORT`, update the health URL and both editors’ `serverUrl` values. To
+start the viewer from a repository checkout, run the following from its root
+with the same relay port.
+
+```sh
+VITE_COLLAB_ENABLED=true VITE_COLLAB_SERVER_URL=ws://127.0.0.1:1234 pnpm dev
+```
+
+Restart the relay and viewer after changing ports. For a viewer on another
+machine, follow [Deploying to production](#deploying-to-production).
 
 There's also a one-command demo that boots the server plus a tiny client:
 `pnpm collab:demo` (see [Testing collaboration](../contributing/collaboration-testing.md)).
@@ -46,16 +61,20 @@ There's also a one-command demo that boots the server plus a tiny client:
 | `COLLAB_MAX_ROOMS` | `1024` | Hard cap on concurrently loaded rooms. |
 | `COLLAB_MAX_CLAIMED_ROOMS` | `100000` | Hard cap on room claims, pending and confirmed together (only with `COLLAB_TOKEN_SECRET`). |
 | `COLLAB_TOKEN_SECRET` | _(unset)_ | **Enables signed-link access control.** Unset = anonymous (open). See [Access control](#access-control). |
-| `COLLAB_TRUST_PROXY` | off | `1`/`true` honours `X-Forwarded-For` for the per-IP mint budget. Set it only behind a trusted reverse proxy. |
+| `COLLAB_TRUST_PROXY` | off | With `COLLAB_TOKEN_SECRET` set, `1` or `true` trusts `X-Forwarded-For` for the per-IP token mint limit. Enable only behind a reverse proxy you control. |
 | `COLLAB_IDLE_UNLOAD_MS` | `300000` (5 min) | Unload rooms that have had no peers this long; they reload from disk on the next connect. `0` disables. |
 | `COLLAB_METRICS_TOKEN` | _(unset)_ | Bearer token required for `/metrics`; `/healthz` then omits the room count unless it is presented. |
 | `COLLAB_BLOB_GC` | on | `0`/`false` turns off blob garbage collection. |
-| `COLLAB_BLOB_GC_INTERVAL_MS` | `21600000` (6 h) | How often blob GC runs. |
-| `COLLAB_BLOB_GC_GRACE_MS` | `86400000` (24 h) | Minimum age before an unreferenced blob is deleted (at least 60000). |
+| `COLLAB_BLOB_GC_INTERVAL_MS` | `21600000` (6 h) | How often blob GC runs in milliseconds (`1` to `2147483647`). The first sweep runs at startup when enabled. |
+| `COLLAB_BLOB_GC_GRACE_MS` | `86400000` (24 h) | Minimum age before an unreferenced blob is deleted (at least `60000`). |
 | `COLLAB_LAYER_REGISTRY` | off | `1`/`true` mounts the layer registry (`/api/v1/…`) under `COLLAB_DATA_DIR`. |
-| `COLLAB_REGISTRY_TOKEN` | unset | Dedicated bearer credential for the standalone layer registry. |
+| `COLLAB_REGISTRY_TOKEN` | unset | Dedicated operator bearer token. An enabled registry returns `401` without it and refuses to start if it equals `COLLAB_TOKEN_SECRET`. |
 | `COLLAB_REGISTRY_WEBHOOK_URL` | off | POST layer-registry events to this URL. |
-| `COLLAB_REGISTRY_WEBHOOK_SECRET` | _(unset)_ | HMAC-SHA256 signing secret for those webhook payloads. |
+| `COLLAB_REGISTRY_WEBHOOK_SECRET` | _(unset)_ | HMAC-SHA256 signing secret for webhook payloads. Used only when `COLLAB_REGISTRY_WEBHOOK_URL` is set. |
+
+The relay validates both blob-GC durations even when `COLLAB_BLOB_GC=0`. If it
+refuses to start with a `[blob-gc]` error, set the named variable in
+milliseconds or unset it to restore the default.
 
 !!! note "Blob storage"
     The CLI server stores geometry blobs on disk under `COLLAB_DATA_DIR/blobs`
@@ -200,7 +219,13 @@ const handle = await startCollabServer({
 ```
 
 See `packages/collab-server/src/bin.ts` for the exact reference policy the CLI
-uses, and `packages/collab-server/src/server.ts` for every option.
+uses, and `packages/collab-server/src/server.ts` for every option. Pluggable
+persistence backends include `FilePersistence`, `MemoryPersistence`,
+`S3Persistence`, and `RedisPersistence`. For production hardening (TLS, JWT
+authentication, per-role rate limits, path locks, and JSONL audit logging),
+use `startSecureCollabServer` — see
+[Testing collaboration](../contributing/collaboration-testing.md#7-run-the-server-with-tls-locks-audit)
+for a complete example.
 
 `FilePersistence.loadLogFile(file, requireComplete = false)` reads a log by its
 actual file path, without decoding or re-encoding its filename. Like `load(roomId)`,

@@ -587,7 +587,7 @@ In the IFClite viewer:
 4. **Review changes** — Open **Changes** in the sidebar to see edits by model and entity; Bulk and CSV batches appear as one operation
 5. **Jump or revert** — Jump selects and frames an edited entity. Revert uses Undo for the newest operation; an older independent edit is reversed as a new undo step. If newer edits depend on it, the drawer refuses the reversal. Leave a shared room before reverting; room sync cannot publish these local history reversals yet.
 6. **Undo/Redo** — Ctrl+Z / Ctrl+Shift+Z to undo/redo edits
-7. **Export** — Use **Export modified IFC…** or **Changes only (JSON delta)** from Changes. Both open the viewer's existing export flow.
+7. **Export** — Use **Export modified IFC…** or **Changes only (JSON delta)** from Changes. Both open the viewer's existing export flow. If sizes, positions or values in the IFC file are or may be wrong, for example after a project in another length unit was deleted, the viewer asks before it exports.
 
 The viewer saves the **Update quantities of edited elements** setting with the
 edits for each asynchronous STEP export. Switching it during a save affects
@@ -723,7 +723,7 @@ editor.setPositionalAttribute(profile.expressId, 3, 0.7);  // XDim → 0.7
 editor.removeEntity(unwantedExpressId);
 ```
 
-Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. They land in the exported file the next time you call `exportToStep(store, { applyMutations: true })` from `@ifc-lite/export`.
+Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. They land in the exported file when you export with `new StepExporter(store, view).export({ schema: store.schemaVersion })` from `@ifc-lite/export`. Pass the same `view` that holds the edits: `exportToStep(store)` doesn't take one and writes the file without the edits.
 
 ### Reading and writing STEP edit values
 
@@ -959,7 +959,7 @@ const result = addColumnToStore(editor, anchor, {
 // → { columnId, placementId, profileId, solidId, shapeRepId, productShapeId, relContainedId }
 ```
 
-The column lands in the existing spatial hierarchy, references the model's own owner history and 'Body' subcontext, and exports as a set of new STEP entities the next time you call `exportToStep(store, { applyMutations: true })` from `@ifc-lite/export`. No script + re-parse round-trip needed.
+The column lands in the existing spatial hierarchy, references the model's own owner history and 'Body' subcontext, and exports as a set of new STEP entities when you export with `new StepExporter(store, view).export({ schema: store.schemaVersion })` from `@ifc-lite/export`. Pass the same `view` that holds the edits: `exportToStep(store)` doesn't take one and writes the file without the edits. No script + re-parse round-trip needed.
 
 #### IFC4 vs IFC2X3
 

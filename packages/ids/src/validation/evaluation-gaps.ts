@@ -17,7 +17,19 @@ export interface SourceEvidence {
 }
 // Scoped accessors copy the bridge and replace only candidate enumeration.
 // Its per-store property reader survives that copy and identifies the source.
-export const evidence = new WeakMap<IFCDataAccessor['getPropertySets'], SourceEvidence>();
+// Sharing via Symbol.for preserves source evidence when `@ifc-lite/ids` and
+// `@ifc-lite/ids/bridge` are loaded through separate module instances
+// (e.g., `src` vs `dist` or split bundles).
+const EVIDENCE_KEY = Symbol.for('ifc-lite.ids.sourceEvidence');
+type EvidenceMap = WeakMap<IFCDataAccessor['getPropertySets'], SourceEvidence>;
+function sharedEvidenceMap(): EvidenceMap {
+  const existing = Reflect.get(globalThis, EVIDENCE_KEY);
+  if (existing instanceof WeakMap) return existing as EvidenceMap;
+  const created: EvidenceMap = new WeakMap();
+  Reflect.set(globalThis, EVIDENCE_KEY, created);
+  return created;
+}
+export const evidence: EvidenceMap = sharedEvidenceMap();
 
 /** One specification, including uncertain applicability before cardinality. */
 export class EvaluationGaps {

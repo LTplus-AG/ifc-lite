@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { RetainedProductOutcome } from '../../../wasm/pkg-retained/ifc-lite.js';
 import type { RetainedEngine } from './engine.js';
-import { ARTIFACT_CHUNK_CHARS, partVolume, productVolume, worldPoints } from './obj.js';
+import { ARTIFACT_CHUNK_CHARS, partVolume, signedVolume, worldPoints } from './obj.js';
 
 export function retainedReport(engine: RetainedEngine, instanceMinOccurrences: number, outcomes: RetainedProductOutcome[], globalId: (id: number) => string | null, ids?: Uint32Array) {
   const byCode: Record<string, number> = {};
@@ -100,7 +100,7 @@ function productVolumeFromParts(
   rawParts: import('../../../wasm/pkg-retained/ifc-lite.js').RetainedShapePart[],
   parts: ReadonlyArray<{ volumeM3: number | null }>,
 ): number | null {
-  if (!rawParts.length) return null;
+  if (!rawParts.length) return 0;
   let plainTotal = 0;
   let hasLayer = false;
   for (let i = 0; i < rawParts.length; i++) {
@@ -116,5 +116,13 @@ function productVolumeFromParts(
     if (!Number.isFinite(plainTotal)) throw new Error('Nonfinite retained volume');
     return plainTotal;
   }
-  return productVolume(rawParts);
+  // Every part was already validated when building `parts`; assemble directly
+  // around the shared origin without re-running the closure check.
+  const origin = worldPoints(rawParts[0])[0];
+  let assembled = 0;
+  for (const part of rawParts) {
+    assembled += signedVolume(worldPoints(part), part.indices, origin);
+  }
+  if (!Number.isFinite(assembled)) throw new Error('Nonfinite retained volume');
+  return Math.abs(assembled);
 }

@@ -4,9 +4,7 @@
 
 import {
   CONVERSION_BASED_UNIT_FACTORS,
-  extractLengthUnitScale,
   IfcParser,
-  resolveEntityLengthUnitScale,
   resolveOwningIfcProjectId,
   scanIfcEntities,
   SI_PREFIX_MULTIPLIERS,
@@ -37,6 +35,26 @@ const SI_UNIT_NAMES = new Set([
   'OHM', 'SIEMENS', 'WEBER', 'TESLA', 'HENRY', 'DEGREE_CELSIUS', 'LUMEN', 'LUX', 'BECQUEREL', 'GRAY', 'SIEVERT',
 ]);
 
+interface ProjectLengthUnit {
+  scale: number;
+  refused: boolean;
+}
+
+function activeProjectIdsFromIndex(
+  index: { byId: Map<number, EntityRef>; byType: Map<string, number[]> },
+): number[] {
+  const seen = new Set<number>();
+  const active: number[] = [];
+  for (const id of index.byType.get('IFCPROJECT') ?? []) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (String(index.byId.get(id)?.type || '').toUpperCase() === 'IFCPROJECT') {
+      active.push(id);
+    }
+  }
+  return active;
+}
+
 /**
  * Metres per length unit of each element: the scale of the project it belongs to (#14634). A file with one project has
  * one answer and is not parsed for relationships.
@@ -45,15 +63,17 @@ export async function elementLengthScales(
   source: Uint8Array,
   index: { byId: Map<number, EntityRef>; byType: Map<string, number[]> },
 ): Promise<(expressId: number) => number> {
-  const fileScale = extractLengthUnitScale(source, index);
-  if ((index.byType.get('IFCPROJECT')?.length ?? 0) <= 1) return () => fileScale;
+  const activeProjectIds = activeProjectIdsFromIndex(index);
+  const { firstScale, byProjectId } = resolveProjectLengthUnits(source, index.byId, activeProjectIds);
+  if (activeProjectIds.length <= 1) return () => firstScale;
   const { relationships } = await new IfcParser().parseColumnar(toIfcArrayBuffer(source), { disableWorkerScan: true });
-  const scales = new Map<number | undefined, number>();
+  const projectIndex = {
+    byId: index.byId,
+    byType: new Map<string, number[]>([['IFCPROJECT', activeProjectIds]]),
+  };
   return (expressId) => {
-    const project = resolveOwningIfcProjectId(index, relationships, expressId);
-    let scale = scales.get(project);
-    if (scale === undefined) scales.set(project, scale = resolveEntityLengthUnitScale(source, index, relationships, expressId));
-    return scale;
+    const project = resolveOwningIfcProjectId(projectIndex, relationships, expressId);
+    return project === undefined ? firstScale : (byProjectId.get(project)?.scale ?? firstScale);
   };
 }
 
@@ -216,22 +236,30 @@ function declaresLengthUnit(decode: RecordDecoder, unitRef: number, unit: StepRe
 }
 
 /**
- * Mirror Rust geometry length-unit refusal for one `IFCPROJECT` (`rust/core/src/units.rs`,
- * `rust/core/src/units_length.rs`, and `rust/core/src/project_units/scales.rs`).
+ * Mirror Rust geometry length-unit resolution and refusal for one `IFCPROJECT`
+ * (`rust/core/src/units.rs`, `rust/core/src/units_length.rs`, and
+ * `rust/core/src/project_units/scales.rs`).
  */
-function isProjectLengthUnitRefused(decode: RecordDecoder, projectId: number, isLaterProject: boolean): boolean {
+function resolveProjectLengthUnit(
+  decode: RecordDecoder,
+  projectId: number,
+  firstProject: ProjectLengthUnit | undefined,
+): ProjectLengthUnit {
+  const inherited = firstProject ?? { scale: 1.0, refused: false };
   const project = decode(projectId);
-  if (!project) return true;
-  if (project.type !== 'IFCPROJECT') return false;
+  if (!project) return { scale: 1.0, refused: true };
+  if (project.type !== 'IFCPROJECT') return inherited;
 
   const unitsSlot = project.slots[8];
   const unitsRef = readEntityRef(unitsSlot);
-  if (unitsRef === undefined) return isDerivedSlot(unitsSlot);
+  if (unitsRef === undefined) {
+    return isDerivedSlot(unitsSlot) ? { scale: 1.0, refused: true } : inherited;
+  }
 
   const assignment = decode(unitsRef);
-  if (!assignment || assignment.type !== 'IFCUNITASSIGNMENT') return true;
+  if (!assignment || assignment.type !== 'IFCUNITASSIGNMENT') return { scale: 1.0, refused: true };
   const unitRefs = readEntityRefList(assignment.slots[0]);
-  if (unitRefs === null) return true;
+  if (unitRefs === null) return { scale: 1.0, refused: true };
 
   let sawUnreadable = false;
   let sawDeclaredLengthType = false;
@@ -243,24 +271,50 @@ function isProjectLengthUnitRefused(decode: RecordDecoder, projectId: number, is
       continue;
     }
     if (unit.type === 'IFCSIUNIT' && readBareEnum(unit.slots[1]) === 'LENGTHUNIT') {
-      return false;
+      return { scale: siPrefixMultiplier(unit), refused: false };
     }
     const conv = classifyLengthConversion(unit);
-    if (conv === 'refused') return true;
+    if (conv === 'refused') return { scale: 1.0, refused: true };
     if (conv === 'ratio') {
-      if (namedLengthFactor(unit) !== undefined) return false;
+      const named = namedLengthFactor(unit);
+      if (named !== undefined) return { scale: named, refused: false };
       const factorRef = readEntityRef(unit.slots[3]);
       if (factorRef === undefined) {
         sawDeclaredLengthType = true;
         continue;
       }
-      return resolveConversionFactorScale(decode, factorRef) === null;
+      const scale = resolveConversionFactorScale(decode, factorRef);
+      return scale === null ? { scale: 1.0, refused: true } : { scale, refused: false };
     }
-    if (isLaterProject && !sawDeclaredLengthType && declaresLengthUnit(decode, unitRef, unit)) {
+    if (firstProject !== undefined && !sawDeclaredLengthType && declaresLengthUnit(decode, unitRef, unit)) {
       sawDeclaredLengthType = true;
     }
   }
-  return sawUnreadable || (isLaterProject && sawDeclaredLengthType);
+  if (sawUnreadable || (firstProject !== undefined && sawDeclaredLengthType)) {
+    return { scale: 1.0, refused: true };
+  }
+  return inherited;
+}
+
+function resolveProjectLengthUnits(
+  source: Uint8Array,
+  byId: Map<number, EntityRef>,
+  activeProjectIds: readonly number[],
+): { firstScale: number; byProjectId: Map<number, ProjectLengthUnit>; hasRefused: boolean } {
+  const byProjectId = new Map<number, ProjectLengthUnit>();
+  if (activeProjectIds.length === 0) {
+    return { firstScale: 1.0, byProjectId, hasRefused: false };
+  }
+  const decode = createRecordDecoder(source, byId);
+  const first = resolveProjectLengthUnit(decode, activeProjectIds[0], undefined);
+  byProjectId.set(activeProjectIds[0], first);
+  let hasRefused = first.refused;
+  for (let i = 1; i < activeProjectIds.length; i++) {
+    const resolved = resolveProjectLengthUnit(decode, activeProjectIds[i], first);
+    byProjectId.set(activeProjectIds[i], resolved);
+    if (resolved.refused) hasRefused = true;
+  }
+  return { firstScale: first.scale, byProjectId, hasRefused };
 }
 
 /**
@@ -275,7 +329,6 @@ export async function hasUnusableProjectLengthUnit(input: ArrayBuffer | Uint8Arr
   const { entityRefs } = await scanIfcEntities(buffer);
   const byId = new Map<number, EntityRef>();
   const projectIds: number[] = [];
-  const seenProjects = new Set<number>();
   for (const ref of entityRefs) {
     const type = String(ref.type || '').toUpperCase();
     const entry: EntityRef = {
@@ -286,15 +339,8 @@ export async function hasUnusableProjectLengthUnit(input: ArrayBuffer | Uint8Arr
       lineNumber: ref.lineNumber,
     };
     byId.set(entry.expressId, entry);
-    if (type === 'IFCPROJECT' && !seenProjects.has(entry.expressId)) {
-      seenProjects.add(entry.expressId);
-      projectIds.push(entry.expressId);
-    }
+    if (type === 'IFCPROJECT') projectIds.push(entry.expressId);
   }
-  const decode = createRecordDecoder(source, byId);
-  const activeProjectIds = projectIds.filter((id) => byId.get(id)?.type === 'IFCPROJECT');
-  for (let i = 0; i < activeProjectIds.length; i++) {
-    if (isProjectLengthUnitRefused(decode, activeProjectIds[i], i > 0)) return true;
-  }
-  return false;
+  const activeProjectIds = activeProjectIdsFromIndex({ byId, byType: new Map([['IFCPROJECT', projectIds]]) });
+  return resolveProjectLengthUnits(source, byId, activeProjectIds).hasRefused;
 }

@@ -68,15 +68,60 @@ ${withProducts ? `#203=IFCWALL('0000000000000000000203',$,'A',$,$,#102,#41,$,.NO
 #205=IFCRELAGGREGATES('0000000000000000000205',$,$,$,#200,(#203,#204));` : ''}`, refuseFirst);
 }
 
-function checkWalls(meshes: MeshData[]) {
-  expect(meshes.map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+function meshWorldBounds(m: MeshData): [[number, number], [number, number], [number, number]] {
+  return [0, 1, 2].map(k => {
+    const values = Array.from(m.positions.filter((_, i) => i % 3 === k), v => v + (m.origin?.[k] ?? 0));
+    return [Math.min(...values), Math.max(...values)] as [number, number];
+  }) as [[number, number], [number, number], [number, number]];
+}
+
+function wallPlacementX(expressId: number): number {
+  if (expressId === 203) return 10;
+  if (expressId === 204) return 13;
+  return 10 + 3 * ids.indexOf(expressId);
+}
+
+function checkWalls(meshes: MeshData[], scale = 1, expectedIds: readonly number[] = ids) {
+  expect(meshes.map(m => m.expressId).sort((a, b) => a - b)).toEqual([...expectedIds].sort((a, b) => a - b));
   for (const m of meshes) {
-    const x = 10 + 3 * ids.indexOf(m.expressId);
-    const bounds = [0, 1, 2].map(k => {
-      const values = Array.from(m.positions.filter((_, i) => i % 3 === k), v => v + (m.origin?.[k] ?? 0));
-      return [Math.min(...values), Math.max(...values)];
-    });
-    expect(bounds).toEqual([[x - 0.5, x + 0.5], [30, 31], [-20.5, -19.5]]);
+    const x = wallPlacementX(m.expressId);
+    const bounds = meshWorldBounds(m);
+    const expected: [[number, number], [number, number], [number, number]] = [
+      [(x - 0.5) * scale, (x + 0.5) * scale],
+      [30 * scale, 31 * scale],
+      [-20.5 * scale, -19.5 * scale],
+    ];
+    for (let k = 0; k < 3; k++) {
+      expect(bounds[k][0]).toBeCloseTo(expected[k][0], 5);
+      expect(bounds[k][1]).toBeCloseTo(expected[k][1], 5);
+    }
+  }
+}
+
+function checkFallbackBoxCentres(
+  fallbackMeshes: MeshData[],
+  realMeshes: MeshData[],
+  scale: number,
+  expectedIds: readonly number[] = ids,
+) {
+  expect(fallbackMeshes.map(m => m.expressId).sort((a, b) => a - b)).toEqual([...expectedIds].sort((a, b) => a - b));
+  const realById = new Map(realMeshes.map(m => [m.expressId, m]));
+  for (const m of fallbackMeshes) {
+    const x = wallPlacementX(m.expressId);
+    const bounds = meshWorldBounds(m);
+    const centre = bounds.map(([lo, hi]) => 0.5 * (lo + hi));
+    const expectedCentre = [x * scale, 30 * scale, -20 * scale];
+    for (let k = 0; k < 3; k++) {
+      expect(centre[k]).toBeCloseTo(expectedCentre[k], 5);
+      expect(bounds[k][0]).toBeCloseTo(expectedCentre[k] - 0.1, 5);
+      expect(bounds[k][1]).toBeCloseTo(expectedCentre[k] + 0.1, 5);
+    }
+    const real = realById.get(m.expressId);
+    expect(real).toBeDefined();
+    const realBounds = meshWorldBounds(real!);
+    expect(centre[0]).toBeCloseTo(0.5 * (realBounds[0][0] + realBounds[0][1]), 5);
+    expect(centre[1]).toBeCloseTo(realBounds[1][0], 5);
+    expect(centre[2]).toBeCloseTo(0.5 * (realBounds[2][0] + realBounds[2][1]), 5);
   }
 }
 
@@ -284,16 +329,18 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     );
 
     const usableChain = buildChainedOffsetUnit('0.');
+    const chainedScale = 3 * 0.3048;
     const normal = await generateLod1(usableChain);
     expect(normal.meta.status).toBe('ok');
     expect(Object.keys(normal.meta.mapping).map(Number).sort((a, b) => a - b)).toEqual(ids);
-    expect(parseGLBToMeshData(normal.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+    const normalMeshes = parseGLBToMeshData(normal.glb);
+    checkWalls(normalMeshes, chainedScale);
 
     const fallback = await generateLod1(usableChain, { __forceMeshingErrorForTest: true });
     expect(fallback.meta.status).toBe('degraded');
     expect(fallback.meta.fallback).toBe('boxes_from_lod0');
     expect(fallback.meta.failedElements).toEqual(ids);
-    expect(parseGLBToMeshData(fallback.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+    checkFallbackBoxCentres(parseGLBToMeshData(fallback.glb), normalMeshes, chainedScale);
 
     const unusableChain = buildChainedOffsetUnit('5.');
     await expect(generateLod1(unusableChain)).rejects.toThrow(/length unit/i);
@@ -321,31 +368,40 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
   });
 
   it('matches Rust inheritance for empty vs non-empty IFCDERIVEDUNIT length declarations on a later project', async () => {
-    const withLaterUnit = (unitDecls: string) => new TextEncoder().encode(
-      new TextDecoder().decode(twoProjects(true, false))
-        .replace('#201=IFCUNITASSIGNMENT((#10));', `#201=IFCUNITASSIGNMENT((#210));\n${unitDecls}`),
-    );
+    const withLaterUnit = (unitDecls: string, project1Millimetres = false) => {
+      let text = new TextDecoder().decode(twoProjects(true, false))
+        .replace('#201=IFCUNITASSIGNMENT((#10));', `#201=IFCUNITASSIGNMENT((#210));\n${unitDecls}`);
+      if (project1Millimetres) {
+        text = text.replace('#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#13=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);');
+      }
+      return new TextEncoder().encode(text);
+    };
     const allIds = [...ids, 203, 204].sort((a, b) => a - b);
 
-    // Empty element list: Rust omits the declaration (empty composed symbol) so project 2 inherits project 1.
-    const emptyDerived = withLaterUnit('#210=IFCDERIVEDUNIT((),.LENGTHUNIT.,$);');
+    // Empty element list: Rust omits the declaration (empty composed symbol) so project 2 inherits project 1 (0.001 m).
+    const emptyDerived = withLaterUnit('#210=IFCDERIVEDUNIT((),.LENGTHUNIT.,$);', true);
     const emptyNormal = await generateLod1(emptyDerived);
     expect(emptyNormal.meta.status).toBe('ok');
-    expect(parseGLBToMeshData(emptyNormal.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(allIds);
+    const emptyNormalMeshes = parseGLBToMeshData(emptyNormal.glb);
+    checkWalls(emptyNormalMeshes, 0.001, allIds);
     const emptyFallback = await generateLod1(emptyDerived, { __forceMeshingErrorForTest: true });
     expect(emptyFallback.meta.status).toBe('degraded');
     expect(emptyFallback.meta.fallback).toBe('boxes_from_lod0');
-    expect(parseGLBToMeshData(emptyFallback.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(allIds);
+    checkFallbackBoxCentres(parseGLBToMeshData(emptyFallback.glb), emptyNormalMeshes, 0.001, allIds);
 
-    // Zero exponent element: composed symbol is also empty, so project 2 inherits project 1.
+    // Zero exponent element: composed symbol is also empty, so project 2 inherits project 1 (0.001 m).
     const zeroExpDerived = withLaterUnit(
       '#210=IFCDERIVEDUNIT((#211),.LENGTHUNIT.,$);\n#211=IFCDERIVEDUNITELEMENT(#13,0);',
+      true,
     );
     const zeroExpNormal = await generateLod1(zeroExpDerived);
     expect(zeroExpNormal.meta.status).toBe('ok');
+    const zeroExpNormalMeshes = parseGLBToMeshData(zeroExpNormal.glb);
+    checkWalls(zeroExpNormalMeshes, 0.001, allIds);
     const zeroExpFallback = await generateLod1(zeroExpDerived, { __forceMeshingErrorForTest: true });
     expect(zeroExpFallback.meta.status).toBe('degraded');
     expect(zeroExpFallback.meta.fallback).toBe('boxes_from_lod0');
+    checkFallbackBoxCentres(parseGLBToMeshData(zeroExpFallback.glb), zeroExpNormalMeshes, 0.001, allIds);
 
     // Non-empty derived length unit with a valid element: Rust declares LENGTHUNIT and refuses inheritance.
     const nonEmptyDerived = withLaterUnit(
@@ -381,11 +437,12 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
       const model = withWrappedFactor(depth);
       const normal = await generateLod1(model);
       expect(normal.meta.status).toBe('ok');
-      expect(parseGLBToMeshData(normal.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+      const normalMeshes = parseGLBToMeshData(normal.glb);
+      checkWalls(normalMeshes, 0.3048);
       const fallback = await generateLod1(model, { __forceMeshingErrorForTest: true });
       expect(fallback.meta.status).toBe('degraded');
       expect(fallback.meta.fallback).toBe('boxes_from_lod0');
-      expect(parseGLBToMeshData(fallback.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+      checkFallbackBoxCentres(parseGLBToMeshData(fallback.glb), normalMeshes, 0.3048);
     }
 
     const tooDeep = withWrappedFactor(257);

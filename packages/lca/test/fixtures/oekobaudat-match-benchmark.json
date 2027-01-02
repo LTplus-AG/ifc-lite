@@ -191,7 +191,8 @@
       "query": "Béton armé C30/37",
       "ifcType": "IfcColumn",
       "lang": "fr",
-      "accept": ["d6f982e3-beda-49f0-a298-694fcbf3ba38"]
+      "accept": [],
+      "expectUnassigned": true
     },
     {
       "query": "Transportbeton C50/60",

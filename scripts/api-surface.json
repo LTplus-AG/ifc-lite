@@ -8577,6 +8577,7 @@
     "compareAssessments: function",
     "datasetCapabilities: function",
     "hasIndicator: function",
+    "isUnreinforcedForReinforcedConcrete: function",
     "kbobEditionLabel: function",
     "lcadataSource: function",
     "lexicalMatcher: const",

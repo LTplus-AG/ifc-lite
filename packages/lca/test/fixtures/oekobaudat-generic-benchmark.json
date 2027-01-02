@@ -1,0 +1,167 @@
+{
+  "description": "Untouched benchmark split of 24 bare generic material names (Holz, Beton, Stahl, Glas, Dämmung, Mauerwerk and EN/FR/IT equivalents) against ÖKOBAUDAT OBD_2024_III, labelled before the first matcher run. Bare generic names must either resolve to a generic bulk material record or be held for review — never to a finished product or component (such as a window frame).",
+  "source": "oekobaudat",
+  "release": "OBD_2024_III",
+  "cases": [
+    {
+      "query": "Holz",
+      "ifcType": "IfcWindow",
+      "lang": "de",
+      "accept": ["f00557bd-5b73-4624-8c7b-834db8e8b106", "0b87961e-ea66-4757-b483-229ece59cb97", "6b363ddc-f127-4d44-9f4b-54daada07465", "86138863-3c1c-4345-9ae9-03ba28a5f9a7"],
+      "allowUnassigned": true
+    },
+    {
+      "query": "Wood",
+      "ifcType": "IfcDoor",
+      "lang": "en",
+      "accept": ["f00557bd-5b73-4624-8c7b-834db8e8b106", "0b87961e-ea66-4757-b483-229ece59cb97", "6b363ddc-f127-4d44-9f4b-54daada07465", "86138863-3c1c-4345-9ae9-03ba28a5f9a7"],
+      "allowUnassigned": true
+    },
+    {
+      "query": "Bois",
+      "ifcType": "IfcBeam",
+      "lang": "fr",
+      "accept": ["f00557bd-5b73-4624-8c7b-834db8e8b106", "0b87961e-ea66-4757-b483-229ece59cb97", "6b363ddc-f127-4d44-9f4b-54daada07465", "86138863-3c1c-4345-9ae9-03ba28a5f9a7"],
+      "allowUnassigned": true
+    },
+    {
+      "query": "Legno",
+      "ifcType": "IfcWall",
+      "lang": "it",
+      "accept": ["f00557bd-5b73-4624-8c7b-834db8e8b106", "0b87961e-ea66-4757-b483-229ece59cb97", "6b363ddc-f127-4d44-9f4b-54daada07465", "86138863-3c1c-4345-9ae9-03ba28a5f9a7"],
+      "allowUnassigned": true
+    },
+    {
+      "query": "Beton",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": ["a71e60a5-b64b-4715-ae8a-c8c8819149d2", "d6f982e3-beda-49f0-a298-694fcbf3ba38", "e3d7a045-ee91-43ac-8fb4-a5216c65ba0b"]
+    },
+    {
+      "query": "Concrete",
+      "ifcType": "IfcSlab",
+      "lang": "en",
+      "accept": ["a71e60a5-b64b-4715-ae8a-c8c8819149d2", "d6f982e3-beda-49f0-a298-694fcbf3ba38", "e3d7a045-ee91-43ac-8fb4-a5216c65ba0b"]
+    },
+    {
+      "query": "Béton",
+      "ifcType": "IfcColumn",
+      "lang": "fr",
+      "accept": ["a71e60a5-b64b-4715-ae8a-c8c8819149d2", "d6f982e3-beda-49f0-a298-694fcbf3ba38", "e3d7a045-ee91-43ac-8fb4-a5216c65ba0b"]
+    },
+    {
+      "query": "Calcestruzzo",
+      "ifcType": "IfcWall",
+      "lang": "it",
+      "accept": ["a71e60a5-b64b-4715-ae8a-c8c8819149d2", "d6f982e3-beda-49f0-a298-694fcbf3ba38", "e3d7a045-ee91-43ac-8fb4-a5216c65ba0b"]
+    },
+    {
+      "query": "Stahl",
+      "ifcType": "IfcBeam",
+      "lang": "de",
+      "accept": ["20c29cbd-f9a2-4518-a1ce-c681246c29c8", "42de525f-7c48-4722-b503-6f423b39b4f4", "755a481d-a74b-4ba0-b417-cc26767b2d50"]
+    },
+    {
+      "query": "Steel",
+      "ifcType": "IfcColumn",
+      "lang": "en",
+      "accept": ["20c29cbd-f9a2-4518-a1ce-c681246c29c8", "42de525f-7c48-4722-b503-6f423b39b4f4", "755a481d-a74b-4ba0-b417-cc26767b2d50"]
+    },
+    {
+      "query": "Acier",
+      "ifcType": "IfcBeam",
+      "lang": "fr",
+      "accept": ["20c29cbd-f9a2-4518-a1ce-c681246c29c8", "42de525f-7c48-4722-b503-6f423b39b4f4", "755a481d-a74b-4ba0-b417-cc26767b2d50"]
+    },
+    {
+      "query": "Acciaio",
+      "ifcType": "IfcColumn",
+      "lang": "it",
+      "accept": ["20c29cbd-f9a2-4518-a1ce-c681246c29c8", "42de525f-7c48-4722-b503-6f423b39b4f4", "755a481d-a74b-4ba0-b417-cc26767b2d50"]
+    },
+    {
+      "query": "Glas",
+      "ifcType": "IfcWindow",
+      "lang": "de",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Glass",
+      "ifcType": "IfcWindow",
+      "lang": "en",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Verre",
+      "ifcType": "IfcWindow",
+      "lang": "fr",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Vetro",
+      "ifcType": "IfcWindow",
+      "lang": "it",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Dämmung",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Insulation",
+      "ifcType": "IfcWall",
+      "lang": "en",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Isolation",
+      "ifcType": "IfcRoof",
+      "lang": "fr",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Isolamento",
+      "ifcType": "IfcWall",
+      "lang": "it",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Mauerwerk",
+      "ifcType": "IfcWall",
+      "lang": "de",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Masonry",
+      "ifcType": "IfcWall",
+      "lang": "en",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Maçonnerie",
+      "ifcType": "IfcWall",
+      "lang": "fr",
+      "accept": [],
+      "expectUnassigned": true
+    },
+    {
+      "query": "Muratura",
+      "ifcType": "IfcWall",
+      "lang": "it",
+      "accept": [],
+      "expectUnassigned": true
+    }
+  ]
+}

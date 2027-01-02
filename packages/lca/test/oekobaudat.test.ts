@@ -10,6 +10,7 @@ import {
   DatasetError,
   datasetCapabilities,
   hasIndicator,
+  isUnreinforcedForReinforcedConcrete,
   matchMaterials,
   oekobaudatFileSource,
   oekobaudatSource,
@@ -440,6 +441,41 @@ describe('source-scoped ÖKOBAUDAT lexical matching', () => {
           Modul: 'A1-A3',
           'GWPfossil (A2)': '0.64',
         }),
+        row({
+          UUID: '55550005-0000-0000-0000-000000000005',
+          'Name (de)': 'Schnittholz Fichte (generisch)',
+          'Name (en)': 'Sawn timber spruce (generic)',
+          'Kategorie (original)': "'Holz'",
+          'Kategorie (en)': "'Wood'",
+          Bezugseinheit: 'm3',
+          'Rohdichte (kg/m3)': '481',
+          Typ: 'generic dataset',
+          Modul: 'A1-A3',
+          'GWPfossil (A2)': '121',
+        }),
+        row({
+          UUID: '55550006-0000-0000-0000-000000000006',
+          'Name (de)': 'Holz-Blendrahmen',
+          'Name (en)': 'Window frame (spruce)',
+          'Kategorie (original)': "'Komponenten von Fenstern und Vorhangfassaden'",
+          'Kategorie (en)': "'Components of windows and curtain walls'",
+          Bezugseinheit: 'm',
+          Typ: 'generic dataset',
+          Modul: 'A1-A3',
+          'GWPfossil (A2)': '12',
+        }),
+        row({
+          UUID: '55550007-0000-0000-0000-000000000007',
+          'Name (de)': 'Leichtbetonstein aus 100% Naturbims',
+          'Name (en)': 'Lightweight concrete block (pumice)',
+          'Kategorie (original)': "'Mineralische Baustoffe'",
+          'Kategorie (en)': "'Mineral building products'",
+          Bezugseinheit: 'm3',
+          'Rohdichte (kg/m3)': '500',
+          Typ: 'generic dataset',
+          Modul: 'A1-A3',
+          'GWPfossil (A2)': '46',
+        }),
       ),
       { version: 'OBD_MATCH_TEST' },
     );
@@ -451,15 +487,32 @@ describe('source-scoped ÖKOBAUDAT lexical matching', () => {
       { elementId: 5, ifcType: 'IfcSlab', materialName: 'Beton Holz Verbund', quantities: { m3: 2 } },
       { elementId: 6, ifcType: 'IfcCovering', materialName: 'Granitoptik Fliese', quantities: { m2: 10 } },
       { elementId: 7, ifcType: 'IfcWall', materialName: 'Solid 397409098', quantities: { m3: 10 } },
+      { elementId: 8, ifcType: 'IfcWindow', materialName: 'Holz', quantities: { m3: 1 } },
+      { elementId: 9, ifcType: 'IfcSlab', materialName: 'Stahlbeton 65690', quantities: { m3: 24 } },
+      { elementId: 10, ifcType: 'IfcWall', materialName: 'Leichtbeton 102890359', quantities: { m3: 54 } },
+      { elementId: 11, ifcType: 'IfcWall', materialName: 'Dämmung', quantities: { m3: 5 } },
+      { elementId: 12, ifcType: 'IfcWall', materialName: 'Mauerwerk', quantities: { m3: 5 } },
+      { elementId: 13, ifcType: 'IfcWindow', materialName: 'Glas', quantities: { m2: 5 } },
     ];
     const { assignments } = await matchMaterials(shares, ds);
     expect(assignments.get('Concrete - Cast In Situ')?.code).toBe('55550001-0000-0000-0000-000000000001');
-    expect(assignments.get('Béton armé C30/37')?.code).toBe('55550002-0000-0000-0000-000000000002');
     expect(assignments.get('Glulam beam')?.code).toBe('55550003-0000-0000-0000-000000000003');
     expect(assignments.get('Reinforcing steel rebar')?.code).toBe('55550004-0000-0000-0000-000000000004');
-    // Multi-material, stone-look, and generic CAD placeholder names stay unassigned for review.
+    // Bare "Holz" on IfcWindow must resolve to generic bulk timber, never a finished window frame.
+    expect(assignments.get('Holz')?.code).toBe('55550005-0000-0000-0000-000000000005');
+    // Reinforced concrete stays unassigned when only unreinforced concrete exists (no invented steel share).
+    expect(assignments.get('Béton armé C30/37')).toBeUndefined();
+    expect(assignments.get('Stahlbeton 65690')).toBeUndefined();
+    const unreinforced = ds.materials.find((m) => m.code === '55550001-0000-0000-0000-000000000001')!;
+    expect(isUnreinforcedForReinforcedConcrete('Stahlbeton 65690', unreinforced)).toBe(true);
+    expect(isUnreinforcedForReinforcedConcrete('Beton', unreinforced)).toBe(false);
+    // Multi-material, stone-look, CAD placeholder, bare Leichtbeton/Dämmung/Mauerwerk/Glas stay unassigned for review.
     expect(assignments.get('Beton Holz Verbund')).toBeUndefined();
     expect(assignments.get('Granitoptik Fliese')).toBeUndefined();
     expect(assignments.get('Solid 397409098')).toBeUndefined();
+    expect(assignments.get('Leichtbeton 102890359')).toBeUndefined();
+    expect(assignments.get('Dämmung')).toBeUndefined();
+    expect(assignments.get('Mauerwerk')).toBeUndefined();
+    expect(assignments.get('Glas')).toBeUndefined();
   });
 });

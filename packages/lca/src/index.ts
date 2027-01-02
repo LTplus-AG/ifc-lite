@@ -77,4 +77,5 @@ export {
   type OekobaudatParseStats,
 } from './oekobaudat-parse.js';
 export { parseOekobaudatIlcd, parseOekobaudatIlcdProcess } from './oekobaudat-ilcd.js';
+export { isUnreinforcedForReinforcedConcrete } from './oekobaudat-vocab.js';
 export { sharesFromVolumes, type ElementVolumesInput, type VolumeShareInput } from './volumes.js';

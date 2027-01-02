@@ -45,9 +45,9 @@ export { cargoRunner } from './revert-oracle-cargo.mjs';
 // Diff classification
 // ---------------------------------------------------------------------------
 
-/** Release, CI and docs inputs, including generated viewer shard timings and the retained-notice outputs checked by their own gates. */
+/** Release, CI and docs inputs, including generated viewer shard timings and the retained-notice outputs checked by their own gates. `doc-samples-externals.d.ts` holds only empty type placeholders for the docs snippet check. */
 const IGNORED_PREFIXES = ['.changeset/', '.github/', 'docs/', '.vscode/'];
-const IGNORED_EXACT = new Set(['licenses/retained/manifest.json', 'licenses/retained/README.md', 'licenses/retained/THIRD_PARTY_NOTICES.txt', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'Cargo.lock', 'rust/python/Cargo.lock', 'CHANGELOG.md', 'playwright.config.ts', 'apps/viewer/test-durations.json']);
+const IGNORED_EXACT = new Set(['licenses/retained/manifest.json', 'licenses/retained/README.md', 'licenses/retained/THIRD_PARTY_NOTICES.txt', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'Cargo.lock', 'rust/python/Cargo.lock', 'CHANGELOG.md', 'playwright.config.ts', 'apps/viewer/test-durations.json', 'scripts/docs/doc-samples-externals.d.ts']);
 const IGNORED_SUFFIXES = ['.md', '.mdx', '.txt', '.snap.orig'];
 
 /**

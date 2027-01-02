@@ -23,13 +23,18 @@ For specialist checks, use [`@ifc-lite/georef-check`](https://www.npmjs.com/pack
 
 ```ts
 import { Rule, evaluateFilterRules, parseRuleSetFile, runRuleSet } from '@ifc-lite/rules';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { expandTypes, type IfcDataStore } from '@ifc-lite/parser';
 
 declare const store: IfcDataStore;
 declare const ruleSetJson: string; // the text of a saved `<name>.rules.json`
 
-// Evaluate an ad-hoc filter against one model.
-const matches = evaluateFilterRules('model-1', store, [Rule.ifcType(['IfcWall'])], 'AND');
+// Evaluate an ad-hoc filter against one model (expandTypes adds subtypes such as IfcWallStandardCase).
+const matches = evaluateFilterRules(
+  'model-1',
+  store,
+  [Rule.ifcType(expandTypes(['IfcWall'], store.schemaVersion))],
+  'AND',
+);
 
 // Parse and run a saved `.rules.json` rule set against every loaded model.
 const parsed = parseRuleSetFile(JSON.parse(ruleSetJson));

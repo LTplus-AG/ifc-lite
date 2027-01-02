@@ -31,6 +31,7 @@ function dimensioned(type?: string): boolean {
 /** Preserve evidence the value projection loses, including #42 versus 42.
  * Inspect only source records reached from a candidate, never arbitrary text. */
 export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAccessor): void {
+  if (store.sourceKind === 'tabular' || (store.sourceKind === undefined && store.schemaVersion === 'IFC5')) return;
   // @raw-entity-enumeration-ok STEP evidence requires the original reference index
   if (!store.source?.length || !store.entityIndex?.byId) return;
   const reader = new EntityExtractor(store.source);

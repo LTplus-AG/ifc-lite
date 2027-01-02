@@ -249,7 +249,12 @@ describe('datatype-aware exact integer vs float-tolerance equality (#16208)', ()
       cardinality: 'prohibited',
     });
     expect(prohibitedExact.status).toBe('fail');
-    expect(prohibitedExact.entityResults[0].requirementResults[0].failure?.type).toBe('PROHIBITED_PROPERTY_EXISTS');
+    expect(prohibitedExact.notEvaluated).toBeUndefined();
+    expect(prohibitedExact.entityResults[0].requirementResults[0].status).toBe('fail');
+    expect(prohibitedExact.entityResults[0].requirementResults[0].actualValue).toBe('Pset_Test.BigId = 9007199254740992');
+    expect(prohibitedExact.entityResults[0].requirementResults[0].failureReason).toBe(
+      'Prohibited: found Pset_Test.BigId = 9007199254740992',
+    );
 
     // Integer <simpleValue> accepts canonical integral decimal & scientific literals
     // across both property requirements and applicability, while rejecting non-integral

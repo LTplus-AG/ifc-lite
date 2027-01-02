@@ -140,23 +140,29 @@ describe('IFCX classifications and material names in IDS validation (#16208)', (
     const requiredMatch = await run(classificationIds('eBKP-H', 'C2.1', 'required'));
     expect(requiredMatch.applicableCount).toBe(1);
     expect(requiredMatch.status).toBe('pass');
+    expect(requiredMatch.notEvaluated).toBeUndefined();
     expect(requiredMatch.entityResults[0].requirementResults[0].actualValue).toBe('eBKP-H:C2.1');
 
     const prohibitedMatch = await run(classificationIds('eBKP-H', 'C2.1', 'prohibited'));
     expect(prohibitedMatch.applicableCount).toBe(1);
     expect(prohibitedMatch.status).toBe('fail');
-    expect(prohibitedMatch.entityResults[0].requirementResults[0].failure?.type).toBe(
-      'PROHIBITED_CLASSIFICATION_EXISTS',
+    expect(prohibitedMatch.notEvaluated).toBeUndefined();
+    expect(prohibitedMatch.entityResults[0].requirementResults[0].status).toBe('fail');
+    expect(prohibitedMatch.entityResults[0].requirementResults[0].actualValue).toBe('eBKP-H:C2.1');
+    expect(prohibitedMatch.entityResults[0].requirementResults[0].failureReason).toBe(
+      'Prohibited: found eBKP-H:C2.1',
     );
 
     const requiredMismatch = await run(classificationIds('eBKP-H', 'C9.9', 'required'));
     expect(requiredMismatch.status).toBe('fail');
+    expect(requiredMismatch.notEvaluated).toBeUndefined();
     expect(requiredMismatch.entityResults[0].requirementResults[0].failure?.type).toBe(
       'CLASSIFICATION_VALUE_MISMATCH',
     );
 
     const prohibitedMismatch = await run(classificationIds('eBKP-H', 'C9.9', 'prohibited'));
     expect(prohibitedMismatch.status).toBe('pass');
+    expect(prohibitedMismatch.notEvaluated).toBeUndefined();
   });
 
   it('resolves IFCX material names from the entity table for both required and prohibited IDS rules', async () => {
@@ -178,17 +184,22 @@ describe('IFCX classifications and material names in IDS validation (#16208)', (
     const requiredMatch = await run(materialIds('Concrete', 'required'));
     expect(requiredMatch.applicableCount).toBe(1);
     expect(requiredMatch.status).toBe('pass');
+    expect(requiredMatch.notEvaluated).toBeUndefined();
     expect(requiredMatch.entityResults[0].requirementResults[0].actualValue).toBe('Concrete');
 
     const prohibitedMatch = await run(materialIds('Concrete', 'prohibited'));
     expect(prohibitedMatch.applicableCount).toBe(1);
     expect(prohibitedMatch.status).toBe('fail');
-    expect(prohibitedMatch.entityResults[0].requirementResults[0].failure?.type).toBe(
-      'PROHIBITED_MATERIAL_EXISTS',
+    expect(prohibitedMatch.notEvaluated).toBeUndefined();
+    expect(prohibitedMatch.entityResults[0].requirementResults[0].status).toBe('fail');
+    expect(prohibitedMatch.entityResults[0].requirementResults[0].actualValue).toBe('Concrete');
+    expect(prohibitedMatch.entityResults[0].requirementResults[0].failureReason).toBe(
+      'Prohibited: found Concrete',
     );
 
     const requiredMismatch = await run(materialIds('Steel', 'required'));
     expect(requiredMismatch.status).toBe('fail');
+    expect(requiredMismatch.notEvaluated).toBeUndefined();
     expect(requiredMismatch.entityResults[0].requirementResults[0].actualValue).toBe('Concrete');
     expect(requiredMismatch.entityResults[0].requirementResults[0].failure?.type).toBe(
       'MATERIAL_VALUE_MISMATCH',
@@ -196,5 +207,6 @@ describe('IFCX classifications and material names in IDS validation (#16208)', (
 
     const prohibitedMismatch = await run(materialIds('Steel', 'prohibited'));
     expect(prohibitedMismatch.status).toBe('pass');
+    expect(prohibitedMismatch.notEvaluated).toBeUndefined();
   });
 });

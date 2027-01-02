@@ -2867,6 +2867,21 @@ throwaway counter patch. Counts, estimates, sources and receipts:
 [evidence](https://github.com/LTplus-AG/ifc-lite/blob/f98785c722/tests/evidence/router-21/README.md). Do not re-spike without a
 mechanism that removes the body walk or the extension itself, not its repeats.
 
+**#14136 follow-up: skip repeated misses on split slabs.** Each part
+receives all openings of the parent slab. Once an opening's body is meshed,
+its bounds can prove it is too far from the part to cut it. Classify the first
+miss so misplaced openings are still reported and the elemented-wall cut path
+is preserved. Skip bounds and item probes for subsequent misses, including
+in the planar residual pass. Apply this only above 32 openings per host so ordinary walls keep the
+existing cutter merges and diagnostics. The win is on slabs with many parts
+that each inherit many openings.
+
+The initial private-model run before #14540 removed empty or sliver output for
+parts fully consumed by their openings and changed nine other sliver parts
+and one slab's volume by about 1e-6 m³. After #14540 and the first-miss fix, the
+maintainer's public comparison reported identical meshes across 147 models.
+[PR measurements and maintainer comparison](https://github.com/LTplus-AG/ifc-lite/pull/16051#issuecomment-8268095660).
+
 ## C4-14 independent levers (#8341)
 
 **Shipped: one symbolic style-index scan (PROCESSING-SYM-18).** The styled-item

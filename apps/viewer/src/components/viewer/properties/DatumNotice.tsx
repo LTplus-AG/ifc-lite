@@ -111,7 +111,10 @@ export function useDatumNoticeCode(
 }
 
 /** Show the verdict of the active engine, including a loaded grid or a WKT override. */
-export function DatumNotice({ crs }: { crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> }) {
+export function DatumNotice({ crs, className = 'px-3 py-1' }: {
+  crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'>;
+  className?: string;
+}) {
   const { t } = useTranslation();
   const code = useDatumNoticeCode(crs);
   if (code === undefined) return null;
@@ -121,5 +124,5 @@ export function DatumNotice({ crs }: { crs: Pick<ProjectedCRS, 'name' | 'wellKno
     : metres !== undefined
       ? t('properties.locationMap.knownDatumError', { metres })
       : t('properties.locationMap.unknownDatumError');
-  return <p role="alert" className="px-3 py-1 text-xs text-warn">{message}</p>;
+  return <p role="alert" className={[className, 'text-xs text-warn'].filter(Boolean).join(' ')}>{message}</p>;
 }

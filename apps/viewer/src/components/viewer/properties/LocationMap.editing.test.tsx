@@ -227,8 +227,9 @@ describe('a picked position before writing the map conversion', () => {
       const ui = render(<LocationMap mapConversion={CONVERSION}
         projectedCRS={{ ...EPSG_32632, name: `EPSG:${code}` }} />);
       await waitFor(() => ui.textContent?.includes(UNSUPPORTED) === true, 'refusal notice renders');
-      const alerts = [...ui.querySelectorAll('[role="alert"]')].map((el) => el.textContent);
-      assert.deepEqual(alerts, [UNSUPPORTED]);
+      const alertEls = [...ui.querySelectorAll('[role="alert"]')];
+      assert.deepEqual(alertEls.map((el) => el.textContent), [UNSUPPORTED]);
+      assert.equal(alertEls[0]?.classList.contains('px-3'), true, 'LocationMap datum notice retains px-3 alignment');
       assert.equal(ui.textContent?.includes(resolve('properties.locationMap.projectionUnresolved')), false);
     });
 

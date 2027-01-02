@@ -36,7 +36,7 @@ export function UnknownPosition({ modelId, crs }: { modelId: string; crs: string
   if (isRefusedDatumCode(datumNoticeCode)) {
     return (
       <div className="space-y-1" data-testid="site-context-refusal" data-reason="position-unknown">
-        <DatumNotice crs={effectiveCrs} />
+        <DatumNotice crs={effectiveCrs} className="" />
       </div>
     );
   }

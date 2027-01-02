@@ -152,7 +152,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
           {!modelDatumRefused && (
             <p role="alert" className="text-xs text-error">{t('siteContext.worldwide.locationFailed')}</p>
           )}
-          {modelProjectedCrs && <DatumNotice crs={modelProjectedCrs} />}
+          {modelProjectedCrs && <DatumNotice crs={modelProjectedCrs} className="" />}
           {!modelDatumRefused && retry}
         </div>
       )}
@@ -162,7 +162,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
           <p className="text-xs text-muted-foreground">
             {plan.lat.toFixed(4)}°, {plan.lon.toFixed(4)}° · {plan.crs}{plan.verticalCrs && ` / ${crsLabel(epsg, heightLabel(plan.verticalCrs))}`}
           </p>
-          <DatumNotice crs={{ name: plan.crs }} />
+          <DatumNotice crs={{ name: plan.crs }} className="" />
           {!plan.verticalCrs && <p className="text-xs text-warn">{t('siteContext.worldwide.heightRequired')}</p>}
           {onConfirmVerticalDatum && !!plan.heightReferences?.length && (
             <div className="space-y-1" data-testid="worldwide-confirm-height">

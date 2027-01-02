@@ -137,7 +137,7 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
       ) : isRefusedDatumCode(datumNoticeCode) && (anchor.reason === 'position-unknown' || anchor.reason === 'unknown-crs') ? (
         <>
           <div className="space-y-1" data-testid="site-context-refusal" data-reason="position-unknown">
-            {projectedCRS && <DatumNotice crs={projectedCRS} />}
+            {projectedCRS && <DatumNotice crs={projectedCRS} className="" />}
           </div>
           <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={running} />
         </>

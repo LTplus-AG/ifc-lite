@@ -60,6 +60,9 @@ END-ISO-10303-21;`);
   click(button('Export KMZ'));
   const unsupported = "No map position: this coordinate system isn't supported.";
   await waitFor(() => document.body.textContent?.includes(unsupported) === true, 'reason before KMZ export');
+  const datumAlert = [...document.querySelectorAll('[role="alert"]')].find((el) => el.textContent === unsupported);
+  assert.ok(datumAlert, 'datum notice alert renders in KMZ dialog');
+  assert.equal(datumAlert.classList.contains('px-3'), false, 'KMZ dialog datum notice aligns flush left');
   assert.doesNotMatch(document.body.textContent ?? '', /PROJ|datum shift|operation accuracy/i);
 });
 

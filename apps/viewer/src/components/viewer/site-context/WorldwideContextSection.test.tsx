@@ -1326,6 +1326,7 @@ test('a refused EPSG:2000 model displays only the plain refusal without retry wh
     'the plain refusal notice appears',
   );
   assert.deepEqual(alerts(root), [refusal]);
+  assert.equal(root.querySelector('[role="alert"]')?.classList.contains('px-3'), false, 'Layers tab refusal notice aligns flush left');
   assert.equal(button(root, 'siteContext.worldwide.retry'), undefined);
   assert.equal(getWorldwideContextPlanSnapshot('project', state().worldwideContextChoice.radius), null);
   assert.equal(button(root, 'siteContext.section.load'), undefined);

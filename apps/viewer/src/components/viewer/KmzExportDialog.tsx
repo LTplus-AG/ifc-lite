@@ -202,7 +202,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
       onOpenStateChange={setOpenMirror}
     >
       {({ isExporting }) => <>
-        {georef && <DatumNotice crs={georef.crs} />}
+        {georef && <DatumNotice crs={georef.crs} className="" />}
         {missingGeoref && selectedModel && <ExportGeorefNotice modelId={selectedModel.id} disabled={isExporting} onClose={() => setOpenMirror(false)} />}
         {/* Google Earth Web does not support KML <Model>, so it cannot render a KMZ 3D
             model — only Earth Pro (desktop) can. Web users should export GLB instead. */}

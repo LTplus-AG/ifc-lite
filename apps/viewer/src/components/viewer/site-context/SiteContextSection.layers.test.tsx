@@ -317,6 +317,9 @@ test('the New York surroundings preview warns about the offline NAD83 shift (#16
   assert.match(preview()?.textContent ?? '', /40\.715.*-73\.94/);
   const warning = resolve('properties.locationMap.knownDatumError', { metres: 4 });
   await waitFor(() => preview()?.textContent?.includes(warning) === true, 'the preview explains the approximation');
+  const notice = preview()?.querySelector('[role="alert"]');
+  assert.ok(notice, 'the datum warning renders as an alert');
+  assert.equal(notice.classList.contains('px-3'), false, 'Layers tab datum notice aligns flush left');
 });
 
 for (const [label, name, wellKnownText] of [
@@ -331,9 +334,10 @@ for (const [label, name, wellKnownText] of [
     const model = georeferencedModel(`refused-${label}`, name, 450_000, 2_015_000, 10, undefined, wellKnownText);
     useViewerStore.setState({ models: new Map([[model.id, model]]) });
     const root = render(<SiteContextSection modelId={model.id} editable />);
-    const says = () => root.querySelector('[data-reason="position-unknown"] [role="alert"]')?.textContent;
-    await waitFor(() => says() !== undefined, 'the refused system notice is shown');
-    assert.equal(says(), "No map position: this coordinate system isn't supported.");
+    const alert = () => root.querySelector('[data-reason="position-unknown"] [role="alert"]');
+    await waitFor(() => alert() !== null, 'the refused system notice is shown');
+    assert.equal(alert()?.textContent, "No map position: this coordinate system isn't supported.");
+    assert.equal(alert()?.classList.contains('px-3'), false, 'Layers tab refusal notice aligns flush left');
     assert.equal(root.textContent?.includes('Check your connection'), false);
     assert.equal(root.textContent?.includes('LV95'), false);
     assert.equal(buttonByText(root, 'Try again'), undefined);

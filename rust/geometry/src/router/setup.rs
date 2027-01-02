@@ -40,6 +40,7 @@ impl GeometryRouter {
             reference_openings: false,
             material_layer_index: None,
             cut_frame: transforms::cut_frame::CutFrameSlot::default(),
+            left_grid: RefCell::new(None),
             #[cfg(not(target_arch = "wasm32"))] cut_cache: None,
             csg_failures: RefCell::new(FxHashMap::default()),
             stopped_csg_failures: RefCell::new(FxHashMap::default()),

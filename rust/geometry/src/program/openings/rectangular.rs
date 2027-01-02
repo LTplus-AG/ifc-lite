@@ -7,10 +7,12 @@ use super::requests::{OpeningReady, OpeningReply, OpeningSource};
 use super::{protocol, source_option, OpeningOutput, OpeningPoll};
 use crate::program::opening::{OpeningChild, OpeningProgram};
 use crate::router::voids::geom::{mesh_signed_volume, signed_permutation_map};
+use crate::router::voids::probe::RectProbe;
 use crate::router::voids::{ParamRectCut, RectParam};
 use crate::{GeometryRouter, Mesh, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Matrix3;
+use std::cell::{Cell, RefCell};
 
 pub(super) struct Capture<'a> {
     element: &'a DecodedEntity,
@@ -18,6 +20,9 @@ pub(super) struct Capture<'a> {
     requested: u32,
     host: Option<RectParam>,
     openings: Vec<RectParam>,
+    /// Whether every box is the authored solid, not one fitted to a shape that is only nearly a
+    /// rectangle, or to a part of its solid.
+    authored: Cell<bool>,
     current: Option<DecodedEntity>,
     boxes: Vec<RectParam>,
     probe: Option<OpeningProgram>,
@@ -42,6 +47,7 @@ impl<'a> Capture<'a> {
             requested: 0,
             host: None,
             openings: Vec::new(),
+            authored: Cell::new(true),
             current: None,
             boxes: Vec::new(),
             probe: None,
@@ -87,6 +93,7 @@ impl<'a> Capture<'a> {
                         let cut = self.host.take().map(|host| ParamRectCut {
                             host,
                             openings: std::mem::take(&mut self.openings),
+                            own: RefCell::new((!self.authored.get()).then_some(Err("the wall or an opening is no exact rectangle"))),
                         });
                         return self.finish(cut);
                     };
@@ -113,16 +120,24 @@ impl<'a> Capture<'a> {
         match (&self.probe, &self.current, source) {
             (Some(probe), Some(current), _) => probe.source(current, source, router, decoder),
             (None, _, OpeningSource::RectHost) => {
-                OpeningReply::RectHost(router.parametric_rect_probe(self.element, decoder))
+                OpeningReply::RectHost(self.noted(router.probe_rect_host(self.element, decoder)))
             }
             (None, _, OpeningSource::Decode) => {
                 OpeningReply::Decoded(decoder.decode_by_id(self.requested).map_err(Into::into))
             }
             (None, Some(current), OpeningSource::RectBoxes) => {
-                OpeningReply::RectBoxes(router.parametric_rect_probe_all(current, decoder))
+                OpeningReply::RectBoxes(self.noted(router.probe_rect_items(current, decoder, RectProbe::Cut)))
             }
             _ => OpeningReply::Refused(protocol("rectangle source")),
         }
+    }
+
+    /// The boxes of a probe, whose word on whether they are the authored solids is kept.
+    fn noted<T>(&self, probed: Option<(T, bool)>) -> Option<T> {
+        probed.map(|(boxes, authored)| {
+            self.authored.set(self.authored.get() && authored);
+            boxes
+        })
     }
 
     pub(super) fn child(&self, router: &GeometryRouter) -> Result<OpeningChild<'_>> {

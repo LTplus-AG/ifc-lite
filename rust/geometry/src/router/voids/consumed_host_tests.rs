@@ -69,6 +69,7 @@ fn openings_that_cover_the_host_consume_it() {
     let param = ParamRectCut {
         host: param_box([0.0, 0.0, 1.5], [2.0, 1.5, 0.1]),
         openings: vec![param_box([-1.0, 0.0, 1.5], [1.0, 1.5, 0.1]), param_box([1.0, 0.0, 1.5], [1.0, 1.5, 0.1])],
+        own: Default::default(),
     };
     let cases = [
         // Two halves overlapping by 10 cm, so they cannot merge into one box:
@@ -230,6 +231,7 @@ fn thin_residual_between_param_openings_is_rejected_and_stays_closed() {
                 param_box([-(gap + hx), 0.0, 1.5], [hx, 1.5, 0.1]),
                 param_box([gap + hx, 0.0, 1.5], [hx, 1.5, 0.1]),
             ],
+            own: Default::default(),
         };
         let ctx = context(web_openings(gap), Some(param));
         // The parametric attempt is called directly, so IFC_LITE_RECT_PARAM and
@@ -476,13 +478,14 @@ fn a_wall_with_a_missing_triangle_is_cut_as_a_whole_one() {
 fn param_rect_defers_a_non_finite_opening_instead_of_slotting_the_wall() {
     let host = param_box([0.0, 0.0, 1.5], [2.0, 1.5, 0.1]);
     let router = GeometryRouter::new();
-    let finite = ParamRectCut { host, openings: vec![param_box([0.0, 0.0, 1.5], [0.5, 0.5, 0.1])] };
+    let finite = ParamRectCut { host, openings: vec![param_box([0.0, 0.0, 1.5], [0.5, 0.5, 0.1])], own: Default::default() };
     assert!(router.try_param_rect_cut(&wall(), &context(vec![], Some(finite))).is_some(), "the finite window cuts");
-    let nan = ParamRectCut { host, openings: vec![param_box([0.0, 0.0, 1.5], [f64::NAN, 0.5, 0.1])] };
+    let nan = ParamRectCut { host, openings: vec![param_box([0.0, 0.0, 1.5], [f64::NAN, 0.5, 0.1])], own: Default::default() };
     assert!(router.try_param_rect_cut(&wall(), &context(vec![], Some(nan))).is_none(), "NaN run: no full-wall slot");
     let nan_host = ParamRectCut {
         host: param_box([0.0, 0.0, 1.5], [2.0, f64::NAN, 0.1]),
         openings: vec![param_box([0.0, 0.0, 1.5], [0.5, 0.5, 0.1])],
+        own: Default::default(),
     };
     assert!(router.try_param_rect_cut(&wall(), &context(vec![], Some(nan_host))).is_none(), "NaN host reconciles nothing");
 }
@@ -496,7 +499,7 @@ fn param_rect_reconciles_the_host_position_not_only_its_extent() {
     let opening = param_box([0.0, 0.0, 1.5], [0.5, 0.5, 0.1]);
     let router = GeometryRouter::new();
     for (shift, cuts) in [(0.0, true), (0.01, true), (0.5, false), (-0.5, false)] {
-        let param = ParamRectCut { host: param_box([shift, 0.0, 1.5], [2.0, 1.5, 0.1]), openings: vec![opening] };
+        let param = ParamRectCut { host: param_box([shift, 0.0, 1.5], [2.0, 1.5, 0.1]), openings: vec![opening], own: Default::default() };
         let out = router.try_param_rect_cut(&wall(), &context(vec![], Some(param)));
         assert_eq!(out.is_some(), cuts, "host shifted {shift} m along the run");
     }
@@ -514,6 +517,7 @@ fn param_rect_defers_flush_overhanging_door_with_f64_fuzz_14570() {
     let flush_door = ParamRectCut {
         host,
         openings: vec![param_box([0.0, 0.0, 1.11], [0.6, 1.14, 0.1])],
+        own: Default::default(),
     };
     assert!(
         router.try_param_rect_cut(&wall(), &context(vec![], Some(flush_door))).is_none(),
@@ -524,6 +528,7 @@ fn param_rect_defers_flush_overhanging_door_with_f64_fuzz_14570() {
         let short_through = ParamRectCut {
             host,
             openings: vec![param_box([0.0, 0.0, 1.11], [0.6, 1.14, 0.1 - inset])],
+            own: Default::default(),
         };
         assert!(
             router.try_param_rect_cut(&wall(), &context(vec![], Some(short_through))).is_some(),

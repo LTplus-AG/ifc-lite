@@ -134,6 +134,7 @@ pub(crate) use param_stats::publish_param_fire;
 
 mod host_box;
 use host_box::aligned_box;
+pub(crate) mod own_planes;
 
 /// Upper bound for both the placement-frame pair scan and the cellular cut.
 pub(crate) const MAX_FAST_OPENINGS: usize = 128;
@@ -164,6 +165,19 @@ pub(crate) fn subtract_rect_openings_from_world(
     openings: &[([f64; 3], [f64; 3])],
     world_rounding: f64,
     stats: &mut RectFastStats,
+) -> Option<Mesh> {
+    cut_on_grid(host, unwelded, openings, world_rounding, stats, &mut [const { Vec::new() }; 3])
+}
+
+/// [`subtract_rect_openings`] that also hands back the grid lines it cut on, in `lines`. They
+/// stay as they are if it defers.
+pub(crate) fn cut_on_grid(
+    host: &Mesh,
+    unwelded: &Mesh,
+    openings: &[([f64; 3], [f64; 3])],
+    world_rounding: f64,
+    stats: &mut RectFastStats,
+    lines: &mut [Vec<f64>; 3],
 ) -> Option<Mesh> {
     if openings.is_empty() {
         stats.defer_no_openings += 1;
@@ -274,7 +288,7 @@ pub(crate) fn subtract_rect_openings_from_world(
     // Per-axis grid lines: host bounds + every clamped opening edge, snapped,
     // sorted, deduplicated; near-coincident-but-distinct lines (<= near_eps) →
     // defer (f32-collapse risk).
-    let mut grid: [Vec<f64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let mut grid: [Vec<f64>; 3] = [const { Vec::new() }; 3];
     for k in 0..3 {
         let mut edges = vec![snap(bx.min[k]), snap(bx.max[k])];
         for c in &clamped {
@@ -300,6 +314,7 @@ pub(crate) fn subtract_rect_openings_from_world(
         return None;
     }
     let cut = build_cellular(&grid, &clamped);
+    *lines = grid;
     stats.fired += 1;
     stats.openings_cut += clamped.len() as u64;
     Some(cut)

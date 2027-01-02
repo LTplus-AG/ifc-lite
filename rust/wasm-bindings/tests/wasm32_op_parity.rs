@@ -17,9 +17,18 @@
 #[path = "../../geometry/tests/wasm32_op_parity/cases.rs"]
 mod cases;
 
+/// The case of `rust/geometry/tests/own_planes_origin.rs`.
+#[path = "../../geometry/tests/own_planes_origin/case.rs"]
+mod own_planes_origin;
+
 use wasm_bindgen_test::wasm_bindgen_test;
 
 #[wasm_bindgen_test]
 fn geometry_ops_match_the_pinned_native_output_on_wasm32() {
     cases::assert_matches_pin();
+}
+
+#[wasm_bindgen_test]
+fn each_corner_is_stored_from_its_own_origin() {
+    own_planes_origin::assert_each_corner_is_stored_from_its_own_origin();
 }

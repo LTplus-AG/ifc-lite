@@ -123,11 +123,22 @@ pub(crate) fn begin_element() -> ElementTally {
 /// alone: there a 1e5 aspect needle is a real face triangle, and dropping it
 /// opened two side faces of a gable wall (#8156).
 pub(crate) fn clean(mesh: &mut Mesh) {
+    tally(mesh, Mesh::drop_degenerate_triangles_unless_closed);
+}
+
+/// [`clean`] for one layer of a split element. A layer is open where the next one
+/// begins, so a needle there is not spared as in a closed mesh, and dropping it
+/// opened the seam between the two (#16109). Only collapsed triangles go.
+pub(crate) fn clean_layer(mesh: &mut Mesh) {
+    tally(mesh, Mesh::drop_collapsed_triangles);
+}
+
+fn tally(mesh: &mut Mesh, cleanup: fn(&mut Mesh)) {
     if disabled() {
         return;
     }
     let indices_before = mesh.indices.len();
-    mesh.drop_degenerate_triangles_unless_closed();
+    cleanup(mesh);
     let dropped = ((indices_before - mesh.indices.len()) / 3) as u64;
     if dropped > 0 {
         DROPPED.with(|c| c.set(c.get() + dropped));

@@ -10,8 +10,10 @@ use super::malformed_opening_repair::{opening_obb_if_malformed, OpeningBox};
 use super::{bool2d_path, CutterKind};
 #[allow(unused_imports)] // rustdoc link target
 use crate::program::openings::execute::Execution;
+use crate::rect_fast::own_planes::{OnGrid, Own};
 use crate::{GeometryRouter, Point3};
 use nalgebra::Matrix3;
+use std::cell::RefCell;
 
 /// Pre-computed per-element void subtraction data.
 ///
@@ -157,4 +159,7 @@ pub struct RectParam {
 pub(crate) struct ParamRectCut {
     pub(crate) host: RectParam,
     pub(crate) openings: Vec<RectParam>,
+    /// The last cut by these boxes on the planes of the file, or why the wall stays on the
+    /// grid. A reason that is there before the cut is kept.
+    pub(crate) own: RefCell<Option<Result<Box<Own>, OnGrid>>>,
 }

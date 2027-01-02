@@ -31,6 +31,7 @@ mod stats;
 #[cfg(test)]
 mod tests;
 
+use crate::rect_fast::own_planes::Left;
 use crate::router::GeometryRouter;
 use crate::styled_parts::StyledParts;
 use crate::{Mesh, Result};
@@ -70,6 +71,8 @@ pub(crate) struct Slot {
 /// A representative's finished cut and what moving it to a copy needs.
 struct Computed<T> {
     output: T,
+    /// See [`GeometryRouter::left_grid`].
+    left: Option<Left>,
     /// The representative's resolved, scaled placement (`P_R`).
     placement: Matrix4<f64>,
     /// The representative's `IfcProductDefinitionShape`, for pairing its item
@@ -186,6 +189,8 @@ pub(crate) trait CutOutput: Clone + Send + Sync + Sized {
     fn item_ids(&self) -> Vec<u32>;
     fn meshes(&self) -> impl Iterator<Item = &Mesh>;
     fn moved(&self, map: &RigidMap, ids: &FxHashMap<u32, u32>) -> Option<Self>;
+    /// This output, which has one mesh, with `mesh` for it.
+    fn with_mesh(&self, mesh: &Mesh) -> Self;
 }
 
 impl CutOutput for StyledParts {
@@ -212,6 +217,12 @@ impl CutOutput for StyledParts {
     fn moved(&self, map: &RigidMap, ids: &FxHashMap<u32, u32>) -> Option<Self> {
         map::move_styled_parts(self, map, ids)
     }
+
+    fn with_mesh(&self, mesh: &Mesh) -> Self {
+        let mut output = self.clone();
+        output.parts.iter_mut().for_each(|part| part.sub.mesh = mesh.clone());
+        output
+    }
 }
 
 impl CutOutput for Vec<Mesh> {
@@ -234,6 +245,10 @@ impl CutOutput for Vec<Mesh> {
 
     fn moved(&self, map: &RigidMap, _ids: &FxHashMap<u32, u32>) -> Option<Self> {
         self.iter().map(|mesh| map::move_mesh(mesh, map)).collect()
+    }
+
+    fn with_mesh(&self, mesh: &Mesh) -> Self {
+        vec![mesh.clone()]
     }
 }
 
@@ -318,10 +333,14 @@ impl GeometryRouter {
             return None;
         }
         // Under the local frame the void path cuts in the host's own frame.
-        let far = !self.local_frame_enabled() && output.meshes().any(map::is_far);
+        // A wall off the grid moves where the one on the grid does: 1 km can lie between.
+        let left = self.left_grid.take();
+        let far = !self.local_frame_enabled()
+            && left.as_ref().map_or_else(|| output.meshes().any(map::is_far), |left| map::is_far(&left.on_grid));
         let placement = self.resolve_object_placement(rep, decoder).ok().filter(|p| p.is_placed())?;
         Some(Arc::new(Computed {
             output: output.clone(),
+            left,
             placement: placement.transform,
             shape: crate::representation::structural::product_shape_id(rep),
             consumed,
@@ -348,7 +367,12 @@ impl GeometryRouter {
                     let element_shape = crate::representation::structural::product_shape_id(element)?;
                     map::pair_ids(decoder, computed.shape?, element_shape, &wanted)?
                 };
-                computed.output.moved(&rigid, &ids)
+                let moved = computed.output.moved(&rigid, &ids);
+                let Some(left) = &computed.left else { return moved };
+                // Where the file's planes are not stored better, the copy gets the cut on the grid.
+                let on_grid = computed.output.with_mesh(&left.on_grid).moved(&rigid, &ids)?;
+                let fits = |own: &T| own.meshes().zip(on_grid.meshes()).all(|(own, grid)| left.compare(own, grid).is_ok());
+                Some(moved.filter(fits).unwrap_or(on_grid))
             });
         match moved {
             Some(output) => {

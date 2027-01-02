@@ -109,7 +109,7 @@ interface FunctionSearchRowProps {
 export function FunctionSearchRow({ query, highlighted, onOpen }: FunctionSearchRowProps) {
   const { t } = useTranslation();
   const text = query.trim();
-  return (
+  const row = (summary: string) => (
     <PlainButton row
       // WAI-ARIA listbox option inside Radix PopoverContent[role="listbox"].
       // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
@@ -123,14 +123,14 @@ export function FunctionSearchRow({ query, highlighted, onOpen }: FunctionSearch
       )}
     >
       <CommandPaletteIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">
-        {text ? (
-          <Suspense fallback={t('searchModal.inline.functionsFor', { query: text })}>
-            <FunctionMatches query={text} loose={highlighted} />
-          </Suspense>
-        ) : t('searchModal.inline.functions')}
-      </span>
+      <span className="min-w-0 flex-1 truncate">{summary}</span>
       <kbd className="shrink-0 rounded border border-border bg-muted px-1 font-mono text-2xs text-muted-foreground">{shortcutLabel('ui.commandPalette')}</kbd>
     </PlainButton>
+  );
+  if (!text) return row(t('searchModal.inline.functions'));
+  return (
+    <Suspense fallback={row(t('searchModal.inline.functionsFor', { query: text }))}>
+      <FunctionMatches query={text} loose={highlighted}>{row}</FunctionMatches>
+    </Suspense>
   );
 }

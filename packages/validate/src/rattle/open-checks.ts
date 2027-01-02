@@ -116,21 +116,23 @@ export function uncoveredFamilies(...args: Parameters<typeof notCovered>): Uncov
   return notCovered(...args).filter((entry): entry is Uncovered => entry.family !== undefined);
 }
 
-/** Why the strings are open. `direct`: `ifc-certify` rejects characters in UTF-8 and control characters, which we do not count as an error. */
+/** Why the strings are open. `direct`: `ifc-schema-check` / `ifc-certify` rejects characters in UTF-8 and control characters, which we do not count as an error. */
 export interface OpenStrings { reasons: string[]; because: 'timed-out' | 'not-installed' | 'no-schema' | 'refused' | 'direct' | 'unnamed' }
 
 /**
  * Reports each malformed string and returns why the strings are not known to follow ISO 10303-21, on every path a schema
  * can take.
  */
-export function stringFindings(strings: EngineReports['strings'], index: SourceIndex, timeoutMs: number, out: RattleFinding[]): OpenStrings | undefined {
+export function stringFindings(
+  strings: EngineReports['strings'], index: SourceIndex, timeoutMs: number, out: RattleFinding[], program = 'ifc-schema-check',
+): OpenStrings | undefined {
   if (!strings) return undefined;
   if (strings === 'timed-out') return { reasons: [`The verified program did not finish within ${timeoutMs} ms`], because: strings };
-  if (strings === 'not-installed') return { reasons: ['Only ifc-certify checks the strings, and it is not installed'], because: strings };
+  if (strings === 'not-installed') return { reasons: ['Only ifc-schema-check (or ifc-certify) checks the strings, and it is not installed'], because: strings };
   if (strings === 'no-schema') return { reasons: ['IFC2X3 needs IFC2X3_TC1.exp; pass it as the EXPRESS schema'], because: strings };
   // Also beside a finding that explains the refusal: nothing else in the report says that the strings were not checked.
-  if (strings.status === 2) return { reasons: ['ifc-certify refused the file, and only it checks the strings'], because: 'refused' };
-  const { rows, unnamed } = malformedStrings(strings);
+  if (strings.status === 2) return { reasons: [`${program} refused the file, and only it checks the strings`], because: 'refused' };
+  const { rows, unnamed } = malformedStrings(strings, program);
   // The first text of each kind.
   let direct: string | undefined, control: string | undefined;
   for (const { id, start, end } of rows) {
@@ -148,5 +150,5 @@ export function stringFindings(strings: EngineReports['strings'], index: SourceI
   }
   const reasons = [direct, control].filter(reason => reason !== undefined);
   if (reasons.length > 0) return { reasons, because: 'direct' };
-  return unnamed ? { reasons: ['ifc-certify reports a violation that its report does not name, such as a malformed string escape'], because: 'unnamed' } : undefined;
+  return unnamed ? { reasons: [`${program} reports a violation that its report does not name, such as a malformed string escape`], because: 'unnamed' } : undefined;
 }

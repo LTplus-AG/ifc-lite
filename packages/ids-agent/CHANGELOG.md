@@ -1,5 +1,16 @@
 # @ifc-lite/ids-agent
 
+## 0.3.24
+
+### Patch Changes
+
+- [#16002](https://github.com/LTplus-AG/ifc-lite/pull/16002) [`26da07e`](https://github.com/LTplus-AG/ifc-lite/commit/26da07eaf9717a5e8f6af23785b1fd0ef217e749) Thanks [@louistrue](https://github.com/louistrue)! - The Anthropic adapter now type-checks against `@anthropic-ai/sdk` 1.25.0, where `stop_details` covers more stop reasons than a refusal. A refusal whose category or explanation is missing or not a string reports `null` for it.
+- Updated dependencies [[`ed0a93f`](https://github.com/LTplus-AG/ifc-lite/commit/ed0a93f3c66a5a07df3071337a1adbeb5db3ec09), [`031d74d`](https://github.com/LTplus-AG/ifc-lite/commit/031d74d893a945aae34bce88ee2cb49633d906cf)]:
+  - @ifc-lite/ids@5.1.4
+  - @ifc-lite/data@7.6.1
+  - @ifc-lite/ids-authoring@0.4.10
+  - @ifc-lite/ai@0.2.10
+
 ## 0.3.23
 
 ### Patch Changes

@@ -9,7 +9,7 @@ import { cleanup, render } from '@/test/render.js';
 import { FunctionMatches } from './FunctionMatches';
 
 afterEach(cleanup);
-const shown = (query: string, loose: boolean) => render(<FunctionMatches query={query} loose={loose} />).textContent;
+const shown = (query: string, loose: boolean) => render(<FunctionMatches query={query} loose={loose}>{summary => summary}</FunctionMatches>).textContent;
 
 it('names the functions behind what was typed in the search box', () => {
   assert.match(shown('cut', true) ?? '', /^Functions: .*Section/);

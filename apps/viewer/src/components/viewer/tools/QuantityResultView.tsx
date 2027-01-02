@@ -36,6 +36,8 @@ export function QuantityResultView({ quantities, children, evidence }: {
     ...(summary.meshAreaLoading ? [t('sheetsPdf.pdfView.releasedLoading')] : []),
     ...(summary.declared.some(row => row.contributing < summary.elements) ? [t('measure.quantities.authoredIncomplete')] : []),
     ...(summary.weights.withheld['no-density'] ? [t('measure.quantities.noDensity', { count: summary.weights.withheld['no-density'] })] : []),
+    ...(summary.weights.withheld['density-incomplete'] ? [t('measure.quantities.densityIncomplete', { count: summary.weights.withheld['density-incomplete'] })] : []),
+    ...(summary.weights.withheld['density-unit-unreadable'] ? [t('measure.quantities.densityUnitUnreadable', { count: summary.weights.withheld['density-unit-unreadable'] })] : []),
     ...(summary.weights.withheld['density-ambiguous'] ? [t('measure.quantities.densityAmbiguous', { count: summary.weights.withheld['density-ambiguous'] })] : []),
     ...(summary.weights.withheld['weight-unit-is-force'] ? [t('measure.quantities.weightUnitIsForce', { count: summary.weights.withheld['weight-unit-is-force'] })] : []),
   ] : [];

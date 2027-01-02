@@ -26,3 +26,8 @@ export function issueCounts(result: LcaResult): [RowIssue, number][] {
   for (const row of result.rows) if (row.issue) counts.set(row.issue, (counts.get(row.issue) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1]);
 }
+
+/** Equal allocations that actually contributed to the reported impacts. */
+export function assumedEqualShares(result: LcaResult): number {
+  return result.rows.reduce((n, row) => n + Number(row.quantity !== null && row.fractionSource === 'equal'), 0);
+}

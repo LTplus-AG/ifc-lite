@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * What a text that `ifc-certify` would not accept means for the result, in the HEADER and in the DATA section.
- * `ifc-certify` of ifc-rattle v0.1.0 and v0.2.0 checks only the strings of the DATA section. For the header there is the
+ * What a text that `ifc-schema-check` (`ifc-certify` in v0.1.0 and v0.2.0) would not accept means for the result, in the HEADER and in the DATA section.
+ * It checks only the strings of the DATA section. For the header there is the
  * scan below. It follows the same rules, but it is ordinary TypeScript and not proved, so it never reports a violation.
  */
 
@@ -24,7 +24,7 @@ export type StringResult = 'finding' | 'open' | 'note' | 'allowed';
 
 /**
  * The rule, in one place. Characters that stand directly in UTF-8 are not reported as an error at any level.
- * `ifc-certify` rejects these bytes in every file, so it gives no usable answer for such a text in DATA. In the header
+ * `ifc-schema-check` (`ifc-certify` in earlier releases) rejects these bytes in every file, so it gives no usable answer for such a text in DATA. In the header
  * they are only named, except at 4;1 to 4;3: these levels came with the third edition of ISO 10303-21, which lets a file hold them.
  * That edition also says that a reader ignores control characters (clause 5.2), so in DATA they are no confirmed error either.
  */

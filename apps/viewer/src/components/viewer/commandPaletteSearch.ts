@@ -25,6 +25,22 @@ export type Category =
   | 'Extensions'
   | 'Learn';
 
+/** Category header text, browse mode (#4918 slice 3). Exhaustive by type: a
+ *  new `Category` value doesn't compile until it has a translation key. */
+export const CATEGORY_LABEL_KEY: Record<Category, TranslationKey> = {
+  Recent: 'commandPalette.category.recent',
+  File: 'commandPalette.category.file',
+  View: 'commandPalette.category.view',
+  Tools: 'commandPalette.category.tools',
+  Visibility: 'commandPalette.category.visibility',
+  Panels: 'commandPalette.category.panels',
+  Export: 'commandPalette.category.export',
+  Automation: 'commandPalette.category.automation',
+  Preferences: 'commandPalette.category.preferences',
+  Extensions: 'commandPalette.category.extensions',
+  Learn: 'commandPalette.category.learn',
+};
+
 interface CommandBase {
   id: string;
   /**

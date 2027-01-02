@@ -16,6 +16,7 @@ import { toast } from '@/components/ui/toast';
 import { posthog } from '@/lib/analytics';
 import { downloadedNames, clearDownloads } from '@/test/download-capture';
 import { advance, waitFor } from '@/test/render';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { registerLocale, resolve, setLocale } from '@/i18n/registry';
 import { buildChangedArtifacts } from '@/lib/export/changed-artifacts';
@@ -333,23 +334,28 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
     }
   });
 
-  it('keeps a list on screen that names each value saved without its unit (#14672)', async () => {
+  it('asks with a list that names each value saved without its unit (#14672, #16106)', async () => {
     const ifcDataStore = await parseFixtureModel();
     const model = { ...makeModel(), ifcDataStore };
     const view = new MutablePropertyView(null, model.id);
     view.setProperty(FIXTURE_WALL_A, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
     useViewerStore.setState({ models: new Map([[model.id, model]]), mutationViews: new Map([[model.id, view]]), mutationVersion: 1 });
     const container = renderButton('classic');
-    renderLayoutHost();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => root.render(<ConfirmDialogHost />));
+    mounted.push({ root, container: host });
     await act(async () => { findToolbarButton(container).click(); });
     await act(async () => { findDialogExportButton().click(); });
-    await waitFor(() => downloadedNames().length === 1, 'the file must still download');
-    await waitFor(() => document.body.querySelector('[role="dialog"] section') !== null, 'the warning must be shown');
-    assert.match(dialogText(), /1 warning/);
-    const warning = document.querySelector('[role="dialog"] section details li')?.textContent ?? '';
+    await waitFor(() => document.querySelector('[role="alertdialog"] li') !== null, 'the viewer must ask');
+    const warning = document.querySelector('[role="alertdialog"] li')?.textContent ?? '';
     assert.match(warning, /The unit "furlong" could not be written/);
     assert.match(warning, /The project unit will apply/);
     assert.match(warning, /Pset_New\.A .*IfcWall "Wall A" \(#\d+\)/);
+    assert.deepEqual(downloadedNames(), []);
+    act(() => { [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent === 'Export anyway')!.click(); });
+    await waitFor(() => downloadedNames().length === 1, 'the file must still download');
   });
 
   it('refuses to export and keeps the dialog open when the overlay changes while the review is open, bypassing tracked set()', async () => {

@@ -10,12 +10,12 @@ import type { NotEvaluated, ValidationReport } from '../engine/findings.js';
 import { fileSchemaIdentifier, loadSchema, releaseFor, type SchemaRelease } from '../index.js';
 import { ambiguityOf } from '@ifc-lite/encoding';
 import { headerBoundaryReached } from '../runtime/step-reader.js';
-import { ambiguousReport } from './ambiguous.js';
+import { ambiguousReport, programUnsupportedReport } from './ambiguous.js';
 import {
   ledgerFindings, projectFinding, relationFindings, shapeFindings, type LedgerCounts, type RelationCounts,
 } from './findings.js';
 import type { DockerTransportOptions } from './docker.js';
-import { Engine, type CheckResult } from './engine.js';
+import { Engine, UNSUPPORTED_INPUT_STATUS, type CheckResult, type EngineReports } from './engine.js';
 import { loadPrograms, resolveExecution, sha256 } from './execution.js';
 import { refusalFindings } from './integrity.js';
 import type { RattleBinaries, RattleBinaryName, RattleBundleName } from './locate.js';
@@ -160,16 +160,34 @@ function emptyAttestation(
   };
 }
 
-/** `ifc-certify` counts its own rows. Different totals mean the adapter read them wrongly. */
-function checkSummary(summary: readonly number[], { counts, placements }: RattleAttestation): void {
+/** `ifc-schema-check` / `ifc-certify` counts its own rows. Different totals mean the adapter read them wrongly. */
+function checkSummary(summary: readonly number[], { counts, placements }: RattleAttestation, program = 'ifc-schema-check'): void {
   const { records, failedFields, abstract, wrongArity, inverse, unique, shapes } = counts;
   const read = [
     records, failedFields, abstract, wrongArity, inverse.checked, inverse.violations, unique.checked, unique.violations,
     shapes.checked, shapes.violations, summary[10], placements.rational, placements.irrational, placements.errors,
   ];
   if (read.some((count, i) => count !== summary[i])) {
-    throw new RattleExecutionError(`The rows of ifc-certify add up to ${read.join(' ')}, but its summary says ${summary.join(' ')}`);
+    throw new RattleExecutionError(`The rows of ${program} add up to ${read.join(' ')}, but its summary says ${summary.join(' ')}`);
   }
+}
+
+/** True when any program exited 65 with `NOT SUPPORTED`; throws if exit 65 wrote anything else. */
+function hasProgramUnsupported(reports: EngineReports): boolean {
+  const results = [
+    reports.parse, reports.integrity, reports.ledger, reports.shapes, reports.relations,
+    reports.project, reports.placements, reports.where, reports.types, reports.strings,
+  ];
+  let unsupported = false;
+  for (const result of results) {
+    if (typeof result !== 'object' || result === null || !('status' in result) || result.status !== UNSUPPORTED_INPUT_STATUS) continue;
+    const text = result.stdout.toString('latin1').trim();
+    if (text !== 'NOT SUPPORTED') {
+      throw new RattleExecutionError(`Verified program exited ${UNSUPPORTED_INPUT_STATUS} with unexpected output: ${text.slice(0, 80)}`);
+    }
+    unsupported = true;
+  }
+  return unsupported;
 }
 
 /** The report plus the raw material `compareWithJsValidator` needs to decide what the engine covered. */
@@ -226,7 +244,12 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   if (express) attestation.expressSchemaSha256 = sha256(express);
   const engine = new Engine(located.binaries, source, timeoutMs, runner);
   const reports = await engine.collect(mode, express, bundles);
-  const { parse: parsed, integrity, ledger, shapes, relations, project, placements, summary } = reports;
+  if (hasProgramUnsupported(reports)) {
+    attestation.bundlesUsed = bundles.used;
+    attestation.binariesUsed = await Promise.all([...engine.used].map(async ([name, path]) => ({ name, sha256: hashes?.get(name) ?? sha256(await readFile(path)) })));
+    return { source, undecided: true, report: programUnsupportedReport(attestation, started) };
+  }
+  const { parse: parsed, integrity, ledger, shapes, relations, project, placements, summary, unifiedName } = reports;
 
   const parse = readParseReport(parsed.stdout);
   const index = new SourceIndex(source, parse.rows, schema);
@@ -267,9 +290,9 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   // Status 3 means the project count passed but the graph check, reported above, failed.
   if (settle('single-project', project) && project.status === 2) findings.push(projectFinding(index));
   if (settle('placement', placements)) attestation.placements = placementFindings(index, placements.stdout, findings, notEvaluated);
-  if (summary) checkSummary(summary, attestation);
+  if (summary) checkSummary(summary, attestation, unifiedName);
   const headerScan = scanHeader(header);
-  const strings = stringFindings(reports.strings, index, timeoutMs, findings);
+  const strings = stringFindings(reports.strings, index, timeoutMs, findings, unifiedName);
   for (const reason of strings?.reasons ?? []) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP strings', reason });
   const numbers = openNumbers(index);
   if (numbers) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: numbers });

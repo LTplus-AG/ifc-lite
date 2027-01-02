@@ -218,7 +218,18 @@ export const pack26De = {
   "measure.quantities.selectedPopulation": {"one": "{count} ausgewähltes Bauteil", "other": "{count} ausgewählte Bauteile"},
   "measure.quantities.coverageCounts": "{authored} angegebene Mengenzeilen; {volumes} nachgewiesene geschlossene Volumen; {areas} triangulierte Netzflächen",
   "measure.quantities.authoredIncomplete": "Einige angegebene Mengenzeilen decken nur einen Teil der Auswahl ab; die Anzahl der jeweils beitragenden Bauteile steht neben den Summen.",
-  "measure.quantities.noDensity": {"one": "{count} Bauteil hat keine angegebene Materialdichte, aus der sich eine Masse ableiten lässt.", "other": "{count} Bauteile haben keine angegebene Materialdichte, aus der sich Massen ableiten lassen."},
+  "measure.quantities.noDensity": {
+    one: "Für {count} Bauteil fehlt eine nutzbare Materialdichte zur Berechnung der Masse.",
+    other: "Für {count} Bauteile fehlt eine nutzbare Materialdichte zur Berechnung der Masse.",
+  },
+  "measure.quantities.densityIncomplete": {
+    one: "Für {count} Bauteil ist die Dichte nur teilweise bekannt. Die Masse lässt sich nicht berechnen.",
+    other: "Für {count} Bauteile ist die Dichte nur teilweise bekannt. Die Masse lässt sich nicht berechnen.",
+  },
+  "measure.quantities.densityUnitUnreadable": {
+    one: "Die Dichteeinheit ist bei {count} Bauteil unlesbar. Die Masse lässt sich nicht berechnen.",
+    other: "Die Dichteeinheit ist bei {count} Bauteilen unlesbar. Die Masse lässt sich nicht berechnen.",
+  },
   "measure.quantities.authoredHeading": "Im IFC angegebene Qto",
   "measure.quantities.computedHeading": "Aus Netz berechnet",
   "measure.quantities.nothingFound": "Für diese Auswahl sind weder angegebene Qto noch nachgewiesene geschlossene Netzvolumen oder triangulierte Netzflächen verfügbar.",

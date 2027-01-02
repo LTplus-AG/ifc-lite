@@ -38,7 +38,7 @@ import {
   parseComments,
   parseHeaderFiles,
 } from './reader-markup.js';
-import { parseViewpoints } from './reader-viewpoints.js';
+import { parseMarkupViewpoints, parseViewpoints } from './reader-viewpoints.js';
 import { isXsdInt } from './numeric.js';
 
 /**
@@ -285,6 +285,24 @@ async function readTopic(
 
   // Parse viewpoints
   const viewpoints = await parseViewpoints(zip, topicFolder, viewpointPaths, markupContent, budget, versionId, warn, topicEntries, usedEntries);
+
+  if (comments.some((comment) => comment.viewpointGuid !== undefined)) {
+    const knownViewpoints = new Set(viewpoints.map((viewpoint) => viewpoint.guid.toLowerCase()));
+    let declaredLoaded = false;
+    for (const comment of comments) {
+      if (!comment.viewpointGuid) continue;
+      const target = comment.viewpointGuid.toLowerCase();
+      if (knownViewpoints.has(target)) continue;
+      if (!declaredLoaded) {
+        declaredLoaded = true;
+        for (const decl of parseMarkupViewpoints(markupContent)) {
+          knownViewpoints.add(decl.guid.toLowerCase());
+        }
+        if (knownViewpoints.has(target)) continue;
+      }
+      warn(`Comment ${comment.guid} in ${topicFolder} references missing viewpoint ${comment.viewpointGuid}`);
+    }
+  }
 
   return {
     guid,

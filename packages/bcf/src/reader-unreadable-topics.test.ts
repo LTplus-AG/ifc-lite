@@ -172,3 +172,106 @@ describe('topic folder missing markup.bcf (#16140)', () => {
     expect(warnSpy.mock.calls.some((call) => call[0] === unwanted)).toBe(false);
   });
 });
+
+describe('comment referencing a missing viewpoint (#16140)', () => {
+  it('keeps the comment and original viewpointGuid while warning when the referenced viewpoint is neither loaded nor declared (#16140)', async () => {
+    const topicGuid = '11111111-1111-4111-8111-111111111111';
+    const commentGuid = 'cccccccc-1111-4111-8111-111111111111';
+    const missingVpGuid = 'EEEEEEEE-1111-4111-8111-111111111111';
+    const zip = new JSZip();
+    zip.file('bcf.version', VERSION_XML);
+    zip.file(`${topicGuid}/markup.bcf`, markupXml(topicGuid, 'Topic with dangling comment link', `
+  <Comment Guid="${commentGuid}">
+    <Date>2026-01-01T00:00:00Z</Date>
+    <Author>a@example.com</Author>
+    <Comment>Check deleted view</Comment>
+    <Viewpoint Guid="${missingVpGuid}"/>
+  </Comment>`));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings: Array<{ message: string; kind: 'skipped' | 'version' }> = [];
+    const project = await readBCF(await zip.generateAsync({ type: 'uint8array' }), {
+      onWarning: (message, kind) => warnings.push({ message, kind }),
+    });
+
+    const expected = `Comment ${commentGuid} in ${topicGuid} references missing viewpoint ${missingVpGuid}`;
+    const topic = project.topics.get(topicGuid);
+    expect(topic?.comments).toHaveLength(1);
+    expect(topic?.comments[0].comment).toBe('Check deleted view');
+    expect(topic?.comments[0].viewpointGuid).toBe(missingVpGuid);
+    expect(warnings).toEqual([{ message: expected, kind: 'skipped' }]);
+    expect(warnSpy).toHaveBeenCalledWith(expected);
+  });
+
+  it('stays silent when a comment points to a legal file-less <Viewpoints Guid="..."/> declaration (#16140)', async () => {
+    const topicGuid = '11111111-1111-4111-8111-111111111111';
+    const commentGuid = 'cccccccc-1111-4111-8111-111111111111';
+    const vpGuid = 'aaaaaaaa-1111-4111-8111-111111111111';
+    const zip = new JSZip();
+    zip.file('bcf.version', VERSION_XML);
+    zip.file(`${topicGuid}/markup.bcf`, markupXml(topicGuid, 'Topic with file-less viewpoint declaration', `
+  <Comment Guid="${commentGuid}">
+    <Date>2026-01-01T00:00:00Z</Date>
+    <Author>a@example.com</Author>
+    <Comment>Points to declared empty viewpoint</Comment>
+    <Viewpoint Guid="${vpGuid}"/>
+  </Comment>
+  <Viewpoints Guid="${vpGuid}"/>`));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings: Array<{ message: string; kind: 'skipped' | 'version' }> = [];
+    const project = await readBCF(await zip.generateAsync({ type: 'uint8array' }), {
+      onWarning: (message, kind) => warnings.push({ message, kind }),
+    });
+
+    const unwanted = `Comment ${commentGuid} in ${topicGuid} references missing viewpoint ${vpGuid}`;
+    expect(project.topics.get(topicGuid)?.comments[0].viewpointGuid).toBe(vpGuid);
+    expect(warnings.some((w) => w.message === unwanted)).toBe(false);
+    expect(warnSpy.mock.calls.some((call) => call[0] === unwanted)).toBe(false);
+  });
+
+  it('stays silent on upper/lower case GUID differences and preserves original GUIDs (#16140)', async () => {
+    const topicGuid = '11111111-1111-4111-8111-111111111111';
+    const cLoaded = 'cccccccc-1111-4111-8111-111111111111';
+    const cDeclared = 'dddddddd-1111-4111-8111-111111111111';
+    const loadedUpper = 'AAAAAAAA-1111-4111-8111-111111111111';
+    const loadedLower = loadedUpper.toLowerCase();
+    const declaredUpper = 'BBBBBBBB-1111-4111-8111-111111111111';
+    const declaredLower = declaredUpper.toLowerCase();
+    const zip = new JSZip();
+    zip.file('bcf.version', VERSION_XML);
+    zip.file(`${topicGuid}/markup.bcf`, markupXml(topicGuid, 'Topic with case-different GUIDs', `
+  <Comment Guid="${cLoaded}">
+    <Date>2026-01-01T00:00:00Z</Date>
+    <Author>a@example.com</Author>
+    <Comment>Links loaded viewpoint in lowercase</Comment>
+    <Viewpoint Guid="${loadedLower}"/>
+  </Comment>
+  <Comment Guid="${cDeclared}">
+    <Date>2026-01-02T00:00:00Z</Date>
+    <Author>a@example.com</Author>
+    <Comment>Links declared viewpoint in lowercase</Comment>
+    <Viewpoint Guid="${declaredLower}"/>
+  </Comment>
+  <Viewpoints Guid="${loadedUpper}">
+    <Viewpoint>viewpoint.bcfv</Viewpoint>
+  </Viewpoints>
+  <Viewpoints Guid="${declaredUpper}"/>`));
+    zip.file(`${topicGuid}/viewpoint.bcfv`, viewpointXml(loadedUpper));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings: Array<{ message: string; kind: 'skipped' | 'version' }> = [];
+    const project = await readBCF(await zip.generateAsync({ type: 'uint8array' }), {
+      onWarning: (message, kind) => warnings.push({ message, kind }),
+    });
+
+    const topic = project.topics.get(topicGuid);
+    expect(topic?.viewpoints[0].guid).toBe(loadedUpper);
+    expect(topic?.comments[0].viewpointGuid).toBe(loadedLower);
+    expect(topic?.comments[1].viewpointGuid).toBe(declaredLower);
+    const unwantedLoaded = `Comment ${cLoaded} in ${topicGuid} references missing viewpoint ${loadedLower}`;
+    const unwantedDeclared = `Comment ${cDeclared} in ${topicGuid} references missing viewpoint ${declaredLower}`;
+    expect(warnings.some((w) => w.message === unwantedLoaded || w.message === unwantedDeclared)).toBe(false);
+    expect(warnSpy.mock.calls.some((call) => call[0] === unwantedLoaded || call[0] === unwantedDeclared)).toBe(false);
+  });
+});

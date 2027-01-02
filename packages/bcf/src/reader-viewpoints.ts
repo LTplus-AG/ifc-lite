@@ -66,7 +66,7 @@ function resolveTopicRelative(
  * (BCF 3.0) declarations in document order, preserving snapshot-only entries
  * that omit `<Viewpoint>`.
  */
-function parseMarkupViewpoints(markupContent: string): MarkupViewpointDecl[] {
+export function parseMarkupViewpoints(markupContent: string): MarkupViewpointDecl[] {
   const raw: Array<{ pos: number; decl: MarkupViewpointDecl }> = [];
 
   for (const match of markupContent.matchAll(/<Viewpoints\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/Viewpoints>/g)) {

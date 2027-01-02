@@ -10,6 +10,7 @@ import { hostsOtherEntities } from './mesh-entity-hosting.js';
 import type { SceneGpuBatches } from './scene-gpu-batches.js';
 import { translateInstanceRecord } from './scene-instance-translation.js';
 import { refreshTexturedBounds } from './scene-model-translation.js';
+import { coldFlatBoundsOf, mergeOptionalBoxes, unionBox } from './released-entity-bounds.js';
 import { originPreservesTriangleTopology } from './scene-precision.js';
 import { hasRenderableTexture } from './scene-textured-upload.js';
 import { interleaveTexturedVertices } from './textured-vertices.js';
@@ -156,22 +157,27 @@ function translateFlatMeshesForEntity(scene: SceneEntityLayer, bridge: SceneEnti
 }
 
 /** Recompute an instanced entity's cached world AABB by unioning the transformed
- *  template AABB across its occurrences (using their CURRENT matrices). Used after
+ *  template points across its occurrences (using their CURRENT matrices). Used after
  *  a translate so bounds reflect the moved geometry. No-op for a non-instanced id. */
 export function recomputeInstancedBoundsIn(scene: SceneEntityLayer, expressId: number): void {
   const occurrences = scene.instancedEntityMap.get(expressId);
   if (!occurrences || occurrences.length === 0) return;
   scene.boundingBoxes.delete(expressId);
   scene.flatBoundsUnfolded.delete(expressId);
+  const foldNonWarmFlat = () => {
+    const flat = mergeOptionalBoxes(
+      scene.modelTranslations.releasedEntityBounds(expressId),
+      coldFlatBoundsOf(scene.buckets, scene.coldBuckets, expressId, (m) => scene.modelTranslations.get(m)),
+    );
+    if (!flat) return;
+    const existing = scene.boundingBoxes.get(expressId);
+    if (!existing && scene.meshDataMap.has(expressId)) scene.flatBoundsUnfolded.add(expressId);
+    scene.boundingBoxes.set(expressId, existing ? unionBox(existing, flat) : flat);
+  };
   for (const occ of occurrences) {
     const cpu = scene.instancedTemplateCpu[occ.templateIndex];
     if (!cpu) continue;
-    const dv = new DataView(cpu.instanceData);
-    const w = scene.unionInstancedWorldAabb(
-      expressId, dv, occ.byteOffset, cpu.canonicalAnchors,
-      cpu.localMin[0], cpu.localMin[1], cpu.localMin[2],
-      cpu.localMax[0], cpu.localMax[1], cpu.localMax[2],
-    );
+    const w = scene.unionInstancedWorldAabb(expressId, cpu, occ.byteOffset);
     // GROW the template's cull union so a moved occurrence (Exploded mode,
     // #1289) can't be frustum/contribution-culled by its pre-move bounds.
     // The pre-move region stays in the union — monotonic growth only ever
@@ -180,9 +186,12 @@ export function recomputeInstancedBoundsIn(scene: SceneEntityLayer, expressId: n
     const template = scene.instancedTemplates[occ.templateIndex];
     if (template) foldOccurrenceWorldBox(template, w);
   }
+  foldNonWarmFlat();
+  if (!scene.meshDataMap.has(expressId)) scene.flatBoundsUnfolded.delete(expressId);
   if (scene.instanceSuppression.has(expressId)) {
     scene.boundingBoxes.delete(expressId);
     scene.flatBoundsUnfolded.delete(expressId);
+    if (!scene.meshDataMap.has(expressId)) foldNonWarmFlat();
   }
 }
 

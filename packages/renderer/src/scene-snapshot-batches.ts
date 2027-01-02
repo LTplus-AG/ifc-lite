@@ -13,7 +13,7 @@ import { compactRow } from '@ifc-lite/geometry/compact';
 import type { BatchedMesh } from './types.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
-import { unionInstancedWorldAabb } from './scene-instance-bounds.js';
+import { instanceWorldBox } from './scene-instance-bounds.js';
 import type { RenderPipeline } from './pipeline.js';
 import { entityIdAnchor, pinBatchEntityIdAnchor } from './entity-color-table.js';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot, SceneSnapshotBatch, SceneSnapshotCompactPage } from './scene-snapshot.js';
@@ -288,18 +288,19 @@ export function filterVisibleSelectionBoxes(
   instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>,
   templates: readonly (InstancedTemplateGPU | undefined)[],
   cpuTemplates: readonly (InstancedTemplateCpu | undefined)[],
+  releasedFlat?: (id: number) => BoundingBox | undefined,
 ): Map<number, BoundingBox> {
   const out = new Map<number, BoundingBox>();
   for (const [eid, box] of boxes) {
     const occ = instancedEntityMap.get(eid);
     if (!occ || !occ.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1))) { out.set(eid, box); continue; }
-    const flatBox = worldAabbFromPieces(meshDataMap.get(eid), eid);
+    const flatBox = worldAabbFromPieces(meshDataMap.get(eid), eid) ?? releasedFlat?.(eid);
     if (flatBox) out.set(eid, flatBox);
     for (const o of occ) {
       if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
       const cpu = cpuTemplates[o.templateIndex];
       if (!cpu) continue;
-      unionInstancedWorldAabb(out, eid, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, cpu.localMin[0], cpu.localMin[1], cpu.localMin[2], cpu.localMax[0], cpu.localMax[1], cpu.localMax[2]);
+      instanceWorldBox(cpu, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, out, eid);
     }
   }
   return out;

@@ -122,7 +122,8 @@ export class SceneSnapshotLifecycle {
   }
   visibleSelectionBoxes(boxes: Map<number, BoundingBox>, meshDataMap: ReadonlyMap<number, MeshData[]>, instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>, templates: readonly (InstancedTemplateGPU | undefined)[], cpuTemplates: readonly (InstancedTemplateCpu | undefined)[]): Map<number, BoundingBox> {
     const hidden = this.directHiddenModelIndices();
-    return hidden ? filterVisibleSelectionBoxes(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates) : boxes;
+    return hidden ? filterVisibleSelectionBoxes(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates,
+      id => this.scene.modelTranslations.releasedEntityBounds(id, hidden)) : boxes;
   }
 
   /** Destroy a committed direct snapshot's GPU batches, compact pages, and (unless `keepInstanced`) instanced templates. */

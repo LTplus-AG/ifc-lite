@@ -206,6 +206,48 @@ export function removeMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEn
     }
   }
 
+  if (scene.coldBuckets.size > 0) {
+    for (const key of Array.from(scene.coldBuckets)) {
+      const bucket = scene.buckets.get(key);
+      if (!bucket?.coldMembers?.drop(expressId)) continue;
+      removedDedicated = true;
+      bumpPick = true;
+      bridge.markBucketDirty(scene, key);
+      if (bucket.coldMembers.ids.size === 0) {
+        delete bucket.coldMembers;
+        scene.coldBuckets.delete(key);
+        scene.residencyRestoreQueue.delete(key);
+        scene.subsetResidency.warmOnly.delete(key);
+        const shell = bucket.batchedMesh;
+        if (shell) {
+          scene.dropPartialCacheForBatch(shell);
+          scene.subsetResidency.parents.delete(shell);
+          scene.lastDrawnFrame.delete(shell.id);
+          const idx = scene.batchedMeshes.indexOf(shell);
+          if (idx >= 0) scene.batchedMeshes.splice(idx, 1);
+          bucket.batchedMesh = null;
+        }
+        const base = scene.baseColorKey(key);
+        if (scene.activeBucketKey.get(base) === key) scene.activeBucketKey.delete(base);
+        scene.buckets.delete(key);
+      } else if (bucket.batchedMesh) {
+        const shell = bucket.batchedMesh;
+        if (shell.expressIds.includes(expressId)) {
+          const prevLen = shell.expressIds.length;
+          const keepIdx: number[] = [];
+          for (let i = 0; i < prevLen; i++) {
+            if (shell.expressIds[i] !== expressId) keepIdx.push(i);
+          }
+          shell.expressIds = keepIdx.map((i) => shell.expressIds[i]);
+          if (shell.modelIndices && shell.modelIndices.length === prevLen) {
+            shell.modelIndices = keepIdx.map((i) => shell.modelIndices![i]);
+          }
+          if (shell.entryRevision !== undefined) shell.entryRevision++;
+        }
+      }
+    }
+  }
+
   scene.boundingBoxes.delete(expressId);
   scene.flatBoundsUnfolded.delete(expressId);
 

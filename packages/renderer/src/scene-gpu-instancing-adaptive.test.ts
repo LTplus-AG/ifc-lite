@@ -688,3 +688,20 @@ describe('GPU instance pool sizing', () => {
     assert.ok(Math.abs(view.getFloat32(8, true) - -1) < 1e-5, 'rotated column 0 z must be ~-1');
   });
 });
+
+it('pool migration cannot union a loose culling box back into the exact entity box (#16115)', async () => {
+  const scene = new Scene(), { device: d } = device();
+  const turned = shard(1, 1), c = Math.SQRT1_2;
+  turned.instances[0].transform.set([c,-c,0,0, c,c,0,0, 0,0,1,0, 0,0,0,1]);
+  scene.setGpuInstancing(true, 2);
+  scene.addInstancedShard(d, turned);
+  assert.equal(scene.getGpuInstancePool(), null);
+  scene.addInstancedShard(d, shard(2, 2));
+  const pool = scene.getGpuInstancePool();
+  assert.ok(pool);
+  scene.releaseGeometryData();
+  assert.ok(await pool.validationDone);
+  assert.ok(Math.abs(scene.getEntityBoundingBox(1)!.min.z + c) < .001);
+  scene.setModelRotation(0, -.2, [0, 0, 0]);
+  assert.ok(Math.abs(scene.getEntityBoundingBox(1)!.min.z + Math.cos(Math.PI / 4 - .2)) < .001);
+});

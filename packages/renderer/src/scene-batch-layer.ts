@@ -127,7 +127,7 @@ export abstract class SceneBatchLayer extends SceneAppearanceLayer {
         }
         for (const mesh of renderable) this.streamingFragmentIndexBudget -= mesh.indices.length;
       }
-      if (!retainStreamingGeometry) { unionEntityWorldBounds(this.boundingBoxes, meshDataArray); this.modelTranslations.unionReleasedEntityBounds(meshDataArray); } // after its fragments: a throw leaves no bounds
+      if (!retainStreamingGeometry) { unionEntityWorldBounds(this.boundingBoxes, meshDataArray, this.meshDataMap, this.coldBuckets, this.flatBoundsUnfolded); this.modelTranslations.unionReleasedEntityBounds(meshDataArray); } // after its fragments: a throw leaves no bounds
       if (!sourceCounted) { this.triangleCounts.noteSources(meshDataArray); this.geometryChanges.changed(); }
       return;
     }

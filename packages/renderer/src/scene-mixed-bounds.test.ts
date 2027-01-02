@@ -342,3 +342,277 @@ describe('mixed plain + repeated entity bounding boxes (#15027)', () => {
     assert.equal(box.max.x, 21, 'other entity vertices at x=[100..101] excluded');
   });
 });
+
+function rotatedTriangleShard(expressId: number): DecodedInstancedShard {
+  const c = Math.SQRT1_2;
+  return {
+    templates: [{
+      positions: Float32Array.of(0, 0, 0, 2, 0, 0, 0, 1, 0),
+      normals: new Float32Array(9),
+      indices: Uint32Array.of(0, 1, 2),
+      origin: [0, 0, 0],
+    }],
+    instances: [{
+      entityId: expressId,
+      templateIndex: 0,
+      color: [1, 1, 1, 1],
+      transform: Float32Array.of(c, -c, 0, 0, c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
+    }],
+    carriesItemIds: false,
+  };
+}
+
+it('keeps tight repeated faces beside released plain geometry after ephemeral completion (#16115)', () => {
+  const { device, pipeline } = fakeGpu();
+  const scene = new Scene(undefined, () => true);
+  scene.setEphemeralStreamingMode(true);
+  scene.queueMeshes([plainMesh(ENTITY_ID, 20)]);
+  scene.flushPending(device, pipeline, 1000);
+  scene.addInstancedShard(device, rotatedTriangleShard(ENTITY_ID));
+  scene.finishEphemeralStreaming();
+  assert.ok(scene.isGeometryDataReleased());
+  const box = scene.getEntityBoundingBox(ENTITY_ID)!;
+  assert.equal(box.max.x, 21);
+  assert.ok(Math.abs(box.min.z + Math.SQRT2) < .001);
+});
+
+it('preserves another model\'s rotated instances when moving a flat-only owner (resident and released, #16115)', () => {
+  for (const released of [false, true]) {
+    const { device } = fakeGpu();
+    const scene = new Scene(undefined, () => true);
+    scene.addMeshData({ ...plainMesh(ENTITY_ID, 20), modelIndex: 1 });
+    scene.addInstancedShard(device, rotatedTriangleShard(ENTITY_ID), 2);
+    if (released) scene.releaseGeometryData();
+
+    assert.equal(scene.setModelTranslation(1, [10, 0, 0]), true);
+    const moved = scene.getEntityBoundingBox(ENTITY_ID)!;
+    assert.ok(moved, `released=${released}: bounds present after moving flat owner`);
+    assert.ok(Math.abs(moved.min.x + Math.SQRT1_2) < 0.001, `released=${released}: min.x preserves model 2 rotated instance`);
+    assert.equal(moved.max.x, 31, `released=${released}: max.x reflects model 1 translation`);
+    assert.ok(Math.abs(moved.min.z + Math.SQRT2) < 0.001, `released=${released}: min.z stays tight to model 2 rotated instance`);
+
+    assert.equal(scene.setModelTranslation(1, [50, 0, 0]), true);
+    const movedAgain = scene.getEntityBoundingBox(ENTITY_ID)!;
+    assert.ok(movedAgain);
+    assert.ok(Math.abs(movedAgain.min.x + Math.SQRT1_2) < 0.001);
+    assert.equal(movedAgain.max.x, 71);
+    assert.ok(Math.abs(movedAgain.min.z + Math.SQRT2) < 0.001);
+  }
+});
+
+it('does not reintroduce a suppressed instance when moving a flat-only or instanced owner (#16115)', () => {
+  const { device } = fakeGpu();
+  const scene = new Scene(undefined, () => true);
+  scene.addMeshData({ ...plainMesh(ENTITY_ID, 20), modelIndex: 1 });
+  scene.addInstancedShard(device, rotatedTriangleShard(ENTITY_ID), 2);
+
+  const lease = scene.retainInstancedOccurrence(ENTITY_ID, 2);
+  lease.setSuppressed(true);
+  const before = scene.getEntityBoundingBox(ENTITY_ID);
+  assert.ok(before);
+  assert.equal(before.min.x, 20);
+  assert.equal(before.max.x, 21);
+
+  assert.equal(scene.setModelTranslation(1, [10, 0, 0]), true);
+  const afterFlatMove = scene.getEntityBoundingBox(ENTITY_ID);
+  assert.ok(afterFlatMove);
+  assert.equal(afterFlatMove.min.x, 30, 'suppressed model-2 occurrence must not extend min.x to ~-0.707');
+  assert.equal(afterFlatMove.max.x, 31);
+
+  // Moving the suppressed instance's own model still updates template culling bounds without polluting entity bounds.
+  assert.equal(scene.setModelTranslation(2, [100, 0, 0]), true);
+  const afterInstMove = scene.getEntityBoundingBox(ENTITY_ID);
+  assert.ok(afterInstMove);
+  assert.equal(afterInstMove.min.x, 30);
+  assert.equal(afterInstMove.max.x, 31);
+  const template = scene.getInstancedTemplates()[0];
+  assert.ok(template?.bounds, 'template culling bounds remain updated while suppressed');
+  assert.ok(template.bounds.min[0] > 98 && template.bounds.max[0] > 101);
+
+  lease.release();
+  const restored = scene.getEntityBoundingBox(ENTITY_ID);
+  assert.ok(restored);
+  assert.equal(restored.min.x, 30);
+  assert.ok(Math.abs(restored.max.x - (100 + Math.SQRT2)) < 0.001);
+  assert.ok(Math.abs(restored.min.z + Math.SQRT2) < 0.001);
+});
+
+it('preserves retained flat bounds when translating an instance after release (#16115)', () => {
+  const { device } = fakeGpu();
+  const scene = new Scene(undefined, () => true);
+  scene.addMeshData(plainMesh(ENTITY_ID, 20));
+  scene.addInstancedShard(device, rotatedTriangleShard(ENTITY_ID), 0);
+  scene.releaseGeometryData();
+  assert.ok(scene.isGeometryDataReleased());
+
+  assert.equal(scene.translateInstancedEntity(ENTITY_ID, [0, 5, 0]), true);
+  const moved = scene.getEntityBoundingBox(ENTITY_ID)!;
+  assert.ok(moved, 'bounds present after post-release instance translate');
+  assert.ok(Math.abs(moved.min.x + Math.SQRT1_2) < 0.001, 'min.x includes rotated instance');
+  assert.equal(moved.max.x, 21, 'max.x preserves retained flat bounds');
+  assert.equal(moved.min.y, 0, 'min.y preserves retained flat bounds');
+  assert.equal(moved.max.y, 5, 'max.y reflects translated instance');
+  assert.ok(Math.abs(moved.min.z + Math.SQRT2) < 0.001, 'min.z stays tight to rotated instance');
+
+  assert.equal(scene.translateInstancedEntity(ENTITY_ID, [0, 5, 0]), true);
+  const movedAgain = scene.getEntityBoundingBox(ENTITY_ID)!;
+  assert.ok(movedAgain);
+  assert.equal(movedAgain.max.x, 21);
+  assert.equal(movedAgain.min.y, 0);
+  assert.equal(movedAgain.max.y, 10);
+  assert.ok(Math.abs(movedAgain.min.z + Math.SQRT2) < 0.001);
+});
+
+function colorMergedMesh(
+  primaryId: number,
+  primaryX: number,
+  secondaryId: number,
+  secondaryX: number,
+  modelIndex = 0,
+): MeshData {
+  const aPos = boxPositions(primaryX);
+  const bPos = boxPositions(secondaryX);
+  const positions = new Float32Array(aPos.length + bPos.length);
+  positions.set(aPos, 0);
+  positions.set(bPos, aPos.length);
+  const normals = new Float32Array(positions.length).fill(Math.SQRT1_2);
+  const indices = new Uint32Array(BOX_INDICES.length * 2);
+  indices.set(BOX_INDICES, 0);
+  for (let i = 0; i < BOX_INDICES.length; i++) indices[BOX_INDICES.length + i] = BOX_INDICES[i] + 8;
+  const entityIds = new Uint32Array(16);
+  entityIds.fill(primaryId, 0, 8);
+  entityIds.fill(secondaryId, 8, 16);
+  return {
+    expressId: primaryId,
+    ifcType: 'IfcWall',
+    modelIndex,
+    color: [1, 0, 0, 1],
+    positions,
+    normals,
+    indices,
+    entityIds,
+  };
+}
+
+it('scopes color-merged ephemeral meshes by per-vertex entityIds across completion, translation, unsuppression, and removal (#16115)', () => {
+  const PRIMARY_ID = 99;
+  const SECONDARY_ID = 42;
+  const { device, pipeline } = fakeGpu();
+  const scene = new Scene(undefined, () => true);
+
+  // Resident [20, 21] + suppressed rotated instance for 42, kept unwarmed before ephemeral streaming.
+  scene.addMeshData({ ...plainMesh(SECONDARY_ID, 20), modelIndex: 0 });
+  scene.addInstancedShard(device, rotatedTriangleShard(SECONDARY_ID), 0);
+  const lease = scene.retainInstancedOccurrence(SECONDARY_ID, 0);
+  lease.setSuppressed(true);
+
+  // Stream a color-merged ephemeral mesh: primary 99 at [0, 1], secondary 42 at [100, 101].
+  scene.setEphemeralStreamingMode(true);
+  scene.queueMeshes([colorMergedMesh(PRIMARY_ID, 0, SECONDARY_ID, 100, 0)]);
+  scene.flushPending(device, pipeline, 1000);
+  scene.finishEphemeralStreaming();
+  assert.equal(scene.isGeometryDataReleased(), true);
+
+  const after42 = scene.getEntityBoundingBox(SECONDARY_ID);
+  assert.ok(after42, 'secondary owner retains union of resident and color-merged ephemeral vertices');
+  assert.equal(after42.min.x, 20, 'suppressed instance stays excluded after ephemeral completion');
+  assert.equal(after42.max.x, 101, 'secondary owner includes color-merged ephemeral vertices at [100, 101]');
+  const cached42 = scene.boundingBoxes.get(SECONDARY_ID);
+  assert.ok(cached42);
+  assert.equal(cached42.min.x, 20);
+  assert.equal(cached42.max.x, 101);
+
+  const after99 = scene.getEntityBoundingBox(PRIMARY_ID);
+  assert.ok(after99, 'primary owner retains its own color-merged vertices');
+  assert.equal(after99.min.x, 0);
+  assert.equal(after99.max.x, 1, 'primary owner excludes secondary vertices at [100, 101]');
+
+  // Translating model 0 moves both 42 and 99 independently without leaking between owners or waking the suppressed instance.
+  assert.equal(scene.setModelTranslation(0, [10, 0, 0]), true);
+  const moved42 = scene.getEntityBoundingBox(SECONDARY_ID);
+  assert.ok(moved42);
+  assert.equal(moved42.min.x, 30);
+  assert.equal(moved42.max.x, 111);
+  const moved99 = scene.getEntityBoundingBox(PRIMARY_ID);
+  assert.ok(moved99);
+  assert.equal(moved99.min.x, 10);
+  assert.equal(moved99.max.x, 11);
+
+  // Unsuppressing restores the translated rotated instance alongside [30, 111] while keeping 99 at [10, 11].
+  lease.release();
+  const unsuppressed42 = scene.getEntityBoundingBox(SECONDARY_ID);
+  assert.ok(unsuppressed42);
+  assert.ok(Math.abs(unsuppressed42.min.x - (10 - Math.SQRT1_2)) < 0.001, 'unsuppressed instance min.x restored');
+  assert.equal(unsuppressed42.max.x, 111, 'color-merged ephemeral max.x survives unsuppression');
+  assert.ok(Math.abs(unsuppressed42.min.z + Math.SQRT2) < 0.001, 'unsuppressed rotated min.z stays tight');
+  const afterUnsuppress99 = scene.getEntityBoundingBox(PRIMARY_ID);
+  assert.ok(afterUnsuppress99);
+  assert.equal(afterUnsuppress99.min.x, 10);
+  assert.equal(afterUnsuppress99.max.x, 11);
+
+  // Removing primary owner 99 drops only 99; 42 stays intact across further translation.
+  scene.removeMeshesForEntity(PRIMARY_ID);
+  assert.equal(scene.getEntityBoundingBox(PRIMARY_ID), null);
+  assert.equal(scene.setModelTranslation(0, [25, 0, 0]), true);
+  assert.equal(scene.getEntityBoundingBox(PRIMARY_ID), null, 'removed primary owner is not resurrected by translation');
+  const final42 = scene.getEntityBoundingBox(SECONDARY_ID);
+  assert.ok(final42);
+  assert.ok(Math.abs(final42.min.x - (25 - Math.SQRT1_2)) < 0.001);
+  assert.equal(final42.max.x, 126);
+});
+
+it('tracks cross-model color-merged ephemeral bounds per model and keeps primary owner across secondary removal (#16115)', () => {
+  const PRIMARY_ID = 99;
+  const SECONDARY_ID = 42;
+  const { device, pipeline } = fakeGpu();
+  const scene = new Scene(undefined, () => true);
+
+  scene.addMeshData({ ...plainMesh(SECONDARY_ID, 20), modelIndex: 1 });
+  scene.addInstancedShard(device, rotatedTriangleShard(SECONDARY_ID), 2);
+  const lease = scene.retainInstancedOccurrence(SECONDARY_ID, 2);
+  lease.setSuppressed(true);
+
+  scene.setEphemeralStreamingMode(true);
+  scene.queueMeshes([colorMergedMesh(PRIMARY_ID, 0, SECONDARY_ID, 100, 3)]);
+  scene.flushPending(device, pipeline, 1000);
+  scene.finishEphemeralStreaming();
+
+  const after42 = scene.getEntityBoundingBox(SECONDARY_ID);
+  assert.ok(after42);
+  assert.equal(after42.min.x, 20);
+  assert.equal(after42.max.x, 101);
+  const after99 = scene.getEntityBoundingBox(PRIMARY_ID);
+  assert.ok(after99);
+  assert.equal(after99.min.x, 0);
+  assert.equal(after99.max.x, 1);
+
+  // Moving only the color-merged ephemeral model shifts 99 and 42's [100, 101] piece while keeping model 1's [20, 21] fixed.
+  assert.equal(scene.setModelTranslation(3, [50, 0, 0]), true);
+  const moved42 = scene.getEntityBoundingBox(SECONDARY_ID);
+  assert.ok(moved42);
+  assert.equal(moved42.min.x, 20);
+  assert.equal(moved42.max.x, 151);
+  const moved99 = scene.getEntityBoundingBox(PRIMARY_ID);
+  assert.ok(moved99);
+  assert.equal(moved99.min.x, 50);
+  assert.equal(moved99.max.x, 51);
+
+  // Moving model 2 and unsuppressing restores the moved rotated instance alongside [20, 151].
+  assert.equal(scene.setModelTranslation(2, [-5, 0, 0]), true);
+  lease.release();
+  const unsuppressed42 = scene.getEntityBoundingBox(SECONDARY_ID);
+  assert.ok(unsuppressed42);
+  assert.ok(Math.abs(unsuppressed42.min.x - (-5 - Math.SQRT1_2)) < 0.001);
+  assert.equal(unsuppressed42.max.x, 151);
+  assert.ok(Math.abs(unsuppressed42.min.z + Math.SQRT2) < 0.001);
+
+  // Removing secondary owner 42 leaves primary owner 99 intact across subsequent model translation.
+  scene.removeMeshesForEntity(SECONDARY_ID);
+  assert.equal(scene.getEntityBoundingBox(SECONDARY_ID), null);
+  assert.equal(scene.setModelTranslation(3, [70, 0, 0]), true);
+  assert.equal(scene.getEntityBoundingBox(SECONDARY_ID), null);
+  const final99 = scene.getEntityBoundingBox(PRIMARY_ID);
+  assert.ok(final99);
+  assert.equal(final99.min.x, 70);
+  assert.equal(final99.max.x, 71);
+});

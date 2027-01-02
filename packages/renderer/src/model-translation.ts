@@ -11,7 +11,7 @@ import type { BoundingBox } from './scene-raycaster.js';
 import { InstancePlacements, yawEqual, type ModelYaw } from './instance-placement.js';
 import type { InstanceFrame, InstanceSource, LocalBox } from './instance-frame.js';
 import { followSourceGeometry, MeshPlacementCache } from './mesh-placement-cache.js';
-import { worldAabbFromPieces } from './scene-geometry.js'; import { unionBox } from './released-entity-bounds.js';
+import { worldAabbFromPieces } from './scene-geometry.js'; import { forEachMeshEntityWorldAabb, unionBox } from './released-entity-bounds.js';
 
 type Offset = readonly [number, number, number];
 type Bounds = { min: [number, number, number]; max: [number, number, number] };
@@ -205,16 +205,29 @@ export class ModelTranslations {
       }
       const bounds = new Map<number, BoundingBox>();
       for (const [index, group] of groups) { const box = worldAabbFromPieces(group, id); if (box) bounds.set(index, box); }
-      this.releasedEntities.set(id, bounds);
+      if (bounds.size > 0) this.unionReleasedSourceBounds(id, bounds);
+    }
+  }
+
+  /** Merge pre-translation source bounds per model into retained released bounds (e.g. cold buckets at CPU release). */
+  unionReleasedSourceBounds(id: number, byModel: ReadonlyMap<number, BoundingBox>): void {
+    let groups = this.releasedEntities.get(id);
+    if (!groups) this.releasedEntities.set(id, groups = new Map());
+    for (const [index, box] of byModel) {
+      const prior = groups.get(index);
+      groups.set(index, prior ? unionBox(prior, box) : box);
     }
   }
 
   /** `retainEntityBounds`, grown batch by batch for ephemeral replay (#10264). */
   unionReleasedEntityBounds(meshes: readonly MeshData[]): void {
     for (const mesh of meshes) {
-      const source = this.sourceMesh(mesh), index = source.modelIndex ?? 0, box = worldAabbFromPieces([source]);
-      const groups = this.releasedEntities.get(mesh.expressId) ?? new Map<number, BoundingBox>(), prior = groups.get(index);
-      if (box) { groups.set(index, prior ? unionBox(prior, box) : box); this.releasedEntities.set(mesh.expressId, groups); }
+      const source = this.sourceMesh(mesh), index = source.modelIndex ?? 0;
+      forEachMeshEntityWorldAabb(source, (eid, box) => {
+        const groups = this.releasedEntities.get(eid) ?? new Map<number, BoundingBox>(), prior = groups.get(index);
+        groups.set(index, prior ? unionBox(prior, box) : box);
+        this.releasedEntities.set(eid, groups);
+      });
     }
   }
 
@@ -222,9 +235,12 @@ export class ModelTranslations {
     return [...this.releasedEntities].filter(([, groups]) => groups.has(modelIndex)).map(([id]) => id);
   }
 
-  releasedEntityBounds(id: number): BoundingBox | undefined {
+  releasedEntityBounds(id: number, hiddenModels?: ReadonlySet<number>): BoundingBox | undefined {
+    const groups = this.releasedEntities.get(id);
+    if (!groups) return undefined;
     const result: BoundingBox = { min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } };
-    for (const [index, box] of this.releasedEntities.get(id) ?? []) {
+    for (const [index, box] of groups) {
+      if (hiddenModels?.has(index)) continue;
       const delta = this.get(index);
       for (const [axis, i] of [['x', 0], ['y', 1], ['z', 2]] as const) {
         result.min[axis] = Math.min(result.min[axis], box.min[axis] + delta[i]);

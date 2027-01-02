@@ -20,6 +20,7 @@ import { GpuInstancePool, occurrenceSphereRadius } from './gpu-instance-pool.js'
 import { destroyTemplateBuffer, poolStandInBuffer, poolStandInDeltas, sameArray } from './gpu-instance-groups.js';
 import { POOL_STATE_HOVER, POOL_STATE_ISOLATED, POOL_STATE_USER_HIDDEN } from './gpu-instance-cull.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
+import { instanceWorldBox } from './scene-instance-bounds.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 import { restoreInstancedAppearance, type SceneRecoveryHost } from './scene-device-recovery.js';
 import { runConfirmedPoolFallback, type InstanceUploadHost } from './scene-instance-upload.js';
@@ -345,7 +346,7 @@ export class SceneInstancePool {
 }
 
 /** The Scene state engaging the pool mid-load touches. */
-export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'instanceSuppression' | 'unionInstancedWorldAabb' | 'writeInstanceFlags'
+export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'instanceSuppression' | 'writeInstanceFlags'
   | 'writeInstanceColor' | 'writeOriginalInstanceColors' | 'instancedGhosted' | 'instancedDevice' | 'refreshLiveInstancedTemplates'> & {
   keyedInstancing: { seal(host: InstanceUploadHost): void };
   instancedHidden: Set<number>;
@@ -371,7 +372,7 @@ export function engageGpuInstancePool(host: PoolEngageHost, device: GPUDevice, u
     if (!c || host.instanceSuppression.has(eid) || !Number.isFinite(c.localMin[0])) return null;
     let view = views.get(loc.templateIndex);
     if (!view) views.set(loc.templateIndex, view = new DataView(c.instanceData));
-    return host.unionInstancedWorldAabb(eid, view, loc.byteOffset, c.canonicalAnchors, ...c.localMin, ...c.localMax); // already in the id's box: the union is a no-op
+    return instanceWorldBox(c, view, loc.byteOffset, c.canonicalAnchors);
   });
   if (upcoming > 0) host.instancePool.pool?.ensureCapacity(host.instancePool.allocatedOccurrences + upcoming);
   host.instancedHidden = new Set();

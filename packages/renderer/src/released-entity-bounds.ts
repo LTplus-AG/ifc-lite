@@ -7,17 +7,73 @@ import type { BoundingBox } from './scene-raycaster.js';
 import { worldAabbFromPieces } from './scene-geometry.js';
 
 /**
+ * Visit each entity's world-space AABB within `mesh`. Color-merged meshes carry
+ * per-vertex `entityIds`, so vertices are grouped by owner in one pass; single-
+ * owner meshes fall back to `worldAabbFromPieces([mesh])` under `mesh.expressId`
+ * (keeping compact pieces undecoded).
+ */
+export function forEachMeshEntityWorldAabb(
+  mesh: MeshData,
+  visit: (expressId: number, box: BoundingBox) => void,
+): void {
+  const ids = mesh.entityIds;
+  if (!ids || ids.length === 0) {
+    const box = worldAabbFromPieces([mesh]);
+    if (box) visit(mesh.expressId, box);
+    return;
+  }
+  const positions = mesh.positions;
+  const ox = mesh.origin ? mesh.origin[0] : 0;
+  const oy = mesh.origin ? mesh.origin[1] : 0;
+  const oz = mesh.origin ? mesh.origin[2] : 0;
+  const vertexCount = Math.min(ids.length, Math.floor(positions.length / 3));
+  const boxes = new Map<number, BoundingBox>();
+  let lastEid = -1;
+  let lastBox: BoundingBox | undefined;
+  for (let v = 0, i = 0; v < vertexCount; v++, i += 3) {
+    const x = positions[i] + ox;
+    const y = positions[i + 1] + oy;
+    const z = positions[i + 2] + oz;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    const eid = ids[v];
+    let box = eid === lastEid ? lastBox : boxes.get(eid);
+    if (!box) {
+      box = { min: { x, y, z }, max: { x, y, z } };
+      boxes.set(eid, box);
+    } else {
+      if (x < box.min.x) box.min.x = x;
+      if (y < box.min.y) box.min.y = y;
+      if (z < box.min.z) box.min.z = z;
+      if (x > box.max.x) box.max.x = x;
+      if (y > box.max.y) box.max.y = y;
+      if (z > box.max.z) box.max.z = z;
+    }
+    lastEid = eid;
+    lastBox = box;
+  }
+  for (const [eid, box] of boxes) visit(eid, box);
+}
+
+/**
  * Grow each entity's cached world box by these (placed) meshes. Ephemeral
  * streaming (#10264 released-geometry replay) keeps no CPU pieces to derive
  * boxes from at finish, and one entity's pieces can span several batches, so
  * boxes are unioned as the batches pass instead of computed once.
  */
-export function unionEntityWorldBounds(cache: Map<number, BoundingBox>, meshes: readonly MeshData[]): void {
+export function unionEntityWorldBounds(
+  cache: Map<number, BoundingBox>,
+  meshes: readonly MeshData[],
+  meshDataMap?: ReadonlyMap<number, unknown>,
+  coldBuckets?: ReadonlySet<string>,
+  unfolded?: Set<number>,
+): void {
+  const hasCold = (coldBuckets?.size ?? 0) > 0;
   for (const mesh of meshes) {
-    const box = worldAabbFromPieces([mesh]);
-    if (!box) continue;
-    const prior = cache.get(mesh.expressId);
-    cache.set(mesh.expressId, prior ? unionBox(prior, box) : box);
+    forEachMeshEntityWorldAabb(mesh, (eid, box) => {
+      const prior = cache.get(eid);
+      if (!prior && (hasCold || meshDataMap?.has(eid))) unfolded?.add(eid);
+      cache.set(eid, prior ? unionBox(prior, box) : box);
+    });
   }
 }
 
@@ -26,4 +82,105 @@ export function unionBox(a: BoundingBox, b: BoundingBox): BoundingBox {
     min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
     max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
   };
+}
+
+export interface ColdBoundsBucket {
+  readonly coldMembers?: {
+    readonly ids: ReadonlySet<number>;
+    worldBoundsOf(id: number, offsetOf: (modelIndex: number) => readonly [number, number, number]): BoundingBox | null;
+    hasModel?(id: number, modelIndex: number): boolean;
+    sourceBoundsEntries?(): Iterable<[number, ReadonlyMap<number, BoundingBox>]>;
+  };
+}
+
+/** Merge two optional bounding boxes. */
+export function mergeOptionalBoxes(a: BoundingBox | null | undefined, b: BoundingBox | null | undefined): BoundingBox | null {
+  if (a && b) return unionBox(a, b);
+  return a ?? b ?? null;
+}
+
+/** Placed world AABB across all cold buckets for `id`, or `null` when none hold it. */
+export function coldFlatBoundsOf(
+  buckets: ReadonlyMap<string, ColdBoundsBucket>,
+  coldBuckets: ReadonlySet<string>,
+  id: number,
+  offsetOf: (modelIndex: number) => readonly [number, number, number],
+): BoundingBox | null {
+  if (coldBuckets.size === 0) return null;
+  let merged: BoundingBox | null = null;
+  for (const key of coldBuckets) {
+    const box = buckets.get(key)?.coldMembers?.worldBoundsOf(id, offsetOf);
+    if (box) merged = merged ? unionBox(merged, box) : box;
+  }
+  return merged;
+}
+
+/** Express ids holding cold flat pieces owned by `modelIndex`. */
+export function coldFlatEntityIds(
+  buckets: ReadonlyMap<string, ColdBoundsBucket>,
+  coldBuckets: ReadonlySet<string>,
+  modelIndex: number,
+): number[] {
+  if (coldBuckets.size === 0) return [];
+  const ids: number[] = [];
+  for (const key of coldBuckets) {
+    const members = buckets.get(key)?.coldMembers;
+    if (!members?.hasModel) continue;
+    for (const eid of members.ids) {
+      if (members.hasModel(eid, modelIndex)) ids.push(eid);
+    }
+  }
+  return ids;
+}
+
+/** Preserve cold flat source bounds into released-entity tracking and fold placed boxes into `bounds` before CPU release. */
+export function retainColdFlatBounds(
+  buckets: ReadonlyMap<string, ColdBoundsBucket>,
+  coldBuckets: ReadonlySet<string>,
+  bounds: Pick<Map<number, BoundingBox>, 'get' | 'set'>,
+  translations: {
+    get(modelIndex?: number): readonly [number, number, number];
+    unionReleasedSourceBounds(id: number, byModel: ReadonlyMap<number, BoundingBox>): void;
+  },
+): void {
+  if (coldBuckets.size === 0) return;
+  const offsetOf = (m: number) => translations.get(m);
+  for (const key of coldBuckets) {
+    const members = buckets.get(key)?.coldMembers;
+    if (!members) continue;
+    if (members.sourceBoundsEntries) {
+      for (const [eid, byModel] of members.sourceBoundsEntries()) {
+        translations.unionReleasedSourceBounds(eid, byModel);
+      }
+    }
+    for (const eid of members.ids) {
+      const box = members.worldBoundsOf(eid, offsetOf);
+      if (!box) continue;
+      const existing = bounds.get(eid);
+      bounds.set(eid, existing ? unionBox(existing, box) : box);
+    }
+  }
+}
+
+/** Fold every cold bucket's placed flat bounds into `bounds` for non-suppressed instanced entities. */
+export function restoreColdInstancedFlatBounds(
+  buckets: ReadonlyMap<string, ColdBoundsBucket>,
+  coldBuckets: ReadonlySet<string>,
+  instanced: ReadonlyMap<number, unknown>,
+  suppressed: { has(id: number): boolean },
+  bounds: Pick<Map<number, BoundingBox>, 'get' | 'set'>,
+  offsetOf: (modelIndex: number) => readonly [number, number, number],
+): void {
+  if (coldBuckets.size === 0) return;
+  for (const key of coldBuckets) {
+    const members = buckets.get(key)?.coldMembers;
+    if (!members) continue;
+    for (const eid of members.ids) {
+      if (!instanced.has(eid) || suppressed.has(eid)) continue;
+      const box = members.worldBoundsOf(eid, offsetOf);
+      if (!box) continue;
+      const existing = bounds.get(eid);
+      bounds.set(eid, existing ? unionBox(existing, box) : box);
+    }
+  }
 }

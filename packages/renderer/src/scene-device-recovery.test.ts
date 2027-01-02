@@ -57,14 +57,21 @@ function batch(id: number): BatchedMesh & { vertexBuffer: FakeBuffer; indexBuffe
   } as unknown as BatchedMesh & { vertexBuffer: FakeBuffer; indexBuffer: FakeBuffer };
 }
 
-function triangle(id: number): MeshData {
+function triangle(id: number, x = 0): MeshData {
   return {
     expressId: id,
-    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    positions: new Float32Array([x, 0, 0, x + 1, 0, 0, x, 1, 0]),
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
     indices: new Uint32Array([0, 1, 2]),
     color: [0.2, 0.3, 0.4, 1],
   };
+}
+
+function testPipeline(): RenderPipeline {
+  return {
+    getUniformBufferSize: () => 256,
+    getBindGroupLayout: () => ({}),
+  } as unknown as RenderPipeline;
 }
 
 function shard(): DecodedInstancedShard {
@@ -470,6 +477,427 @@ describe('Scene device recovery (#4885)', () => {
 
     assert.deepStrictEqual(color, [0, 1, 0, 0.5]);
     assert.deepStrictEqual(scene['instancedOverrideColors']?.get(42), [0, 1, 0, 0.5]);
+  });
+
+  it('does not retain stale warmed bounds when a model translates while GPU resources are discarded (#16115)', () => {
+    const scene = new Scene(), first = device();
+    scene.addInstancedShard(first.gpu, shard(), 9);
+    const before = scene.getEntityBoundingBox(42);
+    assert.ok(before);
+    assert.strictEqual(before.min.x, 2);
+    assert.strictEqual(before.max.x, 3);
+
+    scene.discardGpuResourcesForRecovery();
+    assert.strictEqual(scene.setModelTranslation(9, [100, 0, 0]), true);
+    scene.restoreGpuResourcesAfterRecovery(device().gpu, {} as RenderPipeline);
+
+    const after = scene.getEntityBoundingBox(42);
+    assert.ok(after);
+    assert.strictEqual(after.min.x, 102);
+    assert.strictEqual(after.max.x, 103);
+
+    // Also verify a mixed flat+instanced entity drops stale pre-recovery extent while preserving its flat part.
+    const mixed = new Scene();
+    mixed.addMeshData({ ...triangle(42), modelIndex: 9 });
+    mixed.addInstancedShard(device().gpu, shard(), 9);
+    const mixedBefore = mixed.getEntityBoundingBox(42);
+    assert.ok(mixedBefore);
+    assert.strictEqual(mixedBefore.min.x, 0);
+    assert.strictEqual(mixedBefore.max.x, 3);
+
+    mixed.discardGpuResourcesForRecovery();
+    assert.strictEqual(mixed.setModelTranslation(9, [100, 0, 0]), true);
+    mixed.restoreGpuResourcesAfterRecovery(device().gpu, {} as RenderPipeline);
+
+    const mixedAfter = mixed.getEntityBoundingBox(42);
+    assert.ok(mixedAfter);
+    assert.strictEqual(mixedAfter.min.x, 100);
+    assert.strictEqual(mixedAfter.max.x, 103);
+  });
+
+  it('preserves cold flat contributions across recovery while dropping stale pre-translate extents (#16115)', async () => {
+    const pipeline = testPipeline();
+    const scene = new Scene(), first = device();
+    const flat: MeshData = { ...triangle(42), modelIndex: 9 };
+    scene.appendToBatches([flat], first.gpu, pipeline);
+    scene.addInstancedShard(first.gpu, shard(), 9);
+
+    // Warm the mixed entity spanning x=0..3 (flat x=0..1 + instanced x=2..3).
+    const before = scene.getEntityBoundingBox(42);
+    assert.ok(before);
+    assert.strictEqual(before.min.x, 0);
+    assert.strictEqual(before.max.x, 3);
+
+    // Evict the flat x=0..1 bucket to cold residency (removes flat pieces from meshDataMap).
+    scene.setColdGeometryProvider({ loadMeshesInBounds: async () => [flat] });
+    await scene.drainColdTier();
+    scene.setGpuResidencyBudget(1);
+    scene.setHostResidencyBudget(1);
+    for (let i = 0; i < 1000; i++) scene.beginResidencyFrame();
+    for (let i = 0; i < 240; i++) scene.enforceGpuBudget();
+    assert.strictEqual(scene.getMeshDataPieces(42), undefined, 'setup: flat bucket evicted to cold residency');
+    assert.strictEqual(scene['coldBuckets'].size, 1, 'setup: flat bucket is cold');
+
+    // Recover without moving: box must stay x=0..3 (must not shrink to x=2..3).
+    scene.discardGpuResourcesForRecovery();
+    scene.restoreGpuResourcesAfterRecovery(device().gpu, pipeline);
+    assert.strictEqual(scene['coldBuckets'].size, 1, 'recovery leaves cold flat bucket cold');
+    const recovered = scene.getEntityBoundingBox(42);
+    assert.ok(recovered);
+    assert.strictEqual(recovered.min.x, 0, 'cold flat x=0..1 contribution survives recovery');
+    assert.strictEqual(recovered.max.x, 3);
+
+    // Warm -> discard -> translate 100 m -> restore must drop the stale pre-translate extent.
+    scene.discardGpuResourcesForRecovery();
+    assert.strictEqual(scene.setModelTranslation(9, [100, 0, 0]), true);
+    scene.restoreGpuResourcesAfterRecovery(device().gpu, pipeline);
+    const moved = scene.getEntityBoundingBox(42);
+    assert.ok(moved);
+    assert.strictEqual(moved.min.x, 100, 'stale pre-translate x=0 extent is dropped');
+    assert.strictEqual(moved.max.x, 103);
+  });
+
+  it('drops deleted cold entities from bounds before and after cold bucket rehydration (#16115)', async () => {
+    const pipeline = testPipeline();
+    for (const sharedBucket of [false, true]) {
+      const scene = new Scene(), first = device();
+      const flat42: MeshData = { ...triangle(42, 0), modelIndex: 9 };
+      const flat43: MeshData = { ...triangle(43, 10), modelIndex: 9 };
+      const uploaded = sharedBucket ? [flat42, flat43] : [flat42];
+      scene.appendToBatches(uploaded, first.gpu, pipeline);
+      scene.addInstancedShard(first.gpu, shard(), 9);
+
+      const before = scene.getEntityBoundingBox(42);
+      assert.ok(before);
+      assert.strictEqual(before.min.x, 0);
+      assert.strictEqual(before.max.x, 3);
+
+      scene.setColdGeometryProvider({ loadMeshesInBounds: async () => uploaded });
+      await scene.drainColdTier();
+      scene.setGpuResidencyBudget(1);
+      scene.setHostResidencyBudget(1);
+      for (let i = 0; i < 1000; i++) scene.beginResidencyFrame();
+      for (let i = 0; i < 240; i++) scene.enforceGpuBudget();
+      assert.strictEqual(scene.getMeshDataPieces(42), undefined);
+      assert.strictEqual(scene['coldBuckets'].size, 1);
+
+      assert.strictEqual(scene.removeMeshesForEntity(42), true);
+      assert.strictEqual(scene.getEntityBoundingBox(42), null, `shared=${sharedBucket}: deleted cold entity has null bounds before rehydration`);
+      if (sharedBucket) {
+        const survivorBefore = scene.getEntityBoundingBox(43);
+        assert.ok(survivorBefore);
+        assert.strictEqual(survivorBefore.min.x, 10);
+        assert.strictEqual(survivorBefore.max.x, 11);
+      }
+
+      await scene.drainColdTier();
+      assert.strictEqual(scene['coldBuckets'].size, 0);
+      assert.strictEqual(scene.getMeshDataPieces(42), undefined, `shared=${sharedBucket}: rehydration must not resurrect deleted pieces`);
+      assert.strictEqual(scene.getEntityBoundingBox(42), null, `shared=${sharedBucket}: deleted cold entity stays null after rehydration`);
+      if (sharedBucket) {
+        assert.strictEqual(scene.getMeshDataPieces(43)?.length, 1);
+        const survivorAfter = scene.getEntityBoundingBox(43);
+        assert.ok(survivorAfter);
+        assert.strictEqual(survivorAfter.min.x, 10);
+        assert.strictEqual(survivorAfter.max.x, 11);
+      }
+    }
+  });
+
+  it('updates warmed shared-ID bounds when translating an exclusively cold flat owner alongside warm and instanced pieces (#16115)', async () => {
+    const pipeline = testPipeline();
+    const buildSharedScene = async () => {
+      const scene = new Scene(), first = device();
+      const coldFlat: MeshData = { ...triangle(42, 0), modelIndex: 1 };
+      const warmFlat: MeshData = { ...triangle(42, 20), modelIndex: 2 };
+      scene.appendToBatches([coldFlat], first.gpu, pipeline);
+      scene.appendToBatches([warmFlat], first.gpu, pipeline);
+      scene.addInstancedShard(first.gpu, shard(), 2);
+      const warmBatch = scene.getBatchedMeshes().find((b) => b.modelIndices?.[0] === 2);
+      assert.ok(warmBatch, 'setup: model 2 warm batch exists');
+
+      const warmed = scene.getEntityBoundingBox(42);
+      assert.ok(warmed);
+      assert.strictEqual(warmed.min.x, 0);
+      assert.strictEqual(warmed.max.x, 21);
+
+      scene.setColdGeometryProvider({ loadMeshesInBounds: async () => [coldFlat] });
+      await scene.drainColdTier();
+      scene.setGpuResidencyBudget(1);
+      scene.setHostResidencyBudget(1);
+      for (let i = 0; i < 1000; i++) {
+        scene.beginResidencyFrame();
+        scene.recordBatchDrawn(warmBatch);
+      }
+      for (let i = 0; i < 240; i++) {
+        scene.beginResidencyFrame();
+        scene.recordBatchDrawn(warmBatch);
+        scene.enforceGpuBudget();
+      }
+      assert.strictEqual(scene['coldBuckets'].size, 1, 'setup: model 1 flat bucket is cold');
+      assert.strictEqual(scene.getMeshDataPieces(42, 1), undefined, 'setup: model 1 flat evicted');
+      assert.strictEqual(scene.getMeshDataPieces(42, 2)?.length, 1, 'setup: model 2 flat stays warm');
+      return scene;
+    };
+
+    // Unsuppressed: moving model 1 by +100 updates warmed cache from [0, 21] to [2, 101].
+    const unsuppressed = await buildSharedScene();
+    assert.strictEqual(unsuppressed.setModelTranslation(1, [100, 0, 0]), true);
+    const moved = unsuppressed.getEntityBoundingBox(42);
+    assert.ok(moved);
+    assert.strictEqual(moved.min.x, 2, 'stale cold min x=0 dropped; model 2 instance min x=2 kept');
+    assert.strictEqual(moved.max.x, 101, 'translated model 1 cold flat max x=101 applied');
+    await unsuppressed.drainColdTier();
+    assert.strictEqual(unsuppressed['coldBuckets'].size, 0);
+    const rehydrated = unsuppressed.getEntityBoundingBox(42);
+    assert.ok(rehydrated);
+    assert.strictEqual(rehydrated.min.x, 2);
+    assert.strictEqual(rehydrated.max.x, 101);
+
+    // Suppressed: moving model 1 by +100 updates warmed cache to [20, 101] without reintroducing [2, 3] or stale 0.
+    const suppressed = await buildSharedScene();
+    const lease = suppressed.retainInstancedOccurrence(42, 2);
+    lease.setSuppressed(true);
+    const suppressedBefore = suppressed.getEntityBoundingBox(42);
+    assert.ok(suppressedBefore);
+    assert.strictEqual(suppressedBefore.min.x, 0);
+    assert.strictEqual(suppressedBefore.max.x, 21);
+
+    assert.strictEqual(suppressed.setModelTranslation(1, [100, 0, 0]), true);
+    const suppressedMoved = suppressed.getEntityBoundingBox(42);
+    assert.ok(suppressedMoved);
+    assert.strictEqual(suppressedMoved.min.x, 20, 'suppressed instance [2, 3] excluded and stale min x=0 dropped');
+    assert.strictEqual(suppressedMoved.max.x, 101);
+
+    await suppressed.drainColdTier();
+    assert.strictEqual(suppressed['coldBuckets'].size, 0);
+    const suppressedRehydrated = suppressed.getEntityBoundingBox(42);
+    assert.ok(suppressedRehydrated);
+    assert.strictEqual(suppressedRehydrated.min.x, 20, 'rehydration keeps suppressed bounds [20, 101] without stale min');
+    assert.strictEqual(suppressedRehydrated.max.x, 101);
+
+    lease.release();
+    const restored = suppressed.getEntityBoundingBox(42);
+    assert.ok(restored);
+    assert.strictEqual(restored.min.x, 2);
+    assert.strictEqual(restored.max.x, 101);
+  });
+
+  it('preserves cold flat contributions across recovery -> CPU release -> model translation (#16115)', async () => {
+    const pipeline = testPipeline();
+    const scene = new Scene(), first = device();
+    const flat: MeshData = { ...triangle(42, 0), modelIndex: 9 };
+    scene.appendToBatches([flat], first.gpu, pipeline);
+    scene.addInstancedShard(first.gpu, shard(), 9);
+
+    const before = scene.getEntityBoundingBox(42);
+    assert.ok(before);
+    assert.strictEqual(before.min.x, 0);
+    assert.strictEqual(before.max.x, 3);
+
+    scene.setColdGeometryProvider({ loadMeshesInBounds: async () => [flat] });
+    await scene.drainColdTier();
+    scene.setGpuResidencyBudget(1);
+    scene.setHostResidencyBudget(1);
+    for (let i = 0; i < 1000; i++) scene.beginResidencyFrame();
+    for (let i = 0; i < 240; i++) scene.enforceGpuBudget();
+    assert.strictEqual(scene['coldBuckets'].size, 1);
+
+    // [0, 3] recovery -> CPU release -> +100 translate -> [100, 103] (not [102, 103]).
+    scene.discardGpuResourcesForRecovery();
+    scene.restoreGpuResourcesAfterRecovery(device().gpu, pipeline);
+    const recovered = scene.getEntityBoundingBox(42);
+    assert.ok(recovered);
+    assert.strictEqual(recovered.min.x, 0);
+    assert.strictEqual(recovered.max.x, 3);
+
+    scene.releaseGeometryData();
+    assert.strictEqual(scene.isGeometryDataReleased(), true);
+    assert.strictEqual(scene['coldBuckets'].size, 0);
+    const released = scene.getEntityBoundingBox(42);
+    assert.ok(released);
+    assert.strictEqual(released.min.x, 0);
+    assert.strictEqual(released.max.x, 3);
+
+    assert.strictEqual(scene.setModelTranslation(9, [100, 0, 0]), true);
+    const translated = scene.getEntityBoundingBox(42);
+    assert.ok(translated);
+    assert.strictEqual(translated.min.x, 100, 'released cold flat contribution shifts from 0 to 100');
+    assert.strictEqual(translated.max.x, 103);
+
+    assert.strictEqual(scene.setModelTranslation(9, [250, 0, 0]), true);
+    const translatedAgain = scene.getEntityBoundingBox(42);
+    assert.ok(translatedAgain);
+    assert.strictEqual(translatedAgain.min.x, 250);
+    assert.strictEqual(translatedAgain.max.x, 253);
+  });
+
+  it('preserves released flat bounds for suppressed instances across ephemeral completion, placements, and unsuppression (#16115)', async () => {
+    const pipeline = testPipeline();
+    const scene = new Scene(), first = device();
+    const coldFlat: MeshData = { ...triangle(42, 0), modelIndex: 1 };
+    const warmFlat: MeshData = { ...triangle(42, 20), modelIndex: 2 };
+    scene.appendToBatches([coldFlat], first.gpu, pipeline);
+    scene.appendToBatches([warmFlat], first.gpu, pipeline);
+    scene.addInstancedShard(first.gpu, shard(), 2);
+    const warmBatch = scene.getBatchedMeshes().find((b) => b.modelIndices?.[0] === 2);
+    assert.ok(warmBatch, 'setup: model 2 warm batch exists');
+
+    scene.setColdGeometryProvider({ loadMeshesInBounds: async () => [coldFlat] });
+    await scene.drainColdTier();
+    scene.setGpuResidencyBudget(1);
+    scene.setHostResidencyBudget(1);
+    for (let i = 0; i < 1000; i++) {
+      scene.beginResidencyFrame();
+      scene.recordBatchDrawn(warmBatch);
+    }
+    for (let i = 0; i < 240; i++) {
+      scene.beginResidencyFrame();
+      scene.recordBatchDrawn(warmBatch);
+      scene.enforceGpuBudget();
+    }
+    assert.strictEqual(scene['coldBuckets'].size, 1, 'setup: model 1 flat bucket is cold');
+    assert.strictEqual(scene.getMeshDataPieces(42, 1), undefined);
+    assert.strictEqual(scene.getMeshDataPieces(42, 2)?.length, 1);
+
+    const lease = scene.retainInstancedOccurrence(42, 2);
+    lease.setSuppressed(true);
+    assert.strictEqual(scene.setModelTranslation(1, [100, 0, 0]), true);
+    const beforeFinish = scene.getEntityBoundingBox(42);
+    assert.ok(beforeFinish);
+    assert.strictEqual(beforeFinish.min.x, 20);
+    assert.strictEqual(beforeFinish.max.x, 101);
+
+    // Complete ephemeral streaming while the suppression lease stays active.
+    scene.setEphemeralStreamingMode(true);
+    scene.appendToBatches([{ ...triangle(99, 5), modelIndex: 3 }], first.gpu, pipeline, true);
+    scene.finishEphemeralStreaming();
+    assert.strictEqual(scene.isGeometryDataReleased(), true);
+    assert.strictEqual(scene['coldBuckets'].size, 0);
+    assert.strictEqual(scene.getMeshDataPieces(42), undefined);
+    assert.strictEqual(scene.getInstancedEntityBounds(42), null);
+
+    const afterFinish = scene.getEntityBoundingBox(42);
+    assert.ok(afterFinish, 'suppressed entity retains released flat bounds after ephemeral completion');
+    assert.strictEqual(afterFinish.min.x, 20);
+    assert.strictEqual(afterFinish.max.x, 101);
+
+    // Subsequent model placements keep and recompute released flat bounds without dropping the cache.
+    assert.strictEqual(scene.setModelTranslation(1, [200, 0, 0]), true);
+    const cachedMovedFlat = scene['boundingBoxes'].get(42);
+    assert.ok(cachedMovedFlat, 'placement keeps rebuilt released flat cache for suppressed entity');
+    assert.strictEqual(cachedMovedFlat.min.x, 20);
+    assert.strictEqual(cachedMovedFlat.max.x, 201);
+    const movedFlat = scene.getEntityBoundingBox(42);
+    assert.ok(movedFlat, 'moving released flat model preserves suppressed entity bounds');
+    assert.strictEqual(movedFlat.min.x, 20);
+    assert.strictEqual(movedFlat.max.x, 201);
+
+    assert.strictEqual(scene.setModelTranslation(2, [50, 0, 0]), true);
+    const movedOwner = scene.getEntityBoundingBox(42);
+    assert.ok(movedOwner, 'moving suppressed instance model preserves released flat bounds and excludes instance');
+    assert.strictEqual(movedOwner.min.x, 70);
+    assert.strictEqual(movedOwner.max.x, 201);
+
+    // Toggling suppression after release restores and re-hides the moved instance cleanly.
+    lease.setSuppressed(false);
+    const unsuppressed = scene.getEntityBoundingBox(42);
+    assert.ok(unsuppressed);
+    assert.strictEqual(unsuppressed.min.x, 52);
+    assert.strictEqual(unsuppressed.max.x, 201);
+
+    lease.setSuppressed(true);
+    const cachedResuppressed = scene['boundingBoxes'].get(42);
+    assert.ok(cachedResuppressed);
+    assert.strictEqual(cachedResuppressed.min.x, 70);
+    assert.strictEqual(cachedResuppressed.max.x, 201);
+    const resuppressed = scene.getEntityBoundingBox(42);
+    assert.ok(resuppressed);
+    assert.strictEqual(resuppressed.min.x, 70);
+    assert.strictEqual(resuppressed.max.x, 201);
+
+    lease.release();
+    const restored = scene.getEntityBoundingBox(42);
+    assert.ok(restored);
+    assert.strictEqual(restored.min.x, 52);
+    assert.strictEqual(restored.max.x, 201);
+  });
+
+  it('preserves unwarmed resident and cold flat contributions when ephemeral streaming and instances precede completion (#16115)', async () => {
+    const pipeline = testPipeline();
+    const buildUnwarmedScene = async () => {
+      const scene = new Scene(), first = device();
+      const coldFlat: MeshData = { ...triangle(42, 0), modelIndex: 1 };
+      const residentFlat: MeshData = { ...triangle(42, 20), modelIndex: 2 };
+      const ephemeralFlat: MeshData = { ...triangle(42, 10), modelIndex: 3 };
+      scene.appendToBatches([coldFlat], first.gpu, pipeline);
+      scene.appendToBatches([residentFlat], first.gpu, pipeline);
+      const warmBatch = scene.getBatchedMeshes().find((b) => b.modelIndices?.[0] === 2);
+      assert.ok(warmBatch, 'setup: model 2 resident batch exists');
+
+      scene.setColdGeometryProvider({ loadMeshesInBounds: async () => [coldFlat] });
+      await scene.drainColdTier();
+      scene.setGpuResidencyBudget(1);
+      scene.setHostResidencyBudget(1);
+      for (let i = 0; i < 1000; i++) {
+        scene.beginResidencyFrame();
+        scene.recordBatchDrawn(warmBatch);
+      }
+      for (let i = 0; i < 240; i++) {
+        scene.beginResidencyFrame();
+        scene.recordBatchDrawn(warmBatch);
+        scene.enforceGpuBudget();
+      }
+      assert.strictEqual(scene['coldBuckets'].size, 1, 'setup: cold [0, 1] evicted');
+      assert.strictEqual(scene.getMeshDataPieces(42, 1), undefined);
+      assert.strictEqual(scene.getMeshDataPieces(42, 2)?.length, 1, 'setup: resident [20, 21] stays warm');
+      assert.strictEqual(scene['boundingBoxes'].has(42), false, 'setup: entity 42 bounds remain unwarmed');
+
+      // Append ephemeral [10, 11], then instance [2, 3], without warming bounds first.
+      scene.setEphemeralStreamingMode(true);
+      scene.appendToBatches([ephemeralFlat], first.gpu, pipeline, true);
+      scene.addInstancedShard(first.gpu, shard(), 2);
+      return scene;
+    };
+
+    // Querying before completion folds resident [20, 21] and cold [0, 1] alongside ephemeral [10, 11] and instance [2, 3].
+    const queriedBefore = await buildUnwarmedScene();
+    const beforeFinish = queriedBefore.getEntityBoundingBox(42);
+    assert.ok(beforeFinish);
+    assert.strictEqual(beforeFinish.min.x, 0);
+    assert.strictEqual(beforeFinish.max.x, 21);
+    queriedBefore.finishEphemeralStreaming();
+    const afterQueriedFinish = queriedBefore.getEntityBoundingBox(42);
+    assert.ok(afterQueriedFinish);
+    assert.strictEqual(afterQueriedFinish.min.x, 0);
+    assert.strictEqual(afterQueriedFinish.max.x, 21);
+
+    // Completing directly without a prior bounds query must still yield [0, 21] (not [0, 11]).
+    const directFinish = await buildUnwarmedScene();
+    directFinish.finishEphemeralStreaming();
+    const afterFinish = directFinish.getEntityBoundingBox(42);
+    assert.ok(afterFinish);
+    assert.strictEqual(afterFinish.min.x, 0);
+    assert.strictEqual(afterFinish.max.x, 21, 'unwarmed resident [20, 21] survives ephemeral completion');
+
+    // Subsequent translations move each model contribution independently while keeping the instance [2, 3].
+    assert.strictEqual(directFinish.setModelTranslation(1, [100, 0, 0]), true);
+    const movedCold = directFinish.getEntityBoundingBox(42);
+    assert.ok(movedCold);
+    assert.strictEqual(movedCold.min.x, 2);
+    assert.strictEqual(movedCold.max.x, 101);
+
+    assert.strictEqual(directFinish.setModelTranslation(2, [200, 0, 0]), true);
+    const movedResidentAndInstance = directFinish.getEntityBoundingBox(42);
+    assert.ok(movedResidentAndInstance);
+    assert.strictEqual(movedResidentAndInstance.min.x, 10);
+    assert.strictEqual(movedResidentAndInstance.max.x, 221);
+
+    assert.strictEqual(directFinish.setModelTranslation(3, [-50, 0, 0]), true);
+    const movedEphemeral = directFinish.getEntityBoundingBox(42);
+    assert.ok(movedEphemeral);
+    assert.strictEqual(movedEphemeral.min.x, -40);
+    assert.strictEqual(movedEphemeral.max.x, 221);
   });
 
   it('does not rebuild bounds for an authored replacement\'s suppressed instance', () => {

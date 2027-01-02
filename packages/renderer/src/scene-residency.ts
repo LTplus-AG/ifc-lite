@@ -11,7 +11,7 @@ import { residentBatchBytes } from './render-stats.js';
 import { selectEvictions, type ColdGeometryProvider, type ResidencyShell } from './residency.js';
 import { LATTICE_KEY_SUFFIX } from './scene-bucket-routing.js';
 import { repartitionHydratedRecoveryBucket } from './scene-device-recovery.js';
-import { destroyGpuResources } from './scene-geometry.js';
+import { destroyGpuResources, worldAabbFromPieces } from './scene-geometry.js';
 import type { SceneResidencyLayer } from './scene-residency-layer.js';
 
 // The cold tier is prepared only for scenes with a persisted geometry provider.
@@ -25,7 +25,7 @@ function prepareColdResidency(): Promise<void> {
     });
 }
 const coldResidencyDeps = {
-  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket, // a cache v29 compact member is f32 again
+  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket, worldAabbFromPieces, // a cache v29 compact member is f32 again
   latticeSuffix: LATTICE_KEY_SUFFIX, vertexBytes: BATCH_CONSTANTS.BYTES_PER_VERTEX,
 };
 

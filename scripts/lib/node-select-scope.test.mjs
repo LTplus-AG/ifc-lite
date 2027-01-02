@@ -137,3 +137,99 @@ test('#15995: packages/ifcx plus rust/imported-geometry selects all 12 direct de
   assert.deepEqual(plan(700).directLeftOut, ['cli']);
   assert.ok(plan(600).ran.includes('clash'), 'even at 600 s clash runs, because the shortest go first');
 });
+
+test('reader distances distinguish direct readers from transitive readers reached through intermediate imports', () => {
+  const sources = {
+    'packages/cli/vitest.config.ts': "import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';",
+    'packages/mid/src/a.test.ts': "import { buildNodeTestArgs } from '../../../scripts/lib/node-test-workers.mjs';",
+    'packages/ifcx/package.json': '  "test": "node ../../scripts/run-node-test.mjs tsx --test src/*.test.ts"',
+    'packages/both/package.json': '  "test": "node ../../scripts/run-node-test.mjs tsx --test src/*.test.ts"',
+    'packages/both/vitest.config.ts': "import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';",
+  };
+  const outsideFiles = {
+    'scripts/run-node-test.mjs': "import { buildNodeTestArgs } from './lib/node-test-workers.mjs';",
+    'scripts/lib/node-test-workers.mjs': "import { cgroupCpuLimit } from './vitest-workers.mjs';",
+    'scripts/lib/vitest-workers.mjs': 'export function cgroupCpuLimit() { return undefined; }',
+  };
+  const lines = Object.entries(sources).flatMap(([file, code]) => code.split('\n').map((text) => ({ file, text })));
+  const files = new Set([...Object.keys(sources), ...Object.keys(outsideFiles)]);
+  const input = {
+    outside: ['scripts/lib/vitest-workers.mjs'],
+    named: namedPaths(lines),
+    files,
+    read: (p) => outsideFiles[p] ?? sources[p],
+  };
+
+  assert.deepEqual(
+    readersOf(input).get('scripts/lib/vitest-workers.mjs'),
+    ['packages/both', 'packages/cli', 'packages/ifcx', 'packages/mid'],
+    'readersOf keeps returning all affected reader dirs sorted',
+  );
+
+  assert.equal(typeof scopeModule?.readerDistancesOf, 'function', 'readerDistancesOf must preserve reader hop distances');
+  const distances = scopeModule.readerDistancesOf(input).get('scripts/lib/vitest-workers.mjs');
+  assert.deepEqual(
+    [...distances.entries()],
+    [['packages/both', 1], ['packages/cli', 1], ['packages/ifcx', 3], ['packages/mid', 2]],
+  );
+
+  assert.equal(typeof scopeModule?.executionTiers, 'function', 'executionTiers must partition ran packages into priority tiers');
+  const tiers = scopeModule.executionTiers({
+    ran: ['sdk', 'direct-dep', 'both', 'cli', 'mid', 'trans-dep', 'ifcx'],
+    always: new Set(['sdk']),
+    dependencies: new Map([['sdk', []], ['direct-dep', ['sdk']], ['trans-dep', ['direct-dep']]]),
+    readerDistances: new Map([['both', 1], ['cli', 1], ['mid', 2], ['ifcx', 3]]),
+  });
+  assert.deepEqual(tiers, [
+    { name: 'changed', packages: ['sdk'] },
+    { name: 'direct', packages: ['direct-dep', 'both', 'cli'] },
+    { name: 'transitive', packages: ['mid', 'trans-dep', 'ifcx'] },
+  ]);
+});
+
+test('withinBudget prioritizes direct readers ahead of transitive readers and keeps all readers on the non-direct budget', () => {
+  const plan = (budget, directBudget = budget) => withinBudget({
+    affected: ['core', 'direct-dep', 'trans-dep', 'direct-reader', 'mid-reader', 'far-reader'],
+    changed: ['core'],
+    always: new Set(['core']),
+    dependencies: new Map([
+      ['core', []],
+      ['direct-dep', ['core']],
+      ['trans-dep', ['direct-dep']],
+      ['direct-reader', []],
+      ['mid-reader', []],
+      ['far-reader', []],
+    ]),
+    readerDistances: new Map([['direct-reader', 1], ['mid-reader', 2], ['far-reader', 3]]),
+    seconds: { core: 100, 'direct-dep': 50, 'trans-dep': 20, 'direct-reader': 10, 'mid-reader': 30, 'far-reader': 40 },
+    budget,
+    directBudget,
+  });
+
+  assert.deepEqual(
+    plan(1000).ran,
+    ['core', 'direct-dep', 'direct-reader', 'mid-reader', 'trans-dep', 'far-reader'],
+    'direct reader precedes transitive readers even when transitive readers have larger suites',
+  );
+  assert.deepEqual(
+    plan(185),
+    {
+      ran: ['core', 'direct-dep', 'direct-reader', 'trans-dep'],
+      leftOut: ['mid-reader', 'far-reader'],
+      directLeftOut: [],
+      estimatedSeconds: 180,
+      untimed: [],
+    },
+  );
+  assert.deepEqual(
+    plan(155, 1000),
+    {
+      ran: ['core', 'direct-dep'],
+      leftOut: ['direct-reader', 'mid-reader', 'trans-dep', 'far-reader'],
+      directLeftOut: [],
+      estimatedSeconds: 150,
+      untimed: [],
+    },
+    'the direct dependent cap does not extend to readers',
+  );
+});

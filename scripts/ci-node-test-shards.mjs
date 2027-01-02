@@ -28,7 +28,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { NAMES_OUTSIDE, classifyPaths, globalDependency, namedPaths, readersOf, withinBudget } from './lib/node-select-scope.mjs';
+import { NAMES_OUTSIDE, classifyPaths, executionTiers, globalDependency, namedPaths, readerDistancesOf, withinBudget } from './lib/node-select-scope.mjs';
 import { isQueueRef } from './lib/queue-ref.mjs';
 
 /** Packages whose suites run in their own jobs (viewer-tests, provenance-tests). */
@@ -120,10 +120,15 @@ export function workspacePackageNames(root) {
  */
 const SHADOW_BUDGET_SECONDS = 600;
 /**
- * Direct dependents of a changed package may take the total this far. The most
- * any single package needs is `data`, about 1,015 s on 2026-12-31 (#15995).
+ * Direct dependents of a changed package may take the total this far.
+ * The job times out at 25 min (1,500 s) with ~70-90 s of setup overhead,
+ * leaving ~1,400 s for tests; across 82 green ubuntu-latest shadow runs
+ * (>= 100 s) slow hosts ran up to 1.36x the recorded medians (1.37x on
+ * cancelled #16253). Capping median test time at 950 s keeps even a 1.40x
+ * host + 100 s setup (~1,430 s) inside the 25-minute limit while keeping
+ * all 12 direct dependents of #15995 (`ifcx`, ~924 s) within budget.
  */
-const SHADOW_DIRECT_BUDGET_SECONDS = 1050;
+const SHADOW_DIRECT_BUDGET_SECONDS = 950;
 /** Uploaded with Turbo's timings, to check a later queue failure against. */
 const SHADOW_RECORD = '.turbo/runs/node-selection.json';
 const SHADOW_DURATIONS = new URL('./node-test-durations.json', import.meta.url);
@@ -146,6 +151,7 @@ function shadowScope(paths) {
   if (!scope.packageDirs.length) return { reason: 'no mapped package paths' };
 
   const outside = new Map();
+  const readerDistances = new Map([...scope.readers].map((dir) => [dir, 1]));
   if (scope.outside.length) {
     // Exit 1 is "no match"; anything else is a real failure.
     const found = spawnSync('git', ['grep', '-I', '-z', '-E', NAMES_OUTSIDE, '--', 'packages', 'examples', 'apps', ':!apps/viewer', ':!*.md'],
@@ -158,13 +164,21 @@ function shadowScope(paths) {
     const files = new Set(capture('git', ['ls-files', '-z']).split('\0'));
     // A Rust crate such as apps/server names files too, but has no Node tests.
     const packages = new Set(listWorkspacePackages('.', fail, WORKSPACE_PARENTS).packages.map(({ rel }) => rel));
-    for (const [path, readers] of readersOf({ outside: scope.outside, named: namedPaths(lines), files, read: (path) => readFileSync(path, 'utf8') })) {
-      const dirs = readers.filter((dir) => packages.has(dir));
-      outside.set(path, dirs);
-      for (const dir of dirs) scope.readers.add(dir);
+    for (const [path, distances] of readerDistancesOf({ outside: scope.outside, named: namedPaths(lines), files, read: (path) => readFileSync(path, 'utf8') })) {
+      const dirs = [];
+      for (const [dir, hops] of distances) {
+        if (!packages.has(dir)) continue;
+        dirs.push(dir);
+        scope.readers.add(dir);
+        const prev = readerDistances.get(dir);
+        if (prev === undefined || hops < prev) readerDistances.set(dir, hops);
+      }
+      outside.set(path, dirs.sort());
     }
   }
-  return { changed: [...scope.changed], always: scope.packageDirs, readers: [...scope.readers].filter((dir) => !scope.changed.has(dir)), outside };
+  const readers = [...scope.readers].filter((dir) => !scope.changed.has(dir));
+  const filteredDistances = new Map(readers.map((dir) => [dir, readerDistances.get(dir) ?? 1]));
+  return { changed: [...scope.changed], always: scope.packageDirs, readers, readerDistances: filteredDistances, outside };
 }
 
 function capture(command, args) {
@@ -249,16 +263,22 @@ function runShadow() {
   const affectedTests = new Set(packageTests(affected));
   const allTests = packageTests(full);
   const { packages } = listWorkspacePackages(process.cwd(), fail, WORKSPACE_PARENTS);
+  const alwaysNames = new Set(input.always.map(nameOf));
+  const readerDistances = new Map([...input.readerDistances].map(([dir, hops]) => [nameOf(dir), hops]));
+  const dependencies = new Map(packages.map(({ pkgJson: p }) => [p.name, Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.peerDependencies, ...p.optionalDependencies })]));
   const plan = withinBudget({
     affected: allTests.filter((name) => affectedTests.has(name)),
     changed: input.changed.map(nameOf),
-    always: new Set(input.always.map(nameOf)),
-    dependencies: new Map(packages.map(({ pkgJson: p }) => [p.name, Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.peerDependencies, ...p.optionalDependencies })])),
+    always: alwaysNames,
+    dependencies,
+    readerDistances,
     seconds: JSON.parse(readFileSync(SHADOW_DURATIONS, 'utf8')),
     budget: SHADOW_BUDGET_SECONDS,
     directBudget: SHADOW_DIRECT_BUDGET_SECONDS,
   });
-  const selected = [...plan.ran].sort();
+  const tiers = executionTiers({ ran: plan.ran, always: alwaysNames, dependencies, readerDistances });
+  const ordered = tiers.flatMap((tier) => tier.packages);
+  const selected = [...ordered].sort();
   const filters = selected.map((name) => '--filter=' + name);
   if (filters.length && JSON.stringify(packageTests(graph(filters))) !== JSON.stringify(selected)) {
     throw new Error('Exact Turbo filters did not reproduce the selected test plan');
@@ -276,30 +296,41 @@ function runShadow() {
     '',
     ...reportLeftOut(plan),
     'Base parent: `' + input.base + '`',
-    'Selected: ' + selected.length + '/' + allTests.length + ' package test tasks, about ' + plan.estimatedSeconds + ' s (budget ' + SHADOW_BUDGET_SECONDS + ' s, direct dependents ' + SHADOW_DIRECT_BUDGET_SECONDS + ' s)',
+    'Selected: ' + ordered.length + '/' + allTests.length + ' package test tasks, about ' + plan.estimatedSeconds + ' s (budget ' + SHADOW_BUDGET_SECONDS + ' s, direct dependents ' + SHADOW_DIRECT_BUDGET_SECONDS + ' s)',
+    ...(tiers.length ? ['Execution order: ' + tiers.map((tier) => tier.name + ' (' + tier.packages.length + ')').join(' -> ')] : []),
     'Affected but left out by the budget: ' + (plan.leftOut.join(', ') || 'none'),
     ...(plan.untimed.length ? ['No recorded time, counted with the median: ' + plan.untimed.join(', ')] : []),
     ...coverageGaps,
     'Planning: ' + Math.round(performance.now() - started) + ' ms',
-    ...selected.map((name) => '- `' + name + '`'),
+    ...ordered.map((name) => '- `' + name + '`'),
     ...(input.outside.size ? ['', 'Changed files outside package code, and the packages that name them:'] : []),
     ...[...input.outside].map(([path, dirs]) => '- `' + path + '`: ' + (dirs.join(', ') || 'none')),
   ]);
   mkdirSync(dirname(SHADOW_RECORD), { recursive: true });
   writeFileSync(SHADOW_RECORD, JSON.stringify({
     base: input.base, budgetSeconds: SHADOW_BUDGET_SECONDS, directBudgetSeconds: SHADOW_DIRECT_BUDGET_SECONDS, estimatedSeconds: plan.estimatedSeconds,
-    changed: input.changed, ran: plan.ran, leftOut: plan.leftOut, directLeftOut: plan.directLeftOut, untimed: plan.untimed, outside: Object.fromEntries(input.outside),
+    changed: input.changed, ran: ordered, tiers, leftOut: plan.leftOut, directLeftOut: plan.directLeftOut, untimed: plan.untimed, outside: Object.fromEntries(input.outside),
   }, null, 2) + '\n');
-  if (!filters.length) {
+  if (!tiers.length) {
     summary(['No package test tasks executed.']);
     return plan.directLeftOut.length ? 1 : 0;
   }
 
   const testStarted = performance.now();
-  const child = spawnSync('pnpm', [...TURBO_TEST, ...filters, '--summarize'], { stdio: 'inherit' });
-  const result = child.error?.message ?? child.signal ?? 'exit ' + child.status;
-  summary(['', 'Turbo test wall time: ' + Math.round(performance.now() - testStarted) + ' ms (' + result + ')']);
-  if (child.status !== 0) return child.status ?? 1;
+  let finalStatus = 0;
+  let finalResult = 'exit 0';
+  for (const tier of tiers) {
+    const tierFilters = tier.packages.map((name) => '--filter=' + name);
+    summary(['', 'Running tier `' + tier.name + '` (' + tier.packages.length + ' package(s)): ' + tier.packages.join(', ')]);
+    const child = spawnSync('pnpm', [...TURBO_TEST, ...tierFilters, '--summarize'], { stdio: 'inherit' });
+    finalResult = child.error?.message ?? child.signal ?? 'exit ' + child.status;
+    if (child.status !== 0) {
+      finalStatus = child.status ?? 1;
+      break;
+    }
+  }
+  summary(['', 'Turbo test wall time: ' + Math.round(performance.now() - testStarted) + ' ms (' + finalResult + ')']);
+  if (finalStatus !== 0) return finalStatus;
   if (plan.directLeftOut.length) {
     summary(['Selected tests passed, but the check FAILS: direct dependents not tested: ' + plan.directLeftOut.join(', ')]);
     return 1;

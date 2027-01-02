@@ -92,6 +92,7 @@ const geometry           = createGeometryProcessor();
 /** The model in the scene, or null while there is none or one is loading. */
 let model: LoadedModel | null = null;
 let dataStore: IfcDataStore | null = null;
+let dataStoreError: string | null = null;
 let spatialRoot: SpatialTreeNode | null = null;
 
 let selectedExpressId: number | null = null;
@@ -332,6 +333,7 @@ const loadFile = latestOnly(async (file: File, signal) => {
       : `${file.name} — ${meshCount} meshes · ${renderer.info.render.calls} draw calls`;
 
     // Build property + spatial data store (last async phase — defines TOTAL end time)
+    dataStoreError = null;
     buildDataStore(rawBuffer)
       .then((store) => {
         if (signal.aborted) return; // the store belongs to a model that is no longer shown
@@ -359,7 +361,13 @@ const loadFile = latestOnly(async (file: File, signal) => {
         );
         console.log(`[ThreeJS] TOTAL LOAD TIME: ${totalMs.toFixed(0)} ms (${(totalMs / 1000).toFixed(1)} s)`);
       })
-      .catch((err) => console.warn('[ThreeJS] buildDataStore failed:', err));
+      .catch((err) => {
+        if (signal.aborted) return; // the failure belongs to a model that is no longer shown
+        dataStoreError = err instanceof Error ? err.message : String(err);
+        console.error('[ThreeJS] buildDataStore failed:', err);
+        status.textContent = `Error: ${dataStoreError}`;
+        panelBody.textContent = `Error: ${dataStoreError}`;
+      });
   } catch (err) {
     if (signal.aborted) return;
     console.error(err);
@@ -379,6 +387,8 @@ function selectEntity(expressId: number) {
 
   if (dataStore) {
     renderPanel(getEntityData(dataStore, expressId, ifcType));
+  } else if (dataStoreError) {
+    panelBody.textContent = `Error: ${dataStoreError}`;
   } else {
     panelBody.innerHTML = `<p class="loading-data">Loading property data…</p>`;
   }
@@ -778,9 +788,10 @@ function typeColor(typeName: string): string {
 
 // ── Scene helpers ─────────────────────────────────────────────────────
 function clearScene() {
-  clearSelection();
-  dataStore   = null;
-  spatialRoot = null;
+  closePanel();
+  dataStore      = null;
+  dataStoreError = null;
+  spatialRoot    = null;
   if (!model) return;
   scene.remove(model.root);
   disposeGroup(model.root);

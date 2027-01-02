@@ -424,13 +424,13 @@ engine.setRules(ARCHITECTURAL_PRESET.rules);
 // Available: VIEW_3D_PRESET, ARCHITECTURAL_PRESET, FIRE_SAFETY_PRESET,
 //           STRUCTURAL_PRESET, MEP_PRESET, MONOCHROME_PRESET
 
-// Or add custom rules
+// Or add custom rules (use PascalCase class names so includeSubtypes expands IfcWallStandardCase)
 engine.addRule({
   id: 'highlight-walls',
-  name: 'Highlight Load-Bearing Walls',
+  name: 'Highlight Walls',
   enabled: true,
   priority: 1,
-  criteria: { type: 'ifcType', ifcTypes: ['IFCWALL'] },
+  criteria: { type: 'ifcType', ifcTypes: ['IfcWall'], includeSubtypes: true },
   style: { lineWeight: 0.5, strokeColor: '#FF0000' },
 });
 ```

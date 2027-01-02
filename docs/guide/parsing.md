@@ -920,6 +920,7 @@ that carries a derived record or baked children is `invalid`.
 
 ```typescript
 import { parseIfcx } from '@ifc-lite/ifcx';
+import { expandTypes } from '@ifc-lite/parser';
 
 const result = await parseIfcx(buffer);
 
@@ -932,9 +933,10 @@ for (const id of entities.expressId) {
   console.log(`  Has geometry: ${entities.hasGeometry(id)}`);
 }
 
-// Pick an element to inspect (first IfcWall in the table)
+// Pick an element to inspect (first wall in the table, including subtypes such as IfcWallStandardCase)
+const wallTypes = new Set(expandTypes(['IfcWall'], result.schemaVersion));
 const wallId = result.entities.expressId.find(
-  (id) => result.entities.getTypeName(id) === 'IfcWall',
+  (id) => wallTypes.has(result.entities.getTypeName(id).toUpperCase()),
 )!;
 
 // Property sets for an element (namespace-prefixed names)
@@ -954,7 +956,7 @@ const storeyId = hierarchy.elementToStorey.get(wallId);
 
 // IFCX path <-> express ID mappings
 const path = result.idToPath.get(wallId);
-const id = result.pathToId.get(path);
+const id = path ? result.pathToId.get(path) : undefined;
 ```
 
 On a STEP store (`IfcDataStore.spatialHierarchy`, whether built by the parser,

@@ -111,7 +111,7 @@ Stream and decode entities as geometry is processed:
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
-import { type IfcDataStore, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { type IfcDataStore, expandTypes, extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { findPropertyInSets } from '@ifc-lite/query';
 
 class StreamingDecoder<T> {
@@ -153,11 +153,15 @@ class StreamingDecoder<T> {
 
 // Usage
 const decoder = new StreamingDecoder<{ expressId: number; fireRating: string }>();
-decoder.register('IFCDOOR', (expressId, store) => {
+const decodeDoor = (expressId: number, store: IfcDataStore) => {
   const sets = extractPropertiesOnDemand(store, expressId);
   const rating = findPropertyInSets(sets, 'Pset_DoorCommon', 'FireRating');
   return { expressId, fireRating: String(rating?.value ?? '') };
-});
+};
+// entityRef.type is the exact STEP class; expandTypes adds subtypes such as IFCDOORSTANDARDCASE
+for (const type of expandTypes(['IfcDoor'], store.schemaVersion)) {
+  decoder.register(type, decodeDoor);
+}
 
 const geometry = new GeometryProcessor({ enableInstancing: false });
 try {

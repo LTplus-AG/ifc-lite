@@ -443,10 +443,12 @@ without paying to mesh the rest of the model:
 
 ```python
 entities = ifclite_geom.entity_data(ifc_bytes)
+# row["ifc_type"] is the exact IFC class name (many files store walls as IfcWallStandardCase)
+wall_types = ("IfcWall", "IfcWallStandardCase", "IfcWallElementedCase")
 wall_ids = {
     step_id
     for step_id, row in entities["entities"].items()
-    if row["ifc_type"] == "IfcWall"
+    if row["ifc_type"] in wall_types
 }
 walls = ifclite_geom.geometry_data_buffers(ifc_bytes, ids=wall_ids)
 ```

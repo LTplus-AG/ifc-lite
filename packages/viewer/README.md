@@ -29,8 +29,11 @@ const server = await startViewerServer({
   onReady: (port, url) => console.log(`Viewer at ${url}`),
 });
 
-// Push a command to all connected browser viewers
+// Push commands to all connected browser viewers.
+// Type-level viewer commands match exact IFC class names (no subtype expansion),
+// so repeat for IfcWallStandardCase when a model uses standard-case walls.
 server.broadcast({ action: 'colorize', type: 'IfcWall', color: [1, 0, 0, 1] });
+server.broadcast({ action: 'colorize', type: 'IfcWallStandardCase', color: [1, 0, 0, 1] });
 ```
 
 The same command channel is exposed over REST while the server runs:
@@ -39,6 +42,9 @@ The same command channel is exposed over REST while the server runs:
 curl -X POST http://127.0.0.1:3456/api/command \
   -H 'Content-Type: application/json' \
   -d '{"action":"colorize","type":"IfcWall","color":[1,0,0,1]}'
+curl -X POST http://127.0.0.1:3456/api/command \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"colorize","type":"IfcWallStandardCase","color":[1,0,0,1]}'
 ```
 
 The server answers only local callers. It refuses a request whose `Host` is

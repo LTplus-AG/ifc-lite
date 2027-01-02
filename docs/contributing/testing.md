@@ -201,7 +201,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
-import { IfcParser } from './index.js';
+import { IfcParser, expandTypes } from './index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SAMPLE_IFC = resolve(__dirname, '../../../apps/viewer/public/samples/hello-wall.ifc');
@@ -217,7 +217,8 @@ describe('IfcParser', () => {
     const store = await new IfcParser().parseColumnar(readSample());
 
     expect(store.schemaVersion).toBe('IFC4');
-    const wallIds = store.entityIndex.byType.get('IFCWALL') ?? [];
+    const wallIds = expandTypes(['IfcWall'], store.schemaVersion)
+      .flatMap((type) => store.entityIndex.byType.get(type) ?? []);
     expect(wallIds.length).toBeGreaterThan(0);
     expect(store.entities.getGlobalId(wallIds[0])).toMatch(/^[0-9A-Za-z_$]{22}$/);
   });

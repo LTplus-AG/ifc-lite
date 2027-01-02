@@ -55,22 +55,24 @@ when a tab opens or reconnects.
 
 ### Interactive Console
 
-In an interactive terminal, enter one command per line at the viewer prompt. Omit the comments. For scripts or redirected input, use `--send` or the REST API.
+In an interactive terminal, enter one command per line at the viewer prompt. Omit the comments. Type-level commands match exact IFC class names without expanding subtypes, so include `*StandardCase` classes (such as `IfcWallStandardCase`) when a file uses them. For scripts or redirected input, use `--send` or the REST API.
 
 ```
-colorize IfcWall red        # Color all walls red
-isolate IfcWall IfcSlab     # Show only walls and slabs
-xray IfcWall 0.15           # Make walls transparent
-highlight 42 43             # Highlight entities by express ID
-flyto IfcDoor               # Fly camera to doors
-view front                  # Switch to front view
-storey                      # Color by height bands (approximate storeys)
-section y center            # Add horizontal section plane
-clearSection                # Remove section plane
-clear                       # Remove live-created geometry
-showall                     # Show all entities
-reset                       # Reset colors and visibility
-quit                        # Stop the viewer (also exit, q)
+colorize IfcWall red                         # Color exact IfcWall entities red
+colorize IfcWallStandardCase red             # Repeat for standard-case walls
+isolate IfcWall IfcWallStandardCase IfcSlab  # Ghost all other classes (add IfcSlabStandardCase if used)
+xray IfcWall 0.15                            # Make exact IfcWall entities transparent
+xray IfcWallStandardCase 0.15                # Repeat for standard-case walls
+highlight 42 43                              # Highlight entities by express ID
+flyto IfcDoor                                # Fly camera to exact IfcDoor entities (use IfcDoorStandardCase if used)
+view front                                   # Switch to front view
+storey                                       # Color by height bands (approximate storeys)
+section y center                             # Add horizontal section plane
+clearSection                                 # Remove section plane
+clear                                        # Remove live-created geometry
+showall                                      # Show all entities
+reset                                        # Reset colors and visibility
+quit                                         # Stop the viewer (also exit, q)
 ```
 
 `flyto` also takes an express ID (`flyto 42`). Any other line is parsed as a JSON command and sent as-is.
@@ -79,12 +81,13 @@ Console named colors: `red`, `green`, `blue`, `yellow`, `orange`, `purple`, `cya
 
 ### Send Commands from Another Terminal
 
-Use `--send` to control a running viewer without opening a new one:
+Use `--send` to control a running viewer without opening a new one (repeat single-type commands for `IfcWallStandardCase` or list both in `isolate.types`):
 
 ```bash
 ifc-lite view --port 3456 --send '{"action":"colorize","type":"IfcWall","color":[1,0,0,1]}'
+ifc-lite view --port 3456 --send '{"action":"colorize","type":"IfcWallStandardCase","color":[1,0,0,1]}'
 ifc-lite view --port 3456 --send '{"action":"setView","view":"top"}'
-ifc-lite view --port 3456 --send '{"action":"isolate","types":["IfcWall","IfcSlab"]}'
+ifc-lite view --port 3456 --send '{"action":"isolate","types":["IfcWall","IfcWallStandardCase","IfcSlab"]}'
 ```
 
 ---
@@ -99,6 +102,9 @@ The viewer exposes a REST API on the same port. Use it from `curl`, scripts, or 
 curl -X POST http://127.0.0.1:3456/api/command \
   -H 'Content-Type: application/json' \
   -d '{"action":"colorize","type":"IfcWall","color":[1,0,0,1]}'
+curl -X POST http://127.0.0.1:3456/api/command \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"colorize","type":"IfcWallStandardCase","color":[1,0,0,1]}'
 ```
 
 A response of `{"ok":true,"action":"colorize","clients":1}` means the server
@@ -109,7 +115,9 @@ and resend the command. An unknown action returns HTTP 400 with a
 
 #### Type-Level Actions
 
-These operate on all entities of a given IFC type:
+These match exact IFC class names without expanding subtypes. For walls stored
+as `IfcWallStandardCase`, repeat single-type actions for that class or include
+both classes in `isolate`'s `types` array:
 
 | Action | Payload | Description |
 |--------|---------|-------------|

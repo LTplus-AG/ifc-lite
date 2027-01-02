@@ -76,9 +76,55 @@ export interface ScriptResult {
 // Dynamic import
 // ============================================================================
 
+const SANDBOX_PACKAGE = '@ifc-lite/sandbox';
+
+const MISSING_SANDBOX_PATTERNS = [
+  `Cannot find package '${SANDBOX_PACKAGE}'`,
+  `Could not resolve "${SANDBOX_PACKAGE}"`,
+  `Failed to resolve module specifier '${SANDBOX_PACKAGE}'`,
+  `Failed to resolve module specifier "${SANDBOX_PACKAGE}"`,
+  `The specifier \u201C${SANDBOX_PACKAGE}\u201D was a bare specifier, but was not remapped to anything`,
+  `The specifier "${SANDBOX_PACKAGE}" was a bare specifier, but was not remapped to anything`,
+  `Module name, '${SANDBOX_PACKAGE}' does not resolve to a valid URL`,
+];
+
+function missingSandboxError(cause?: unknown): Error {
+  const message =
+    `bim.sandbox needs the optional package "${SANDBOX_PACKAGE}", which could not be loaded. ` +
+    `Install it; in a browser, your bundler must also include it.`;
+  return cause === undefined ? new Error(message) : new Error(message, { cause });
+}
+
+function invalidSandboxModuleError(): Error {
+  return new Error(
+    `bim.sandbox loaded "${SANDBOX_PACKAGE}", but it does not export createSandbox. ` +
+    `Either "${SANDBOX_PACKAGE}" is not installed (and the bundler replaced it with an empty stand-in), ` +
+    `or an incompatible version is installed — install "${SANDBOX_PACKAGE}" >= 4.0.0.`,
+  );
+}
+
+function isMissingSandboxError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return MISSING_SANDBOX_PATTERNS.some((pattern) => error.message.includes(pattern));
+}
+
 async function loadSandbox(): Promise<Record<string, unknown>> {
-  const name = '@ifc-lite/sandbox';
-  return import(/* webpackIgnore: true */ name) as Promise<Record<string, unknown>>;
+  let mod: Record<string, unknown>;
+  try {
+    mod = { ...(await import(/* webpackIgnore: true */ '@ifc-lite/sandbox')) };
+  } catch (cause) {
+    if (isMissingSandboxError(cause)) {
+      throw missingSandboxError(cause);
+    }
+    throw cause;
+  }
+  // Vite production builds replace an uninstalled optional peer dependency with
+  // an empty stand-in (`export default {}`) instead of throwing on import; an
+  // incompatible installed version would also lack `createSandbox`.
+  if (typeof mod.createSandbox !== 'function') {
+    throw invalidSandboxModuleError();
+  }
+  return mod;
 }
 
 type AnyFn = (...args: unknown[]) => unknown;

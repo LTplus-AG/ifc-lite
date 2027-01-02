@@ -37,6 +37,7 @@ overrides:
   '@zip.js/zip.js': 2.8.26
   browserslist: ^4.28.9
   baseline-browser-mapping: ^2.11.22
+  '@ifc-lite/sdk>@ifc-lite/sandbox': '-'
 
 packageExtensionsChecksum: sha256-LM9e1121wHlk+b2fEsPdhl89vi3DhRlX5kymYPR0Yyc=
 

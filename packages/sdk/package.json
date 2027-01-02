@@ -71,6 +71,14 @@
     "@ifc-lite/query": "workspace:^",
     "@ifc-lite/rules": "workspace:^"
   },
+  "peerDependencies": {
+    "@ifc-lite/sandbox": ">=4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@ifc-lite/sandbox": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@ifc-lite/wasm": "workspace:^",
     "@mergifyio/vitest": "^2026.11.8",

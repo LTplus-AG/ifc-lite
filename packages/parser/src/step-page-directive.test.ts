@@ -33,7 +33,6 @@ interface WorkerResult {
   ids: ArrayBuffer;
   offsets: ArrayBuffer;
   lengths: ArrayBuffer;
-  types: string[];
   count: number;
   malformedRecords: number;
 }

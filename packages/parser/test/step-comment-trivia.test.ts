@@ -57,7 +57,8 @@ interface WorkerScanMessage {
     ids: ArrayBuffer;
     offsets: ArrayBuffer;
     lengths: ArrayBuffer;
-    types: string[];
+    typeIndices: Uint16Array;
+    typeStrings: string[];
     count: number;
 }
 
@@ -77,7 +78,7 @@ function viaWorker(source: string): ScannedRecord[] {
     for (let i = 0; i < message.count; i++) {
         out.push({
             expressId: ids[i],
-            type: message.types[i],
+            type: message.typeStrings[message.typeIndices[i]],
             text: decodeSpan(source, offsets[i], lengths[i]),
         });
     }

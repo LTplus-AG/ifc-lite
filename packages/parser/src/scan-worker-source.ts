@@ -47,8 +47,10 @@ ${WORKER_LEXING}
   var offsets = new Uint32Array(estimatedCount);
   var lengths = new Uint32Array(estimatedCount);
   var lines = new Uint32Array(estimatedCount);
-  // Type names stored separately (strings)
-  var types = new Array(estimatedCount);
+  // Each record's type as a number into typeStrings: one string per type goes
+  // back, not one per record. Widened to 32 bits by the type that needs it.
+  var typeIndices = new Uint16Array(estimatedCount);
+  var typeStrings = [];
   var count = 0;
   // Records refused by the express-id bound, reported back to the caller.
   var oversizedIds = 0;
@@ -58,8 +60,13 @@ ${WORKER_LEXING}
   var stopped = false;
   var declOpen = false;
 
-  // Type name cache (IFC files have ~776 unique types across millions of entities)
-  var typeCache = new Map();
+  // typeIndexOf decides what a name's number is. typeSlots only saves asking it:
+  // the last type seen per hash, plus one, so that 0 is an empty slot.
+  var typeIndexOf = new Map();
+  var typeSlots = new Int32Array(0x10000);
+  // 1 for the bytes no branch of the record loop looks at: all but ' / ; = LF.
+  var plain = new Uint8Array(256).fill(1);
+  plain[0x27] = plain[0x2F] = plain[0x3B] = plain[0x3D] = plain[0x0A] = 0;
 
   function decodeAsciiUpper(start, end) {
     var out = '';
@@ -67,6 +74,19 @@ ${WORKER_LEXING}
       out += String.fromCharCode.apply(null, buf.subarray(i, Math.min(i + 4096, end)));
     }
     return out.toUpperCase();
+  }
+
+  // The number of the type name at [start, end), which the slot did not hold.
+  function typeIndexAt(start, end, slot) {
+    var name = decodeAsciiUpper(start, end);
+    var index = typeIndexOf.get(name);
+    if (index === undefined) {
+      index = typeStrings.push(name) - 1;
+      typeIndexOf.set(name, index);
+      if (index === 0x10000) typeIndices = new Uint32Array(typeIndices);
+    }
+    typeSlots[slot] = index + 1;
+    return index;
   }
 
   function growArrays() {
@@ -83,7 +103,9 @@ ${WORKER_LEXING}
     var newLines = new Uint32Array(newSize);
     newLines.set(lines);
     lines = newLines;
-    types.length = newSize;
+    var newTypeIndices = new typeIndices.constructor(newSize);
+    newTypeIndices.set(typeIndices);
+    typeIndices = newTypeIndices;
   }
 
   while (pos < len) {
@@ -159,29 +181,27 @@ ${WORKER_LEXING}
       }
       if (pos === typeStart) continue;
 
-      // Cache type name, verified by its bytes on a hit: a 32-bit hash can collide
-      // ("Aa"/"BB"). Upper case, as in tokenizer.ts (#4713).
+      // Look the type up. The slot comes from a few of the name's bytes, enough to
+      // keep IFC's own names apart; what it holds is verified by every byte, as
+      // two names can share a slot. Upper case, as in tokenizer.ts (#4713).
       var typeLen = pos - typeStart;
-      var typeHash = typeLen;
-      for (var i = typeStart; i < pos; i++) {
-        typeHash = (typeHash * 31 + upperKeywordByte(buf[i])) | 0;
-      }
-      var cacheKey = typeLen + ':' + typeHash;
-      var typeName = typeCache.get(cacheKey);
-      var cacheHitMatches = false;
-      if (typeName !== undefined && typeName.length === typeLen) {
-        cacheHitMatches = true;
-        for (var v = 0; v < typeLen; v++) {
-          if (typeName.charCodeAt(v) !== upperKeywordByte(buf[typeStart + v])) {
-            cacheHitMatches = false;
-            break;
-          }
+      var typeHash = typeLen * 31 + buf[pos - 1];
+      typeHash = typeHash * 31 + buf[pos - 2];
+      typeHash = typeHash * 31 + buf[typeStart + (typeLen >> 1)];
+      typeHash = typeHash * 31 + buf[typeStart + 3];
+      typeHash = (typeHash * 31 + buf[typeStart + (typeLen >> 2)]) | 0;
+      typeHash = Math.imul(typeHash, 31) + buf[pos - 1 - (typeLen >> 2)];
+      var typeSlot = Math.imul(typeHash, 0x9E3779B1) >>> 16;
+      var typeIndex = typeSlots[typeSlot] - 1;
+      var slotMatches = false;
+      if (typeIndex >= 0) {
+        var slotName = typeStrings[typeIndex];
+        slotMatches = slotName.length === typeLen;
+        for (var v = 0; slotMatches && v < typeLen; v++) {
+          slotMatches = slotName.charCodeAt(v) === upperKeywordByte(buf[typeStart + v]);
         }
       }
-      if (typeName === undefined || !cacheHitMatches) {
-        typeName = decodeAsciiUpper(typeStart, pos);
-        typeCache.set(cacheKey, typeName);
-      }
+      if (!slotMatches) typeIndex = -1; // named below, once the record is accepted
 
       // Skip whitespace and comments
       while (pos < len) {
@@ -209,6 +229,8 @@ ${WORKER_LEXING}
       var recordClose = -3;
       var quoteEnd = 1; // stringParameterEndAt's answer at a refused closing quote
       while (pos < len) {
+        while (plain[buf[pos]] === 1) pos++;
+        if (pos >= len) break;
         var c6 = buf[pos];
         if (c6 === 0x27) { // quote
           if (inString && isPageQuoteOperandAt(pos)) { pos++; continue; }
@@ -246,6 +268,7 @@ ${WORKER_LEXING}
           }
           var entityLength = pos - startOffset + 1;
 
+          if (typeIndex < 0) typeIndex = typeIndexAt(typeStart, typeStart + typeLen, typeSlot);
           // Grow if needed
           if (count >= ids.length) growArrays();
 
@@ -253,7 +276,7 @@ ${WORKER_LEXING}
           offsets[count] = startOffset;
           lengths[count] = entityLength;
           lines[count] = startLine;
-          types[count] = typeName;
+          typeIndices[count] = typeIndex;
           count++;
 
           pos++;
@@ -323,12 +346,14 @@ ${WORKER_LEXING}
   var trimmedOffsets = needsTrim ? offsets.slice(0, count) : offsets;
   var trimmedLengths = needsTrim ? lengths.slice(0, count) : lengths;
   var trimmedLines = needsTrim ? lines.slice(0, count) : lines;
+  var trimmedTypeIndices = needsTrim ? typeIndices.slice(0, count) : typeIndices;
   self.postMessage({
     ids: trimmedIds.buffer,
     offsets: trimmedOffsets.buffer,
     lengths: trimmedLengths.buffer,
     lines: trimmedLines.buffer,
-    types: types.slice(0, count),
+    typeIndices: trimmedTypeIndices,
+    typeStrings: typeStrings,
     count: count,
     oversizedIds: oversizedIds,
     malformedRecords: malformedRecords,
@@ -337,6 +362,7 @@ ${WORKER_LEXING}
     trimmedOffsets.buffer,
     trimmedLengths.buffer,
     trimmedLines.buffer,
+    trimmedTypeIndices.buffer,
   ]);
 };
 `;

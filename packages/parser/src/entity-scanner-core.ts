@@ -21,7 +21,7 @@ export type EntityScanPath = 'worker' | 'wasm' | 'tokenizer' | 'pre-scanned';
  * module lets `parser.worker.ts` (which always passes `disableWorkerScan: true`)
  * leave `scan-worker-inline.ts` and `scan-worker-source.ts` out of its bundle.
  */
-export type WorkerScanFn = (buffer: ArrayBuffer | SharedArrayBuffer) => Promise<EntityScanWorkerResult>;
+export type WorkerScanFn = (buffer: ArrayBuffer | SharedArrayBuffer, keepColumns?: boolean) => Promise<EntityScanWorkerResult>;
 
 export interface PreScannedEntityIndex {
   ids: Uint32Array;
@@ -185,11 +185,12 @@ export async function scanEntitiesCore(
 
   if (processed === 0 && !sourceIsBlocked && !options.disableWorkerScan && workerScan && typeof Worker !== 'undefined') {
     try {
-      const scan = await workerScan(buffer as ArrayBuffer | SharedArrayBuffer);
+      const scan = await workerScan(buffer as ArrayBuffer | SharedArrayBuffer, keepColumns);
       entityRefs = scan.refs;
       oversizedIdCount = scan.oversizedIdCount;
       malformedRecordCount = scan.malformedRecordCount;
-      processed = entityRefs.length;
+      processed = scan.columns?.expressIds.length ?? entityRefs.length;
+      entityColumns = processed > 0 ? scan.columns : undefined;
       scanPath = 'worker';
       oversizedReported = malformedReported = true;
     } catch (error) {

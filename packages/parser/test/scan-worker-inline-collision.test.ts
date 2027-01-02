@@ -3,10 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The inline scan worker caches decoded type names by a compound
- * `length:hash` key. A 32-bit rolling hash can collide, so a cache hit must
- * verify the actual bytes before reusing the cached name — otherwise two
- * distinct type tokens sharing a hash + length silently alias. This exercises
+ * The inline scan worker keeps the last type name per hash slot. Two names can
+ * share a slot, so a hit must verify the actual bytes before reusing the name —
+ * otherwise two distinct type tokens silently alias. This exercises
  * the WORKER_CODE scanner directly by running it inside a mock `self`.
  */
 
@@ -14,7 +13,8 @@ import { describe, it, expect } from 'vitest';
 import { WORKER_CODE } from '../src/scan-worker-inline.js';
 
 interface WorkerScanMessage {
-    types: string[];
+    typeIndices: Uint16Array;
+    typeStrings: string[];
     ids: ArrayBuffer;
     lines: ArrayBuffer;
     oversizedIds: number;
@@ -36,7 +36,8 @@ function runWorkerScanRaw(ifc: string): WorkerScanMessage {
 }
 
 function runWorkerScan(ifc: string): string[] {
-    return runWorkerScanRaw(ifc).types;
+    const { typeIndices, typeStrings } = runWorkerScanRaw(ifc);
+    return Array.from(typeIndices, (index) => typeStrings[index]);
 }
 
 function runWorkerScanIds(ifc: string): number[] {
@@ -86,13 +87,19 @@ describe('scan-worker-inline express-id bound (#3395)', () => {
 });
 
 describe('scan-worker-inline type-name cache (hash-collision safety)', () => {
-    it('does not alias two type names sharing a 32-bit hash + length', () => {
-        // "AO" and "B0" both have length 2 and the same rolling hash (4016), so
-        // they map to the identical type-cache key. Without the byte-verify on a
-        // cache hit, the second type ("B0") would be misread as the first. The
-        // hash folds case (#4713), so "Ao" is the first's key as well.
-        const types = runWorkerScan('#1=Ao();\n#2=B0();\n');
-        expect(types).toEqual(['AO', 'B0']);
+    it.each([
+        // The bytes the slot is made from are the same in both names of a pair.
+        ['IFCCRANERAILASHAPEPROFILEDEF', 'IFCCRANERAILFSHAPEPROFILEDEF'],
+        ['IFCSTRUCTURALLINEARACTION', 'IFCSTRUCTURALPLANARACTION'],
+    ])('does not alias %s and %s, which share a slot', (a, b) => {
+        const types = runWorkerScan([a, b, b, a, b].map((name, i) => `#${i + 1}=${name}();`).join('\n'));
+        expect(types).toEqual([a, b, b, a, b]);
+    });
+
+    it('gives both spellings of a name one number', () => {
+        const { typeIndices, typeStrings } = runWorkerScanRaw('#1=IFCWALL();\n#2=IfcWall();\n#3=ifcwall();\n');
+        expect(typeStrings).toEqual(['IFCWALL']);
+        expect([...typeIndices]).toEqual([0, 0, 0]);
     });
 
     it('still reuses the cache for genuinely repeated type names', () => {

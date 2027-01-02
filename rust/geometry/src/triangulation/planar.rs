@@ -192,13 +192,7 @@ fn axis_earcut_into(
     };
     flat.clear();
     flat.extend(ring.iter().flat_map(|p| [p[a], p[b]]));
-    let n = ring.len();
-    let area2: f64 = (0..n)
-        .map(|i| {
-            let (p, q) = (&ring[i], &ring[(i + 1) % n]);
-            p[a] * q[b] - q[a] * p[b]
-        })
-        .sum();
+    let area2 = crate::math::v2::shoelace2_exact_by(ring.len(), |i| [ring[i][a], ring[i][b]]);
     let mut idx = safe_earcut(flat, &[], 2).map_err(Error::TriangulationError)?;
     if area2 < 0.0 {
         for tri in idx.chunks_exact_mut(3) {

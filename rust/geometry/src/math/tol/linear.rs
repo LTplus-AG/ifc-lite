@@ -94,3 +94,17 @@ pub const F32_ULP_SCALE: f64 = 1.0 / 4_194_304.0;
 /// (`instancing::verify`), where drift beyond the stored precision is a few
 /// ULPs.
 pub const F32_ULP_8: f64 = F32_ULP_REL * 8.0;
+
+// Exact ring area (`v2::shoelace2_exact_by`)
+
+/// Largest coordinate magnitude whose products the exact ring area can split and add without
+/// leaving the `f64` range. Unit: model units.
+pub(crate) const EXACT_AREA_COORD_MAX: f64 = 1.0e140;
+
+/// A ring whose largest coordinate magnitude is below this keeps the rounded area: its products
+/// could fall out of the `f64` range. Unit: model units.
+pub(crate) const EXACT_AREA_COORD_MIN: f64 = 1.0e-140;
+
+/// Smallest non-zero product whose rounding error is still an exact `f64`, with a margin. A ring
+/// with a smaller one keeps the rounded area. Unit: length^2.
+pub(crate) const EXACT_AREA_PRODUCT_MIN: f64 = 1.0e-290;

@@ -123,9 +123,9 @@ Geometry needs a built WASM runtime, or fetch one with `pnpm build:wasm:fetch`. 
 
 The runtime consumer queries a model, edits a declared property, exports/reopens it, verifies `GlobalId` and the property, checks unsupported-operation and closed-session errors, and exports real WASM geometry as GLB. The committed wall sample always runs. Fetch `ara3d/AC20-FZK-Haus.ifc` with `pnpm fixtures` for the independently authored five-door case; an absent optional fixture prints an explicit skip. CI provisions and verifies the fixtures before this check.
 
-Vite bundles five TypeScript examples from the docs home page, Quick Start, geometry guide and renderer and geometry READMEs against the same install. Headless Chrome runs them with real workers and WASM. A missing browser fails the command.
+Vite bundles five TypeScript examples from the docs home page, Quick Start, geometry guide and renderer and geometry READMEs against the same install. Headless Chrome runs them with real workers and WASM. A sixth program is the geometry README example with `processStreaming()` in place of `processAdaptive()`, so the main-thread path stays covered. A missing browser fails the command.
 
-Three generated IFC files exercise repeated doors, a two-part door and a type library. The check compares product IDs, part counts, triangle counts and world-space corners at the renderer. Examples that draw geometry must submit a frame with draw calls after upload. The geometry README only demonstrates uploading. A copy of the old project README exercises packed batches and must reproduce the missing doors and extra types.
+Three generated IFC files exercise repeated doors, a two-part door and a type library. The check compares product IDs, part counts, triangle counts and world-space corners at the renderer. Examples that draw geometry must submit a frame with draw calls after upload. The geometry README example stops at the collected meshes; the check adds the upload and compares the meshes without requiring a frame. A copy of the old project README exercises packed batches and must reproduce the missing doors and extra types.
 
 The check removes its temporary installation on success or failure. Capture its JSON receipt with `pnpm --silent test:packed > packed-receipt.json`. The receipt records package versions and fixture hashes, with no model bytes.
 

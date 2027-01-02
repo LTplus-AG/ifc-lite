@@ -204,7 +204,7 @@ syncBuiltinESMExports();
       cases: [
         ...['streamGuide']
           .flatMap(example => ['doors', 'tiny', 'catalogue'].map(model => ({ example, model, passed: true }))),
-        ...['index', 'streaming', 'quickstart', 'renderer']
+        ...['index', 'streaming', 'mainThread', 'quickstart', 'renderer']
           .flatMap(example => ['doors', 'tiny'].map(model => ({ example, model, passed: true }))),
       ],
     }, traceLog);
@@ -284,7 +284,7 @@ test('#16104 published examples extract cleanly from current docs and parse with
     );
     assert.equal(result.status, 0, result.stderr);
     const report = JSON.parse(result.stdout.trim());
-    assert.deepEqual(report.examples, ['index', 'quickstart', 'renderer', 'streaming', 'streamGuide']);
+    assert.deepEqual(report.examples, ['index', 'quickstart', 'renderer', 'streaming', 'mainThread', 'streamGuide']);
     assert.deepEqual(report.diagnostics, []);
     assert.ok(report.entryImports.includes('./recipe-index.ts'));
     assert.deepEqual(report.missingEntryImports, []);

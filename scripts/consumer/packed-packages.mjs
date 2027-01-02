@@ -93,7 +93,7 @@ export function verifyBrowserReceipt(browser) {
   const expected = [
     ...['streamGuide']
       .flatMap(example => ['doors', 'tiny', 'catalogue'].map(model => `${example}/${model}`)),
-    ...['index', 'streaming', 'quickstart', 'renderer']
+    ...['index', 'streaming', 'mainThread', 'quickstart', 'renderer']
       .flatMap(example => ['doors', 'tiny'].map(model => `${example}/${model}`)),
   ];
   const actual = browser.cases.map(({ example, model, passed }) => {

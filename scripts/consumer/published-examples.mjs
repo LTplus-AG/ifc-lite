@@ -45,14 +45,18 @@ await Promise.all([processor.init(), renderer.init()]);
 
 export function prepareExamples() {
   const guide = 'docs/guide/quickstart.md';
+  // The README hands over the parts; only the upload is added here.
+  const geometryReadme = snippet('packages/geometry/README.md', '## Load placed geometry');
+  assert.ok(geometryReadme.includes('.processAdaptive('), 'The geometry README no longer calls processAdaptive');
+  const upload = "import { Renderer } from '@ifc-lite/renderer';\n" +
+    'const renderer = new Renderer(canvas);\nawait renderer.init();\nrenderer.loadGeometry(meshes);\n';
   const sources = {
     index: canvas + buffer + snippet('docs/index.md', '=== "3D viewer (WebGPU)"'),
     quickstart: quickstartDom + snippet(guide, '### 2. Or Add to Existing Project', '// main.ts') + quickstartRun,
     renderer: snippet('packages/renderer/README.md', '## Render an IFC model'),
-    // The README hands over the parts; only the upload is added here.
-    streaming: canvas + snippet('packages/geometry/README.md', '## Load placed geometry') +
-      "import { Renderer } from '@ifc-lite/renderer';\n" +
-      'const renderer = new Renderer(canvas);\nawait renderer.init();\nrenderer.loadGeometry(meshes);\n',
+    streaming: canvas + geometryReadme + upload,
+    // The same program on the main thread: no guide example calls processStreaming any more.
+    mainThread: canvas + geometryReadme.replace('.processAdaptive(', '.processStreaming(') + upload,
     streamGuide: canvas + buffer + snippet('docs/guide/geometry.md', '### Streaming Example'),
     // Negative control: an upload and a render request alone leave a blank canvas.
     blank: canvas + file + streaming + `const meshes = [];

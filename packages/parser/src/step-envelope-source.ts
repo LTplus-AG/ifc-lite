@@ -3,312 +3,337 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isKeywordLeadByte, isSpaceByte } from './step-lexing.js';
+import { headerScan, type HeaderScan } from './step-header-quotes.js';
+import { QUOTE_CLOSES, QUOTE_STRAY } from './step-record-boundary.js';
 import type { IfcSourceBytes } from './source-bytes-contract.js';
 import { inspectStepEnvelope, type StepEnvelope } from './step-envelope.js';
 
 const ENVELOPE_CHUNK_BYTES = 64 * 1024;
-const ENVELOPE_OVERLAP_BYTES = 24;
-
-const isIdentByte = (b: number): boolean =>
-  isKeywordLeadByte(b) || (b >= 48 && b <= 57) || b === 95;
-const isParamClose = (b: number): boolean => b === 44 || b === 41;
-const isHeaderAnchorClose = (b: number): boolean => b === 59 || b === 123 || b === 125;
-const opensCommentAt = (buf: Uint8Array, i: number): boolean =>
-  buf[i] === 47 && i + 1 < buf.length && buf[i + 1] === 42;
-
-function matchesWordAt(buf: Uint8Array, at: number, word: string): boolean {
-  if (at + word.length > buf.length) return false;
-  for (let j = 0; j < word.length; j++) if (buf[at + j] !== word.charCodeAt(j)) return false;
-  return true;
-}
-
-function matchesWordCIAt(buf: Uint8Array, at: number, word: string): boolean {
-  if (at + word.length > buf.length) return false;
-  for (let j = 0; j < word.length; j++) if ((buf[at + j] & 0xdf) !== word.charCodeAt(j)) return false;
-  return true;
-}
-
-type EnvelopeKeyword = 'HEADER' | 'ENDSEC' | 'DATA' | 'END-ISO-10303-21';
-type QuoteCheck = 'none' | 'start' | 'nl' | 'trivia';
-type LenientCheck = 'none' | 'start' | 'nl' | 'trivia' | 'comment';
-type EndsecWatchBase = 'afterSep' | 'needEndsecSemi' | 'needData' | 'needDataSemi';
-type EndsecWatch = 'none' | EndsecWatchBase | 'comment';
-type EndsecOrigin = 'semi' | 'nl' | 'semiNl';
+const QUOTE = 0x27; // '\''
+const LPAREN = 0x28; // '('
+const RPAREN = 0x29; // ')'
+const STAR = 0x2a; // '*'
+const COMMA = 0x2c; // ','
+const SLASH = 0x2f; // '/'
+const SEMICOLON = 0x3b; // ';'
+const EQUALS = 0x3d; // '='
+const HASH = 0x23; // '#'
+const LF = 0x0a;
+const CR = 0x0d;
+const QUOTE_UNREADABLE = -1;
 
 /**
- * Stream a non-resident source in strictly bounded `<= step` slices.
- *
- * Pass 1 (`lenientHeader === false`) validates header string/paren balance on
- * the fly so any clean header — including a >1 MiB quoted header — finishes in
- * one pass with O(step) memory and zero false truncation. If header damage is
- * seen before `DATA;`, Pass 1 aborts and returns `null` so Pass 2 recovers
- * through stray apostrophes or unclosed header strings in bounded chunks too.
+ * Single-window paged byte reader over an {@link IfcSourceBytes}.
+ * Every `source.slice` request is strictly bounded to `<= step` bytes and includes
+ * a 4-byte lookbehind margin so backward peeks (`\S\'`, keyword boundary) stay in
+ * the active window without extra reloads.
  */
-function scanEnvelopeSource(
-  source: IfcSourceBytes,
-  step: number,
-  lenientHeader: boolean,
-): StepEnvelope | null {
-  const len = source.byteLength;
-  let depth = 0, header = false, headerEnded = false, data = false, inData = false, dataContent = false;
-  let lastSyntax = 59, prevByte = -1;
-  let mode: 'normal' | 'comment' | 'string' | 'lenientString' = 'normal';
-  let commentStar = false, quotePending = false;
-  let s3 = -1, s2 = -1, s1 = -1;
-  let pendingKeyword: EnvelopeKeyword | null = null;
-  let afterFooter = false;
+class PagedSource {
+  readonly length: number;
+  private buf: Uint8Array = new Uint8Array(0);
+  private start = 0;
+  private end = 0;
 
-  let sawHeaderQuote = false, headerDirty = false;
-  let quoteCheck: QuoteCheck = 'none', quoteCheckDepth = 0;
-
-  let lenientCheck: LenientCheck = 'none', lenientCheckSawNl = false, lenientCommentStar = false;
-  let endsecWatch: EndsecWatch = 'none', endsecReturn: EndsecWatchBase = 'afterSep';
-  let endsecOrigin: EndsecOrigin = 'nl', endsecSawNl = false, endsecCommentStar = false;
-  let endsecUpper = false, dataUpper = false;
-
-  let offset = 0;
-  let carry: Uint8Array = new Uint8Array(0);
-  while (offset < len || carry.length > 0) {
-    const readEnd = Math.min(len, offset + step);
-    const raw: Uint8Array = offset < len ? source.slice(offset, readEnd) : new Uint8Array(0);
-    let buf: Uint8Array;
-    if (carry.length === 0) buf = raw;
-    else if (raw.length === 0) buf = carry;
-    else {
-      const merged = new Uint8Array(carry.length + raw.length);
-      merged.set(carry, 0);
-      merged.set(raw, carry.length);
-      buf = merged;
-    }
-    offset = readEnd;
-    carry = new Uint8Array(0);
-    const isLast = offset >= len;
-    const limit = isLast ? buf.length : Math.max(0, buf.length - ENVELOPE_OVERLAP_BYTES);
-
-    for (let i = 0; i < buf.length;) {
-      if (mode === 'comment') {
-        let closed = false;
-        while (i < buf.length) {
-          const b = buf[i++];
-          if (commentStar && b === 47) {
-            commentStar = false; mode = 'normal'; prevByte = 47; closed = true; break;
-          }
-          commentStar = b === 42;
-        }
-        if (!closed) { if (isLast) return { data, footer: false, dataContent }; break; }
-        continue;
-      }
-
-      if (mode === 'string') {
-        let closed = false;
-        while (i < buf.length) {
-          const b = buf[i];
-          if (quotePending) {
-            quotePending = false;
-            if (b === 39) { s3 = s1; s2 = 39; s1 = 39; i++; continue; }
-            mode = 'normal'; lastSyntax = 39; prevByte = 39;
-            if (!lenientHeader && !data) { quoteCheck = 'start'; quoteCheckDepth = depth; }
-            closed = true; break;
-          }
-          i++;
-          if (b === 39) {
-            if (s3 === 0x5c && s2 === 0x53 && s1 === 0x5c) { s3 = s2; s2 = s1; s1 = 39; continue; }
-            if (i < buf.length) {
-              if (buf[i] === 39) { s3 = s1; s2 = 39; s1 = 39; i++; continue; }
-              mode = 'normal'; lastSyntax = 39; prevByte = 39;
-              if (!lenientHeader && !data) { quoteCheck = 'start'; quoteCheckDepth = depth; }
-              closed = true; break;
-            }
-            if (isLast) { mode = 'normal'; lastSyntax = 39; prevByte = 39; closed = true; break; }
-            quotePending = true; break;
-          }
-          s3 = s2; s2 = s1; s1 = b;
-        }
-        if (!closed) {
-          if (isLast) return !lenientHeader && !data ? null : { data, footer: false, dataContent };
-          break;
-        }
-        continue;
-      }
-
-      if (!isLast && i >= limit) { carry = buf.subarray(i); break; }
-
-      const byte = buf[i];
-      if (mode === 'lenientString') {
-        if (lenientCheck === 'comment') {
-          if (lenientCommentStar && byte === 47) { lenientCommentStar = false; lenientCheck = 'trivia'; }
-          else lenientCommentStar = byte === 42;
-          i++; continue;
-        }
-        if (lenientCheck !== 'none') {
-          if (isParamClose(byte) || (lenientCheck === 'nl' && byte === 39)) {
-            mode = 'normal'; lenientCheck = 'none'; endsecWatch = 'none'; lastSyntax = 39; prevByte = 39; continue;
-          }
-          if (byte === 10 || byte === 13) {
-            if (lenientCheck === 'start') lenientCheck = 'nl';
-            lenientCheckSawNl = true; i++; continue;
-          }
-          if (isSpaceByte(byte)) {
-            if (lenientCheck === 'start' || lenientCheck === 'nl') lenientCheck = 'trivia';
-            i++; continue;
-          }
-          if (opensCommentAt(buf, i)) {
-            lenientCheck = 'comment'; lenientCheckSawNl = false; lenientCommentStar = false; i += 2; continue;
-          }
-          lenientCheck = 'none'; s3 = -1; s2 = -1; s1 = -1;
-          if (lenientCheckSawNl) { endsecWatch = 'afterSep'; endsecOrigin = 'nl'; endsecSawNl = false; }
-          continue;
-        }
-
-        if (endsecWatch === 'comment') {
-          if (endsecOrigin === 'semi' && byte === 59) {
-            endsecWatch = 'afterSep'; endsecOrigin = 'semi'; endsecSawNl = false; endsecCommentStar = false;
-          } else if (endsecCommentStar && byte === 47) {
-            endsecWatch = endsecReturn; endsecCommentStar = false;
-          } else {
-            endsecCommentStar = byte === 42;
-          }
-          i++; continue;
-        }
-        if (endsecWatch !== 'none') {
-          if (isSpaceByte(byte)) {
-            if (byte === 10 || byte === 13) {
-              if (endsecWatch === 'afterSep') {
-                if (endsecOrigin === 'semi') endsecOrigin = 'semiNl';
-              } else {
-                endsecSawNl = true;
-              }
-            }
-            i++; continue;
-          }
-          if (opensCommentAt(buf, i) && (endsecWatch !== 'afterSep' || endsecOrigin !== 'nl')) {
-            if (endsecWatch === 'afterSep') endsecOrigin = 'semi';
-            endsecReturn = endsecWatch; endsecWatch = 'comment'; endsecSawNl = false; endsecCommentStar = false;
-            i += 2; continue;
-          }
-          if (endsecWatch === 'afterSep' && matchesWordCIAt(buf, i, 'ENDSEC')) {
-            endsecUpper = matchesWordAt(buf, i, 'ENDSEC');
-            endsecWatch = 'needEndsecSemi'; endsecSawNl = false; i += 6; continue;
-          }
-          if (endsecWatch === 'needEndsecSemi' && byte === 59) {
-            endsecWatch = 'needData'; endsecSawNl = false; i++; continue;
-          }
-          if (endsecWatch === 'needData') {
-            if (matchesWordCIAt(buf, i, 'DATA')) {
-              dataUpper = matchesWordAt(buf, i, 'DATA');
-              endsecWatch = 'needDataSemi'; endsecSawNl = false; i += 4; continue;
-            }
-            if (matchesWordCIAt(buf, i, 'ENDSEC')) {
-              const upper = matchesWordAt(buf, i, 'ENDSEC');
-              endsecUpper = endsecOrigin === 'semi' ? upper : (endsecUpper || upper);
-              endsecWatch = 'needEndsecSemi'; endsecSawNl = false; i += 6; continue;
-            }
-          }
-          if (endsecWatch === 'needDataSemi' && (byte === 59 || byte === 40)) {
-            mode = 'normal'; endsecWatch = 'none'; lenientCheck = 'none';
-            // Match `inspectStepEnvelope` resuming right before `ENDSEC;DATA;` / `ENDSEC;DATA(`:
-            // `ENDSEC;` closes an open `HEADER;` (never synthesising one), and `DATA;` only
-            // opens the DATA section when `HEADER;` was actually opened and closed.
-            if (endsecUpper && header) { header = false; headerEnded = true; }
-            inData = false;
-            if (dataUpper && byte === 59 && headerEnded && !header) {
-              data = true; inData = true;
-            }
-            depth = byte === 40 ? 1 : 0; lastSyntax = byte; prevByte = byte;
-            i++; continue;
-          }
-          if (endsecSawNl) {
-            endsecWatch = 'afterSep'; endsecOrigin = 'nl'; endsecSawNl = false; continue;
-          }
-          endsecWatch = 'none';
-        }
-
-        if (byte === 39) {
-          i++;
-          if (s3 === 0x5c && s2 === 0x53 && s1 === 0x5c) { s3 = s2; s2 = s1; s1 = 39; continue; }
-          if (i < buf.length && buf[i] === 39) { s3 = s1; s2 = 39; s1 = 39; i++; continue; }
-          lenientCheck = 'start'; lenientCheckSawNl = false; continue;
-        }
-        if (byte === 10 || byte === 13) { endsecWatch = 'afterSep'; endsecOrigin = 'nl'; endsecSawNl = false; }
-        else if (byte === 59) { endsecWatch = 'afterSep'; endsecOrigin = 'semi'; endsecSawNl = false; }
-        s3 = s2; s2 = s1; s1 = byte; i++; continue;
-      }
-
-      if (quoteCheck !== 'none') {
-        if (isSpaceByte(byte)) {
-          if (quoteCheck === 'start') quoteCheck = quoteCheckDepth > 0 && (byte === 10 || byte === 13) ? 'nl' : 'trivia';
-          else if (quoteCheck === 'nl' && byte !== 10 && byte !== 13) quoteCheck = 'trivia';
-          prevByte = byte; i++; continue;
-        }
-        if (opensCommentAt(buf, i)) { quoteCheck = 'trivia'; mode = 'comment'; commentStar = false; i += 2; continue; }
-        const valid = quoteCheckDepth > 0
-          ? isParamClose(byte) || (quoteCheck === 'nl' && byte === 39)
-          : isHeaderAnchorClose(byte);
-        if (!valid) return null;
-        quoteCheck = 'none';
-      }
-
-      if (afterFooter) {
-        if (isSpaceByte(byte)) { prevByte = byte; i++; continue; }
-        if (opensCommentAt(buf, i)) { mode = 'comment'; commentStar = false; i += 2; continue; }
-        return { data, footer: false, dataContent };
-      }
-
-      if (pendingKeyword !== null) {
-        if (isSpaceByte(byte)) { prevByte = byte; i++; continue; }
-        if (opensCommentAt(buf, i)) { mode = 'comment'; commentStar = false; i += 2; continue; }
-        if (byte === 59) {
-          const kw = pendingKeyword; pendingKeyword = null; prevByte = 59; i++;
-          if (kw === 'HEADER') { if (inData) dataContent = true; header = true; lastSyntax = 59; }
-          else if (kw === 'ENDSEC') { if (header) { header = false; headerEnded = true; } inData = false; lastSyntax = 59; }
-          else if (kw === 'DATA') { if (inData) dataContent = true; data = true; inData = true; lastSyntax = 59; }
-          else afterFooter = true;
-          continue;
-        }
-        if (inData) dataContent = true;
-        lastSyntax = pendingKeyword.charCodeAt(pendingKeyword.length - 1);
-        pendingKeyword = null;
-      }
-
-      if (opensCommentAt(buf, i)) { mode = 'comment'; commentStar = false; i += 2; continue; }
-      if (byte === 39) {
-        if (inData) dataContent = true;
-        if (!data && !lenientHeader) {
-          sawHeaderQuote = true;
-          if (headerDirty) return null;
-          mode = 'string';
-        } else if (!data) {
-          mode = 'lenientString'; lenientCheck = 'none'; lenientCheckSawNl = false; endsecWatch = 'none';
-        } else {
-          mode = 'string';
-        }
-        quotePending = false; s3 = -1; s2 = -1; s1 = -1; i++; continue;
-      }
-      if (byte === 40) { depth++; lastSyntax = 40; if (inData) dataContent = true; prevByte = 40; i++; continue; }
-      if (byte === 41) {
-        depth--;
-        if (!lenientHeader && !data && depth < 0) { headerDirty = true; if (sawHeaderQuote) return null; }
-        lastSyntax = 41; if (inData) dataContent = true; prevByte = 41; i++; continue;
-      }
-      if (byte === 59 && !data) {
-        if (!lenientHeader && depth > 0) { headerDirty = true; if (sawHeaderQuote) return null; }
-        depth = 0;
-      }
-      if (depth === 0 && lastSyntax === 59 && !(prevByte >= 0 && isIdentByte(prevByte))) {
-        if (byte === 72 && matchesWordAt(buf, i, 'HEADER')) { pendingKeyword = 'HEADER'; prevByte = 82; i += 6; continue; }
-        if (byte === 69 && matchesWordAt(buf, i, 'ENDSEC')) { pendingKeyword = 'ENDSEC'; prevByte = 67; i += 6; continue; }
-        if (byte === 68 && headerEnded && !header && matchesWordAt(buf, i, 'DATA')) { pendingKeyword = 'DATA'; prevByte = 65; i += 4; continue; }
-        if (byte === 69 && matchesWordAt(buf, i, 'END-ISO-10303-21')) { pendingKeyword = 'END-ISO-10303-21'; prevByte = 49; i += 16; continue; }
-      }
-      if (!isSpaceByte(byte)) { lastSyntax = byte; if (inData) dataContent = true; }
-      prevByte = byte; i++;
-    }
+  constructor(private readonly source: IfcSourceBytes, private readonly step: number) {
+    this.length = source.byteLength;
   }
 
-  if (mode !== 'normal') return !lenientHeader && !data ? null : { data, footer: false, dataContent };
-  if (!lenientHeader && !data && sawHeaderQuote) return null;
-  if (pendingKeyword !== null && inData) dataContent = true;
-  return { data, footer: afterFooter, dataContent };
+  at(pos: number): number {
+    if (pos < 0 || pos >= this.length) return -1;
+    if (pos < this.start || pos >= this.end) {
+      const sliceStart = Math.max(0, pos - 4);
+      const sliceEnd = Math.min(this.length, sliceStart + this.step);
+      this.buf = this.source.slice(sliceStart, sliceEnd);
+      this.start = sliceStart;
+      this.end = sliceStart + this.buf.length;
+      if (pos < this.start || pos >= this.end) return -1;
+    }
+    return this.buf[pos - this.start];
+  }
+}
+
+const isPageQuoteOperand = (r: PagedSource, pos: number): boolean =>
+  pos >= 3 && r.at(pos - 1) === 0x5c && r.at(pos - 2) === 0x53 && r.at(pos - 3) === 0x5c;
+
+const opensComment = (r: PagedSource, pos: number): boolean =>
+  r.at(pos) === SLASH && pos + 1 < r.length && r.at(pos + 1) === STAR;
+
+function skipComment(r: PagedSource, pos: number): number {
+  const len = r.length;
+  let p = pos + 2;
+  while (p + 1 < len) {
+    if (r.at(p) === STAR && r.at(p + 1) === SLASH) return p + 2;
+    p++;
+  }
+  return -1;
+}
+
+function skipStringLiteral(r: PagedSource, pos: number): number {
+  const len = r.length;
+  let p = pos + 1;
+  while (p < len) {
+    if (r.at(p) === QUOTE) {
+      if (isPageQuoteOperand(r, p)) { p++; continue; }
+      if (p + 1 < len && r.at(p + 1) === QUOTE) { p += 2; continue; }
+      return p + 1;
+    }
+    p++;
+  }
+  return -1;
+}
+
+function skipGap(r: PagedSource, pos: number): number {
+  const len = r.length;
+  for (;;) {
+    while (pos < len && isSpaceByte(r.at(pos))) pos++;
+    if (pos >= len || !opensComment(r, pos)) return pos;
+    pos = skipComment(r, pos);
+    if (pos < 0) return -1;
+  }
+}
+
+function skipTriviaNext(r: PagedSource, pos: number): number {
+  const next = skipGap(r, pos);
+  return next < 0 ? r.length : next;
+}
+
+function pastWord(r: PagedSource, pos: number, word: string): number {
+  for (let k = 0; k < word.length; k++) {
+    const b = r.at(pos + k);
+    if (b < 0 || (b & 0xdf) !== word.charCodeAt(k)) return -1;
+  }
+  return pos + word.length;
+}
+
+function stringParameterEnd(r: PagedSource, quote: number): number {
+  const len = r.length;
+  const after = quote + 1;
+  const first = r.at(after);
+  if (first === COMMA || first === RPAREN) return QUOTE_CLOSES;
+  let wrap = after;
+  while (wrap < len && (r.at(wrap) === LF || r.at(wrap) === CR)) wrap++;
+  if (wrap > after && r.at(wrap) === QUOTE) return QUOTE_CLOSES;
+  const next = skipGap(r, after);
+  if (next < 0) return QUOTE_UNREADABLE;
+  const b = r.at(next);
+  return b === COMMA || b === RPAREN ? QUOTE_CLOSES : QUOTE_STRAY;
+}
+
+function declarationAt(r: PagedSource, q: number): boolean {
+  const len = r.length;
+  if (r.at(q) !== HASH) return false;
+  let d = q + 1;
+  while (d < len && r.at(d) >= 0x30 && r.at(d) <= 0x39) d++;
+  if (d === q + 1) return false;
+  while (d < len && (r.at(d) === 0x20 || r.at(d) === 0x09)) d++;
+  return r.at(d) === EQUALS;
+}
+
+/** Paged mirror of `dataFollows` in `step-header-quotes.ts`. */
+function dataFollows(r: PagedSource, from: number): boolean {
+  const len = r.length;
+  const pastSpace = (p: number): number => {
+    for (;;) {
+      while (p < len && isSpaceByte(r.at(p))) p++;
+      if (!opensComment(r, p)) return p;
+      let q = p + 2;
+      while (q < len && r.at(q) !== SEMICOLON && !(r.at(q) === STAR && r.at(q + 1) === SLASH)) q++;
+      if (q >= len || r.at(q) !== STAR) return p;
+      p = q + 2;
+    }
+  };
+  let p = pastWord(r, pastSpace(from), 'ENDSEC');
+  if (p < 0 || r.at(p = pastSpace(p)) !== SEMICOLON) return false;
+  p = pastWord(r, pastSpace(p + 1), 'DATA');
+  if (p < 0) return false;
+  const after = r.at(pastSpace(p));
+  return after === SEMICOLON || after === LPAREN;
+}
+
+/** Paged mirror of `pastComments` in `step-header-quotes.ts`. */
+function pastComments(r: PagedSource, from: number): number {
+  const len = r.length;
+  for (let p = from; ;) {
+    while (p < len && isSpaceByte(r.at(p))) p++;
+    const end = opensComment(r, p) ? skipComment(r, p) : -1;
+    if (end < 0) return from;
+    from = p = end;
+  }
+}
+
+/**
+ * Paged mirror of `readHeader` in `step-header-quotes.ts` without its 1 MiB
+ * cap, so valid >1 MiB quoted headers validate cleanly in O(step) memory.
+ */
+function readHeaderPaged(r: PagedSource): 'clean' | 'damaged' | 'open' {
+  const len = r.length;
+  let depth = 0;
+  let ended = false;
+  let starts = true;
+  for (let p = skipGap(r, 0); p >= 0 && p < len; p = skipGap(r, p)) {
+    if (starts) {
+      let q = pastWord(r, p, 'ENDSEC');
+      if (q >= 0 && (q = skipGap(r, q)) >= 0 && r.at(q) === SEMICOLON) { ended = true; p = q + 1; continue; }
+      q = ended ? pastWord(r, p, 'DATA') : -1;
+      if (q >= 0 && (q = skipGap(r, q)) >= 0 && (r.at(q) === SEMICOLON || r.at(q) === LPAREN)) return 'clean';
+      starts = ended = false;
+    }
+    const b = r.at(p);
+    if (b === QUOTE) {
+      p = skipStringLiteral(r, p);
+      if (p < 0) return 'damaged';
+      let closes: boolean;
+      if (depth > 0) {
+        closes = stringParameterEnd(r, p - 1) === QUOTE_CLOSES;
+      } else {
+        const after = skipGap(r, p);
+        const ab = after >= 0 ? r.at(after) : -1;
+        closes = ab === SEMICOLON || ab === 0x7b || ab === 0x7d;
+      }
+      if (!closes) return 'damaged';
+      continue;
+    }
+    if (declarationAt(r, p)) {
+      let eq = p + 1;
+      while (eq < len && r.at(eq) !== EQUALS) eq++;
+      const afterEq = skipGap(r, eq + 1);
+      if (afterEq < 0 || r.at(afterEq) !== 0x3c) return 'open';
+    }
+    if (b === LPAREN) depth++;
+    if ((b === RPAREN && --depth < 0) || (b === SEMICOLON && depth > 0)) return 'damaged';
+    starts = b === SEMICOLON;
+    p++;
+  }
+  return 'open';
+}
+
+/** Paged mirror of `skipOutsideRecord` in `step-header-quotes.ts`. */
+function skipOutsideRecordPaged(
+  r: PagedSource,
+  pos: number,
+  header: HeaderScan,
+): { next: number; stop: boolean; unclosed?: true } {
+  const len = r.length;
+  if (!header.over && !header.read && r.at(pos) === QUOTE) {
+    header.read = true;
+    header.over = readHeaderPaged(r) === 'clean';
+  }
+  if (header.over || r.at(pos) !== QUOTE) {
+    const next = r.at(pos) === QUOTE ? skipStringLiteral(r, pos) : skipComment(r, pos);
+    return next < 0 ? { next: len, stop: true } : { next, stop: false };
+  }
+  if (pos < header.textTo) return { next: pos + 1, stop: false };
+  let stray = -1;
+  let broken = -1;
+  let ending = -1;
+  let p = pos === header.textTo && header.goOn > pos ? header.goOn : pos + 1;
+  let goOn = 0;
+  while (p < len && (stray < 0 || ending < 0)) {
+    const b = r.at(p);
+    if (b === QUOTE) {
+      broken = -1;
+      if (isPageQuoteOperand(r, p)) { p++; continue; }
+      if (r.at(p + 1) === QUOTE) { p += 2; continue; }
+      if (stringParameterEnd(r, p) !== QUOTE_STRAY) return { next: p + 1, stop: false };
+      stray = p;
+      p = goOn = pastComments(r, p + 1);
+      continue;
+    }
+    if (b === SEMICOLON && ending < 0 && dataFollows(r, p + 1)) ending = p;
+    if (b !== LF && b !== CR) { p++; continue; }
+    const lineBreak = p;
+    if (broken < 0) broken = p;
+    while (p < len && isSpaceByte(r.at(p))) p++;
+    for (;;) {
+      if (ending < 0 && declarationAt(r, p)) ending = broken;
+      let end = pastWord(r, p, 'ENDSEC');
+      if (end < 0) break;
+      p = skipTriviaNext(r, end);
+      if (r.at(p) !== SEMICOLON) break;
+      p = skipTriviaNext(r, p + 1);
+      end = pastWord(r, p, 'DATA');
+      if (end < 0) continue;
+      p = skipTriviaNext(r, end);
+      if (r.at(p) === SEMICOLON || r.at(p) === LPAREN) return { next: lineBreak, stop: false, unclosed: true };
+    }
+  }
+  if (ending < 0) return { next: len, stop: true };
+  header.textTo = stray < 0 ? len : stray;
+  header.goOn = goOn;
+  return { next: ending, stop: false, unclosed: true };
+}
+
+/** Paged mirror of `inspectStepEnvelope` in `step-envelope.ts`. */
+function inspectStepEnvelopePaged(r: PagedSource): StepEnvelope {
+  const len = r.length;
+  let depth = 0;
+  let header = false;
+  let headerEnded = false;
+  let data = false;
+  let inData = false;
+  let dataContent = false;
+  let lastSyntax = SEMICOLON;
+  const strings = headerScan();
+  const keyword = (at: number, word: string): number => {
+    if (at > 0) {
+      const prev = r.at(at - 1);
+      if (isKeywordLeadByte(prev) || (prev >= 48 && prev <= 57) || prev === 95) return -1;
+    }
+    for (let j = 0; j < word.length; j++) if (r.at(at + j) !== word.charCodeAt(j)) return -1;
+    const after = skipGap(r, at + word.length);
+    return after >= 0 && r.at(after) === SEMICOLON ? after + 1 : -1;
+  };
+  for (let i = 0; i < len;) {
+    const byte = r.at(i);
+    if (byte < 0) break;
+    if (byte === QUOTE || (byte === SLASH && i + 1 < len && r.at(i + 1) === STAR)) {
+      if (data) {
+        if (byte === QUOTE) {
+          if (inData) dataContent = true;
+          const next = skipStringLiteral(r, i);
+          if (next < 0) return { data, footer: false, dataContent };
+          lastSyntax = QUOTE;
+          i = next;
+        } else {
+          const next = skipComment(r, i);
+          if (next < 0) return { data, footer: false, dataContent };
+          i = next;
+        }
+        continue;
+      }
+      const skip = skipOutsideRecordPaged(r, i, strings);
+      if (byte === QUOTE && inData) dataContent = true;
+      if (skip.stop) return { data, footer: false, dataContent };
+      if (skip.unclosed) { depth = 0; lastSyntax = SEMICOLON; }
+      else if (byte === QUOTE) lastSyntax = QUOTE;
+      i = skip.next;
+      continue;
+    }
+    if (byte === LPAREN) { depth++; lastSyntax = LPAREN; if (inData) dataContent = true; i++; continue; }
+    if (byte === RPAREN) { depth--; lastSyntax = RPAREN; if (inData) dataContent = true; i++; continue; }
+    if (byte === SEMICOLON && !data) depth = 0;
+    if (depth === 0 && lastSyntax === SEMICOLON) {
+      let end: number;
+      if (byte === 72 && (end = keyword(i, 'HEADER')) >= 0) { if (inData) dataContent = true; header = true; lastSyntax = SEMICOLON; i = end; continue; }
+      if (byte === 69 && (end = keyword(i, 'ENDSEC')) >= 0) {
+        if (header) { header = false; headerEnded = true; }
+        inData = false;
+        lastSyntax = SEMICOLON; i = end;
+        continue;
+      }
+      if (byte === 68 && headerEnded && !header && (end = keyword(i, 'DATA')) >= 0) {
+        if (inData) dataContent = true;
+        data = true; inData = true; lastSyntax = SEMICOLON; i = end; continue;
+      }
+      if (byte === 69 && (end = keyword(i, 'END-ISO-10303-21')) >= 0) {
+        const tail = skipGap(r, end);
+        return { data, footer: tail >= 0 && tail === len, dataContent };
+      }
+    }
+    if (!isSpaceByte(byte)) { lastSyntax = byte; if (inData) dataContent = true; }
+    i++;
+  }
+  return { data, footer: false, dataContent };
 }
 
 /**
@@ -323,7 +348,5 @@ export function inspectStepEnvelopeSource(
   if (source.isResident) return inspectStepEnvelope(source.materialize());
   const step = Math.max(chunkSize, 64);
   if (source.byteLength <= step) return inspectStepEnvelope(source.slice(0, source.byteLength));
-  return scanEnvelopeSource(source, step, false)
-    ?? scanEnvelopeSource(source, step, true)
-    ?? { data: false, footer: false, dataContent: false };
+  return inspectStepEnvelopePaged(new PagedSource(source, step));
 }

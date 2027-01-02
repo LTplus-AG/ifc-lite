@@ -128,31 +128,6 @@ function resolveExpressIds(m: ReturnType<typeof resolveModel>, input: Record<str
   return ids;
 }
 
-const geometryGet: Tool = {
-  name: 'geometry_get', title: 'Get mesh geometry', annotations: READ_ONLY,
-  description: 'Mesh data (positions, indices, normals) for an entity selection. Advertised only when the mesh geometry pipeline is available.',
-  scope: 'read',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      model_id: { type: 'string' },
-      global_id: { type: 'string' },
-      express_id: { type: 'integer' },
-      global_ids: { type: 'array', items: { type: 'string' } },
-      express_ids: { type: 'array', items: { type: 'integer' } },
-      format: { type: 'string', enum: ['json', 'gltf'], default: 'json' },
-    },
-    additionalProperties: false,
-  },
-  handler() {
-    throw new ToolExecutionError({
-      code: ToolErrorCode.UNSUPPORTED_OPERATION,
-      message: 'geometry_get is not available in this MCP build because mesh extraction is not wired for this tool.',
-      hint: 'Use geometry_bbox, geometry_volume, or geometry_area for IfcElementQuantity values, or export_glb / export_obj / clash_check for mesh-based operations.',
-    });
-  },
-};
-
 const geometryBbox: Tool = {
   name: 'geometry_bbox', title: 'Bounding box', annotations: READ_ONLY,
   description: 'Axis-aligned bounding box for one or many entities, computed from IfcElementQuantity values when available. All sizes are in the file length unit that the response `unit` field names.',
@@ -333,37 +308,4 @@ const geometryArea: Tool = {
   },
 };
 
-const raycast: Tool = {
-  name: 'raycast', title: 'Raycast', annotations: READ_ONLY,
-  description: 'Cast a world-space ray against the model. Advertised only when the ray geometry pipeline is available.',
-  scope: 'read',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      model_id: { type: 'string' },
-      origin: { type: 'array', items: { type: 'number' } },
-      direction: { type: 'array', items: { type: 'number' } },
-    },
-    required: ['origin', 'direction'],
-    additionalProperties: false,
-  },
-  handler() {
-    throw new ToolExecutionError({
-      code: ToolErrorCode.UNSUPPORTED_OPERATION,
-      message: 'raycast is not available in this MCP build because ray intersection is not wired for this tool.',
-      hint: 'Use geometry_bbox, clash_check, or query_entities instead.',
-    });
-  },
-};
-
-/**
- * Build the geometry tool list, advertising `geometry_get` and `raycast` only
- * when a usable mesh/ray geometry pipeline is wired.
- */
-export function buildGeometryTools(meshRayPipelineUsable = false): Tool[] {
-  return meshRayPipelineUsable
-    ? [geometryGet, geometryBbox, geometryVolume, geometryArea, raycast]
-    : [geometryBbox, geometryVolume, geometryArea];
-}
-
-export const geometryTools: Tool[] = buildGeometryTools(false);
+export const geometryTools: Tool[] = [geometryBbox, geometryVolume, geometryArea];

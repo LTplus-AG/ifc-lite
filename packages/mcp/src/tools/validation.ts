@@ -183,7 +183,7 @@ const idsExplain: Tool = {
 
 const modelAudit: Tool = {
   name: 'model_audit', title: 'Model health audit', annotations: READ_ONLY,
-  description: 'Model health check: structure, GlobalId uniqueness, naming, and drop census. Does not run geometry meshing; surfaces cached model_diagnose_geometry findings for this revision or reports geometry as unchecked.',
+  description: 'Health check: structure, GlobalId uniqueness, naming, drop census. Does not mesh; surfaces cached model_diagnose_geometry findings or reports unchecked.',
   scope: 'validate',
   inputSchema: {
     type: 'object',

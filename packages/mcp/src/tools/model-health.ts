@@ -122,12 +122,12 @@ const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotent
 const modelStats: Tool = {
   name: 'model_stats',
   title: 'Model statistics',
-  description: 'Counts, areas (m2), volumes (m3), materials, unnamed elements and duplicate GlobalIds. Omits quantities with unreadable own units.',
+  description: 'Counts, areas (m2), volumes (m3), materials, unnamed elements and duplicate GlobalIds; omits unreadable units.',
   scope: 'read',
   annotations: readAnnotations,
   inputSchema: {
     type: 'object',
-    properties: { model_id: { type: 'string', description: 'Loaded model ID. Defaults to the active model.' } },
+    properties: { model_id: { type: 'string', description: 'Loaded model ID (default: active).' } },
     additionalProperties: false,
   },
   outputSchema: {
@@ -158,16 +158,16 @@ const modelStats: Tool = {
 const diagnoseGeometry: Tool = {
   name: 'model_diagnose_geometry',
   title: 'Diagnose model geometry',
-  description: 'Geometry diagnostics for a loaded STEP model, including CSG failures, openings and affected hosts. Filters narrow the host list and retain model totals.',
+  description: 'STEP geometry diagnostics: CSG failures, openings and hosts. Filters narrow hosts only, keeping totals.',
   scope: 'read',
   annotations: readAnnotations,
   inputSchema: {
     type: 'object',
     properties: {
-      model_id: { type: 'string', description: 'Loaded model ID. Defaults to the active model.' },
-      global_id: { type: 'string', description: 'Show hosts for this IFC GlobalId.' },
-      express_id: { type: 'integer', minimum: 1, description: 'Show hosts for this source express ID.' },
-      type: { type: 'string', description: 'Show hosts of this IFC type, for example IfcWall.' },
+      model_id: { type: 'string', description: 'Loaded model ID (default: active).' },
+      global_id: { type: 'string', description: 'Filter hosts by GlobalId.' },
+      express_id: { type: 'integer', minimum: 1, description: 'Filter hosts by source express ID.' },
+      type: { type: 'string', description: 'Filter hosts by IFC type (e.g. IfcWall).' },
     },
     additionalProperties: false,
   },
@@ -176,11 +176,7 @@ const diagnoseGeometry: Tool = {
     properties: {
       status: { type: 'string', enum: ['clean', 'completed_no_diagnostics', 'issues_found'] },
       totalCsgFailures: { type: 'integer' },
-      productsWithFailures: { type: 'integer' },
       failuresByReason: { type: 'array', items: { type: 'object' } },
-      worstHostMatches: { type: 'integer' },
-      filtered: { type: 'boolean' },
-      reportOmitted: { type: 'boolean' },
       diagnostics: { type: ['object', 'null'] },
     },
   },
@@ -216,12 +212,12 @@ const diagnoseGeometry: Tool = {
 const delivery: Tool = {
   name: 'model_delivery',
   title: 'Run delivery recipe',
-  description: 'Delivery check from a saved JSON recipe. Run structural, IDS and information-rule checks and return the combined report.',
+  description: 'Run structural, IDS and rule checks from a JSON delivery recipe.',
   scope: 'validate',
   annotations: readAnnotations,
   inputSchema: {
     type: 'object',
-    properties: { recipe_path: { type: 'string', description: 'Delivery recipe JSON path. Its model, IDS and rule inputs must also be in the allowed paths.' } },
+    properties: { recipe_path: { type: 'string', description: 'Recipe JSON path; referenced inputs must be in allowed paths.' } },
     required: ['recipe_path'],
     additionalProperties: false,
   },

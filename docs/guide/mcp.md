@@ -143,7 +143,7 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Discovery | `model_info`, `model_list`, `model_load`, `model_unload`, `schema_describe` |
 | Model health | `model_stats`, `model_diagnose_geometry`, `model_delivery`, `model_door_topology` |
 | Query | `query_entities`, `count_entities`, `get_entity`, `get_entities_bulk`, `spatial_hierarchy`, `containment_chain`, `relationships`, `properties_unique`, `materials_list`, `classifications_list`, `georeferencing`, `georeferencing_check`, `units`, `cost_data`, `cost_evaluate`, `structural_data` |
-| Geometry | `geometry_bbox`, `geometry_volume`, `geometry_area`, `geometry_get` *(planned)*, `raycast` *(planned)* |
+| Geometry | `geometry_bbox`, `geometry_volume`, `geometry_area` |
 | Clash | `clash_check`, `clash_matrix` |
 | Validation | `ids_validate`, `ids_explain`, `model_audit`, `check_rules`, `review_findings` |
 | IDS authoring | `ids_audit`, `ids_lint`, `ids_read`, `ids_apply_ops`, `ids_write`, `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`, `ids_diff`, `ids_preview` *(planned)*, `ids_infer` *(planned)*, `ids_coverage` *(planned)*, `ids_test` *(planned)* |
@@ -546,11 +546,12 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     by this adapter; use the hosted placement tools with an actual host.
 
 !!! note "Planned tools return a clean error"
-    `geometry_get`, `raycast`, `ids_preview`, `ids_infer`, `ids_coverage` and
-    `ids_test` are registered so agents can discover them, but they currently
-    return an `UNSUPPORTED_OPERATION` result rather than data. `geometry_get`
-    and `raycast` need the WASM geometry pipeline; the IDS four wait for their
-    engines.
+    `ids_preview`, `ids_infer`, `ids_coverage` and `ids_test` are registered so
+    agents can discover them, but they currently return an
+    `UNSUPPORTED_OPERATION` result while they wait for their engines.
+    `geometry_get` and `raycast` are hidden from `tools/list` until the
+    mesh/ray geometry pipeline is available; direct calls still return
+    `UNSUPPORTED_OPERATION`.
 
 ### Drafts on a loaded IFCX model
 

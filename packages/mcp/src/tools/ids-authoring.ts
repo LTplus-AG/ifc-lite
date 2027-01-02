@@ -53,10 +53,10 @@ const XML_INPUT = {
   ids_path: { type: 'string', description: 'Path to an .ids file (subject to allowedPaths).' },
 } as const;
 
-const IDS_READ_SOURCE_RULE = 'Provide ids_xml or ids_path; when both are given, ids_xml takes precedence and ids_path is ignored.';
+const IDS_READ_SOURCE_RULE = 'ids_xml takes precedence over ids_path.';
 const IDS_READ_INPUT = {
-  ids_xml: { type: 'string', description: `Inline IDS XML content. ${IDS_READ_SOURCE_RULE}` },
-  ids_path: { type: 'string', description: `Path to an .ids file (relative to server cwd, subject to allowedPaths). ${IDS_READ_SOURCE_RULE}` },
+  ids_xml: { type: 'string', description: `Inline IDS XML; ${IDS_READ_SOURCE_RULE}` },
+  ids_path: { type: 'string', description: `Path to .ids file (cwd-relative, under allowedPaths); ${IDS_READ_SOURCE_RULE}` },
 } as const;
 
 const DOC_INPUT = {
@@ -150,7 +150,7 @@ const idsLint: Tool = {
 const idsRead: Tool = {
   name: 'ids_read', title: 'Read IDS', annotations: READ_ONLY,
   description:
-    'Parse IDS 1.0 XML into a Studio JSON document (`doc` with stable node UUIDs) for inspection or editing via ids_apply_ops/ids_lint/ids_write. Does not validate a loaded model (use ids_validate for IDS XML model checks or check_rules for .rules.json checks). Provide ids_xml or ids_path; ids_xml takes precedence when both are given.',
+    'Parse IDS 1.0 XML into Studio JSON (`doc`) for ids_apply_ops/ids_lint/ids_write (not model checks: use ids_validate or check_rules). Pass ids_xml or ids_path; ids_xml takes precedence.',
   scope: 'read',
   inputSchema: {
     type: 'object',

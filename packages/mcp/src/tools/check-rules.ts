@@ -35,19 +35,19 @@ async function loadRulesJson(input: Record<string, unknown>, readText: ReadText)
   }
 }
 
-const RULES_SOURCE_RULE = 'Provide rules_json or rules_path; when both are given, rules_json takes precedence and rules_path is ignored.';
-const RULES_V1_EXAMPLE = '{"version":1,"name":"Walls named","rules":[{"id":"wall-name","name":"Walls need Name","applicability":{"groups":[{"combinator":"AND","rules":[{"kind":"ifcType","op":"in","values":["IfcWall"]}]}],"authoredAs":"chips"},"requirement":{"kind":"element","block":{"groups":[{"combinator":"AND","rules":[{"kind":"name","op":"ne","value":""}]}],"authoredAs":"chips"}}}]}';
+const RULES_SOURCE_RULE = 'rules_json takes precedence over rules_path.';
+const RULES_V1_EXAMPLE = '{"version":1,"name":"Walls","rules":[{"id":"r1","name":"Named","applicability":{"groups":[{"combinator":"AND","rules":[{"kind":"ifcType","op":"in","values":["IfcWall"]}]}]},"requirement":{"kind":"element","block":{"groups":[{"combinator":"AND","rules":[{"kind":"name","op":"ne","value":""}]}]}}}]}';
 
 const checkRules: Tool = {
   name: 'check_rules', title: 'Check information rules', annotations: READ_ONLY,
   description:
-    `Validate loaded IFC models against a version 1 .rules.json rule set (distinct from ids_validate for IDS XML checks and ids_read for parsing IDS XML into a Studio document). ${RULES_SOURCE_RULE} Valid v1 example: ${RULES_V1_EXAMPLE}`,
+    `Validate models against a v1 .rules.json set (not ids_validate or ids_read). Pass rules_json or rules_path (${RULES_SOURCE_RULE}) Example: ${RULES_V1_EXAMPLE}`,
   scope: 'validate',
   inputSchema: {
     type: 'object',
     properties: {
-      rules_json: { type: 'string', description: `Inline version 1 .rules.json content. ${RULES_SOURCE_RULE}` },
-      rules_path: { type: 'string', description: `Path to a .rules.json file (relative to server cwd, subject to allowedPaths). ${RULES_SOURCE_RULE}` },
+      rules_json: { type: 'string', description: `Inline v1 .rules.json content; ${RULES_SOURCE_RULE}` },
+      rules_path: { type: 'string', description: `Path to .rules.json (cwd-relative, under allowedPaths); ${RULES_SOURCE_RULE}` },
     },
     anyOf: [{ required: ['rules_json'] }, { required: ['rules_path'] }],
     additionalProperties: false,

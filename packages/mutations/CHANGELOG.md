@@ -1,5 +1,15 @@
 # @ifc-lite/mutations
 
+## 8.0.1
+
+### Patch Changes
+
+- [#14859](https://github.com/LTplus-AG/ifc-lite/pull/14859) [`0aef830`](https://github.com/LTplus-AG/ifc-lite/commit/0aef830d0d845a10997649c6129c6f1cdb02597d) Thanks [@Paradoxicaly](https://github.com/Paradoxicaly)! - `deleteQuantity` now removes a quantity that the session added to a quantity set of the file. It used to return `null` and leave the quantity in the view and in the saved file, so cutting an opening into a roof could save out-of-date net areas and volumes. The other quantities of the set are kept, and Undo and Redo restore and remove it again.
+  
+  After a whole quantity set was deleted, `deleteQuantity` of one of its quantities now returns `null` instead of recording a member deletion. That deletion replaced the set's deletion in the published changes, so the set's other quantities came back.
+
+- [#16243](https://github.com/LTplus-AG/ifc-lite/pull/16243) [`ff2bfaf`](https://github.com/LTplus-AG/ifc-lite/commit/ff2bfaf3e76584997826a5c6ee2837ce923bb5b3) Thanks [@louistrue](https://github.com/louistrue)! - Add a per-process monotonic counter to `generateMutationId` and `generateChangeSetId` while keeping the existing prefix, timestamp, and random suffix. Rapid bursts of edits or change-set operations within the same millisecond previously relied solely on a 7-character base-36 `Math.random()` suffix, which can collide and cause duplicate journal identities or overwritten change sets.
+
 ## 8.0.0
 
 ### Major Changes

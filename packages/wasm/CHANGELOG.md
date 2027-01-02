@@ -1,5 +1,19 @@
 # @ifc-lite/wasm
 
+## 20.1.1
+
+### Patch Changes
+
+- [#16179](https://github.com/LTplus-AG/ifc-lite/pull/16179) [`355a83e`](https://github.com/LTplus-AG/ifc-lite/commit/355a83eb2a10e01f2dc309fc71aac06aab44556b) Thanks [@louistrue](https://github.com/louistrue)! - Planar cuts check their coordinates in one place before cutting. Invalid coordinates are refused instead of being processed. Shapes of valid input do not change.
+
+- [#16180](https://github.com/LTplus-AG/ifc-lite/pull/16180) [`6445e50`](https://github.com/LTplus-AG/ifc-lite/commit/6445e50363a87033bdcc0735e7b2d2ab01fb01f0) Thanks [@louistrue](https://github.com/louistrue)! - Footprints of the CityJSON and GeoParquet exports check their coordinates before their outlines are joined and cleaned. A footprint with an invalid coordinate is left out like the other footprints that cannot be written; GeoParquet counts it in its existing warning.
+
+- [#16177](https://github.com/LTplus-AG/ifc-lite/pull/16177) [`d640cb6`](https://github.com/LTplus-AG/ifc-lite/commit/d640cb6feeefbc02916a66b8d5b80e0f9f0888e8) Thanks [@louistrue](https://github.com/louistrue)! - With ifcx-param 0.6.1, composing takes less time and memory when many nodes inherit the same attributes. Results, errors and limits are the same as in 0.6.0.
+
+- [#16051](https://github.com/LTplus-AG/ifc-lite/pull/16051) [`fa7e86f`](https://github.com/LTplus-AG/ifc-lite/commit/fa7e86ff30524bebac14e32f75b2102733bc039c) Thanks [@Blogbotana](https://github.com/Blogbotana)! - Speed up opening classification for slabs split into many parts. For hosts with more than 32 openings, the first opening wholly outside its bounds is still classified so misplaced openings can be reported. Further openings outside the bounds skip the classification probes once their bodies have been meshed.
+
+- [#16121](https://github.com/LTplus-AG/ifc-lite/pull/16121) [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05) Thanks [@louistrue](https://github.com/louistrue)! - The READMEs no longer recommend `@ifc-lite/wasm/core` as a smaller download: the normal `@ifc-lite/wasm` is the smallest engine for pages that only need shapes. To go back from `/core`, remove the alias and, in the same step, a `wasmUrls.wasm` that points at the core file.
+
 ## 20.1.0
 
 ### Minor Changes

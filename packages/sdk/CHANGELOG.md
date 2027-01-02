@@ -1,5 +1,36 @@
 # @ifc-lite/sdk
 
+## 16.0.1
+
+### Patch Changes
+
+- [#16269](https://github.com/LTplus-AG/ifc-lite/pull/16269) [`b6fa3ea`](https://github.com/LTplus-AG/ifc-lite/commit/b6fa3eaf2e3902487a03db5d4676918f170a0538) Thanks [@louistrue](https://github.com/louistrue)! - `bim.drawing.exportToSVG()` now honours its own options. Before, a numeric `scale` such as `100` put every line of the SVG on one point, and `width` and `height` were ignored. A `lineWeightFactor` other than 1 still has no effect, and a warning now says so.
+
+- [#16263](https://github.com/LTplus-AG/ifc-lite/pull/16263) [`f180c18`](https://github.com/LTplus-AG/ifc-lite/commit/f180c1882d596b499635b803302d13078e8a66ab) Thanks [@louistrue](https://github.com/louistrue)! - Authored text starting with `#` that is not a STEP entity reference (for example a wall named `#Nord`) was dropped when read back from the session overlay, and `model_anonymize` refused storeys whose name started with `#`. The overlay now treats only `#` followed by digits as an entity reference, matching STEP export; in `model_anonymize`, `#` plus digits still selects an express id only, and any other `#`-prefixed storey selector matches an exact storey name (never a name fragment).
+
+- [#16255](https://github.com/LTplus-AG/ifc-lite/pull/16255) [`92f1b84`](https://github.com/LTplus-AG/ifc-lite/commit/92f1b84390f697812318ce4dad009cd55d429038) Thanks [@louistrue](https://github.com/louistrue)! - Headless `bim.store.removeEntity` (`openModel`, `HeadlessBackend`, CLI scripts, and MCP `script_run_mutate`) now logs one `console.warn` when deleting a product other than a spatial element (an assembly, or an alignment with its segments) leaves `IfcRelAggregates` or `IfcRelNests` parts in the model without a living parent, naming the deleted element, how many parts stay behind (up to 10 ids), and how to collect them with `bim.decomposes(ref)` before deleting the parent and remove each with `bim.store.removeEntity(part.ref)`. Only deletions, reparenting, or undo performed before the next timer turn or session close suppress the warning; the browser viewer, MCP `entity_delete`, and direct `StoreEditor` / `@ifc-lite/create` calls do not emit it. `@ifc-lite/parser`'s effective relationship overlay now also resolves bracketed STEP reference lists in named list attribute edits, matching the STEP exporter.
+
+- [#16200](https://github.com/LTplus-AG/ifc-lite/pull/16200) [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8) Thanks [@louistrue](https://github.com/louistrue)! - Correct the README: examples and commands that didn't work as written, missing installation steps and links that led nowhere on npm.
+
+- [#16251](https://github.com/LTplus-AG/ifc-lite/pull/16251) [`5be7952`](https://github.com/LTplus-AG/ifc-lite/commit/5be7952e7bf8df7db4c2d25e6b153b2b3c1616fb) Thanks [@louistrue](https://github.com/louistrue)! - Browser pages that import `@ifc-lite/sdk` (including `@ifc-lite/sdk/headless`) without `@ifc-lite/sandbox` installed now start cleanly in Vite 7 and Vite 8 (dev and production builds), and calling `bim.sandbox` without it fails with a clear message naming `@ifc-lite/sandbox`. When `@ifc-lite/sandbox` is installed, `bim.sandbox` continues to work in Node and in pages built with Vite.
+
+- [#16252](https://github.com/LTplus-AG/ifc-lite/pull/16252) [`7916059`](https://github.com/LTplus-AG/ifc-lite/commit/7916059a4ea36503732ae9b5ba228d6ffc9d3db2) Thanks [@louistrue](https://github.com/louistrue)! - Return a typed element's type name and id from `extractTypePropertiesOnDemand` and `bim.typeProperties` when the type owns no property sets, with empty lists. Return null when no type can be resolved.
+- Updated dependencies [[`341dfa0`](https://github.com/LTplus-AG/ifc-lite/commit/341dfa06774d8146c836c8f6e5467cf4d5f4c52f), [`94a5907`](https://github.com/LTplus-AG/ifc-lite/commit/94a5907ee3348eecffb732b94d21baf8c9190959), [`a730f5c`](https://github.com/LTplus-AG/ifc-lite/commit/a730f5c909f7d04fee74762120486e73d1afe9f1), [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`a5e59ff`](https://github.com/LTplus-AG/ifc-lite/commit/a5e59ffb452adb4c67e217b551853d6dc0cd27f0), [`0aef830`](https://github.com/LTplus-AG/ifc-lite/commit/0aef830d0d845a10997649c6129c6f1cdb02597d), [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`b6fa3ea`](https://github.com/LTplus-AG/ifc-lite/commit/b6fa3eaf2e3902487a03db5d4676918f170a0538), [`7e600c7`](https://github.com/LTplus-AG/ifc-lite/commit/7e600c7e4d67e57b628afa44131efac38f79e0e9), [`92f1b84`](https://github.com/LTplus-AG/ifc-lite/commit/92f1b84390f697812318ce4dad009cd55d429038), [`808cf96`](https://github.com/LTplus-AG/ifc-lite/commit/808cf96c3fe1ec21b89fd5cd8e5c9428b1a91160), [`0012ff1`](https://github.com/LTplus-AG/ifc-lite/commit/0012ff130fe9513b84e14bb59d5b5cdeb5dc81c7), [`c2a17f4`](https://github.com/LTplus-AG/ifc-lite/commit/c2a17f4048db8e46c511d3e836a6dec72e4d8c9a), [`03a906c`](https://github.com/LTplus-AG/ifc-lite/commit/03a906cd9917ddb6e571dced8074c9df5ee00d0f), [`ff2bfaf`](https://github.com/LTplus-AG/ifc-lite/commit/ff2bfaf3e76584997826a5c6ee2837ce923bb5b3), [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8), [`b042ee7`](https://github.com/LTplus-AG/ifc-lite/commit/b042ee7da034374f677c896a5034a99fc1a442bb), [`10de019`](https://github.com/LTplus-AG/ifc-lite/commit/10de019dbaa44b74035e31f4f02defeb8f821b8a), [`e0fa54c`](https://github.com/LTplus-AG/ifc-lite/commit/e0fa54cb8a3476b793a5324e897157e02ca49a6e), [`7877dd7`](https://github.com/LTplus-AG/ifc-lite/commit/7877dd796afd7b896b06eea9c37a8e1b9bad1deb), [`4234a9e`](https://github.com/LTplus-AG/ifc-lite/commit/4234a9ee81b2f279dd2e4dfa68b28d374f50daa6), [`7916059`](https://github.com/LTplus-AG/ifc-lite/commit/7916059a4ea36503732ae9b5ba228d6ffc9d3db2), [`10e2113`](https://github.com/LTplus-AG/ifc-lite/commit/10e2113c512d6184c9a0e282568fa182b28ced54), [`3f26f1c`](https://github.com/LTplus-AG/ifc-lite/commit/3f26f1c8dce23ed20eada24c9e7afa4c9b1e1057), [`6fa9bc4`](https://github.com/LTplus-AG/ifc-lite/commit/6fa9bc4fad2718014ccec25a6fa171c7ed0af4e9), [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05), [`fb2ec73`](https://github.com/LTplus-AG/ifc-lite/commit/fb2ec736371ba368f05678897d53ae5308f03d99)]:
+  - @ifc-lite/parser@11.10.1
+  - @ifc-lite/bcf@6.3.0
+  - @ifc-lite/geometry@12.2.0
+  - @ifc-lite/create@12.0.1
+  - @ifc-lite/mutations@8.0.1
+  - @ifc-lite/drawing-2d@6.3.3
+  - @ifc-lite/export@13.0.1
+  - @ifc-lite/ids@5.2.0
+  - @ifc-lite/cache@3.9.6
+  - @ifc-lite/georef-check@0.6.1
+  - @ifc-lite/ids-authoring@0.4.11
+  - @ifc-lite/query@3.1.3
+  - @ifc-lite/rules@0.11.1
+  - @ifc-lite/lists@3.6.5
+
 ## 16.0.0
 
 ### Major Changes

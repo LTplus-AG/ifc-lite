@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { decodeStepStringLiteral, stepRecordWidthRefusal, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import {
   CONVERSION_BASED_UNIT_FACTORS,
   extractLengthUnitScale,
@@ -14,18 +13,29 @@ import {
   type EntityRef,
 } from '@ifc-lite/parser';
 import { toIfcArrayBuffer } from './lod-geometry-utils.js';
+import { splitStepListBody, unwrapStepListSlot, type StepRecordSlots } from './step-argument-parser.js';
 import {
-  splitStepListBody,
-  splitTopLevelStepArguments,
-  unwrapStepListSlot,
-  type StepRecordSlots,
-} from './step-argument-parser.js';
-import { frameArgs, stepRecordFrame } from './step-record-frame.js';
-import { isStepBlank, MAX_SOURCE_STEP_ID, parseStepNumber, skipStepTrivia } from './step-slot-grammar.js';
+  createRecordDecoder,
+  isDerivedSlot,
+  isNullOrDerivedSlot,
+  readBareEnum,
+  readDerivedExponent,
+  readEntityRef,
+  readEntityRefList,
+  readEnum,
+  readFloat,
+  readString,
+  type RecordDecoder,
+} from './step-unit-slots.js';
 
-const UTF8 = new TextDecoder();
 const MAX_COMPONENT_DEPTH = 8;
-const MAX_TYPED_DEPTH = 64;
+const MAX_UNIT_RESOLVE_DEPTH = 16;
+const MAX_UNIT_RESOLVE_DECODES = 256;
+const SI_UNIT_NAMES = new Set([
+  'METRE', 'SQUARE_METRE', 'CUBIC_METRE', 'GRAM', 'SECOND', 'AMPERE', 'KELVIN', 'MOLE', 'CANDELA',
+  'RADIAN', 'STERADIAN', 'HERTZ', 'NEWTON', 'PASCAL', 'JOULE', 'WATT', 'COULOMB', 'VOLT', 'FARAD',
+  'OHM', 'SIEMENS', 'WEBER', 'TESLA', 'HENRY', 'DEGREE_CELSIUS', 'LUMEN', 'LUX', 'BECQUEREL', 'GRAY', 'SIEVERT',
+]);
 
 /**
  * Metres per length unit of each element: the scale of the project it belongs to (#14634). A file with one project has
@@ -47,116 +57,8 @@ export async function elementLengthScales(
   };
 }
 
-type RecordDecoder = (id: number) => StepRecordSlots | null;
-
-function createRecordDecoder(source: Uint8Array, byId: Map<number, EntityRef>): RecordDecoder {
-  return (id: number) => {
-    const ref = byId.get(id);
-    if (!ref) return null;
-    const text = UTF8.decode(source.subarray(ref.byteOffset, ref.byteOffset + ref.byteLength));
-    const frame = stepRecordFrame(text);
-    if (frame === null || stepRecordWidthRefusal(text, frame.head.open + 1) !== undefined) return null;
-    const slots = splitTopLevelStepArguments(frameArgs(text, frame));
-    if (slots === null || slots.some(isStepBlank)) return null;
-    return {
-      prefix: text.slice(0, frame.head.open + 1),
-      type: text.slice(frame.head.typeStart, frame.head.typeEnd).toUpperCase(),
-      slots,
-      suffix: text.slice(frame.close),
-    };
-  };
-}
-
-function unwrapTypedSlot(raw: string): string | undefined {
-  let current = raw;
-  for (let depth = 0; depth < MAX_TYPED_DEPTH; depth++) {
-    const start = skipStepTrivia(current, 0);
-    if (start < 0 || start >= current.length) return undefined;
-    const c = current.charCodeAt(start);
-    const isNameStart = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c === 0x5f;
-    if (!isNameStart) return current;
-    let end = start + 1;
-    while (end < current.length) {
-      const k = current.charCodeAt(end);
-      if ((k >= 0x41 && k <= 0x5a) || (k >= 0x61 && k <= 0x7a) || (k >= 0x30 && k <= 0x39) || k === 0x5f) {
-        end++;
-      } else {
-        break;
-      }
-    }
-    const open = skipStepTrivia(current, end);
-    if (open < 0 || current.charCodeAt(open) !== 0x28 /* ( */) return undefined;
-    const list = unwrapStepListSlot(current.slice(open));
-    if (list === null) return undefined;
-    const items = splitStepListBody(list.body);
-    if (items.length !== 1) return undefined;
-    current = items[0];
-  }
-  return undefined;
-}
-
-/** Bare `#<digits>` entity reference only (never a bare integer or typed value), matching Rust `as_entity_ref`. */
-function readEntityRef(raw: string | undefined): number | undefined {
-  if (raw === undefined) return undefined;
-  const start = skipStepTrivia(raw, 0);
-  if (start < 0 || raw.charCodeAt(start) !== 0x23 /* # */) return undefined;
-  let end = start + 1;
-  while (end < raw.length && raw.charCodeAt(end) >= 0x30 && raw.charCodeAt(end) <= 0x39) end++;
-  if (end === start + 1 || skipStepTrivia(raw, end) !== raw.length) return undefined;
-  const id = Number(raw.slice(start + 1, end));
-  return id <= MAX_SOURCE_STEP_ID ? id : undefined;
-}
-
-function isDerivedSlot(raw: string | undefined): boolean {
-  if (raw === undefined) return false;
-  const start = skipStepTrivia(raw, 0);
-  return start >= 0 && raw.charCodeAt(start) === 0x2a /* * */ && skipStepTrivia(raw, start + 1) === raw.length;
-}
-
-function readBareEnum(raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  const start = skipStepTrivia(raw, 0);
-  if (start < 0 || raw.charCodeAt(start) !== 0x2e /* . */) return undefined;
-  let end = start + 1;
-  while (end < raw.length && raw.charCodeAt(end) !== 0x2e) end++;
-  if (end === start + 1 || end >= raw.length || skipStepTrivia(raw, end + 1) !== raw.length) return undefined;
-  return raw.slice(start + 1, end).toUpperCase();
-}
-
-function readFloat(raw: string | undefined): number | undefined {
-  if (raw === undefined) return undefined;
-  const leaf = unwrapTypedSlot(raw);
-  if (leaf === undefined) return undefined;
-  const num = parseStepNumber(leaf);
-  return Number.isNaN(num) ? undefined : num;
-}
-
-function readString(raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  const leaf = unwrapTypedSlot(raw);
-  if (leaf === undefined) return undefined;
-  const start = skipStepTrivia(leaf, 0);
-  if (start < 0 || leaf.charCodeAt(start) !== 0x27 /* ' */) return undefined;
-  const end = stepStringLiteralEnd(leaf, start);
-  if (end < 0 || skipStepTrivia(leaf, end) !== leaf.length) return undefined;
-  return decodeStepStringLiteral(leaf.slice(start + 1, end - 1));
-}
-
-function readEntityRefList(raw: string | undefined): number[] | null {
-  if (raw === undefined) return null;
-  const list = unwrapStepListSlot(raw);
-  if (list === null) return null;
-  const refs: number[] = [];
-  for (const item of splitStepListBody(list.body)) {
-    const id = readEntityRef(item);
-    if (id !== undefined) refs.push(id);
-  }
-  return refs;
-}
-
 function siPrefixMultiplier(unit: StepRecordSlots): number {
-  const leaf = unit.slots[2] === undefined ? undefined : unwrapTypedSlot(unit.slots[2]);
-  const prefix = readBareEnum(leaf);
+  const prefix = readEnum(unit.slots[2]);
   return prefix === undefined ? 1.0 : (SI_PREFIX_MULTIPLIERS[prefix] ?? 1.0);
 }
 
@@ -221,6 +123,98 @@ function resolveConversionFactorScale(decode: RecordDecoder, factorRef: number):
   return Number.isFinite(scale) && scale > 0 ? scale : null;
 }
 
+interface UnitWalk {
+  path: number[];
+  decodes: number;
+}
+
+interface ResolvedDeclaredUnit {
+  hasSymbol: boolean;
+  siScale: number;
+}
+
+function resolveDeclaredConversionFactor(decode: RecordDecoder, measureRef: number, walk: UnitWalk): number | null {
+  if (++walk.decodes > MAX_UNIT_RESOLVE_DECODES) return null;
+  const measure = decode(measureRef);
+  if (!measure || measure.type !== 'IFCMEASUREWITHUNIT') return null;
+  const value = readFloat(measure.slots[0]);
+  const compRef = readEntityRef(measure.slots[1]);
+  if (value === undefined || !Number.isFinite(value) || value <= 0 || compRef === undefined) return null;
+  const comp = resolveDeclaredUnitWalk(decode, compRef, walk);
+  const scale = comp === null ? NaN : value * comp.siScale;
+  return Number.isFinite(scale) && scale > 0 ? scale : null;
+}
+
+function resolveDerivedElements(
+  decode: RecordDecoder,
+  unit: StepRecordSlots,
+  walk: UnitWalk,
+): { declared: boolean; resolved: ResolvedDeclaredUnit | null } {
+  const list = unit.slots[0] === undefined ? null : unwrapStepListSlot(unit.slots[0]);
+  let scale = 1.0, hasSymbol = false;
+  for (const item of list === null ? [] : splitStepListBody(list.body)) {
+    const elemRef = readEntityRef(item);
+    if (elemRef === undefined || ++walk.decodes > MAX_UNIT_RESOLVE_DECODES) return { declared: true, resolved: null };
+    const elem = decode(elemRef);
+    if (!elem || elem.type !== 'IFCDERIVEDUNITELEMENT') return { declared: true, resolved: null };
+    const unitRef = readEntityRef(elem.slots[0]);
+    const resolved = unitRef === undefined ? null : resolveDeclaredUnitWalk(decode, unitRef, walk);
+    if (resolved === null) return { declared: true, resolved: null };
+    const exponent = readDerivedExponent(elem.slots[1]);
+    scale *= Math.pow(resolved.siScale, exponent);
+    if (resolved.hasSymbol && exponent !== 0) hasSymbol = true;
+  }
+  return hasSymbol ? { declared: true, resolved: { hasSymbol: true, siScale: scale } } : { declared: false, resolved: null };
+}
+
+function resolveDeclaredUnitWalk(decode: RecordDecoder, unitRef: number, walk: UnitWalk): ResolvedDeclaredUnit | null {
+  if (walk.path.length >= MAX_UNIT_RESOLVE_DEPTH || walk.path.includes(unitRef) || ++walk.decodes > MAX_UNIT_RESOLVE_DECODES) {
+    return null;
+  }
+  walk.path.push(unitRef);
+  try {
+    const unit = decode(unitRef);
+    if (!unit) return null;
+    if (unit.type === 'IFCSIUNIT') {
+      const name = readEnum(unit.slots[3]);
+      if (name === undefined || !SI_UNIT_NAMES.has(name)) return null;
+      const prefix = isNullOrDerivedSlot(unit.slots[2]) ? null : readEnum(unit.slots[2]);
+      const prefixMult = prefix === null ? 1.0 : (prefix === undefined ? undefined : SI_PREFIX_MULTIPLIERS[prefix]);
+      if (prefixMult === undefined) return null;
+      const power = name === 'SQUARE_METRE' ? 2 : name === 'CUBIC_METRE' ? 3 : 1;
+      return { hasSymbol: true, siScale: (name === 'GRAM' ? 1e-3 : 1.0) * Math.pow(prefixMult, power) };
+    }
+    if (unit.type === 'IFCCONVERSIONBASEDUNIT') {
+      const name = readString(unit.slots[2]) ?? '';
+      const factorRef = readEntityRef(unit.slots[3]);
+      const scale = (factorRef !== undefined ? resolveDeclaredConversionFactor(decode, factorRef, walk) : null)
+        ?? (readEnum(unit.slots[1]) === 'LENGTHUNIT' ? CONVERSION_BASED_UNIT_FACTORS[name.toUpperCase()] ?? null : null);
+      return scale === null ? null : { hasSymbol: name.replace(/'/g, '').trim().length > 0, siScale: scale };
+    }
+    if (unit.type === 'IFCDERIVEDUNIT') return resolveDerivedElements(decode, unit, walk).resolved;
+    if (unit.type === 'IFCMONETARYUNIT') {
+      const raw = readString(unit.slots[0]) ?? readEnum(unit.slots[0]) ?? '';
+      const clean = raw.trim().replace(/^'+|'+$/g, '').replace(/^\.+|\.+$/g, '').trim();
+      return { hasSymbol: clean.length > 0, siScale: 1.0 };
+    }
+    return null;
+  } finally {
+    walk.path.pop();
+  }
+}
+
+/** Mirror Rust `ProjectUnits::resolve` declaration-table entry check for `LENGTHUNIT`. */
+function declaresLengthUnit(decode: RecordDecoder, unitRef: number, unit: StepRecordSlots): boolean {
+  if (readEnum(unit.slots[1]) !== 'LENGTHUNIT') return false;
+  if (unit.type === 'IFCDERIVEDUNIT') {
+    return resolveDerivedElements(decode, unit, { path: [unitRef], decodes: 1 }).declared;
+  }
+  return unit.type === 'IFCSIUNIT'
+    || unit.type === 'IFCCONVERSIONBASEDUNIT'
+    || unit.type === 'IFCCONVERSIONBASEDUNITWITHOFFSET'
+    || unit.type === 'IFCCONTEXTDEPENDENTUNIT';
+}
+
 /**
  * Mirror Rust geometry length-unit refusal for one `IFCPROJECT` (`rust/core/src/units.rs`,
  * `rust/core/src/units_length.rs`, and `rust/core/src/project_units/scales.rs`).
@@ -262,7 +256,7 @@ function isProjectLengthUnitRefused(decode: RecordDecoder, projectId: number, is
       }
       return resolveConversionFactorScale(decode, factorRef) === null;
     }
-    if (unit.type === 'IFCDERIVEDUNIT' && readBareEnum(unit.slots[1]) === 'LENGTHUNIT') {
+    if (isLaterProject && !sawDeclaredLengthType && declaresLengthUnit(decode, unitRef, unit)) {
       sawDeclaredLengthType = true;
     }
   }

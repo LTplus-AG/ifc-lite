@@ -301,6 +301,99 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
       .rejects.toThrow(/length unit/i);
   });
 
+  it('refuses a later project with a typed-wrapped LENGTHUNIT enum to match Rust declaration parity', async () => {
+    const wrappedLater = new TextEncoder().encode(
+      new TextDecoder().decode(twoProjects(true, false))
+        .replace(
+          '#201=IFCUNITASSIGNMENT((#10));',
+          '#201=IFCUNITASSIGNMENT((#210));\n#210=IFCSIUNIT(*,IFCUNITENUM(.LENGTHUNIT.),$,.METRE.);',
+        ),
+    );
+    const { meta, glb } = await generateLod1(wrappedLater);
+    expect(meta.status).toBe('degraded');
+    expect(meta.notes.join(' ')).toMatch(/length unit/i);
+    expect(meta.failedElements).toEqual([203, 204]);
+    expect(meta.fallback).toBeUndefined();
+    checkWalls(parseGLBToMeshData(glb));
+
+    await expect(generateLod1(wrappedLater, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+  });
+
+  it('matches Rust inheritance for empty vs non-empty IFCDERIVEDUNIT length declarations on a later project', async () => {
+    const withLaterUnit = (unitDecls: string) => new TextEncoder().encode(
+      new TextDecoder().decode(twoProjects(true, false))
+        .replace('#201=IFCUNITASSIGNMENT((#10));', `#201=IFCUNITASSIGNMENT((#210));\n${unitDecls}`),
+    );
+    const allIds = [...ids, 203, 204].sort((a, b) => a - b);
+
+    // Empty element list: Rust omits the declaration (empty composed symbol) so project 2 inherits project 1.
+    const emptyDerived = withLaterUnit('#210=IFCDERIVEDUNIT((),.LENGTHUNIT.,$);');
+    const emptyNormal = await generateLod1(emptyDerived);
+    expect(emptyNormal.meta.status).toBe('ok');
+    expect(parseGLBToMeshData(emptyNormal.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(allIds);
+    const emptyFallback = await generateLod1(emptyDerived, { __forceMeshingErrorForTest: true });
+    expect(emptyFallback.meta.status).toBe('degraded');
+    expect(emptyFallback.meta.fallback).toBe('boxes_from_lod0');
+    expect(parseGLBToMeshData(emptyFallback.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(allIds);
+
+    // Zero exponent element: composed symbol is also empty, so project 2 inherits project 1.
+    const zeroExpDerived = withLaterUnit(
+      '#210=IFCDERIVEDUNIT((#211),.LENGTHUNIT.,$);\n#211=IFCDERIVEDUNITELEMENT(#13,0);',
+    );
+    const zeroExpNormal = await generateLod1(zeroExpDerived);
+    expect(zeroExpNormal.meta.status).toBe('ok');
+    const zeroExpFallback = await generateLod1(zeroExpDerived, { __forceMeshingErrorForTest: true });
+    expect(zeroExpFallback.meta.status).toBe('degraded');
+    expect(zeroExpFallback.meta.fallback).toBe('boxes_from_lod0');
+
+    // Non-empty derived length unit with a valid element: Rust declares LENGTHUNIT and refuses inheritance.
+    const nonEmptyDerived = withLaterUnit(
+      '#210=IFCDERIVEDUNIT((#211),.LENGTHUNIT.,$);\n#211=IFCDERIVEDUNITELEMENT(#13,1);',
+    );
+    const nonEmptyNormal = await generateLod1(nonEmptyDerived);
+    expect(nonEmptyNormal.meta.status).toBe('degraded');
+    expect(nonEmptyNormal.meta.notes.join(' ')).toMatch(/length unit/i);
+    expect(nonEmptyNormal.meta.failedElements).toEqual([203, 204]);
+    expect(nonEmptyNormal.meta.fallback).toBeUndefined();
+    checkWalls(parseGLBToMeshData(nonEmptyNormal.glb));
+    await expect(generateLod1(nonEmptyDerived, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+  });
+
+  it('matches Rust 256-level typed scalar wrapper nesting boundary on conversion length units', async () => {
+    const wrapScalar = (depth: number, value: string) =>
+      `${'IFCLENGTHMEASURE('.repeat(depth)}${value}${')'.repeat(depth)}`;
+    const withWrappedFactor = (depth: number) => new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false))
+        .replace('#2=IFCUNITASSIGNMENT((#13));', '#2=IFCUNITASSIGNMENT((#10));')
+        .replace(
+          "#10=IFCCONVERSIONBASEDUNITWITHOFFSET(#11,.LENGTHUNIT.,'YARD',#12,10.);",
+          "#10=IFCCONVERSIONBASEDUNIT(#11,.LENGTHUNIT.,'CUSTOM',#12);",
+        )
+        .replace(
+          '#12=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.9144),#13);',
+          `#12=IFCMEASUREWITHUNIT(${wrapScalar(depth, '0.3048')},#13);`,
+        ),
+    );
+
+    for (const depth of [64, 255, 256]) {
+      const model = withWrappedFactor(depth);
+      const normal = await generateLod1(model);
+      expect(normal.meta.status).toBe('ok');
+      expect(parseGLBToMeshData(normal.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+      const fallback = await generateLod1(model, { __forceMeshingErrorForTest: true });
+      expect(fallback.meta.status).toBe('degraded');
+      expect(fallback.meta.fallback).toBe('boxes_from_lod0');
+      expect(parseGLBToMeshData(fallback.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+    }
+
+    const tooDeep = withWrappedFactor(257);
+    await expect(generateLod1(tooDeep)).rejects.toThrow(/length unit/i);
+    await expect(generateLod1(tooDeep, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+  });
+
   it('explains why a refused file cannot be simplified', async () => {
     const session = new DemeshSession(fixture(walls, true));
     try {

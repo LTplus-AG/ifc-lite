@@ -22,9 +22,8 @@
  *   undefined`) apart from `''` (#4930). Rule: exactly the source's.
  *   The source value is the raw STEP attribute (`EntityExtractor`) at the slot
  *   the FILE's schema names (an undeclared type reads the IfcRoot layout).
- *   The TS store's own Description/ObjectType columns are `''` for every
- *   non-group row, so they are no oracle for those; its GlobalId and Name
- *   columns are, with one stated rule (relationship rows, below).
+ *   The TS store's GlobalId, Name, Description and ObjectType columns must
+ *   agree too, with one stated rule (relationship rows, below).
  * - Flags: HAS_GEOMETRY is the row's own `Representation` (attribute 6 named
  *   so, value not `$`; `EntityFlags` docs, #4666) for every native row, and
  *   the whole flags byte equals the TS store's on every common row.
@@ -144,13 +143,15 @@ function compareRowSets(label, { nativeIds, tsIds, store, parser, typeOf }) {
 }
 
 /** The raw STEP value of `attribute` on `id`: a string, `null` for `$`, or `undefined` when undeclared. */
-function rawAttribute(extractor, parser, store, id, attribute) {
+function rawAttribute(extractor, parser, store, isDerivedAttr, id, attribute) {
   const ref = store.entityIndex.byId.get(id);
   const names = parser.getAttributeNamesForSchema(ref.type, store.schemaVersion);
   const slot = names.length > 0 ? names.indexOf(attribute) : ['GlobalId', null, 'Name', 'Description', 'ObjectType'].indexOf(attribute);
   if (slot < 0) return undefined;
-  const value = extractor.extractEntity(ref).attributes[slot];
-  if (value === null || value === undefined) return null;
+  const { attributes } = extractor.extractEntity(ref);
+  const value = attributes[slot];
+  // A bare `*` (derived) is no value; the extractor marks it, since the decoded text equals a quoted `'*'`.
+  if (value === null || value === undefined || isDerivedAttr(attributes, slot)) return null;
   assert.equal(typeof value, 'string', `#${id} ${attribute} is a string attribute`);
   return value;
 }
@@ -159,7 +160,7 @@ function rawAttribute(extractor, parser, store, id, attribute) {
  * Compare the decoded native cache with a TS parse of the same IFC. Returns
  * a one-line summary of the row-set difference.
  */
-export async function compareModelOracle(label, { sourceBytes, decoded, parser, cache }) {
+export async function compareModelOracle(label, { sourceBytes, decoded, parser, cache, isDerivedAttr }) {
   const buffer = sourceBytes.buffer.slice(sourceBytes.byteOffset, sourceBytes.byteOffset + sourceBytes.byteLength);
   const store = await new parser.IfcParser().parseColumnar(buffer, { onDiagnostic: () => {} });
   const native = decoded.dataStore.entities;
@@ -187,9 +188,9 @@ export async function compareModelOracle(label, { sourceBytes, decoded, parser, 
     const where = `${label}: #${id} (${typeOf(id)})`;
     assert.equal(native.getTypeName(id).toUpperCase(), typeOf(id), `${where} type`);
     for (const [attribute, get] of Object.entries(accessor)) {
-      assert.equal(native[get](id), rawAttribute(extractor, parser, store, id, attribute) ?? '', `${where} ${attribute}`);
+      assert.equal(native[get](id), rawAttribute(extractor, parser, store, isDerivedAttr, id, attribute) ?? '', `${where} ${attribute}`);
     }
-    const name = rawAttribute(extractor, parser, store, id, 'Name');
+    const name = rawAttribute(extractor, parser, store, isDerivedAttr, id, 'Name');
     assert.equal(native.getNameOrUndefined(id), name ?? undefined, `${where} Name (absent vs empty)`);
     // HAS_GEOMETRY: the row's own Representation (#4666), not its class.
     const ref = store.entityIndex.byId.get(id);
@@ -212,6 +213,8 @@ export async function compareModelOracle(label, { sourceBytes, decoded, parser, 
     }
     assert.equal(native.getGlobalId(id), ts.getGlobalId(id), `${where} GlobalId`);
     assert.equal(native.getNameOrUndefined(id), ts.getNameOrUndefined(id), `${where} Name`);
+    assert.equal(native.getDescription(id), ts.getDescription(id), `${where} Description`);
+    assert.equal(native.getObjectType(id), ts.getObjectType(id), `${where} ObjectType`);
   }
 
   // Relationships, as sets.

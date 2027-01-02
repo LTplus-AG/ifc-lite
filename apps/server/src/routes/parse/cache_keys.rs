@@ -48,7 +48,7 @@ pub(crate) fn cache_key_from_parts(
 ///
 /// Lives beside [`cache_key_from_parts`] because that is what it protects. The
 /// hash a client supplies is concatenated into `{hash}-{filter}{quality}` and
-/// the namespace suffix (`-parquet-v32`, `-datamodel-v26`, ...) is appended after
+/// the namespace suffix (`-parquet-v32`, `-datamodel-v27`, ...) is appended after
 /// it, so a caller-shaped string is a caller-shaped cache key. Checking the
 /// shape keeps the value to the one job it has, naming a file.
 ///
@@ -295,8 +295,9 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// v24 refreshes geometry-dependent fields such as has_geometry for viewer revision 16.
 /// v25 moves with viewer revision 17 (#14634).
 /// v26 refreshes geometry-dependent fields such as has_geometry for viewer revision 18.
+/// v27 drops ObjectType text that belongs to another column of types without one (#16103).
 pub(crate) fn data_model_cache_key(cache_key: &str, entities: DataModelEntities) -> String {
-    format!("{cache_key}-datamodel{}-v26", entities.cache_infix())
+    format!("{cache_key}-datamodel{}-v27", entities.cache_infix())
 }
 
 /// Where a background fill records why it refused a data model (#7675: a

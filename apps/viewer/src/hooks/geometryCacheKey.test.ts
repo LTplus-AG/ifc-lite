@@ -58,7 +58,7 @@ describe('buildGeometryCacheKey', () => {
   it('misses caches from before source Description was populated (#14993)', () => {
     assert.notStrictEqual(buildGeometryCacheKey(2048, 'abc', false), buildGeometryCacheKey(2048, 'abc', false, 30));
     const key = buildOpfsOptionsKey({ mergeLayers: false, skipSmallCuts: false, tessellationTier: undefined, compact: false });
-    assert.match(key, /\|f31\|/);
+    assert.match(key, /\|f32\|/);
   });
 
   it('folds size, fingerprint and format version into the key', () => {

@@ -98,7 +98,7 @@ pub(super) fn extract_entity_metadata(
                 // has no GlobalId at all and its Name sits at index 3, not 2
                 // (issue #3949).
                 let (idx, container, class_has_geometry) = *memo.entry(job.type_name).or_insert_with(|| {
-                    let slots = RootSlots::for_type(job.type_name).unwrap_or(RootSlots::UNKNOWN_TYPE_FALLBACK);
+                    let slots = RootSlots::for_type(job.type_name).unwrap_or_else(|| RootSlots::fallback_for(job.type_name));
                     // The project is a context, not a product: it has no Representation.
                     let container = is_spatial_type(job.type_name) && !job.type_name.eq_ignore_ascii_case("IFCPROJECT");
                     (slots, container, ifc_lite_core::has_geometry_by_name(job.type_name))

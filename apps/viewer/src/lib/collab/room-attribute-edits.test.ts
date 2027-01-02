@@ -641,3 +641,126 @@ it('retains unsent guest edits across a peer change and resends only the chosen 
   roomYjs.applyUpdate(owner, prior);
   assert.deepEqual(attributes(owner, SITE)[latitude], draft);
 });
+
+describe('existing shared rooms seeded before ordinary ObjectType was populated', () => {
+  it('keeps the file ObjectType when unedited, while explicit clears still export $', async () => {
+    const room = await join();
+    // Simulate a room seeded by an older viewer whose entity table left ObjectType empty.
+    collab.deleteAttribute(room.doc, path(WALL), 'bsi::ifc::prop::ObjectType');
+    room.doc.getMap('meta').delete(`stepObjectType:${SLOT.slotId}`);
+    assert.equal('bsi::ifc::prop::ObjectType' in attributes(room.doc), false);
+
+    // Unedited export must keep the STEP file's ObjectType instead of erasing it to $.
+    assert.match(await exported((await room.late()).model), /'Wall','As drawn','Type A'/);
+
+    // A real clear from a current viewer writes null under bsi::ifc::prop::ObjectType and exports $.
+    room.edit('ObjectType', '$', 'Type A');
+    assert.equal(attributes(room.doc)['bsi::ifc::prop::ObjectType'], null);
+    assert.match(await exported((await room.late()).model), /'Wall','As drawn',\$/);
+
+    // A real edit in that older room writes the new value.
+    room.edit('ObjectType', 'Type B', '$');
+    assert.match(await exported((await room.late()).model), /'Wall','As drawn','Type B'/);
+
+    // An older viewer clearing via plain key 'ObjectType' = '$' also resolves to null and exports $.
+    collab.deleteAttribute(room.doc, path(WALL), 'bsi::ifc::prop::ObjectType');
+    collab.setAttribute(room.doc, path(WALL), 'ObjectType', '$');
+    assert.match(await exported((await room.late()).model), /'Wall','As drawn',\$/);
+  });
+
+  it('exports $ when a newly seeded room deletes bsi::ifc::prop::ObjectType', async () => {
+    const room = await join();
+    assert.equal(room.doc.getMap('meta').get(`stepObjectType:${SLOT.slotId}`), true);
+    assert.equal(attributes(room.doc)['bsi::ifc::prop::ObjectType'], 'Type A');
+
+    // Direct attribute deletion (e.g. IFCX overlay removal) in a newly seeded room still clears to $.
+    assert.equal(collab.deleteAttribute(room.doc, path(WALL), 'bsi::ifc::prop::ObjectType'), true);
+    assert.match(await exported((await room.late()).model), /'Wall','As drawn',\$/);
+  });
+
+  it('keeps derived * on IFCPROJECT Description/ObjectType from an older room seed without quoting it', async () => {
+    const derivedStep = STEP.replace(
+      "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
+      "#1=IFCPROJECT('0proj00000000000000000',$,'P',*,*,$,$,(#7),#9);",
+    );
+    const store = await parse(derivedStep), doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+    registerStoreSlot(store, SLOT);
+    await ownerShare(doc, blobs, [{
+      modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(derivedStep),
+    }], new Map([['owner', SLOT]]));
+    const projectPath = path('0proj00000000000000000');
+    // Older parsers seeded derived * as literal '*' for IFCPROJECT Description and ObjectType.
+    collab.setAttribute(doc, projectPath, 'bsi::ifc::prop::Description', '*');
+    collab.setAttribute(doc, projectPath, 'bsi::ifc::prop::ObjectType', '*');
+    doc.getMap('meta').delete(`stepObjectType:${SLOT.slotId}`);
+
+    const unedited = await exported((await late({ doc, blobs })).model);
+    assert.match(unedited, /#1=IFCPROJECT\('0proj00000000000000000',\$,'P',\*,\*,\$,\$,\(#7\),#9\);/);
+
+    // Explicit clear via null still clears Description to $.
+    collab.setAttribute(doc, projectPath, 'bsi::ifc::prop::Description', null);
+    const cleared = await exported((await late({ doc, blobs })).model);
+    assert.match(cleared, /#1=IFCPROJECT\('0proj00000000000000000',\$,'P',\$,\*,\$,\$,\(#7\),#9\);/);
+  });
+
+  it('exports $ when an older room deletes ObjectType on a group (IfcSystem) through an IFCX overlay', async () => {
+    const sysGuid = '0000000000000000000050';
+    const stepWithSystem = STEP.replace(
+      `#50=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`,
+      `#50=IFCSYSTEM('${sysGuid}',$,'Electrical',$,'ELEC');\n#51=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`,
+    ).replace('(#50),#30);', '(#51),#30);');
+    const store = await parse(stepWithSystem), doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+    registerStoreSlot(store, SLOT);
+    await ownerShare(doc, blobs, [{
+      modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(stepWithSystem),
+    }], new Map([['owner', SLOT]]));
+    const sysPath = path(sysGuid);
+    assert.equal(attributes(doc, sysGuid)['bsi::ifc::prop::ObjectType'], 'ELEC');
+
+    // Simulate an older room: no marker, wall ObjectType was never seeded, while IfcSystem's was seeded and then deleted by an IFCX overlay.
+    doc.getMap('meta').delete(`stepObjectType:${SLOT.slotId}`);
+    collab.deleteAttribute(doc, path(WALL), 'bsi::ifc::prop::ObjectType');
+    const overlay = collab.snapshotToIfcx(doc);
+    collab.applyIfcxOverlay(doc, {
+      ...overlay,
+      data: [{ path: sysPath, attributes: { 'bsi::ifc::prop::ObjectType': null } }],
+    });
+    assert.equal('bsi::ifc::prop::ObjectType' in attributes(doc, sysGuid), false);
+
+    const step = await exported((await late({ doc, blobs })).model);
+    assert.match(step, /#50=IFCSYSTEM\('0000000000000000000050',\$,'Electrical',\$,\$\);/);
+    assert.match(step, /#51=IFCWALL\('0wall00000000000000000',\$,'Wall','As drawn','Type A',/);
+  });
+
+  it('writes literal "*" quoted when edited over unquoted derived * in a newly seeded room', async () => {
+    const derivedStep = STEP
+      .replace("#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);", "#1=IFCPROJECT('0proj00000000000000000',$,'P',*,*,$,$,(#7),#9);")
+      .replace(`#50=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`, `#50=IFCWALL('${WALL}',$,'Wall',*,*,$,$,$,$);`);
+    const store = await parse(derivedStep), doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+    registerStoreSlot(store, SLOT);
+    await ownerShare(doc, blobs, [{
+      modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(derivedStep),
+    }], new Map([['owner', SLOT]]));
+    const projectPath = path('0proj00000000000000000');
+    assert.equal(doc.getMap('meta').get(`stepObjectType:${SLOT.slotId}`), true);
+    assert.equal('bsi::ifc::prop::Description' in attributes(doc, '0proj00000000000000000'), false);
+    assert.equal('bsi::ifc::prop::ObjectType' in attributes(doc, '0proj00000000000000000'), false);
+
+    // Unedited export preserves unquoted derived *,*.
+    const unedited = await exported((await late({ doc, blobs })).model);
+    assert.match(unedited, /#1=IFCPROJECT\('0proj00000000000000000',\$,'P',\*,\*,\$,\$,\(#7\),#9\);/);
+    assert.match(unedited, /#50=IFCWALL\('0wall00000000000000000',\$,'Wall',\*,\*,\$,\$,\$,\$\);/);
+
+    // Editing to literal '*' in a marked room must write quoted '*' for both Description and ObjectType.
+    collab.setAttribute(doc, projectPath, 'bsi::ifc::prop::Description', '*');
+    collab.setAttribute(doc, projectPath, 'bsi::ifc::prop::ObjectType', '*');
+    collab.setAttribute(doc, path(WALL), 'bsi::ifc::prop::Description', '*');
+    collab.setAttribute(doc, path(WALL), 'bsi::ifc::prop::ObjectType', '*');
+    const edited = await exported((await late({ doc, blobs })).model);
+    assert.match(edited, /#1=IFCPROJECT\('0proj00000000000000000',\$,'P','\*','\*',\$,\$,\(#7\),#9\);/);
+    assert.match(edited, /#50=IFCWALL\('0wall00000000000000000',\$,'Wall','\*','\*',\$,\$,\$,\$\);/);
+  });
+});

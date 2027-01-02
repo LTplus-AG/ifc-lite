@@ -91,6 +91,7 @@ function buildChildrenByPath(
 }
 
 const STEP_TYPE_OWN_PSETS_PREFIX = 'stepTypeOwnPsets:';
+const STEP_OBJECT_TYPE_PREFIX = 'stepObjectType:';
 
 /**
  * Every classification of one entity, own and from its type. An entity may have
@@ -125,6 +126,22 @@ export function hasStepTypeOwnPsetsSeeded(
   return doc.getMap<unknown>('meta').get(`${STEP_TYPE_OWN_PSETS_PREFIX}${slot.slotId}`) === true;
 }
 
+/** Record that a STEP model slot was seeded with ordinary elements' `ObjectType` column. */
+export function markStepObjectTypeSeeded(
+  doc: { getMap<T>(name: string): { set(key: string, value: T): unknown } },
+  slot: ModelSlotRef = LEGACY_ROOM_SLOT,
+): void {
+  doc.getMap<unknown>('meta').set(`${STEP_OBJECT_TYPE_PREFIX}${slot.slotId}`, true);
+}
+
+/** True when a STEP model slot was seeded by a version that populated ordinary elements' `ObjectType`. */
+export function hasStepObjectTypeSeeded(
+  doc: { getMap<T>(name: string): { get(key: string): T | undefined } },
+  slot: ModelSlotRef = LEGACY_ROOM_SLOT,
+): boolean {
+  return doc.getMap<unknown>('meta').get(`${STEP_OBJECT_TYPE_PREFIX}${slot.slotId}`) === true;
+}
+
 /**
  * Seed a STEP model slot and record that type-object own property sets were included.
  * Both go out as one update: a second transaction is one more relay frame per
@@ -148,6 +165,7 @@ export function seedStepSlot<TDoc extends {
   doc.transact(() => {
     collab.seedFromStep(doc, source, { slot });
     markStepTypeOwnPsetsSeeded(doc, slot);
+    markStepObjectTypeSeeded(doc, slot);
   }, collab.SEED_ORIGIN);
 }
 

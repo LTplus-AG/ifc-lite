@@ -14,7 +14,8 @@ import {
     REL_TYPE_MAP,
     SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
-import { createDescriptionReader } from './columnar-description.js';
+import { createRootTextReader } from './columnar-description.js';
+import { isDerivedAttr } from './decoded-step-kind.js';
 import { batchExtractGlobalIdAndName } from './columnar-parser-attributes.js';
 import {
     batchExtractRootMetadataFromBlockedSource,
@@ -79,7 +80,7 @@ export async function buildColumnarEntitiesAndHierarchy({
 
     // === TARGETED PARSING using batch byte-level extraction ===
     // Keep the source text alongside the identity fields while each record is resident.
-    const readDescription = createDescriptionReader(relationshipSchemaVersion);
+    const rootText = createRootTextReader(relationshipSchemaVersion);
     onProgress?.({ phase: 'parsing entities', percent: 10 });
 
     const extractor = new EntityExtractor(byteReader);
@@ -87,15 +88,17 @@ export async function buildColumnarEntitiesAndHierarchy({
     // Spatial entities: small count, use extractEntity for full accuracy.
     // `name` stays `undefined` for a STEP `$` rather than defaulting to
     // '', distinct from an explicit empty string (#4930).
-    const parsedEntityData = new Map<number, { globalId: string; name: string | undefined; description?: string }>();
+    const parsedEntityData = new Map<number, { globalId: string; name: string | undefined; description?: string; objectType?: string }>();
     for (const ref of spatialRefs) {
         const entity = extractor.extractEntity(ref);
         if (entity) {
             const attrs = entity.attributes || [];
+            const root = extractRootAttributesFromEntity(entity);
             parsedEntityData.set(ref.expressId, {
-                globalId: typeof attrs[0] === 'string' ? attrs[0] : '',
-                name: typeof attrs[2] === 'string' ? attrs[2] : undefined,
-                description: extractRootAttributesFromEntity(entity).description,
+                globalId: root.globalId,
+                name: typeof attrs[2] === 'string' && !isDerivedAttr(attrs, 2) ? attrs[2] : undefined,
+                description: root.description,
+                objectType: root.objectType,
             });
         }
     }
@@ -142,19 +145,19 @@ export async function buildColumnarEntitiesAndHierarchy({
     if (!(byteReader instanceof Uint8Array)) {
         const merged = await batchExtractRootMetadataFromBlockedSource(
             byteReader, geometryRefs, typeObjectRefs, otherRelevantRefs,
-            hasOwnRepresentationSlot, getTypeUpper, readDescription, yieldIfNeeded,
+            hasOwnRepresentationSlot, getTypeUpper, rootText, yieldIfNeeded,
         );
         for (const [id, data] of merged.metadata) parsedEntityData.set(id, data);
         blockedGeomHasRep = merged.geomHasRep;
         blockedOtherHasRep = merged.otherHasRep;
         logPhase('batch blocked root metadata');
     } else {
-        const geomData = await batchExtractGlobalIdAndName(byteReader, geometryRefs, yieldIfNeeded, readDescription);
+        const geomData = await batchExtractGlobalIdAndName(byteReader, geometryRefs, yieldIfNeeded, rootText);
         for (const [id, data] of geomData) parsedEntityData.set(id, data);
 
         await yieldIfNeeded();
 
-        const typeData = await batchExtractGlobalIdAndName(byteReader, typeObjectRefs, yieldIfNeeded, readDescription);
+        const typeData = await batchExtractGlobalIdAndName(byteReader, typeObjectRefs, yieldIfNeeded, rootText);
         for (const [id, data] of typeData) parsedEntityData.set(id, data);
         logPhase('batch geom GlobalId+Name');
 
@@ -165,7 +168,7 @@ export async function buildColumnarEntitiesAndHierarchy({
         // hierarchy / lists instead of nothing. Previously these were added to
         // the EntityTable with an empty name (parsedEntityData never covered
         // this bucket), so e.g. IfcSpatialZone listed without a label. (#1075)
-        const otherData = await batchExtractGlobalIdAndName(byteReader, otherRelevantRefs, yieldIfNeeded, readDescription);
+        const otherData = await batchExtractGlobalIdAndName(byteReader, otherRelevantRefs, yieldIfNeeded, rootText);
         for (const [id, data] of otherData) parsedEntityData.set(id, data);
         logPhase('batch other-relevant GlobalId+Name');
     }
@@ -236,7 +239,7 @@ export async function buildColumnarEntitiesAndHierarchy({
                 entityData?.globalId || '',
                 entityData?.name,
                 entityData?.description ?? '',
-                '', // objectType
+                entityData?.objectType ?? '',
                 hasGeometry,
                 isType
             );
@@ -257,7 +260,7 @@ export async function buildColumnarEntitiesAndHierarchy({
             entityData?.globalId || '',
             entityData?.name,
             entityData?.description ?? '',
-            '', // objectType
+            entityData?.objectType ?? '',
             hasOwnRepresentationSlot(getTypeUpper(ref.type))
                 && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6),
             false
@@ -272,7 +275,7 @@ export async function buildColumnarEntitiesAndHierarchy({
             entityData?.globalId || '',
             entityData?.name,
             entityData?.description ?? '',
-            '', // objectType
+            entityData?.objectType ?? '',
             blockedGeomHasRep !== undefined
                 ? blockedGeomHasRep[i] === 1
                 : (hasOwnRepresentationSlot(getTypeUpper(ref.type))
@@ -291,7 +294,7 @@ export async function buildColumnarEntitiesAndHierarchy({
             entityData?.globalId || '',
             entityData?.name,
             entityData?.description ?? '',
-            '', // objectType
+            entityData?.objectType ?? '',
             blockedOtherHasRep !== undefined
                 ? blockedOtherHasRep[i] === 1
                 : (hasOwnRepresentationSlot(getTypeUpper(ref.type))

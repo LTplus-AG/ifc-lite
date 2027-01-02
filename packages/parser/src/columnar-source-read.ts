@@ -10,14 +10,16 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString } from '@ifc-lite/encoding';
-import type { DescriptionReader } from './columnar-description.js';
+import type { RootTextReader } from './columnar-description.js';
 import type { EntityRef } from './types.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { isDerivedAttr } from './decoded-step-kind.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getRootAttrIndices } from './root-attribute-indices.js';
 import {
-  findQuotedAttrRange,
+  findQuotedAttrRangeAfterOpen,
+  hasAttrValueAfterOpen,
   hasAttrValueAt,
   skipCommas,
 } from './columnar-parser-attributes.js';
@@ -100,7 +102,7 @@ export function refuseTooWideAtLoad(source: Uint8Array | IfcSourceBytes, ref: En
 }
 
 export interface BlockedRootMetadataResult {
-  metadata: Map<number, { globalId: string; name: string | undefined; description: string }>;
+  metadata: Map<number, { globalId: string; name: string | undefined; description: string; objectType: string }>;
   geomHasRep: Uint8Array;
   otherHasRep: Uint8Array;
 }
@@ -122,10 +124,10 @@ export async function batchExtractRootMetadataFromBlockedSource(
   otherRelevantRefs: EntityRef[],
   hasOwnRepSlot: (typeUpper: string) => boolean,
   getTypeUpper: (type: string) => string,
-  readDescription: DescriptionReader,
+  readRootText: RootTextReader,
   yieldIfNeeded?: () => Promise<void>,
 ): Promise<BlockedRootMetadataResult> {
-  const metadata = new Map<number, { globalId: string; name: string | undefined; description: string }>();
+  const metadata = new Map<number, { globalId: string; name: string | undefined; description: string; objectType: string }>();
   const geomLen = geometryRefs.length;
   const typeLen = typeObjectRefs.length;
   const otherLen = otherRelevantRefs.length;
@@ -157,12 +159,14 @@ export async function batchExtractRootMetadataFromBlockedSource(
     const idx = order[i];
     const ref = allRefs[idx];
     const rec = source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength);
+    const recLen = rec.byteLength;
+    const open = findArgumentListOpen(rec, 0, recLen);
     if (idx < geomLen) {
-      if (hasOwnRepSlot(getTypeUpper(ref.type)) && hasAttrValueAt(rec, 0, rec.byteLength, 6)) {
+      if (hasOwnRepSlot(getTypeUpper(ref.type)) && hasAttrValueAfterOpen(rec, open, recLen, 6)) {
         geomHasRep[idx] = 1;
       }
     } else if (idx >= otherStart) {
-      if (hasOwnRepSlot(getTypeUpper(ref.type)) && hasAttrValueAt(rec, 0, rec.byteLength, 6)) {
+      if (hasOwnRepSlot(getTypeUpper(ref.type)) && hasAttrValueAfterOpen(rec, open, recLen, 6)) {
         otherHasRep[idx - otherStart] = 1;
       }
     }
@@ -170,8 +174,8 @@ export async function batchExtractRootMetadataFromBlockedSource(
     const schema = getRootAttrIndices(ref.type);
     const gidIndex = schema.known ? schema.globalId : 0;
     const nameIndex = schema.known ? schema.name : 2;
-    const gidRange = gidIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, gidIndex);
-    const nameRange = nameIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, nameIndex);
+    const gidRange = gidIndex < 0 ? null : findQuotedAttrRangeAfterOpen(rec, open, recLen, gidIndex);
+    const nameRange = nameIndex < 0 ? null : findQuotedAttrRangeAfterOpen(rec, open, recLen, nameIndex);
     const commentSuspect = ((gidIndex >= 0 && gidRange === null) || (nameIndex >= 0 && nameRange === null)) && recordHasComment(rec);
 
     // Duplicate ids: the contiguous path extracts the geometry, type and other buckets in turn, each overwriting the
@@ -183,15 +187,29 @@ export async function batchExtractRootMetadataFromBlockedSource(
     if (prevRank !== undefined && prevRank > rank) continue;
     winnerIndex.set(ref.expressId, rank);
 
-    const description = readDescription(ref.type, rec, 0, rec.byteLength);
+    let resumePos = -1;
+    let resumeSlot = -1;
+    if (!commentSuspect) {
+      if (nameRange !== null && nameRange[1] < recLen && rec[nameRange[1]] === 0x27) {
+        resumePos = nameRange[1] + 1;
+        resumeSlot = nameIndex;
+      } else if (gidRange !== null && gidRange[1] < recLen && rec[gidRange[1]] === 0x27) {
+        resumePos = gidRange[1] + 1;
+        resumeSlot = gidIndex;
+      }
+    }
+    readRootText.read(ref.type, rec, 0, recLen, open, resumePos, resumeSlot);
+    const description = readRootText.description;
+    const objectType = readRootText.objectType;
     if (commentSuspect) {
       const attrs = (fallback ??= new EntityExtractor(source)).extractEntity(ref)?.attributes ?? [];
-      const globalId = attrs[gidIndex];
-      const name = attrs[nameIndex];
+      const globalId = gidIndex >= 0 ? attrs[gidIndex] : undefined;
+      const name = nameIndex >= 0 ? attrs[nameIndex] : undefined;
       metadata.set(ref.expressId, {
         description,
-        globalId: typeof globalId === 'string' ? globalId : '',
-        name: typeof name === 'string' ? name : undefined,
+        objectType,
+        globalId: typeof globalId === 'string' && !isDerivedAttr(attrs, gidIndex) ? globalId : '',
+        name: typeof name === 'string' && !isDerivedAttr(attrs, nameIndex) ? name : undefined,
       });
       continue;
     }
@@ -206,7 +224,7 @@ export async function batchExtractRootMetadataFromBlockedSource(
         : '';
       name = rawName ? decodeIfcString(rawName.replace(/''/g, "'")) : '';
     }
-    metadata.set(ref.expressId, { globalId, name, description });
+    metadata.set(ref.expressId, { globalId, name, description, objectType });
   }
 
   return { metadata, geomHasRep, otherHasRep };

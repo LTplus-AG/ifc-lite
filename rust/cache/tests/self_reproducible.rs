@@ -100,6 +100,6 @@ fn issue_9584_entity_count_is_the_file_wide_scan_not_the_rooted_row_count() {
 }
 
 #[test]
-fn format_version_matches_v31_contract() {
-    assert_eq!(FORMAT_VERSION, 31);
+fn format_version_matches_v32_contract() {
+    assert_eq!(FORMAT_VERSION, 32);
 }

@@ -116,6 +116,8 @@ const cache = await import(CACHE_DIST);
 const { deflateRaw: tsDeflateRaw } = await import(join(ROOT, 'packages/cache/dist/sections/geometry-codec.js'));
 const data = await import(DATA_DIST);
 const parser = await import(PARSER_DIST);
+// The parser's own mark for an unquoted `*`, which the package index does not re-export.
+const { isDerivedAttr } = await import(join(ROOT, 'packages/parser/dist/decoded-step-kind.js'));
 
 const examples = ['conformance_writer', 'processing_oracle'];
 const build = spawnSync(
@@ -235,7 +237,7 @@ async function checkFixture(fixture, sourcePath) {
     `${storage.chunks} chunks (${storage.compressed} deflated natively, ${storage.flagDiffers} with a different storage flag)`);
 
   // 5. The data model against an independent TS parse of the same IFC.
-  const model = await compareModelOracle(label, { sourceBytes, decoded, parser, cache });
+  const model = await compareModelOracle(label, { sourceBytes, decoded, parser, cache, isDerivedAttr });
   console.log(`   model oracle: ${model}`);
   console.log(`   geometry oracle: ${pipeline.meshes} meshes equal to the pipeline's (${pipeline.dropped} dropped by validateMeshes)`);
   for (const line of pipeline.limitations) console.log(`   limitation: ${line}`);

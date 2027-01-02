@@ -66,6 +66,8 @@ export interface RoomSymbolicSource {
   legacyRtcOffset?: { readonly x: number; readonly y: number; readonly z: number };
   /** True when the room slot was seeded by a version that populated `IfcTypeObject.HasPropertySets` (#15360). */
   typeOwnPsetsSeeded?: boolean;
+  /** True when the room slot was seeded by a version that populated ordinary elements' `ObjectType`. */
+  objectTypeSeeded?: boolean;
   /** Original IFCZIP resources needed by relative IfcImageTexture URLs. */
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
   /**

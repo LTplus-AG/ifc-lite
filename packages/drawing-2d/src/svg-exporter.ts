@@ -138,6 +138,7 @@ export class SVGExporter {
     const projectionLines: DrawingLine[] = [];
     const featureLines: DrawingLine[] = [];
     const cutLines: DrawingLine[] = [];
+    const annotationLines: DrawingLine[] = [];
     const lines = drawing.lines;
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
@@ -148,6 +149,8 @@ export class SVGExporter {
         if (cat === 'projection') projectionLines.push(l);
         else if (cat === 'silhouette' || cat === 'crease' || cat === 'boundary') featureLines.push(l);
         else if (cat === 'cut') cutLines.push(l);
+        else if (cat === 'annotation') annotationLines.push(l);
+        else if (cat === 'hidden' && showHiddenLines) hiddenLines.push(l);
       }
     }
 
@@ -171,6 +174,11 @@ export class SVGExporter {
     // Layer: Cut lines (top)
     if (cutLines.length > 0) {
       parts.push(renderSvgLineLayer('cut-lines', cutLines, transform, 'Cut Lines', lineStyleCache));
+    }
+
+    // Layer: Annotation lines
+    if (annotationLines.length > 0) {
+      parts.push(renderSvgLineLayer('annotation-lines', annotationLines, transform, 'Annotations', lineStyleCache));
     }
     parts.push(
       createPlanSymbolLayer(drawing.planSymbols ?? [], transform),

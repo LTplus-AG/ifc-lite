@@ -309,7 +309,36 @@ export class DrawingNamespace {
   /** Export drawing data to SVG string. */
   async exportToSVG(drawing: unknown, options?: SVGExportOptions): Promise<string> {
     const mod = await loadDrawing2D();
-    return (mod.exportToSVG as AnyFn)(drawing, options) as Promise<string>;
+    if (!options) {
+      return (mod.exportToSVG as AnyFn)(drawing) as Promise<string>;
+    }
+    const mapped: Record<string, unknown> = { ...options };
+    if (typeof options.scale === 'number') {
+      if (Number.isFinite(options.scale) && options.scale > 0) {
+        mapped.scale = { name: `1:${options.scale}`, factor: options.scale, useCase: 'Custom scale' };
+      } else {
+        delete mapped.scale;
+        console.warn(`[bim.drawing.exportToSVG] Ignoring invalid scale (${options.scale}); using drawing scale.`);
+      }
+    }
+    delete mapped.width;
+    delete mapped.height;
+    if ((options.width !== undefined || options.height !== undefined) && mapped.paperSize === undefined) {
+      const paperSizes = mod.PAPER_SIZES as Record<string, { name: string; width: number; height: number }> | undefined;
+      const fallback = paperSizes?.A3_LANDSCAPE ?? { name: 'A3 Landscape', width: 420, height: 297 };
+      const width = options.width ?? fallback.width;
+      const height = options.height ?? fallback.height;
+      if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+        mapped.paperSize = { name: 'Custom', width, height };
+      } else {
+        console.warn(`[bim.drawing.exportToSVG] Ignoring invalid sheet size (${width}x${height}mm); using default paper size.`);
+      }
+    }
+    delete mapped.lineWeightFactor;
+    if (options.lineWeightFactor !== undefined && options.lineWeightFactor !== 1) {
+      console.warn('[bim.drawing.exportToSVG] lineWeightFactor is not supported by SVGExporter and has no effect.');
+    }
+    return (mod.exportToSVG as AnyFn)(drawing, mapped) as Promise<string>;
   }
 
   // --------------------------------------------------------------------------

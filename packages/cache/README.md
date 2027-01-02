@@ -31,7 +31,7 @@ npm install @ifc-lite/cache @ifc-lite/parser @ifc-lite/geometry
 
 ## Skip the parse on warm load
 
-The first call parses an uncompressed STEP file and caches the store and flat meshes. The second reads the cache. Both return placed parts. This example uses a `Map`. For persistence, use IndexedDB, a file or object storage such as S3.
+The first call parses an uncompressed STEP file and caches the store and flat meshes. The second reads the cache. Models with textures are not cached and load in full each time. Both return placed parts. This example uses a `Map`. For persistence, use IndexedDB, a file or object storage such as S3.
 
 ```typescript
 import {
@@ -75,7 +75,10 @@ async function loadWithCache(bytes: ArrayBuffer) {
   if (report.completeness !== 'complete') throw new Error(report.completeness);
   const geometry = await buildGeometry(bytes);
   const parts = placed(geometry.meshes);
-  entries.set(key, await new BinaryCacheWriter().write(toCacheDataStore(store), geometry, bytes));
+  // The cache keeps no textures and leaves out a mesh whose normals don't match its points. Don't cache those models.
+  if (geometry.meshes.every((m) => !m.uvs && m.normals.length === m.positions.length)) {
+    entries.set(key, await new BinaryCacheWriter().write(toCacheDataStore(store), geometry, bytes));
+  }
   return parts;
 }
 

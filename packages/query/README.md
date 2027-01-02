@@ -120,7 +120,7 @@ const { types, filters } = selectorToQueryDescriptor(
 
 ## SQL via DuckDB-WASM
 
-Browser SQL needs `@duckdb/duckdb-wasm` resolvable at runtime and a worker URL the browser can load. The default jsDelivr worker can fail same-origin checks. `IfcQuery` has no public disposal method. For explicit cleanup use `DuckDBIntegration` and await its `dispose()` in `finally`.
+Browser SQL needs `@duckdb/duckdb-wasm` resolvable at runtime. `query.sql()` starts the DuckDB worker from jsDelivr, and no option changes that address. Browsers normally refuse to start a worker from another site. `IfcQuery` has no public disposal method. For explicit cleanup use `DuckDBIntegration` and await its `dispose()` in `finally`.
 
 DuckDB is loaded lazily on the first `sql()` call and is not bundled; its WASM bundle is fetched from jsDelivr (`getJsDelivrBundles`) at that point. To use the SQL API, install it alongside:
 
@@ -142,7 +142,7 @@ LIMIT 10
 
 Tables exposed: `entities`, `properties`, `quantities`, `relationships`, plus the views `walls`, `doors`, `windows`, `slabs`, `columns`, `beams`, `spaces`, `entity_properties` and `entity_quantities`. Useful when you'd rather write SQL than chain method calls.
 
-The `properties` and `quantities` tables are copied from the store's property and quantity tables. A STEP store from `parseModel()` or `parseColumnar()` leaves those empty and extracts property sets on demand, so on such a store the two tables are empty. For a materialized quantity table, start with `FROM entities e JOIN quantities q ON q.entity_id = e.express_id`, filter on `q.quantity_name = 'NetVolume'` and group by `e.type` to compute `AVG(q.value)`. A STEP store has no such rows; a left join from `entities` (as `entity_properties` and `entity_quantities` use) still returns the entities, with `NULL` for the missing values. Use the fluent `whereProperty` filter or an entity's `properties()` and `quantities()` to read the on-demand values. IFCX stores fill both tables.
+The `properties` and `quantities` tables are copied from the store's property and quantity tables. A STEP store from `parseModel()` or `parseColumnar()` leaves those empty and extracts property sets on demand, so on such a store the two tables are empty. For a materialized quantity table, start with `FROM entities e JOIN quantities q ON q.entity_id = e.express_id`, filter on `q.quantity_name = 'NetVolume'` and group by `e.type` to compute `AVG(q.value)`. A STEP store has no such rows; a left join from `entities` (as `entity_properties` and `entity_quantities` use) still returns the entities, with `NULL` for the missing values. Use the fluent `whereProperty` filter, the `properties` and `quantities` of a query result, or `properties()` and `quantities()` of `query.entity(id)` to read the on-demand values. IFCX stores fill both tables.
 
 ## Migrating from 2.x
 

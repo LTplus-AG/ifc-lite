@@ -67,6 +67,8 @@ const parsed = await parseAuto(buffer, {
 console.log(parsed.format, parsed.data.entityCount);
 ```
 
+`parseAuto` doesn't check that a STEP file ends properly. A file that was cut off between two records still counts as `complete`. To refuse such files, use `parseModel` for STEP as below.
+
 If you need custom dispatch before parsing an uncompressed buffer (`detectFormat` does not unwrap `.ifczip`), call `detectFormat` with `parseIfcx` and `parseModel`:
 
 ```typescript

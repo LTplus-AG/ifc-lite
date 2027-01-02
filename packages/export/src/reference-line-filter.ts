@@ -96,6 +96,7 @@ export type RelationshipLineFilterResult =
   | {
       readonly kind: 'withheld';
       readonly reason: WithholdReason;
+      readonly entityType?: string;
       readonly slotIndex?: number;
       readonly excludedIds: readonly number[];
     };
@@ -131,19 +132,22 @@ export function filterRelationshipLineDetailed(
     if (list !== null) {
       const items = splitStepListBody(list.body);
       const survivors: string[] = [];
-      const excludedIds: number[] = [];
+      let excludedIds: number[] | null = null;
       for (const item of items) {
         const refMatch = item.match(BARE_REF_RE);
-        if (refMatch && isExcluded(Number(refMatch[1]))) {
-          excludedIds.push(Number(refMatch[1]));
-        } else {
-          survivors.push(item);
+        if (refMatch) {
+          const id = Number(refMatch[1]);
+          if (isExcluded(id)) {
+            (excludedIds ??= []).push(id);
+            continue;
+          }
         }
+        survivors.push(item);
       }
-      if (survivors.length !== items.length) {
+      if (excludedIds !== null) {
         const emptyLayerStyles = entityType === 'IFCPRESENTATIONLAYERWITHSTYLE' && attrs.length === 8 && index === 7;
         if (survivors.length === 0 && !emptyLayerStyles) {
-          return { kind: 'withheld', reason: 'empty-list', slotIndex: index, excludedIds };
+          return { kind: 'withheld', reason: 'empty-list', entityType, slotIndex: index, excludedIds };
         }
         if (schemaVersion !== undefined) {
           const lowerBound = readRelationshipSlotLowerBound(entityType, index, schemaVersion);
@@ -176,7 +180,7 @@ export function filterRelationshipLineDetailed(
         nextAttrs.push(`${leading}$${trailing}`);
         continue;
       }
-      return { kind: 'withheld', reason: 'bare-ref', slotIndex: index, excludedIds: [Number(refMatch[1])] };
+      return { kind: 'withheld', reason: 'bare-ref', entityType, slotIndex: index, excludedIds: [Number(refMatch[1])] };
     }
     nextAttrs.push(rawAttr);
   }

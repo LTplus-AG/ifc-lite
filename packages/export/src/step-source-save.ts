@@ -6,6 +6,7 @@ import { changedValueDetails } from './changed-integer-values.js';
 import { getCompleteEntityIndex, replacedRecords } from './entity-iteration.js';
 import { patchSourceProperty } from './step-source-property.js';
 import { hasGeorefEdits } from './step-coordinate-options.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
 import type { StepExportOptions, StepExportResult } from './step-export-types.js';
 
 // All ordinary STEP saves have this tail. Refuse the byte copy when a viewer
@@ -22,9 +23,10 @@ export function trySourceSave(
   store: IfcDataStore,
   view: MutablePropertyView | null,
   options: StepExportOptions,
+  targetSchema: IfcSchemaVersion = options.schema as IfcSchemaVersion,
 ): StepExportResult | undefined {
   const prefer = options.preserveSource === 'prefer';
-  if (!options.preserveSource || options.schema !== store.schemaVersion || options.schema === 'IFC5'
+  if (!options.preserveSource || targetSchema !== store.schemaVersion || targetSchema === 'IFC5'
     || options.visibleOnly || options.subsetEntityIds || options.deltaOnly
     || options.includeGeometry === false || options.includeProperties === false
     || options.includeQuantities === false || options.includeRelationships === false

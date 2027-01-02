@@ -109,22 +109,22 @@ export class StepExporter {
   export(options?: Omit<StepExportOptions, 'schema'> & { schema?: StepTargetIdentifier }): StepExportResult {
     const opts = normalizeStepExportOptions(options);
     const resolved = resolveStepExportSchema(this.dataStore, opts.schema);
-    const resolvedOpts: StepExportOptions = { ...opts, schema: resolved.schema };
-    if (resolvedOpts.normalizeMapGeometry) throw new Error('Map geometry normalization requires exportAsync().');
-    const settled = this.mutationView && settledStepView(this.dataStore, this.mutationView, resolvedOpts);
-    const prepared = finishStepWork((settled === this.mutationView ? this : new StepExporter(this.dataStore, settled ?? undefined)).preparePass(resolvedOpts, resolved.explicitTarget));
-    return notifyStepWarnings('result' in prepared ? prepared.result : finishStepWork(assembleExportResult(prepared.pass)), opts.onWarnings);
+    const onWarnings = opts.onWarnings;
+    if (opts.normalizeMapGeometry) throw new Error('Map geometry normalization requires exportAsync().');
+    const settled = this.mutationView && settledStepView(this.dataStore, this.mutationView, opts);
+    const prepared = finishStepWork((settled === this.mutationView ? this : new StepExporter(this.dataStore, settled ?? undefined)).preparePass(opts as StepExportOptions, resolved.explicitTarget, resolved.schema));
+    return notifyStepWarnings('result' in prepared ? prepared.result : finishStepWork(assembleExportResult(prepared.pass)), onWarnings);
   }
 
   private *preparePass(
     options: StepExportOptions,
     explicitTarget: ResolvedStepTargetSchema | undefined,
+    resolvedSchema?: IfcSchemaVersion,
   ): Generator<void, { pass: ExportPass } | { result: StepExportResult }> {
     assertStepRecordsAvailable(this.dataStore);
-    const schema: IfcSchemaVersion = explicitTarget?.family ?? (options.schema as IfcSchemaVersion);
-    const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || schema;
-    const normalizedOptions: StepExportOptions = options.schema === schema ? options : { ...options, schema };
-    const sourceSave = trySourceSave(this.dataStore, this.mutationView, normalizedOptions);
+    const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
+    const schema: IfcSchemaVersion = explicitTarget?.family ?? resolvedSchema ?? sourceSchema;
+    const sourceSave = trySourceSave(this.dataStore, this.mutationView, options, schema);
     if (sourceSave) return { result: sourceSave };
     const overlayNextId = this.mutationView?.peekNextExpressId?.() ?? 1;
     this.nextExpressId = Math.max((yield* scanMaxExpressId(getCompleteEntityIndex(this.dataStore))) + 1, overlayNextId);
@@ -289,13 +289,13 @@ export class StepExporter {
   async exportAsync(options?: Omit<StepExportOptions, 'schema'> & { schema?: StepTargetIdentifier }): Promise<StepExportResult> {
     const opts = normalizeStepExportOptions(options);
     const resolved = resolveStepExportSchema(this.dataStore, opts.schema);
-    const resolvedOpts: StepExportOptions = { ...opts, schema: resolved.schema };
+    const onWarnings = opts.onWarnings;
     const totalEntities = getCompleteEntityIndex(this.dataStore).size;
-    await reportStepExportProgress(resolvedOpts.onProgress, 'preparing', 0, totalEntities);
-    await reportStepExportProgress(resolvedOpts.onProgress, 'entities', 0.1, totalEntities);
-    const result = await this.writeSnapshot(resolvedOpts, resolved.explicitTarget);
-    await reportStepExportProgress(resolvedOpts.onProgress, 'assembling', 0.95, totalEntities);
-    return notifyStepWarnings(result, opts.onWarnings);
+    await reportStepExportProgress(opts.onProgress, 'preparing', 0, totalEntities);
+    await reportStepExportProgress(opts.onProgress, 'entities', 0.1, totalEntities);
+    const result = await this.writeSnapshot(opts as StepExportOptions, resolved.explicitTarget, resolved.schema);
+    await reportStepExportProgress(opts.onProgress, 'assembling', 0.95, totalEntities);
+    return notifyStepWarnings(result, onWarnings);
   }
 
   /** Capture edits at invocation, before yielding. Use for a confirmed upload
@@ -303,16 +303,21 @@ export class StepExporter {
   async exportSnapshotAsync(options: Omit<StepExportOptions, 'onProgress'>): Promise<StepExportResult> {
     const opts = normalizeStepExportOptions(options);
     const resolved = resolveStepExportSchema(this.dataStore, opts.schema);
-    return notifyStepWarnings(await this.writeSnapshot({ ...opts, schema: resolved.schema }, resolved.explicitTarget), opts.onWarnings);
+    const onWarnings = opts.onWarnings;
+    return notifyStepWarnings(await this.writeSnapshot(opts as StepExportOptions, resolved.explicitTarget, resolved.schema), onWarnings);
   }
 
-  private async writeSnapshot(options: StepExportOptions, target: ResolvedStepTargetSchema | undefined): Promise<StepExportResult> {
+  private async writeSnapshot(
+    options: StepExportOptions,
+    target: ResolvedStepTargetSchema | undefined,
+    resolvedSchema?: IfcSchemaVersion,
+  ): Promise<StepExportResult> {
     const started = performance.now();
     const live = this.mutationView;
     const captured = snapshotStepOptions(options);
     const snapshot = live ? snapshotStepView(live) : undefined;
     const writer = new StepExporter({ ...this.dataStore }, (snapshot && settledStepView(this.dataStore, snapshot, captured)) ?? live ?? undefined);
-    const work = writer.preparePass(captured, target);
+    const work = writer.preparePass(captured, target, resolvedSchema);
     // Partial views without snapshot support must finish the live read synchronously.
     const prepared = live && !snapshot ? finishStepWork(work) : await runStepWork(work, started);
     if ('pass' in prepared && captured.normalizeMapGeometry) {

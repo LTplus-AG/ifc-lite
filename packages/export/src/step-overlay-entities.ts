@@ -40,7 +40,7 @@
 
 import { createdRowsSnapshot } from './effective-index-created-rows.js';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
-import type { IfcAttributeValue } from '@ifc-lite/parser';
+import type { IfcAttributeValue, IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { filterRelationshipLineDetailed } from './reference-line-filter.js';
 import { isRoutineWithheld } from './step-export-warnings.js';
@@ -65,6 +65,7 @@ import type { ExportPass, StepExportOptions } from './step-exporter.js';
  */
 export interface OverlayEntitiesContext {
   readonly mutationView: MutablePropertyView | null;
+  readonly source?: IfcDataStore['source'];
   /** Whether the SOURCE file has a record with this id (#7682). */
   readonly isSourceRecord: (id: number) => boolean;
   /** `step-overlay-attribute-overrides.ts`'s `applyOverlayEntityOverrides`: resolves
@@ -235,7 +236,7 @@ export function* writeOverlayCreatedEntities(
       if (filtered.kind === 'withheld') {
         pass.withheldRecordIds.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        const routine = isRoutineWithheld(pass, upperType, 'rel', filtered.reason, filtered.slotIndex, filtered.excludedIds);
+        const routine = isRoutineWithheld(pass, ctx.source, upperType, 'rel', line, filtered, isOmittedFromOutput);
         warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType, routine));
         continue;
       }
@@ -249,7 +250,7 @@ export function* writeOverlayCreatedEntities(
       if (filtered.kind === 'withheld') {
         pass.withheldRecordIds.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        const routine = isRoutineWithheld(pass, upperType, 'style', filtered.reason, filtered.slotIndex, filtered.excludedIds);
+        const routine = isRoutineWithheld(pass, ctx.source, upperType, 'style', line, filtered, isOmittedFromOutput);
         warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType, routine));
         continue;
       }

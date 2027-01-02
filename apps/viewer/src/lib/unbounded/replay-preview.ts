@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { compileSharedWasmModule } from '@ifc-lite/geometry';
 import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodePreviewTile } from './unbounded-layer-binding.js';
@@ -22,6 +23,25 @@ interface ReplayPreviewOptions {
   onWarning: (error: Error) => void;
 }
 
+function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+function isSharedWasmFailure(err: unknown): boolean {
+  if (err instanceof WebAssembly.LinkError || err instanceof WebAssembly.CompileError) return true;
+  if (err instanceof DOMException && err.name === 'DataCloneError') return true;
+  const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  return /\b(?:DataCloneError|LinkError|CompileError|WebAssembly)\b/i.test(text);
+}
+
 /** Rebuild the same preview products against the committed inverse index. */
 export async function refreshReplayPreview(options: ReplayPreviewOptions): Promise<void> {
   const { file, scout, frame, result, session, opfs, signal, liveLayer, onWarning } = options;
@@ -33,16 +53,36 @@ export async function refreshReplayPreview(options: ReplayPreviewOptions): Promi
     liveLayer()?.evictTile(0);
   }
   if (!result.tiles.length) { clearPreview(); return; }
-  const meshers = new RecyclingMesherPool({
-    file, blocks, shadowedRecords, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
-  }, ids => opfs.lookupTileSideData(ids));
+  signal.throwIfAborted();
+  const wasmModule = await awaitWithAbort(compileSharedWasmModule(), signal);
+  signal.throwIfAborted();
+  const meshTask = {
+    tileId: 0,
+    productIds: scout.firstProductIds,
+    originYup: center(scout.window0BoundsMin, scout.window0BoundsMax),
+    discoverOrigin: true,
+  };
+  const meshOnce = async (mod: WebAssembly.Module | null): Promise<EncodedTile> => {
+    const meshers = new RecyclingMesherPool({
+      file, blocks, shadowedRecords, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: mod,
+    }, ids => opfs.lookupTileSideData(ids));
+    try {
+      return await meshers.mesh(meshTask, signal);
+    } finally {
+      meshers.dispose();
+    }
+  };
   let corrected: EncodedTile;
   try {
-    corrected = await meshers.mesh({
-      tileId: 0,
-      productIds: scout.firstProductIds,
-      originYup: center(scout.window0BoundsMin, scout.window0BoundsMax), discoverOrigin: true,
-    }, signal);
+    try {
+      corrected = await meshOnce(wasmModule);
+    } catch (err) {
+      signal.throwIfAborted();
+      if (!wasmModule || !isSharedWasmFailure(err)) throw err;
+      // RecyclingMesherPool has no built-in fallback if cloning or linking the
+      // shared WebAssembly.Module fails; retry once with worker self-init.
+      corrected = await meshOnce(null);
+    }
     signal.throwIfAborted();
     const { buffer } = corrected;
     const payload = decodePreviewTile(buffer);
@@ -63,8 +103,6 @@ export async function refreshReplayPreview(options: ReplayPreviewOptions): Promi
     clearPreview();
     onWarning(err instanceof Error ? err : new Error(String(err)));
     return;
-  } finally {
-    meshers.dispose();
   }
   if (completeTile(corrected)) {
     try {

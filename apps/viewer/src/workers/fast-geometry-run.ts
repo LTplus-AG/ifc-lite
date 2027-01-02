@@ -24,6 +24,7 @@ export async function* fastRunEvents(
   workerCountOverride: number | undefined,
   signal: AbortSignal,
   onEntityIndex?: AdaptiveGeometryInputs['onEntityIndex'],
+  workerWasm?: WebAssembly.Module,
 ): AsyncGenerator<StreamingGeometryEvent> {
   if (!looksLikeStepSource(bytes)) throw new Error('not an IFC STEP source');
   const processor = new GeometryProcessor({
@@ -35,6 +36,7 @@ export async function* fastRunEvents(
     skipVoids: settings.skipVoids,
     gpuParametric: settings.gpuParametric,
     gpuParametricClassMask: settings.gpuParametricClassMask,
+    ...(workerWasm ? { workerWasm } : {}),
   });
   try {
     await processor.init();

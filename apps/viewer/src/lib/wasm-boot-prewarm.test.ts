@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import vm from 'node:vm';
 import { wasmBootPrewarm } from '../../vite-plugins/wasm-boot-prewarm.js';
 
 function runTransform(
@@ -20,6 +21,41 @@ function runTransform(
   return hook.handler('<html><head></head><body></body></html>', { path, bundle });
 }
 
+interface BootSandboxOptions {
+  href?: string;
+  connection?: { saveData?: boolean; effectiveType?: string };
+  simdSupported?: boolean;
+}
+
+function runBootSnippet(snippet: string, options: BootSandboxOptions = {}) {
+  const url = new URL(options.href ?? 'https://viewer.test/');
+  const fetched: string[] = [];
+  let compileStreamingCalls = 0;
+  const fakeModule = { tag: 'compiled-wasm' };
+  const windowObj: { __ifcLiteWasmBoot?: { url: string; promise: Promise<unknown> } } = {};
+  const sandbox = {
+    window: windowObj,
+    location: { search: url.search, pathname: url.pathname, href: url.href },
+    navigator: { connection: options.connection },
+    document: { baseURI: url.href },
+    URL,
+    Uint8Array,
+    fetch: (input: string) => {
+      fetched.push(input);
+      return Promise.resolve({ ok: true });
+    },
+    WebAssembly: {
+      validate: () => options.simdSupported ?? true,
+      compileStreaming: async (_response: Promise<unknown>) => {
+        compileStreamingCalls++;
+        return fakeModule;
+      },
+    },
+  };
+  vm.runInNewContext(snippet, sandbox);
+  return { windowObj, fetched, compileStreamingCalls, fakeModule };
+}
+
 describe('wasmBootPrewarm Vite plugin', () => {
   it('injects an inline head script targeting the emitted hashed wasm asset', () => {
     const out = runTransform({ 'assets/ifc-lite_bg-AbC123.wasm': { type: 'asset' } });
@@ -32,8 +68,37 @@ describe('wasmBootPrewarm Vite plugin', () => {
     assert.match(result.tags[0].children, /__ifcLiteWasmBoot/);
     assert.match(result.tags[0].children, /saveData/);
     assert.match(result.tags[0].children, /slow-2g/);
-    assert.match(result.tags[0].children, /processed\|model/);
+    assert.match(result.tags[0].children, /processed=/);
     assert.match(result.tags[0].children, /WebAssembly\.validate/);
+  });
+
+  it('prewarms WASM on ?model= URLs while preserving processed, oauth, network, and SIMD gates', async () => {
+    const out = runTransform({ 'assets/ifc-lite_bg-AbC123.wasm': { type: 'asset' } });
+    const snippet = (out as { tags: Array<{ children: string }> }).tags[0].children;
+
+    // ?model= loads an .ifc in client WASM and must overlap fetch+compile with boot.
+    const onModel = runBootSnippet(snippet, { href: 'https://viewer.test/?model=https%3A%2F%2Fcdn.test%2Fhouse.ifc' });
+    assert.deepEqual(onModel.fetched, ['/assets/ifc-lite_bg-AbC123.wasm']);
+    assert.equal(onModel.compileStreamingCalls, 1);
+    assert.equal(onModel.windowObj.__ifcLiteWasmBoot?.url, 'https://viewer.test/assets/ifc-lite_bg-AbC123.wasm');
+    assert.equal(await onModel.windowObj.__ifcLiteWasmBoot?.promise, onModel.fakeModule);
+
+    // Preserved skip gates: ?processed=, OAuth callback, saveData, 2g/slow-2g, non-SIMD.
+    const skippedCases: Array<[string, BootSandboxOptions]> = [
+      ['?processed= hash', { href: 'https://viewer.test/?processed=abcdef' }],
+      ['&processed= alongside ?model=', { href: 'https://viewer.test/?model=a.ifc&processed=abcdef' }],
+      ['oauth callback route', { href: 'https://viewer.test/oauth/callback?code=123' }],
+      ['saveData enabled', { href: 'https://viewer.test/?model=a.ifc', connection: { saveData: true } }],
+      ['2g connection', { href: 'https://viewer.test/?model=a.ifc', connection: { effectiveType: '2g' } }],
+      ['slow-2g connection', { href: 'https://viewer.test/?model=a.ifc', connection: { effectiveType: 'slow-2g' } }],
+      ['non-SIMD browser', { href: 'https://viewer.test/?model=a.ifc', simdSupported: false }],
+    ];
+    for (const [label, opts] of skippedCases) {
+      const res = runBootSnippet(snippet, opts);
+      assert.equal(res.fetched.length, 0, `${label} must not fetch wasm`);
+      assert.equal(res.compileStreamingCalls, 0, `${label} must not call compileStreaming`);
+      assert.equal(res.windowObj.__ifcLiteWasmBoot, undefined, `${label} must not set __ifcLiteWasmBoot`);
+    }
   });
 
   it('respects a non-root base prefix and skips when no engine wasm asset is in the bundle', () => {

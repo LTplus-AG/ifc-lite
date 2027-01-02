@@ -214,9 +214,11 @@ use `IfcLabel` up to 255 characters or `IfcText` for the whole list if any
 member is longer. Pass a declared type such as `'IFCINTEGER'` as the eighth
 argument to request whole numbers.
 
-If a flat list mixes value kinds, or if a declared `dataType` is not defined in
-the target schema or does not fit every member (such as `[1, 1.5]` declared as
-`'IFCINTEGER'`), the exporter falls back to strings. In IFC4 and IFC4X3,
+If a flat list mixes value kinds, if a source list's unit is uncertain (for
+example after renaming or moving a list without naming a unit), or if a declared
+`dataType` is not defined in the target schema or does not fit every member
+(such as `[1, 1.5]` declared as `'IFCINTEGER'`), the exporter falls back to
+strings with a warning instead of silently changing scale. In IFC4 and IFC4X3,
 `IfcLabel` is bounded to 255 characters, so an explicit `IFCLABEL` with a
 longer member falls back to `IfcText` for the whole list; in IFC2X3 `IfcLabel`
 is unbounded `STRING`, so an explicit `IFCLABEL` over 255 characters stays

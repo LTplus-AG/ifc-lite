@@ -150,7 +150,7 @@ export function* generatePropertyAndQuantitySetEntities(
 
   for (const [property, ids] of listWarnings) {
     warnAboutRecords(pass, ids,
-      `Wrote ${property} as strings because the list has no single compatible member type in ${pass.countSchema}.`);
+      `Wrote ${property} as strings because the list has no single compatible member type or certain source unit in ${pass.countSchema}.`);
   }
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).

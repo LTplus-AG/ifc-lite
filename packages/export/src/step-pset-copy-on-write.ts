@@ -366,8 +366,8 @@ export function editedSourceMemberUnits(
         : sourceRecordKeepsUnit(record, mutation.valueType, mutation.dataType, mutation.value, member));
     const unitRef = !namedUnit && donates && reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
     const unit = typeof unitRef === 'number' ? unitRef : null;
-    const list = units.get(name) ?? [];
-    list.push(listType ? { listType, unit } : unit);
+    const uncertain = Array.isArray(mutation.value) && donates && slot === 3 && typeof record.attributes[3] === 'number' && unit === null && mutation.unit === undefined;
+    const list = units.get(name) ?? []; list.push(uncertain ? { listType: '', unit: null } : listType ? { listType, unit } : unit);
     units.set(name, list);
   }
   for (const [name, list] of units) if (list.every((unit) => unit === null)) units.delete(name);

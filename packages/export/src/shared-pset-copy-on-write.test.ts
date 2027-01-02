@@ -421,6 +421,32 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     expect(text).toContain("IFCPROPERTYLISTVALUE('Layers',$,(IFCLENGTHMEASURE(3.),IFCLENGTHMEASURE(4.5)),#10)");
   });
 
+  it.each([
+    ['renamed in place', 'Custom_B'],
+    ['moved to another set', 'Other_Set'],
+  ] as const)('falls back to strings with a warning instead of dropping a millimetre unit when a list is %s', async (_label, destSet) => {
+    const source = SHARED_PSET_IFC
+      .replace('#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+        '#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);')
+      .replace("(IFCLABEL('p'),IFCLABEL('q')),$",
+        '(IFCLENGTHMEASURE(10.),IFCLENGTHMEASURE(20.)),#11');
+    const store = await parse(source);
+    const view = liveView(store);
+    view.renameProperty([WALL_A], { psetName: 'Custom_B', propName: 'Layers' }, { psetName: destSet, propName: 'Depths' });
+    view.setProperty(WALL_A, destSet, 'Depths', [3, 4.5], PropertyValueType.List);
+    const result = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const text = new TextDecoder().decode(result.content);
+    const saved = await parse(text);
+    const moved = extractPropertiesOnDemand(saved, WALL_A).find((p) => p.name === destSet)
+      ?.properties.find((p) => p.name === 'Depths');
+    expect(moved).toMatchObject({ structure: 'list', dataType: 'IFCLABEL', values: ['3', '4.5'] });
+    expect(text).toContain("IFCPROPERTYLISTVALUE('Depths',$,(IFCLABEL('3'),IFCLABEL('4.5')),$)");
+    expect(text).not.toContain("IFCPROPERTYLISTVALUE('Depths',$,(IFCLENGTHMEASURE");
+    expect(result.stats.warnings).toContainEqual(expect.stringContaining(`${destSet}.Depths`));
+    expect(extractPropertiesOnDemand(saved, WALL_B).find((p) => p.name === 'Custom_B')
+      ?.properties.find((p) => p.name === 'Layers')).toMatchObject({ dataType: 'IFCLENGTHMEASURE', values: ['10', '20'] });
+  });
+
   it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('uses the IfcValue members of %s and keeps mixed lists writable', async (schema) => {
     const store = await parse(SHARED_PSET_IFC.replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema}'))`));
     const view = liveView(store);

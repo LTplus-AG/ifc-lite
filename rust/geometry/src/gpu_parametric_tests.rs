@@ -1190,3 +1190,37 @@ fn asymmetric_root_fillets_require_cpu_13783() {
         ).is_none());
     }
 }
+
+/// #16108: the GPU outlines have no sloped faces, no flange edge radii on an
+/// I and no bend radius on a C. Such sections stay on the CPU, the same
+/// sections without them do not. Below Medium a radius isn't drawn at all.
+#[test]
+fn slopes_and_bends_the_gpu_cannot_draw_stay_on_the_cpu_16108() {
+    use crate::TessellationQuality::{Low, Medium};
+    for (record, medium, low) in [
+        ("IFCISHAPEPROFILEDEF(.AREA.,$,$,90.,200.,7.5,11.3,7.5,0.,0.)", true, true),
+        ("IFCISHAPEPROFILEDEF(.AREA.,$,$,90.,200.,7.5,11.3,7.5,4.5,$)", false, true),
+        ("IFCISHAPEPROFILEDEF(.AREA.,$,$,90.,200.,7.5,11.3,7.5,$,0.14)", false, false),
+        ("IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,90.,200.,8.,12.,$,80.,12.,$,$,$,$,$)", true, true),
+        ("IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,90.,200.,8.,12.,$,80.,12.,$,4.,$,$,$)", false, false),
+        ("IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,90.,200.,8.,12.,$,80.,12.,$,$,0.1,$,$)", false, false),
+        ("IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,90.,200.,8.,12.,$,80.,12.,$,$,$,4.,$)", false, false),
+        ("IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,90.,200.,8.,12.,$,80.,12.,$,$,$,$,0.1)", false, false),
+        ("IFCUSHAPEPROFILEDEF(.AREA.,$,$,200.,75.,8.5,11.5,11.5,6.,$)", true, true),
+        ("IFCUSHAPEPROFILEDEF(.AREA.,$,$,200.,75.,8.5,11.5,11.5,6.,0.08)", false, false),
+        ("IFCTSHAPEPROFILEDEF(.AREA.,$,$,80.,80.,9.,9.,9.,4.5,2.,$,0.)", true, true),
+        ("IFCTSHAPEPROFILEDEF(.AREA.,$,$,80.,80.,9.,9.,9.,4.5,2.,0.02,$)", false, false),
+        ("IFCTSHAPEPROFILEDEF(.AREA.,$,$,80.,80.,9.,9.,9.,4.5,2.,$,0.02)", false, false),
+        ("IFCCSHAPEPROFILEDEF(.AREA.,$,$,200.,75.,2.5,20.,$)", true, true),
+        ("IFCCSHAPEPROFILEDEF(.AREA.,$,$,200.,75.,2.5,20.,5.)", false, true),
+    ] {
+        let data = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+            #1={record};\nENDSEC;\nEND-ISO-10303-21;");
+        for (quality, admitted) in [(Medium, medium), (Low, low)] {
+            let mut decoder = EntityDecoder::new(&data);
+            let profile = decoder.decode_by_id(1).unwrap();
+            let spec = super::profiles::extract_parametric_spec(&profile, &mut decoder, quality);
+            assert_eq!(spec.is_some(), admitted, "{record} at {quality:?}");
+        }
+    }
+}

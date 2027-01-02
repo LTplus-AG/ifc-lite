@@ -85,7 +85,8 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    exclude: ['@ifc-lite/wasm'],
+    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
   },
   server: {
     headers: {
@@ -180,7 +181,8 @@ Create the main viewer class:
 ```typescript
 // src/viewer.ts
 import { IfcParser, type IfcDataStore, extractPropertiesOnDemand } from '@ifc-lite/parser';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { Renderer, type RenderOptions } from '@ifc-lite/renderer';
 
 export class IfcViewer {
@@ -200,7 +202,7 @@ export class IfcViewer {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.parser = new IfcParser();
-    this.geometry = new GeometryProcessor();
+    this.geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
     this.renderer = new Renderer(canvas);
   }
 
@@ -221,16 +223,20 @@ export class IfcViewer {
       }
     });
 
-    // Process geometry. process() returns everything at once; for large
-    // files, iterate this.geometry.processAdaptive(this.buffer) instead and
-    // call this.renderer.addMeshes(event.meshes, true) per 'batch' event for
-    // progressive display. When hand-rolling that loop, construct the
-    // processor with new GeometryProcessor({ enableInstancing: false }) so
-    // repeated elements stay in event.meshes on the parallel path.
-    const geometryResult = await this.geometry.process(this.buffer);
+    // Process geometry. To show it while it loads, filter each batch and call
+    // this.renderer.addMeshes(batch, true) inside the loop instead.
+    const meshes: MeshData[] = [];
+    for await (const event of this.geometry.processAdaptive(this.buffer)) {
+      if (event.type === 'batch') meshes.push(...event.meshes);
+    }
+
+    // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+    const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+    const model = selectModelMeshes(meshes) // without type geometry
+      .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
 
     // Load into renderer
-    this.renderer.loadGeometry(geometryResult);
+    this.renderer.loadGeometry(model);
     this.renderer.fitToView();
     
     // Start render loop

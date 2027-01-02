@@ -296,16 +296,19 @@ function encodeBatch(collection: MeshCollection) {
 
 ## Geometry-core engine (`@ifc-lite/wasm/core`)
 
-`@ifc-lite/wasm/core` is the same engine built without the exporters, LandXML,
-clash detection, point-cloud scan operations and PDF underlays
-(`--no-default-features` on `rust/wasm-bindings`; the `full` feature is
-everything else). Its binary is `pkg-core/ifc-lite_bg.wasm`, which the core glue exports as `ENGINE_BINARY_URL`. Meshing goes
-through the same code, so meshes are byte-identical
-(`scripts/check-wasm-core-identity.mjs`). It is meant to replace
-`@ifc-lite/wasm` wholesale through an exact bundler alias, so that
-`@ifc-lite/geometry` loads it in the page and in its workers; see
-[Geometry Processing, geometry-core](https://ifclite.dev/docs/guide/geometry/#smaller-engine-for-mesh-only-pages-geometry-core).
-With this alias, `initExtras()` and `ensureWasmExtras()` reject because the omitted features are unavailable. Remove the alias to use the default engine and load extras on demand.
+`@ifc-lite/wasm/core` is one engine file with meshing, the appearance tools and
+the 2D, room and door tools, and without the exporters, LandXML, clash
+detection, point-cloud scan operations and PDF underlays. It is not a smaller
+download: the default engine carries only what meshing needs and loads the rest
+on demand (`initExtras()`), so it is about 2 MB smaller (uncompressed). Use the default
+`@ifc-lite/wasm`; the core engine stays for pages that already use it.
+
+Its binary is `pkg-core/ifc-lite_bg.wasm`, which the core glue exports as
+`ENGINE_BINARY_URL`. Meshing goes through the same code, so meshes are
+byte-identical (`scripts/check-wasm-core-identity.mjs`). It replaces
+`@ifc-lite/wasm` as a whole through an exact bundler alias; see
+[Geometry Processing](https://ifclite.dev/docs/guide/geometry/#smaller-engine-for-mesh-only-pages-geometry-core).
+With this alias, `initExtras()` and `ensureWasmExtras()` reject because the omitted features are unavailable. To use the default engine and load extras on demand, remove the alias, together with any `wasmUrls.wasm` that points at the core binary.
 
 Both glues export `ENGINE_BINARY_URL`: `null` for the full engine, the core
 binary's URL for the core one, so a shared compile fetches the binary the glue

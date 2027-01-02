@@ -380,10 +380,11 @@ console.log(space, checked.mesh_coordinate_space, MESH_COORDINATE_SPACES);
 Progressive rendering for large files (>50MB).
 
 ```typescript
+import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import type { MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
-// Server meshes use snake_case fields (express_id); map them into the
-// renderer's camelCase MeshData shape before uploading.
+// Server meshes use snake_case fields; map them to the renderer's MeshData.
+// Keep `origin`: positions are relative to it (position in the mesh frame = origin + position).
 const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
@@ -391,21 +392,36 @@ const toRendererMesh = (m: ServerMeshData) => ({
   normals: m.normals,
   indices: m.indices,
   color: m.color,
+  origin: m.origin,
+  geometryClass: m.geometry_class,
+  geometryItemId: m.geometry_item_id,
+  materialId: m.material_id,
+  material: { metallic: m.metallic, roughness: m.roughness },
 });
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+const isBuilt = (m: ServerMeshData) =>
+  isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
 
 const streamResult = await client.parseParquetStream(file, (batch) => {
   // Called for each geometry batch
-  renderer.addMeshes(batch.meshes.map(toRendererMesh));
+  renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
 });
+```
 
-// Or use async iterator
+Or use `parseStream()` **instead** of that last call, with the same helpers. Both
+together would draw the building twice.
+
+```typescript
 for await (const event of client.parseStream(file)) {
   switch (event.type) {
     case 'start':
       console.log(`Processing ~${event.total_estimate} entities`);
       break;
     case 'batch':
-      renderer.addMeshes(event.meshes.map(toRendererMesh));
+      renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));
       break;
     case 'progress':
       console.log(`${event.processed}/${event.total}`);
@@ -1273,9 +1289,11 @@ where the server is served, with its token or the proxy in front of it.
 ### Client-Side Streaming
 
 ```typescript
+import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import type { MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
-// Server meshes use snake_case fields; map to the renderer's shape.
+// Server meshes use snake_case fields; map them to the renderer's MeshData.
+// Keep `origin`: positions are relative to it (position in the mesh frame = origin + position).
 const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
@@ -1283,18 +1301,32 @@ const toRendererMesh = (m: ServerMeshData) => ({
   normals: m.normals,
   indices: m.indices,
   color: m.color,
+  origin: m.origin,
+  geometryClass: m.geometry_class,
+  geometryItemId: m.geometry_item_id,
+  materialId: m.material_id,
+  material: { metallic: m.metallic, roughness: m.roughness },
 });
 
-// Using callback
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+const isBuilt = (m: ServerMeshData) =>
+  isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
+
 await client.parseParquetStream(file, (batch) => {
   // batch.meshes are already decoded server MeshData
-  renderer.addMeshes(batch.meshes.map(toRendererMesh));
+  renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
 });
+```
 
-// Using async iterator
+Or use the async iterator **instead** of the callback, with the same helpers. Both
+together would draw the building twice.
+
+```typescript
 for await (const event of client.parseStream(file)) {
   if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes.map(toRendererMesh));
+    renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));
   }
 }
 ```

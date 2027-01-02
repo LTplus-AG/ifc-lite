@@ -63,6 +63,9 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`);
 
+/** Both shifts stated, so these sessions with a stubbed processor never ask the engine. */
+const UNMOVED = { originShift: { x: 0, y: 0, z: 0 }, wasmRtcOffset: { x: 0, y: 0, z: 0 } };
+
 function sessionWithMeshes(bytes: Uint8Array = source) {
   const meshes: MeshData[] = [
     {
@@ -105,7 +108,7 @@ function sessionWithMeshes(bytes: Uint8Array = source) {
     }),
     skipped: [],
   }));
-  const session = new DemeshSession(bytes.slice(), { meshes, unitScale: 1, geometryProcessor: processor });
+  const session = new DemeshSession(bytes.slice(), { meshes, coordinateInfo: UNMOVED, unitScale: 1, geometryProcessor: processor });
   return { session, simplify };
 }
 
@@ -344,8 +347,12 @@ it('#15540 keeps shared geometry for a pending duplicate wall and preserves IFC4
   expect(wallRepId).not.toBe(100);
   const wallPds = read(wallRepId as number);
   expect(wallPds?.ref.type.toUpperCase()).toBe('IFCPRODUCTDEFINITIONSHAPE');
-  const wallShape = read((wallPds?.entity?.attributes?.[2] as number[])[0]);
-  expect(read((wallShape?.entity?.attributes?.[3] as number[])[0])?.ref.type.toUpperCase()).toBe('IFCTRIANGULATEDFACESET');
+  const wallReps = wallPds?.entity?.attributes?.[2];
+  expect(Array.isArray(wallReps)).toBe(true);
+  const wallShape = read((wallReps as number[])[0]);
+  const wallItems = wallShape?.entity?.attributes?.[3];
+  expect(Array.isArray(wallItems)).toBe(true);
+  expect(read((wallItems as number[])[0])?.ref.type.toUpperCase()).toBe('IFCTRIANGULATEDFACESET');
   expect(simplify).toHaveBeenCalledTimes(1);
 });
 
@@ -373,11 +380,30 @@ it('#14634 simplifies each element in the length unit of its own project', async
       skipped: records.map((r) => ({ expressId: r.expressId, reason: 'stub' })),
     };
   });
-  const session = new DemeshSession(merged, { meshes: [mesh(10), mesh(11)], geometryProcessor: processor });
+  const session = new DemeshSession(merged, { meshes: [mesh(10), mesh(11)], coordinateInfo: UNMOVED, geometryProcessor: processor });
   const { skipped } = await session.simplify([10, 11]);
   expect(calls).toEqual([
     { ids: [10], levels: [10], unitScale: 1 },
     { ids: [11], levels: [11], unitScale: 0.001 },
   ]);
   expect(skipped.map((s) => s.expressId)).toEqual([10, 11]);
+});
+
+it('#16107 answers an empty selection without preparing anything', async () => {
+  const init = vi.spyOn(GeometryProcessor.prototype, 'init').mockRejectedValue(new Error('no engine'));
+  const shared = new GeometryProcessor();
+  for (const options of [{}, { geometryProcessor: shared }, { geometryProcessor: shared, meshes: [] }]) {
+    await expect(new DemeshSession(source, options).simplify([])).resolves.toEqual({ renderMeshes: [], elements: [], skipped: [] });
+  }
+  expect(init).not.toHaveBeenCalled();
+});
+
+it('#16107 clears the supplied frame on destroy()', () => {
+  const session = new DemeshSession(source, {
+    meshes: [],
+    coordinateInfo: { originShift: { x: 10, y: 20, z: 30 }, wasmRtcOffset: { x: 100, y: 200, z: 300 } },
+  });
+  expect(session.getOriginShift()).toEqual({ x: 10, y: 20, z: 30 });
+  session.destroy();
+  expect(session.getOriginShift()).toEqual({ x: 0, y: 0, z: 0 });
 });

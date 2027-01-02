@@ -8,8 +8,10 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { EntityExtractor, IfcDataStore } from '@ifc-lite/parser';
-import { effectiveSingleRef } from './effective-index-refs.js';
+import type { EntityExtractor, IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
+import { authoredEntityRefs, effectiveSingleRef } from './effective-index-refs.js';
+import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
+import { collectReferencedEntityIds } from './reference-collector.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 
 const VOIDS = 'IfcRelVoidsElement';
@@ -67,11 +69,43 @@ function sourceRef(value: unknown): number | undefined {
   return typeof value === 'number' ? value : undefined;
 }
 
-interface OpeningSource {
+export interface OpeningSource {
   byId: IfcDataStore['entityIndex']['byId'];
   extractor: EntityExtractor;
   protectedTypes: ReadonlySet<string>;
   schema: string | undefined;
+  /** What the caller had edited before the writer touched the view: its own changes to openings are not edits. */
+  edited: ReadonlySet<number>;
+}
+
+/**
+ * Everything an `IfcRelVoidsElement` names as its opening, in the file or
+ * through a pending edit. The type does not matter: `IfcOpeningStandardCase`
+ * and `IfcVoidingFeature` cut too.
+ */
+export function openingIds(
+  byId: IfcDataStore['entityIndex']['byId'], extractor: EntityExtractor, view: MutablePropertyView | null, schema: string | undefined,
+): Set<number> {
+  const refs: number[] = [];
+  // @raw-entity-enumeration-ok the source relationships name the source openings; edited and new ones are added to them
+  for (const [id, ref] of byId) {
+    if (ref.type.toUpperCase() !== VOIDS.toUpperCase()) continue;
+    const opening = sourceRef(extractor.extractAttribute(ref, 5));
+    const effective = view ? effectiveSingleRef(view, id, VOIDS, 'RelatedOpeningElement', opening, undefined, schema) : opening;
+    for (const found of [opening, effective]) if (found !== undefined) refs.push(found);
+  }
+  for (const { type, attributes } of view?.getNewEntities() ?? []) {
+    if (type.toUpperCase() === VOIDS.toUpperCase()) refs.push(...authoredEntityRefs(attributes[5]));
+  }
+  return new Set(refs);
+}
+
+/** IfcProduct.Representation. */
+const REPRESENTATION = 6;
+
+function sourceShape(source: OpeningSource, product: number): number | undefined {
+  const ref = source.byId.get(product);
+  return ref ? sourceRef(source.extractor.extractAttribute(ref, REPRESENTATION)) : undefined;
 }
 
 const PLACEMENTS = new Set(['IFCLOCALPLACEMENT', 'IFCGRIDPLACEMENT', 'IFCLINEARPLACEMENT']);
@@ -135,7 +169,7 @@ export function voidsToStrip(
     if (PLACEMENTS.has(type)) placements.add(id);
     else affected.add(id);
   }
-  for (const id of view.getEditedEntityIds()) mark(id);
+  for (const id of source.edited) mark(id);
   // Set iteration visits newly added ancestors until no new id is found.
   for (const id of affected) {
     for (const parent of referrers.get(id) ?? []) mark(parent);
@@ -152,4 +186,74 @@ export function voidsToStrip(
     );
   }
   return strip;
+}
+
+/**
+ * Whether the caller edited the opening `id` itself or anything its source
+ * shape is made of. A simplified shape predates that edit, so it must not
+ * replace it. Placements are not part of the shape.
+ */
+export function openingShapeEdited(
+  id: number, bytes: Uint8Array | IfcSourceBytes, source: OpeningSource, openings: ReadonlySet<number>,
+): boolean {
+  if (!openings.has(id)) return false;
+  if (source.edited.has(id)) return true;
+  const shape = sourceShape(source, id);
+  if (shape === undefined) return false;
+  for (const part of collectReferencedEntityIds(new Set([shape]), bytes, source.byId)) {
+    const type = source.byId.get(part)?.type.toUpperCase();
+    if (type && source.edited.has(part) && !source.protectedTypes.has(type)) return true;
+  }
+  return false;
+}
+
+/**
+ * The openings in `strip` that cut nothing else, each with its relationships.
+ * Their own shape is released to the sweep: the simplified host replaces it.
+ */
+export function releaseBakedOpenings(
+  candidates: ReadonlyMap<number, number | null>,
+  strip: ReadonlySet<number>,
+  referrers: ReadonlyMap<number, Set<number>>,
+  typeOf: (id: number) => string | undefined,
+  source: OpeningSource,
+  view: MutablePropertyView | null,
+): Map<number, number[]> {
+  const baked = new Map<number, number[]>();
+  for (const [relId, opening] of candidates) {
+    if (opening === null || view?.isDeleted(opening) || !source.byId.has(opening) || !strip.has(relId)) continue;
+    const cuts = [...referrers.get(opening) ?? []]
+      .filter((id) => typeOf(id)?.toUpperCase() === VOIDS.toUpperCase() && !view?.isDeleted(id));
+    if (cuts.some((id) => !strip.has(id))) continue;
+    baked.set(opening, [...baked.get(opening) ?? [], relId]);
+    const shape = sourceShape(source, opening);
+    if (shape !== undefined) referrers.get(shape)?.delete(opening);
+  }
+  return baked;
+}
+
+/**
+ * Settle the released openings after the sweep. One that something else still
+ * refers to (a window, a property set) stays with its relationship, so the
+ * window keeps its wall, but without a shape, so nothing is cut twice. What
+ * the writer authored for an opening goes either way, so it is no longer
+ * reported as replaced. Returns how many stayed.
+ */
+export function emptyRemainingOpenings(
+  baked: ReadonlyMap<number, readonly number[]>,
+  deleted: Set<number>,
+  editor: DemeshEditorLike,
+  authored: ReadonlyMap<number, readonly number[]>,
+  report: DemeshApplyReport,
+): number {
+  let stayed = 0;
+  for (const [opening, relationships] of baked) {
+    for (const id of authored.get(opening) ?? []) editor.removeEntity(id);
+    if (deleted.has(opening)) continue;
+    for (const id of relationships) deleted.delete(id);
+    editor.setPositionalAttribute(opening, REPRESENTATION, null);
+    stayed++;
+  }
+  report.replaced = report.replaced.filter((id) => !baked.has(id));
+  return stayed;
 }

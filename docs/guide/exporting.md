@@ -755,6 +755,81 @@ Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
 #### Include simplified geometry with other edits
 
+`DemeshSession` meshes the file itself. To reuse meshes you already hold, pass
+them with the `coordinateInfo` of the same load, from its `complete` event or
+the `process()` result:
+
+```typescript
+import { DemeshSession } from '@ifc-lite/export';
+import { GeometryProcessor } from '@ifc-lite/geometry';
+
+async function simplifyLoaded(bytes: Uint8Array, geometryProcessor: GeometryProcessor) {
+  const { meshes, coordinateInfo } = await geometryProcessor.process(bytes);
+  const session = new DemeshSession(bytes, { meshes, coordinateInfo, geometryProcessor });
+  const { renderMeshes } = await session.simplify([42]);
+  return { session, renderMeshes };
+}
+```
+
+`coordinateInfo` says how far the load moved the meshes towards the origin. If
+you move them again, for example to align several models, include that move. For
+meshes that were never moved, pass
+`{ originShift: { x: 0, y: 0, z: 0 }, wasmRtcOffset: { x: 0, y: 0, z: 0 } }`.
+
+| You pass with `meshes` | Result |
+|---|---|
+| `coordinateInfo` from a load, or with both shifts stated | taken as it is |
+| `coordinateInfo` with a shift left out, `originShift` alone, or neither | the session compares your meshes with the file. It throws an error if most of them, moved back by what you stated, are not where the file puts them |
+| `originShift` alone that fits about as well in both axis systems | error |
+| `originShift` and `coordinateInfo` with different shifts, zero included | error |
+
+The `meshes` must come from a load of exactly the bytes you pass. After an
+export, load the new file again before you simplify it: an exported wall has its
+holes in its own shape, and the session cannot always tell that older meshes lack them.
+
+A complete `coordinateInfo` is trusted. If it is wrong, for example from another
+load or without a move you made yourself, elements without openings are written to the wrong place.
+The same applies to a single mesh you moved, unless the session has loaded the file.
+
+The simplified shape of an element replaces its openings, so it must have them
+cut out. For elements with openings the session therefore simplifies the mesh of
+its own load of the file, not yours: the result describes the file, not the supplied mesh.
+`renderMeshes` has that shape in the frame of your meshes, and
+`trisBefore` counts its triangles. Its colour comes from the file too. Pass the `geometryProcessor` that made your
+meshes to get curves in the same `tessellationQuality`. An element that is not in
+your `meshes` is not simplified.
+
+The session loads the file at most once for this and for the comparison above, in
+the first `simplify()` that needs it. That takes as long as `process()`. With a complete
+`coordinateInfo` it is not needed while you simplify only elements without openings.
+An element with openings needs it at every level, also at level 5.
+Once the file is loaded, an element without openings whose mesh lies elsewhere
+than in the file, or has another size, keeps its original shape.
+
+So does an element with an opening the engine failed to cut.
+
+Fewer triangles can also close a window or fill the rim of a round hole. If a level from 1 to 4
+would put material into an opening, the element keeps the shape it has: the
+original one, or that of the last level that worked. `session.levelOf(id)` tells which.
+Another level may work, so pass one to `simplify()` to try it.
+
+For levels 1 to 4 the session checks the original and simplified meshes.
+It can miss material within 1 mm of the opening boundary. The check assumes
+consistent face directions. Overlapping bodies with opposite face directions
+can look like a cavity, so check the exported shape if the model contains them.
+
+If a cut cannot be verified, the element keeps its current shape. This includes
+open meshes, non-convex solids such as an L-shaped opening, very thin solids,
+and inputs that exceed the geometry work limit. A warning counts affected
+elements by the first reason for each and lists up to 20 IDs. They appear in
+`skipped` as `invalid-geometry`. Level 5 makes a box without holes. An opening
+whose shape was removed by an earlier export provides nothing to check.
+
+An opening keeps its original shape as long as an element it cuts does. This is
+decided when you export, so the order of your `simplify()` calls does not matter.
+`exportIfc()` lists such openings in `report.skipped` and `report.warnings`.
+`getSimplifiedGeometry()` leaves them out with a console warning.
+
 After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a
 read-only snapshot of the current replacements. It copies the positions,
 triangle indices and colors without running simplification again. Positions
@@ -783,9 +858,20 @@ function exportWithSimplifications(session: DemeshSession) {
 
 This adds the replacements to the view alongside pending edits. Apply them
 once per export view and inspect `report.skipped` and `report.warnings`.
-An opening is kept if you moved it to another wall or edited the opening,
-its placement or its geometry. The simplified mesh can still contain the
-original cut. Check `report.warnings` before using the exported shape.
+
+The simplified shape of a wall replaces its openings too, so they must not cut it
+again. `applySimplifiedGeometry` cannot see whether shapes of your own contain
+the cuts. Pass `stripOpenings: false` if they do not. An opening that a window, a door or a property set refers to stays in
+the wall with its properties but without a shape. Its own size can then no
+longer be read from the file. An opening nothing refers to is removed.
+`report.strippedOpeningCount` counts records: one for an opening that stays
+without a shape, two for a removed one, the opening and its relationship.
+
+An opening keeps its cut if you moved it to another wall or edited the opening,
+its placement or its geometry. If you had simplified an opening whose shape you edited,
+your edit is written and the simplified shape is left out. The simplified wall
+can still contain the original cut. Check `report.warnings` before using the exported shape.
+
 Resetting the session does not undo edits already applied to a view.
 
 #### Negative quantities

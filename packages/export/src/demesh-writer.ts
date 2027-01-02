@@ -27,7 +27,8 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
-import { pruneReplacedSubgraphs } from './demesh-prune.js';
+import { openingIds, openingShapeEdited } from './demesh-openings.js';
+import { PROTECTED_TYPES, pruneReplacedSubgraphs } from './demesh-prune.js';
 import { stepReal } from './step-serialization.js';
 
 /** Attribute value union accepted by the editor (structural, see below). */
@@ -59,10 +60,12 @@ export interface SimplifiedElementGeometry {
 
 export interface ApplySimplifiedGeometryOptions {
   /**
-   * Tombstone `IfcRelVoidsElement` / `IfcOpeningElement` attached to replaced
-   * products (default true): opening cuts are already baked into the
-   * simplified mesh, and a stale void relationship would re-cut it. One that
-   * a pending edit moved to another host or opening is kept, with a warning.
+   * Stop the openings of replaced products from cutting (default true). The
+   * writer cannot see whether your geometry already contains the cuts. Pass
+   * false when it does not, or the holes are lost. `DemeshSession` checks it.
+   * An opening that nothing else refers to is removed with its `IfcRelVoidsElement`. One that a window,
+   * a door or a property set still refers to stays in its host without a shape.
+   * One that a pending edit moved to another host or opening is kept, with a warning.
    * The same applies to edits on the opening, its placement or its geometry.
    */
   stripOpenings?: boolean;
@@ -77,7 +80,10 @@ export interface DemeshApplyReport {
   skipped: Array<{ expressId: number; reason: string }>;
   /** Original-geometry entities tombstoned by the prune. */
   prunedEntityCount: number;
-  /** IfcRelVoidsElement + IfcOpeningElement entities stripped. */
+  /**
+   * How many records stopped cutting: each removed `IfcRelVoidsElement`, each removed opening, and each
+   * opening that stayed without a shape. A removed opening therefore counts twice with its relationship, a kept one once.
+   */
   strippedOpeningCount: number;
   warnings: string[];
 }
@@ -132,6 +138,7 @@ export function applySimplifiedGeometry(
 
   // One IfcSurfaceStyle chain per distinct RGBA across all elements.
   const styleCache = new Map<string, number>();
+  const styles = new Map<number, { entities: number[]; users: number[] }>();
   const surfaceStyleFor = (color: ArrayLike<number>): number => {
     const r = clamp01(color[0]);
     const g = clamp01(color[1]);
@@ -151,9 +158,16 @@ export function applySimplifiedGeometry(
       [`#${shading.expressId}`],
     ]);
     styleCache.set(key, style.expressId);
+    styles.set(style.expressId, { entities: [style.expressId, shading.expressId, rgb.expressId], users: [] });
     return style.expressId;
   };
 
+  const view = editor.getMutationView?.() ?? null;
+  const edited: ReadonlySet<number> = view?.getEditedEntityIds() ?? new Set();
+  const openings = edited.size ? openingIds(byId, extractor, view, store.schemaVersion) : new Set<number>();
+  const openingSource = { byId, extractor, protectedTypes: PROTECTED_TYPES, schema: store.schemaVersion, edited };
+  /** productId -> the entities authored for it. */
+  const authored = new Map<number, number[]>();
   /** productId -> the old Representation ref it was detached from (if any). */
   const replacedOldRep = new Map<number, number | null>();
 
@@ -172,6 +186,13 @@ export function applySimplifiedGeometry(
     const repAttrIndex = findAttrIndex(ref.type, 'Representation');
     if (repAttrIndex === null) {
       report.skipped.push({ expressId: el.expressId, reason: 'no-representation-attribute' });
+      continue;
+    }
+    if (openingShapeEdited(el.expressId, source, openingSource, openings)) {
+      report.skipped.push({ expressId: el.expressId, reason: 'invalid-geometry' });
+      report.warnings.push(view?.isDeleted(el.expressId)
+        ? `Opening #${el.expressId} stays deleted; its simplified shape is not used.`
+        : `Kept the edited shape of opening #${el.expressId}; its simplified shape is from before the edit.`);
       continue;
     }
     // Malformed geometry is rejected, never repaired: a trailing coordinate
@@ -238,10 +259,13 @@ export function applySimplifiedGeometry(
       [`#${shapeRep.expressId}`],
     ]);
     editor.setPositionalAttribute(el.expressId, repAttrIndex, `#${pds.expressId}`);
+    const own = [pointList, faceSet, shapeRep, pds].map((entity) => entity.expressId);
+    authored.set(el.expressId, own);
 
     if (el.color && el.color.length >= 3) {
       const styleId = surfaceStyleFor(el.color);
-      editor.addEntity('IfcStyledItem', [`#${faceSet.expressId}`, [`#${styleId}`], null]);
+      styles.get(styleId)?.users.push(el.expressId);
+      own.push(editor.addEntity('IfcStyledItem', [`#${faceSet.expressId}`, [`#${styleId}`], null]).expressId);
     }
 
     replacedOldRep.set(el.expressId, oldRep);
@@ -252,7 +276,12 @@ export function applySimplifiedGeometry(
     return report;
   }
 
-  pruneReplacedSubgraphs(store, editor, replacedOldRep, options.stripOpenings !== false, report);
+  pruneReplacedSubgraphs(store, editor, replacedOldRep, options.stripOpenings !== false, report, { edited, authored });
+  // A colour only dropped openings used goes with them.
+  const replaced = new Set(report.replaced);
+  for (const { entities, users } of styles.values()) {
+    if (!users.some((id) => replaced.has(id))) for (const id of entities) editor.removeEntity(id);
+  }
   return report;
 }
 

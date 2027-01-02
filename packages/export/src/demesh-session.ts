@@ -21,44 +21,41 @@
  *      sources are upconverted to IFC4 first (`IfcTriangulatedFaceSet` is
  *      IFC4+).
  *
- * The model file is parsed at most twice per session (once for meshes unless
- * the caller supplies the ones it already holds, once at export); button
- * presses between those touch only mesh data in wasm.
+ * The model file is parsed at most twice per session (once for meshes, or to
+ * check the ones the caller supplies, and once at export); button presses
+ * between those touch only mesh data in wasm.
  */
 
-import {
-  GeometryProcessor,
-  type MeshData,
-  type SimplifiedElementMesh,
-} from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData, type SimplifiedElementMesh } from '@ifc-lite/geometry';
 import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geometry-class';
-import { IfcParser, scanIfcEntities } from '@ifc-lite/parser';
+import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { collectExportMeshes } from './export-geometry.js';
+import { indexSource, toArrayBuffer, type SourceIndex } from './demesh-cuts.js';
+import type { RenderFrameInfo } from './demesh-frame.js';
+import { DemeshProof, listed } from './demesh-proof.js';
 import { elementLengthScales } from './element-length-scales.js';
+import { collectExportMeshes } from './export-geometry.js';
 import { StepExporter } from './step-exporter.js';
-import {
-  applySimplifiedGeometry,
-  type DemeshApplyReport,
-  type SimplifiedElementGeometry,
-} from './demesh-writer.js';
+import { applySimplifiedGeometry, type DemeshApplyReport, type SimplifiedElementGeometry } from './demesh-writer.js';
 
 export interface DemeshSessionOptions {
   /**
-   * Already-produced meshes for this model (the viewer's `MeshData[]`) —
-   * supply them together with `originShift` from the load's
-   * `coordinateInfo` to skip the session's own meshing pass. When omitted,
-   * the session meshes the bytes itself on first use.
+   * Meshes from a load of exactly these bytes, with their `coordinateInfo`. After an export, load the new file again.
+   * Elements with openings are still simplified as the file has them. When omitted, the session meshes the bytes itself.
    */
   meshes?: MeshData[];
-  /** `coordinateInfo.originShift` of the load that produced `meshes`. */
+  /**
+   * `coordinateInfo` of that load, from its `complete` event or `process()` result. A complete one is trusted. Without
+   * both shifts the session throws if the meshes do not fit the file. If you moved them yourself, include that move.
+   */
+  coordinateInfo?: RenderFrameInfo;
+  /** @deprecated Pass `coordinateInfo`. Alone it is refused unless it puts the meshes where the file has them. */
   originShift?: { x: number; y: number; z: number };
   /** Metres per length unit of every element; read from the file, per project, when omitted. */
   unitScale?: number;
   /**
-   * Reuse an initialized processor. With instancing enabled, this session
-   * meshes on the main thread. Set enableInstancing: false to keep workers
-   * available and gpuParametric: false to supply ordinary meshes.
+   * Reuse an initialized processor (with `meshes`, the one that made them: its detail is used). With instancing
+   * enabled, self-loading meshes on the main thread; pass `enableInstancing: false` for workers and `gpuParametric: false` for flat meshes.
    */
   geometryProcessor?: GeometryProcessor;
 }
@@ -74,7 +71,7 @@ export interface DemeshSimplifyResult {
     trisAfter: number;
     cavitiesDropped: number;
   }>;
-  /** Elements that could not be simplified (keep their original meshes). */
+  /** Elements this call did not change: they keep the shape and the level they had. */
   skipped: Array<{ expressId: number; reason: string }>;
 }
 
@@ -89,11 +86,11 @@ export interface DemeshExportResult {
 
 export class DemeshSession {
   private readonly source: Uint8Array;
-  private readonly options: DemeshSessionOptions;
+  private readonly options: Omit<DemeshSessionOptions, 'meshes'>;
   private ownedProcessor: GeometryProcessor | null = null;
   private generation = 0;
   private meshes: MeshData[] | null = null;
-  private originShift: { x: number; y: number; z: number };
+  private frame: RenderFrameInfo;
   // Single-flight guards: concurrent calls (rapid button presses) must share
   // ONE processor init / meshing pass / unit-scale scan. The promises are
   // sticky on rejection too — a fatal wasm init failure stays terminal for
@@ -101,14 +98,19 @@ export class DemeshSession {
   private gpPromise: Promise<GeometryProcessor> | null = null;
   private meshesPromise: Promise<MeshData[]> | null = null;
   private unitScalePromise: Promise<(expressId: number) => number> | null = null;
+  private index: Promise<SourceIndex> | null = null;
+  private proof: DemeshProof;
   /** expressId -> state of the CURRENT simplification (from-original). */
   private readonly applied = new Map<number, SimplifiedElementMesh>();
 
   constructor(source: Uint8Array | ArrayBuffer, options: DemeshSessionOptions = {}) {
     this.source = source instanceof Uint8Array ? source : new Uint8Array(source);
-    this.options = options;
-    this.meshes = options.meshes ?? null;
-    this.originShift = options.originShift ?? { x: 0, y: 0, z: 0 };
+    // Only `meshes` holds the supplied ones, so that destroy() lets go of them.
+    const { meshes, ...rest } = options;
+    this.options = rest;
+    this.meshes = meshes ?? null;
+    this.frame = rest.coordinateInfo ?? { originShift: rest.originShift };
+    this.proof = new DemeshProof(this.source, rest, meshes !== undefined, () => this.ensureIndex());
   }
 
   /** The level currently applied to an element (0 = untouched). */
@@ -118,12 +120,12 @@ export class DemeshSession {
 
   /**
    * The coordinate-frame shift of the meshes this session works with (the
-   * supplied `originShift`, or the session's own load's after self-meshing).
+   * supplied `coordinateInfo.originShift`, or the own load's after self-meshing).
    * A viewer whose scene uses a different anchor (multi-model federation
    * with a shared RTC) translates render-mesh origins by the difference.
    */
   getOriginShift(): { x: number; y: number; z: number } {
-    return { ...this.originShift };
+    return { ...(this.frame.originShift ?? { x: 0, y: 0, z: 0 }) };
   }
 
   /**
@@ -146,18 +148,24 @@ export class DemeshSession {
    * Snapshot the current replacements for `applySimplifiedGeometry`, in IFC
    * object coordinates and file units. Copies the buffers without running
    * simplification. Later calls to simplify, reset or destroy leave it intact.
+   * An opening that still cuts an element with its original shape is left out, with a warning on the console.
    */
   getSimplifiedGeometry(): ReadonlyArray<Readonly<SimplifiedElementGeometry>> {
-    return this.geometryForExport(true);
+    const { geometry, warnings } = this.geometryForExport(true);
+    for (const warning of warnings) console.warn(`DemeshSession: ${warning}`);
+    return geometry;
   }
 
-  private geometryForExport(copyBuffers: boolean): SimplifiedElementGeometry[] {
-    return Array.from(this.applied.values(), (el) => ({
+  private geometryForExport(copyBuffers: boolean) {
+    const kept = this.proof.stillCutting(this.applied);
+    const geometry = [...this.applied.values()].filter((el) => !kept.has(el.expressId)).map((el): SimplifiedElementGeometry => ({
       expressId: el.expressId,
       positions: copyBuffers ? el.localPositions.slice() : el.localPositions,
       indices: copyBuffers ? el.localIndices.slice() : el.localIndices,
       color: copyBuffers ? el.render.color.slice() : el.render.color,
     }));
+    const warnings = kept.size ? [`kept the original shape of ${kept.size} opening(s), because they cut an element that keeps its own: ${listed([...kept])}`] : [];
+    return { geometry, kept, warnings };
   }
 
   /**
@@ -166,6 +174,7 @@ export class DemeshSession {
    * press again, ...; capped at 5).
    */
   async simplify(expressIds: number[], level?: number): Promise<DemeshSimplifyResult> {
+    if (expressIds.length === 0) return { renderMeshes: [], elements: [], skipped: [] };
     const generation = this.generation;
     const meshes = await this.ensureMeshes();
     this.checkGeneration(generation);
@@ -174,10 +183,13 @@ export class DemeshSession {
     const gp = await this.ensureProcessor();
     this.checkGeneration(generation);
 
-    const levels = new Map<number, number>();
-    for (const id of expressIds) {
-      levels.set(id, Math.min(5, level ?? this.levelOf(id) + 1));
-    }
+    const fixed = level === undefined ? undefined : Number.isFinite(level) ? Math.min(5, Math.max(1, Math.round(level))) : 1;
+    const levels = new Map(expressIds.map((id) => [id, fixed ?? Math.min(5, this.levelOf(id) + 1)]));
+    const originShift = meshes.some((m) => levels.has(m.expressId)) ? await this.proof.worldOffset(gp, meshes, this.frame) : undefined;
+    this.checkGeneration(generation);
+    const { records, cutMeshes, skipped } = originShift
+      ? await this.proof.select(gp, meshes, originShift, levels) : { records: [], cutMeshes: [], skipped: [] };
+    this.checkGeneration(generation);
     // Always simplify from the ORIGINAL records of the selection, those of one length unit together: the replacements
     // are written in the units of the element's own project (#14634).
     const levelsByScale = new Map<number, Map<number, number>>();
@@ -187,27 +199,21 @@ export class DemeshSession {
       if (!group) levelsByScale.set(scale, group = new Map());
       group.set(id, elementLevel);
     }
-    if (levelsByScale.size === 0) levelsByScale.set(1, levels);
     const outputs = [...levelsByScale].map(([unitScale, group]) => {
-      const out = gp.simplifyMeshes(meshes.filter((m) => group.has(m.expressId)), group, {
-        originShift: this.originShift,
-        unitScale,
-      });
+      const out = gp.simplifyMeshes(records.filter((m) => group.has(m.expressId)), group, { originShift, unitScale });
       if (!out) throw new Error('DemeshSession.simplify: geometry processor is not initialized');
       return out;
     });
 
-    const result: DemeshSimplifyResult = { renderMeshes: [], elements: [], skipped: outputs.flatMap((out) => out.skipped) };
-    for (const el of outputs.flatMap((out) => out.elements)) {
+    const open = this.proof.keepHoles(outputs.flatMap((out) => out.elements), cutMeshes);
+    const result: DemeshSimplifyResult = {
+      renderMeshes: [], elements: [], skipped: [...skipped, ...open.skipped, ...outputs.flatMap((out) => out.skipped)],
+    };
+    for (const el of open.elements) {
       this.applied.set(el.expressId, el);
       result.renderMeshes.push(el.render);
-      result.elements.push({
-        expressId: el.expressId,
-        level: el.level,
-        trisBefore: el.trisBefore,
-        trisAfter: el.trisAfter,
-        cavitiesDropped: el.cavitiesDropped,
-      });
+      const { expressId, level: applied, trisBefore, trisAfter, cavitiesDropped } = el;
+      result.elements.push({ expressId, level: applied, trisBefore, trisAfter, cavitiesDropped });
     }
     return result;
   }
@@ -279,12 +285,12 @@ export class DemeshSession {
     const view = new MutablePropertyView(null, 'default');
     const editor = new StoreEditor(store, view);
     // The synchronous writer can borrow the session buffers.
-    const report = applySimplifiedGeometry(store, editor, this.geometryForExport(false));
+    const { geometry, kept, warnings } = this.geometryForExport(false);
+    const report = applySimplifiedGeometry(store, editor, geometry);
+    for (const expressId of kept) report.skipped.push({ expressId, reason: 'invalid-geometry' });
+    report.warnings.push(...warnings);
 
-    const schema = ((store.schemaVersion ?? 'IFC4').toUpperCase() === 'IFC2X3' ? 'IFC4' : (store.schemaVersion ?? 'IFC4')) as
-      | 'IFC4'
-      | 'IFC4X3'
-      | 'IFC5';
+    const schema = ((store.schemaVersion ?? 'IFC4').toUpperCase() === 'IFC2X3' ? 'IFC4' : (store.schemaVersion ?? 'IFC4')) as 'IFC4' | 'IFC4X3' | 'IFC5';
     const result = new StepExporter(store, view).export({ schema, applyMutations: true });
     return {
       bytes: result.content,
@@ -304,6 +310,9 @@ export class DemeshSession {
     this.meshes = null;
     this.meshesPromise = null;
     this.unitScalePromise = null;
+    this.index = null;
+    this.frame = {};
+    this.proof = new DemeshProof(this.source, this.options, false, () => this.ensureIndex()); // a running call fills the old one
     this.applied.clear();
     owned?.dispose();
   }
@@ -362,38 +371,23 @@ export class DemeshSession {
       });
       this.checkGeneration(generation);
       if (unitRefused) console.warn('DemeshSession leaves out elements of a project whose length unit is unusable.');
-      if (coordinateInfo) this.originShift = coordinateInfo.originShift;
+      if (coordinateInfo) this.frame = coordinateInfo;
       this.meshes = meshes;
       return meshes;
     })();
     return this.meshesPromise;
   }
 
+  private ensureIndex(): Promise<SourceIndex> {
+    return this.index ??= indexSource(this.source);
+  }
+
   private ensureUnitScale(): Promise<(expressId: number) => number> {
     this.unitScalePromise ??= (async () => {
       const stated = this.options.unitScale;
       if (stated !== undefined) return () => stated;
-      const { entityRefs } = await scanIfcEntities(toArrayBuffer(this.source));
-      const byId = new Map<number, (typeof entityRefs)[number]>();
-      const byType = new Map<string, number[]>();
-      for (const ref of entityRefs) {
-        byId.set(ref.expressId, ref);
-        const type = String(ref.type || '').toUpperCase();
-        const list = byType.get(type);
-        if (list) list.push(ref.expressId);
-        else byType.set(type, [ref.expressId]);
-      }
-      return elementLengthScales(this.source, { byId, byType });
+      return elementLengthScales(this.source, await this.ensureIndex());
     })();
     return this.unitScalePromise;
   }
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer) {
-    return bytes.buffer;
-  }
-  const copy = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(copy).set(bytes);
-  return copy;
 }

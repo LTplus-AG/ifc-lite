@@ -103,7 +103,8 @@ export async function simplifyCommand(args: string[]): Promise<void> {
       process.stderr.write(
         `Simplified ${simplified.elements.length} meshes at level ${level} ` +
         `(${simplified.skipped.length} skipped), ${replaced} representations replaced` +
-        `${exported.report.skipped.length > 0 ? ` (${exported.report.skipped.length} skipped at export)` : ''}\n` +
+        `${exported.report.skipped.length > 0 ? ` (${exported.report.skipped.length} skipped at export)` : ''}` +
+        `${exported.report.strippedOpeningCount > 0 ? `; openings of simplified elements: ${exported.report.strippedOpeningCount} records removed or left without a shape` : ''}\n` +
         `Triangles: ${trisBefore} -> ${trisAfter}\n` +
         `File size: ${exported.bytesBefore} -> ${exported.bytesAfter} bytes` +
         `${exported.upconverted ? ' (upconverted IFC2X3 -> IFC4)' : ''}\n` +

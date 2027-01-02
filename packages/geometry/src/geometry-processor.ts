@@ -252,8 +252,9 @@ export class GeometryProcessor extends GeometryProcessorStreaming {
    * `removeMeshesForEntities` + `addMeshes`) plus each element's geometry in
    * its IFC object-placement frame in file units, for `applySimplifiedGeometry`.
    *
-   * `originShift` is `coordinateInfo.originShift` (IFC Z-up metres);
-   * `unitScale` is metres per project length unit (defaults to 1 = metres).
+   * `originShift` is the FULL shift of the meshes in IFC Z-up metres, which is
+   * `renderFrameWorldOffset(coordinateInfo)`, not `coordinateInfo.originShift`
+   * (#16107); `unitScale` is metres per project length unit (defaults to 1 = metres).
    * Returns null if the wasm bridge is not initialized.
    */
   simplifyMeshes(

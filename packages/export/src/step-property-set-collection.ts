@@ -185,7 +185,7 @@ export function* collectPropertyAndQuantitySetMutations(
     const listFilter = writableListPropertySets(
       mutationView, entityId, relevantPsets,
       () => effectiveBase ?? readStorePropertyBase(ctx.dataStore, mutationView, entityId),
-      new Set(sourceSetOffers.map(([name]) => name)), live, groups.renamedOwners.has(entityId), pass.countSchema,
+      sourceSetOffers.reduce((m, [name]) => m.set(name, (m.get(name) ?? 0) + 1), new Map<string, number>()), live, groups.renamedOwners.has(entityId), pass.countSchema,
       pass.willBeEmitted(entityId) ? (warning) => warnAboutRecords(pass, [entityId], warning) : undefined,
     );
     if (listFilter.rejected.size > 0) pass.modifications.acknowledgeUndelivered(entityId, 'property-set');

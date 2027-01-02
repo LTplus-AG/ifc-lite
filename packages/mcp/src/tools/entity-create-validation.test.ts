@@ -26,10 +26,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { IfcParser } from '@ifc-lite/parser';
+import { createBimContext } from '@ifc-lite/sdk';
 import type { CallToolResult } from '../protocol/index.js';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
 import { fullScope } from '../auth/scope.js';
+import { HeadlessLikeBackend } from '../headless-backend.js';
 import { loadIfcModel } from '../loader.js';
 import { ToolExecutionError } from '../errors.js';
 import { createMCPServer } from '../index.js';
@@ -54,6 +57,9 @@ DATA;
 #9=IFCDIRECTION((0.,0.,1.));
 #10=IFCAXIS2PLACEMENT3D(#4,$,$);
 #70=IFCWALL('0WALL00000000000000001',$,'Wall',$,$,$,$,'W-1',$);
+#81=IFCPROPERTYSET('0PSET00000000000000001',$,'Pset_WallCommon',$,(#82));
+#82=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#83=IFCRELDEFINESBYPROPERTIES('0RELP00000000000000001',$,$,$,(#70),#81);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -230,10 +236,11 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
     expect(surplus.isError).toBe(true);
     expect(surplus.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
 
-    // Omitted mandatory attributes (null, "$", and truncated array).
+    // Omitted mandatory attributes (null, "$", and truncated array) plus non-derived "*".
     for (const badAttrs of [
       ['.AREA.', null, null, null],
       ['.AREA.', null, null, '$'],
+      ['.AREA.', null, null, '*'],
       ['.AREA.'],
     ]) {
       const res = await call('entity_create', { type: 'IfcCircleProfileDef', attributes: badAttrs });
@@ -243,6 +250,17 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
         details: { type: 'IfcCircleProfileDef', attribute: 'Radius', index: 3 },
       });
     }
+
+    // "*" is also refused on non-derived optional slots.
+    const nonDerivedOptionalStar = await call('entity_create', {
+      type: 'IfcCircleProfileDef',
+      attributes: ['.AREA.', '*', null, 0.5],
+    });
+    expect(nonDerivedOptionalStar.isError).toBe(true);
+    expect(nonDerivedOptionalStar.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { type: 'IfcCircleProfileDef', attribute: 'ProfileName', index: 1 },
+    });
 
     const missingBoolOp = await call('entity_create', {
       type: 'IfcBooleanResult',
@@ -407,7 +425,108 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
     });
   });
 
-  it('normalizes SELECT tuples so accepted NominalValue values never disappear to $ on save', async () => {
+  it('type-checks deferredEntityIndex atoms and retyped overlay entities', async () => {
+    // (a) Deferred property atom (#82 = IfcPropertySingleValue): absent from entityIndex.byId, present in deferredEntityIndex.
+    const bytes = new TextEncoder().encode(MODEL_4X3);
+    const deferredStore = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, {
+      deferPropertyAtomIndex: true,
+      disableWorkerScan: true,
+    });
+    expect(deferredStore.entityIndex.byId.has(82)).toBe(false);
+    expect(deferredStore.deferredEntityIndex?.has(82)).toBe(true);
+
+    const deferredBackend = new HeadlessLikeBackend(deferredStore, 'deferred.ifc', 'def');
+    ctx = {
+      registry: new InMemoryModelRegistry(),
+      scope: fullScope(),
+      progress: NOOP_PROGRESS,
+      log: SILENT_LOGGER,
+      signal: new AbortController().signal,
+      config: { ...DEFAULT_CONFIG, allowedPaths: [tmp] },
+    };
+    ctx.registry.add({
+      id: 'def',
+      name: 'deferred.ifc',
+      store: deferredStore,
+      backend: deferredBackend,
+      bim: createBimContext({ backend: deferredBackend }),
+      loadedAt: Date.now(),
+    });
+
+    const deferredWrongPoint = await call('entity_create', {
+      model_id: 'def',
+      type: 'IfcPolyline',
+      attributes: [['#82', '#4']],
+    });
+    expect(deferredWrongPoint.isError).toBe(true);
+    expect(deferredWrongPoint.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { referencedId: 82, referencedType: 'IfcPropertySingleValue' },
+    });
+
+    const deferredWrongOperand = await call('entity_create', {
+      model_id: 'def',
+      type: 'IfcBooleanResult',
+      attributes: ['.DIFFERENCE.', '#82', '#10'],
+    });
+    expect(deferredWrongOperand.isError).toBe(true);
+    expect(deferredWrongOperand.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { referencedId: 82, referencedType: 'IfcPropertySingleValue' },
+    });
+
+    // Positive control: deferred IfcPropertySingleValue IS valid inside IfcPropertySet.HasProperties.
+    const deferredValidPset = await call('entity_create', {
+      model_id: 'def',
+      type: 'IfcPropertySet',
+      attributes: ['1PsetDeferred000000001', null, 'Pset_Deferred', null, ['#82']],
+    });
+    expect(deferredValidPset.isError).toBeUndefined();
+
+    // (b) Retyped entities use their effective overlay type, not their original type.
+    await session();
+    const editor = ctx.registry.get('m')!.backend.ensureEditor();
+    const wall2 = (await call('entity_create', {
+      type: 'IfcWall',
+      attributes: ['1WallRetypeHost0000001', null, 'Host', null, null, null, null, null, null],
+    })).structuredContent as { expressId: number };
+    // Initially #70 is IfcWall -> invalid as IfcRelVoidsElement.RelatedOpeningElement.
+    const beforeRetype = await call('entity_create', {
+      type: 'IfcRelVoidsElement',
+      attributes: ['1RelBeforeRetype000001', null, null, null, `#${wall2.expressId}`, '#70'],
+    });
+    expect(beforeRetype.isError).toBe(true);
+    expect(beforeRetype.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { referencedId: 70, referencedType: 'IfcWall' },
+    });
+
+    // Retype #70 to IfcOpeningElement -> now accepted as RelatedOpeningElement.
+    editor.setEntityType(70, 'IfcOpeningElement');
+    const afterRetype = await call('entity_create', {
+      type: 'IfcRelVoidsElement',
+      attributes: ['1RelAfterRetype0000001', null, null, null, `#${wall2.expressId}`, '#70'],
+    });
+    expect(afterRetype.isError).toBeUndefined();
+
+    // Retype a staged IfcOpeningElement to IfcWall -> now refused as RelatedOpeningElement.
+    const stagedOpening = (await call('entity_create', {
+      type: 'IfcOpeningElement',
+      attributes: ['1OpenRetypeAway0000001', null, 'Open', null, null, null, null, null, null],
+    })).structuredContent as { expressId: number };
+    editor.setEntityType(stagedOpening.expressId, 'IfcWall');
+    const refusedStagedRetype = await call('entity_create', {
+      type: 'IfcRelVoidsElement',
+      attributes: ['1RelRefusedStaged00001', null, null, null, `#${wall2.expressId}`, `#${stagedOpening.expressId}`],
+    });
+    expect(refusedStagedRetype.isError).toBe(true);
+    expect(refusedStagedRetype.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { referencedId: stagedOpening.expressId, referencedType: 'IfcWall' },
+    });
+  });
+
+  it('refuses unsupported aggregate SELECT members and preserves exact integers and typed tokens on save', async () => {
     await session();
 
     // Ambiguous bare number on IfcValue is refused instead of silently saving "$".
@@ -418,49 +537,88 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
     expect(bareNumber.isError).toBe(true);
     expect(bareNumber.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
 
-    // Invalid constrained typed value is refused.
-    const negTyped = await call('entity_create', {
-      type: 'IfcPropertySingleValue',
-      attributes: ['Width', null, ['IfcPositiveLengthMeasure', -2], null],
-    });
-    expect(negTyped.isError).toBe(true);
-    expect(negTyped.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+    // Aggregate-valued defined-type SELECT members that StepExporter cannot serialize are refused.
+    for (const badAggregate of [
+      ['IfcComplexNumber', [1, 2]],
+      { typed: { type: 'IfcComplexNumber', value: [1, 2] } },
+      'IFCCOMPLEXNUMBER((1.,2.))',
+      ['IfcCompoundPlaneAngleMeasure', [45, 30, 0]],
+    ]) {
+      const res = await call('entity_create', {
+        type: 'IfcPropertySingleValue',
+        attributes: ['Complex', null, badAggregate, null],
+      });
+      expect(res.isError).toBe(true);
+      expect(res.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+    }
 
-    // Valid tuple ["IfcLengthMeasure", 2] is accepted, normalized, and survives model_save as IFCLENGTHMEASURE(2.).
-    const created = await call('entity_create', {
+    // Invalid constrained typed values and non-integer strings on integer slots are refused.
+    for (const badTyped of [
+      ['IfcPositiveLengthMeasure', -2],
+      ['IfcPositiveInteger', '-9007199254740993'],
+      ['IfcInteger', '2.5'],
+    ]) {
+      const res = await call('entity_create', {
+        type: 'IfcPropertySingleValue',
+        attributes: ['Bad', null, badTyped, null],
+      });
+      expect(res.isError).toBe(true);
+      expect(res.structuredContent).toMatchObject({ code: 'INVALID_INPUT' });
+    }
+
+    // Valid tuples and explicit typed strings (including > MAX_SAFE_INTEGER exact digits) survive model_save intact.
+    const tupleLen = (await call('entity_create', {
       type: 'IfcPropertySingleValue',
       attributes: ['Width', null, ['IfcLengthMeasure', 2], null],
-    });
-    expect(created.isError).toBeUndefined();
-    const propId = (created.structuredContent as { expressId: number }).expressId;
+    })).structuredContent as { expressId: number };
+    const bigIntStr = (await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['BigId', null, 'IFCINTEGER(9007199254740993)', null],
+    })).structuredContent as { expressId: number };
+    const bigPosTuple = (await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['BigPos', null, ['IfcPositiveInteger', '9007199254740993'], null],
+    })).structuredContent as { expressId: number };
+    const explicitBool = (await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['Flag', null, 'IFCBOOLEAN(.T.)', null],
+    })).structuredContent as { expressId: number };
+    const explicitLabel = (await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['Mat', null, "IFCLABEL('Steel')", null],
+    })).structuredContent as { expressId: number };
 
     const outPath = join(tmp, 'select-roundtrip.ifc');
     const saved = await call('model_save', { file_path: outPath });
     expect(saved.isError).toBeUndefined();
     const text = await readFile(outPath, 'utf-8');
-    expect(text).toMatch(new RegExp(`#${propId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Width',\\$,IFCLENGTHMEASURE\\(2\\.\\),\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${tupleLen.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Width',\\$,IFCLENGTHMEASURE\\(2\\.\\),\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${bigIntStr.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('BigId',\\$,IFCINTEGER\\(9007199254740993\\),\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${bigPosTuple.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('BigPos',\\$,IFCPOSITIVEINTEGER\\(9007199254740993\\),\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${explicitBool.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Flag',\\$,IFCBOOLEAN\\(\\.T\\.\\),\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${explicitLabel.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Mat',\\$,IFCLABEL\\('Steel'\\),\\$\\)`));
   });
 
   it('supports same-batch staged references and preserves expressId continuity across failed steps in mutation_batch', async () => {
     await session();
-    // Highest source expressId in MODEL_4X3 is #70, so the first created entity gets #71.
+    // Highest source expressId in MODEL_4X3 is #83, so the first created entity gets #84.
     const batch = await call('mutation_batch', {
       operations: [
         { tool: 'entity_create', args: { type: 'IfcCircleProfileDef', attributes: ['.AREA.', null, null, 0.5] } },
         { tool: 'entity_create', args: { type: 'IfcCircleProfileDef', attributes: ['AREA', null, null, 0.5] } },
         { tool: 'entity_create', args: { type: 'IfcWallx', attributes: [] } },
-        { tool: 'entity_create', args: { type: 'IfcExtrudedAreaSolid', attributes: ['#71', '#10', '#9', 2.5] } },
+        { tool: 'entity_create', args: { type: 'IfcExtrudedAreaSolid', attributes: ['#84', '#10', '#9', 2.5] } },
       ],
     });
     const results = (
       batch.structuredContent as { results: Array<{ ok: boolean; result?: { expressId?: number }; error?: string }> }
     ).results;
     expect(results.map((r) => r.ok)).toEqual([true, false, false, true]);
-    expect(results[0].result?.expressId).toBe(71);
+    expect(results[0].result?.expressId).toBe(84);
     expect(results[1].error).toContain('.AREA.');
     expect(results[2].error).toMatch(/IfcWallx/);
-    // Failed steps must not allocate or skip expressIds: step 4 gets #72 and resolves #71 from step 1.
-    expect(results[3].result?.expressId).toBe(72);
+    // Failed steps must not allocate or skip expressIds: step 4 gets #85 and resolves #84 from step 1.
+    expect(results[3].result?.expressId).toBe(85);
     expect((await pendingState()).count).toBe(2);
   });
 });

@@ -86,6 +86,21 @@ const NESTED_LIST_INNER_BOUNDS: Readonly<Record<string, readonly [number, number
   'IfcTriangulatedFaceSet.Normals': [3, 3],
 };
 
+/**
+ * Exact `SELF\<Super>.<Attr>` DERIVE redeclarations across IFC2X3, IFC4, and
+ * IFC4X3 EXPRESS schemas — the only slots where STEP `"*"` is legal.
+ */
+const DERIVED_REDECLARED_ATTRIBUTES: ReadonlySet<string> = new Set([
+  'IfcGeometricRepresentationSubContext.CoordinateSpaceDimension',
+  'IfcGeometricRepresentationSubContext.Precision',
+  'IfcGeometricRepresentationSubContext.WorldCoordinateSystem',
+  'IfcGeometricRepresentationSubContext.TrueNorth',
+  'IfcMirroredProfileDef.Operator',
+  'IfcOrientedEdge.EdgeStart',
+  'IfcOrientedEdge.EdgeEnd',
+  'IfcSIUnit.Dimensions',
+]);
+
 export function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
@@ -194,6 +209,16 @@ export function innerBoundsForSlot(slot: SlotContext): readonly [number, number 
   return [1, undefined];
 }
 
+/** True only when the attribute is redeclared as `DERIVE` on `slot.entityType` (or a supertype) in EXPRESS. */
+export function isDerivedAttributeForSlot(slot: SlotContext): boolean {
+  for (let i = slot.inheritanceChain.length - 1; i >= 0; i--) {
+    if (DERIVED_REDECLARED_ATTRIBUTES.has(`${slot.inheritanceChain[i]}.${slot.attrName}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function resolveDefinedType(
   typeName: string,
   registry: SchemaRegistry,
@@ -293,7 +318,14 @@ export function validateEntityRef(
     );
   }
   const actualType = slot.lookup.getEffectiveType(expressId);
-  if (actualType !== undefined && !matchesAllowedEntityTypes(actualType, allowedEntityTypes, slot.registry)) {
+  if (actualType === undefined) {
+    throw invalidSlot(
+      slot,
+      `Invalid ${path}: cannot determine the IFC type of entity #${expressId} to verify it matches ${expectedLabel}.`,
+      { referencedId: expressId },
+    );
+  }
+  if (!matchesAllowedEntityTypes(actualType, allowedEntityTypes, slot.registry)) {
     const canonicalActual = getCanonicalEntityName(slot.registry, actualType) ?? actualType;
     const expectedText =
       allowedEntityTypes.length === 1

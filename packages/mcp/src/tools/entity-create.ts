@@ -82,7 +82,7 @@ function createEffectiveLookup(m: ReturnType<typeof resolveModel>): EffectiveEnt
         const createdType = view.getNewEntityType(expressId);
         if (createdType !== null) return createdType;
       }
-      const indexed = m.store.entityIndex.byId.get(expressId)?.type;
+      const indexed = (m.store.entityIndex.byId.get(expressId) ?? m.store.deferredEntityIndex?.get(expressId))?.type;
       if (indexed !== undefined) return indexed;
       const tableType = m.store.entities.getTypeName(expressId);
       return tableType && tableType !== 'Unknown' ? tableType : undefined;

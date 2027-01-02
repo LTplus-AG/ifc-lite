@@ -267,33 +267,42 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
 ```
 
 !!! tip "Schema validation and pinning the GlobalId of a created entity"
-    `entity_create` validates the entity class and every positional attribute
+    `entity_create` validates the entity class and positional attributes
     against the loaded model's active IFC schema before mutating the overlay,
-    returning `INVALID_INPUT` (and queueing nothing) on any violation:
+    returning `INVALID_INPUT` (and queueing nothing) on a violation:
 
     - **Active schema instantiability:** unknown classes (e.g. `IfcWallx`),
       classes absent from the model's schema, and abstract supertypes in that
       schema (such as `IfcProduct`, or `IfcProfileDef` in IFC2X3) are refused
       with `INVALID_INPUT`.
-    - **Positional layout and constraints:** surplus attributes past the
-      entity's declared layout, omitted mandatory (`!optional`) attributes
-      (`null`/`"$"` or truncated arrays; `"*"` remains valid for derived
-      attributes), non-positive lengths/radii (`IfcPositiveLengthMeasure`), and
-      mismatched nested list dimensions (such as non-3D rows in
-      `IfcCartesianPointList3D.CoordList`) are refused.
+    - **Positional layout, derived markers, and domains:** surplus attributes
+      past the entity's declared layout, omitted mandatory (`!optional`)
+      attributes (`null`/`"$"` or truncated arrays), `"*"` on attributes that
+      are not EXPRESS `DERIVE` redeclarations (only redeclared derived slots
+      such as `IfcSIUnit.Dimensions` accept `"*"`), constrained numeric domains
+      (`IfcPositive*`, `IfcNonNegativeLengthMeasure`,
+      `IfcNormalisedRatioMeasure`, `IfcDimensionCount`), and mismatched 1D/2D
+      list bounds (such as non-3D rows in `IfcCartesianPointList3D.CoordList`)
+      are refused.
     - **STEP enum syntax:** enumeration slots require dot-wrapped STEP tokens
       such as `".DIFFERENCE."` or `".AREA."` — plain strings like
       `"DIFFERENCE"` or `"AREA"` are refused because STEP writes them as quoted
       text.
-    - **Typed `#N` references and `SELECT` values:** entity references must
-      resolve to an existing or staged (non-deleted) entity whose effective IFC
-      type matches the declared entity or `SELECT` member (including subtypes).
-      Ambiguous bare values in `SELECT` slots (such as a bare number in
-      `IfcPropertySingleValue.NominalValue`) are refused; pass an explicit typed
-      value (`{"typed":{"type":"IfcLengthMeasure","value":2}}`,
+    - **Typed `#N` references and `SELECT` save parity:** entity references
+      must resolve to an existing (including deferred property atoms) or staged
+      non-deleted entity whose effective IFC type (including overlay retypes)
+      matches the declared entity or `SELECT` member (including subtypes).
+      Ambiguous bare values and unsupported aggregate-valued `SELECT` members
+      (such as `IfcComplexNumber` in `IfcValue`) are refused so accepted values
+      do not silently export as `$`; pass an explicit typed scalar value
+      (`{"typed":{"type":"IfcLengthMeasure","value":2}}`,
       `["IfcLengthMeasure", 2]`, or `"IFCLENGTHMEASURE(2.)"`), which is
-      normalized before staging so it round-trips on save without dropping to
-      `$`.
+      normalized before staging while preserving exact integer digits beyond
+      `Number.MAX_SAFE_INTEGER`.
+    - **Scope:** validation covers schema class instantiability, slot types,
+      built-in numeric domains, list shapes, and effective reference types — it
+      does not evaluate arbitrary EXPRESS `WHERE` rules or 3D geometric
+      validity.
     - **Optional `global_id`:** the MCP counterpart of the `GlobalId` parameter
       the in-store builders and `bim.store.add*` accept. It must be a valid
       22-character IFC GUID (the `isValidIfcGuid` rule from

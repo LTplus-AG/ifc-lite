@@ -298,7 +298,11 @@ function findQuantityEntry(qsets: readonly QuantitySet[], qsetName: string, quan
   return findQuantityEntryMatched(qsets, qsetName, quantName, matchSet, matchQuant);
 }
 
-export function formatQuantityValue({ value, explicitUnit, explicitUnitUnresolved }: Quantity): CellValue {
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+export function formatQuantityValue(quantity: Quantity): CellValue {
+  if (Reflect.get(quantity, MISSING_MEASUREMENT_SYMBOL) === true) return null;
+  const { value, explicitUnit, explicitUnitUnresolved } = quantity;
   // A non-finite value has no number to show.
   if (!Number.isFinite(value)) return null;
   // A number whose own Unit has no place in the column is text, so that no sum or sort takes it for one (#14926).

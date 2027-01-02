@@ -10,6 +10,8 @@ import type { NamespaceSchema } from './bridge-schema.js';
 import { withAliases, toRef, mapNamedProperties } from './bridge-helpers.js';
 import { buildSpatialQueryMethods } from './bridge-query-spatial.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export function buildQueryNamespace(): NamespaceSchema {
   return {
     name: 'query',
@@ -206,7 +208,17 @@ export function buildQueryNamespace(): NamespaceSchema {
         call: (sdk, args) => {
           const ref = toRef(args[0]);
           if (!ref) return null;
-          return sdk.typeProperties(ref);
+          const typeProps = sdk.typeProperties(ref);
+          if (!typeProps?.quantities) return typeProps;
+          return {
+            ...typeProps,
+            quantities: typeProps.quantities.map(qset => ({
+              ...qset,
+              quantities: qset.quantities.map(q =>
+                Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true ? { ...q, value: null } : q,
+              ),
+            })),
+          };
         },
         returns: 'value',
         llmSemantics: {

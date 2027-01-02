@@ -14,6 +14,8 @@ import { STANDARD_QTO_MAP } from './query-aggregation.js';
 import { resolveStoreys, storeyTreeKeys } from './query-storey.js';
 import { computeUniqueValues } from './query-output.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 type QueryReadBim = Awaited<ReturnType<typeof createReadOnlyInheritedContext>>['bim'];
 
 /** List available quantity sets and quantity names sampled for the requested IFC type(s). */
@@ -34,9 +36,10 @@ export function outputQuantityNames(
   for (const e of entities) {
     const qsets = bim.quantities(e.ref);
     for (const qset of qsets) {
-      if (!qsetMap[qset.name]) qsetMap[qset.name] = new Map();
-      const qmap = qsetMap[qset.name];
       for (const q of qset.quantities) {
+        if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
+        if (!qsetMap[qset.name]) qsetMap[qset.name] = new Map();
+        const qmap = qsetMap[qset.name];
         const existing = qmap.get(q.name);
         const numVal = Number(q.value) || 0;
         if (existing) {
@@ -192,10 +195,17 @@ export function outputSpatialTree(bim: QueryReadBim, storeyFilter: string | unde
   const storeys = storeyFilter ? resolveStoreys(bim, storeyFilter) : bim.storeys();
   const tree: Record<string, unknown[]> = {};
 
+  const containedInContainer = (container: EntityData): EntityData[] =>
+    bim.contains(container.ref).filter((e) => {
+      const canonical = bim.containedIn(e.ref);
+      return !canonical
+        || (canonical.ref.modelId === container.ref.modelId && canonical.ref.expressId === container.ref.expressId);
+    });
+
   if (storeys.length > 0) {
     const keys = storeyTreeKeys(storeys);
     for (const [i, storey] of storeys.entries()) {
-      tree[keys[i]] = bim.contains(storey.ref).map(e => ({
+      tree[keys[i]] = containedInContainer(storey).map(e => ({
         type: e.type,
         name: e.name,
         globalId: e.globalId,
@@ -206,7 +216,7 @@ export function outputSpatialTree(bim: QueryReadBim, storeyFilter: string | unde
     const buildings = bim.query().byType('IfcBuilding').toArray();
     const keys = storeyTreeKeys(buildings, 'Building');
     for (const [i, building] of buildings.entries()) {
-      const contained = bim.contains(building.ref);
+      const contained = containedInContainer(building);
       tree[keys[i]] = contained.map(e => ({
         type: e.type,
         name: e.name,

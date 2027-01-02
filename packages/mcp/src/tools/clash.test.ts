@@ -261,3 +261,154 @@ describe('meshModel WASM disposal (#1959 P1 leak)', () => {
     expect(disposeSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+const ZERO_VEC = { x: 0, y: 0, z: 0 };
+const ZERO_BOUNDS = { min: ZERO_VEC, max: ZERO_VEC };
+
+function mockGeometryResult(meshes: MeshData[]): GeometryResult {
+  return {
+    meshes,
+    totalTriangles: meshes.reduce((sum, m) => sum + m.indices.length / 3, 0),
+    totalVertices: meshes.reduce((sum, m) => sum + m.positions.length / 3, 0),
+    coordinateInfo: {
+      originShift: ZERO_VEC,
+      originalBounds: ZERO_BOUNDS,
+      shiftedBounds: ZERO_BOUNDS,
+      hasLargeCoordinates: false,
+    },
+  };
+}
+
+const WALL_AND_PIPE_SAMPLE = SAMPLE.replace(
+  "#72= IFCWALL('0aBcDeFgHiJkLmNoPqRsT2',$,'Wall A',$,$,#40,$,'tagA',$);",
+  "#72= IFCWALL('0aBcDeFgHiJkLmNoPqRsT2',$,'Wall A',$,$,#40,$,'tagA',$);\n"
+  + "#73= IFCPIPESEGMENT('0aBcDeFgHiJkLmNoPqRsT3',$,'Pipe A',$,$,#40,$,'tagP',.RIGIDSEGMENT.);",
+);
+
+const secondTriangle: MeshData = {
+  positions: new Float32Array([10, 0, 0, 11, 0, 0, 10, 1, 0]),
+  normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+  indices: new Uint32Array([0, 1, 2]),
+  color: [1, 1, 1, 1],
+  expressId: 73,
+};
+
+async function loadedCustomModel(content: string) {
+  const id = `clash-coverage-${modelId++}`;
+  const dir = await mkdtemp(join(tmp, 'coverage-'));
+  const path = join(dir, `${id}.ifc`);
+  await writeFile(path, content, 'utf-8');
+  const context = ctx();
+  const loaded = await loadIfcModel(path, { modelId: id, allowedPaths: [tmp] });
+  context.registry.add(loaded);
+  return { context, id };
+}
+
+function toolText(result: Awaited<ReturnType<typeof clashCheck>>): string {
+  const block = result.content.find((c) => c.type === 'text');
+  if (!block || block.type !== 'text') throw new Error('Expected text content block');
+  return block.text;
+}
+
+describe('clash_check and clash_matrix ruleCoverage reporting (#16209)', () => {
+  it('clash_check reports ruleCoverageOutcome=no-match, ruleCoverage, and warning when one side matches 0 elements', async () => {
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue(mockGeometryResult([oneTriangle]));
+    vi.spyOn(GeometryProcessor.prototype, 'dispose').mockReturnValue(undefined);
+
+    const { context, id } = await loadedModel();
+    const tool = clashTools.find((t) => t.name === 'clash_check')!;
+    const result = await tool.handler({ model_id: id, a: 'IfcWall', b: 'IfcDuctSegment' }, context);
+
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as {
+      summary: { total: number };
+      ruleCoverageOutcome: string;
+      ruleCoverage: Array<{ rule: string; matchedA: number; matchedB: number | null }> | null;
+    };
+    expect(sc.summary.total).toBe(0);
+    expect(sc.ruleCoverageOutcome).toBe('no-match');
+    expect(sc.ruleCoverage).toHaveLength(1);
+    expect(sc.ruleCoverage![0]).toMatchObject({ rule: 'clash_check', matchedA: 1, matchedB: 0 });
+    expect(Object.hasOwn(sc.ruleCoverage![0], 'matchedElements')).toBe(false);
+
+    const text = toolText(result);
+    expect(text).toContain('WARNING');
+    expect(text).toContain('selector B ("IfcDuctSegment") matched 0 elements');
+    expect(text).toContain('no comparison ran');
+    expect(text).not.toMatch(/matrix/i);
+  });
+
+  it('clash_check reports ruleCoverageOutcome=clean with no warning when elements match', async () => {
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue(mockGeometryResult([oneTriangle]));
+    vi.spyOn(GeometryProcessor.prototype, 'dispose').mockReturnValue(undefined);
+
+    const { context, id } = await loadedModel();
+    const tool = clashTools.find((t) => t.name === 'clash_check')!;
+    const result = await tool.handler({ model_id: id, a: 'IfcWall' }, context);
+
+    const sc = result.structuredContent as {
+      ruleCoverageOutcome: string;
+      ruleCoverage: Array<{ rule: string; matchedA: number; matchedB: number | null }> | null;
+    };
+    expect(sc.ruleCoverageOutcome).toBe('clean');
+    expect(sc.ruleCoverage).toHaveLength(1);
+    expect(sc.ruleCoverage![0]).toMatchObject({ rule: 'clash_check', matchedA: 1, matchedB: null });
+    expect(toolText(result)).not.toContain('WARNING');
+    expect(toolText(result)).not.toContain('Note:');
+  });
+
+  it('clash_matrix reports ruleCoverageOutcome=no-match, ruleCoverage, and warning on a walls-only model', async () => {
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue(mockGeometryResult([oneTriangle]));
+    vi.spyOn(GeometryProcessor.prototype, 'dispose').mockReturnValue(undefined);
+
+    const { context, id } = await loadedModel();
+    const tool = clashTools.find((t) => t.name === 'clash_matrix')!;
+    const result = await tool.handler({ model_id: id }, context);
+
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as {
+      ruleCount: number;
+      summary: { total: number };
+      ruleCoverageOutcome: string;
+      ruleCoverage: Array<{ rule: string; matchedA: number; matchedB: number | null }> | null;
+    };
+    expect(sc.summary.total).toBe(0);
+    expect(sc.ruleCoverageOutcome).toBe('no-match');
+    expect(sc.ruleCoverage).toHaveLength(sc.ruleCount);
+    expect(sc.ruleCoverage!.every((c) => c.matchedA === 0 || c.matchedB === 0)).toBe(true);
+    expect(sc.ruleCoverage!.every((c) => !Object.hasOwn(c, 'matchedElements'))).toBe(true);
+
+    const text = toolText(result);
+    expect(text).toContain('WARNING');
+    expect(text).toContain('The clash matrix did NOT run');
+  });
+
+  it('clash_matrix reports ruleCoverageOutcome=partial with a coverage note when some rules match', async () => {
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue(mockGeometryResult([oneTriangle, secondTriangle]));
+    vi.spyOn(GeometryProcessor.prototype, 'dispose').mockReturnValue(undefined);
+
+    const { context, id } = await loadedCustomModel(WALL_AND_PIPE_SAMPLE);
+    const tool = clashTools.find((t) => t.name === 'clash_matrix')!;
+    const result = await tool.handler({ model_id: id }, context);
+
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as {
+      ruleCount: number;
+      summary: { total: number };
+      ruleCoverageOutcome: string;
+      ruleCoverage: Array<{ rule: string; matchedA: number; matchedB: number | null }> | null;
+    };
+    expect(sc.ruleCoverageOutcome).toBe('partial');
+    expect(sc.ruleCoverage).toHaveLength(sc.ruleCount);
+    expect(sc.ruleCoverage!.some((c) => c.rule === 'MEPxARCH' && c.matchedA === 1 && c.matchedB === 1)).toBe(true);
+
+    const text = toolText(result);
+    expect(text).toContain('Note:');
+    expect(text).toContain('never ran a comparison');
+    expect(text).not.toContain('WARNING');
+  });
+});

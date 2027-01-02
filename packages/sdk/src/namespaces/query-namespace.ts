@@ -6,6 +6,8 @@ import { compileNameMatcher } from '@ifc-lite/lists';
 import type { BimBackend, EntityRef } from '../types.js';
 import { QueryReader } from './query.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 /** bim.query — Chainable entity queries + entity data access */
 export class QueryNamespace extends QueryReader {
   constructor(backend: BimBackend) {
@@ -45,7 +47,7 @@ export class QueryNamespace extends QueryReader {
       const matchQuant = compileNameMatcher(quantityName);
       for (const qset of qsets) {
         if (!matchSet(qset.name)) continue;
-        const qty = qset.quantities.find(q => matchQuant(q.name));
+        const qty = qset.quantities.find(q => matchQuant(q.name) && Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) !== true);
         if (qty != null) return qty.value ?? null;
       }
       return null;
@@ -53,7 +55,7 @@ export class QueryNamespace extends QueryReader {
     // 2-arg: (ref, quantityName) — search all qsets
     const matchQuant = compileNameMatcher(qsetNameOrQuantityName);
     for (const qset of qsets) {
-      const qty = qset.quantities.find(q => matchQuant(q.name));
+      const qty = qset.quantities.find(q => matchQuant(q.name) && Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) !== true);
       if (qty != null) return qty.value ?? null;
     }
     return null;

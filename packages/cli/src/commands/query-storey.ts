@@ -40,10 +40,22 @@ import { fatal } from '../output.js';
  * Exits via `fatal()` (never returns) if no storey matches at all, or if the
  * substring tier matches storeys with different Names.
  */
-export function resolveStoreyIds(bim: Pick<BimContext, 'storeys' | 'contains'>, storeyFilter: string): Set<number> {
+export function resolveStoreyIds(
+  bim: Pick<BimContext, 'storeys' | 'contains'> & Partial<Pick<BimContext, 'containedIn'>>,
+  storeyFilter: string,
+): Set<number> {
   const storeyIds = new Set<number>();
   for (const storey of resolveStoreys(bim, storeyFilter)) {
-    for (const e of bim.contains(storey.ref)) storeyIds.add(e.ref.expressId);
+    for (const e of bim.contains(storey.ref)) {
+      const canonical = bim.containedIn?.(e.ref);
+      if (
+        canonical
+        && (canonical.ref.modelId !== storey.ref.modelId || canonical.ref.expressId !== storey.ref.expressId)
+      ) {
+        continue;
+      }
+      storeyIds.add(e.ref.expressId);
+    }
   }
   return storeyIds;
 }

@@ -74,6 +74,8 @@ export function toRef(raw: unknown): EntityRef | null {
   return null;
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export function mapNamedProperties(
   properties: Array<{
     name: string;
@@ -95,13 +97,25 @@ export function mapNamedProperties(
   explicitUnitSiScale?: number;
   explicitUnitUnresolved?: true;
 }> {
-  return properties.map((property) => ({
-    name: property.name, Name: property.name,
-    value: property.value, Value: property.value,
-    NominalValue: property.value,
-    type: property.type, Type: property.type,
-    ...(property.explicitUnit !== undefined && { explicitUnit: property.explicitUnit }),
-    ...(property.explicitUnitSiScale !== undefined && { explicitUnitSiScale: property.explicitUnitSiScale }),
-    ...(property.explicitUnitUnresolved && { explicitUnitUnresolved: property.explicitUnitUnresolved }),
-  }));
+  return properties.map((property) => {
+    const missing = Reflect.get(property, MISSING_MEASUREMENT_SYMBOL) === true;
+    const value = missing ? null : property.value;
+    const mapped = {
+      name: property.name, Name: property.name,
+      value, Value: value,
+      NominalValue: value,
+      type: property.type, Type: property.type,
+      ...(property.explicitUnit !== undefined && { explicitUnit: property.explicitUnit }),
+      ...(property.explicitUnitSiScale !== undefined && { explicitUnitSiScale: property.explicitUnitSiScale }),
+      ...(property.explicitUnitUnresolved && { explicitUnitUnresolved: property.explicitUnitUnresolved }),
+    };
+    if (missing) {
+      Object.defineProperty(mapped, MISSING_MEASUREMENT_SYMBOL, {
+        value: true,
+        enumerable: false,
+        configurable: true,
+      });
+    }
+    return mapped;
+  });
 }

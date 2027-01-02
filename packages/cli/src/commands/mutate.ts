@@ -23,6 +23,8 @@ import { PropertyValueType, findAttribute, type IfcSchemaVersion } from '@ifc-li
 import { ATTRIBUTE_INDEX, applyAttributeMutations, type SkippedAttributeMutation } from './mutate-step-record.js';
 import type { EntityData } from '@ifc-lite/sdk';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 // Re-exported so `mutate.test.ts` keeps importing these straight from
 // `./mutate.js`; the implementation lives in the sibling module above.
 export { ATTRIBUTE_INDEX, applyAttributeMutations, parseWhereFilter };
@@ -197,8 +199,10 @@ export async function mutateCommand(rawArgs: string[]): Promise<void> {
         const qsets = bim.quantities(e.ref);
         for (const qset of qsets) {
           if (qset.name === parsedWhere.psetName) {
-            const qty = qset.quantities?.find(q => q.name === parsedWhere.propName);
-            if (qty && matchesFilter(qty.value, parsedWhere.operator, parsedWhere.value)) return true;
+            for (const qty of qset.quantities ?? []) {
+              if (qty.name !== parsedWhere.propName || Reflect.get(qty, MISSING_MEASUREMENT_SYMBOL) === true) continue;
+              if (matchesFilter(qty.value, parsedWhere.operator, parsedWhere.value)) return true;
+            }
           }
         }
         return false;

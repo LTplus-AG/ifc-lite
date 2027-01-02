@@ -126,6 +126,8 @@ export function findPropertyEntryMatched(
   return undefined;
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 /** Find the raw matching quantity entry using precompiled matchers (null = exact string match). */
 export function findQuantityEntryMatched(
   qsets: readonly QuantitySet[],
@@ -140,7 +142,8 @@ export function findQuantityEntryMatched(
       const quants = qset.quantities;
       for (let j = 0; j < quants.length; j++) {
         const quant = quants[j];
-        if (matchQuant ? matchQuant(quant.name) : quant.name === quantName) return quant;
+        if ((matchQuant ? matchQuant(quant.name) : quant.name === quantName)
+          && Reflect.get(quant, MISSING_MEASUREMENT_SYMBOL) !== true) return quant;
       }
     }
   }

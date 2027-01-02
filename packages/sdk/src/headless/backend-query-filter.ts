@@ -31,6 +31,8 @@ import type {
 } from '../index.js';
 import type { PendingOverlay } from './overlay.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 /** All sets of an element, read once, where they cannot be read by name. */
 function oncePerElement<T>(readAll: (expressId: number) => T[]): (expressId: number) => T[] {
   const read = new Map<number, T[]>();
@@ -136,7 +138,8 @@ export function filterQueryCandidates(
       const mergedQtos = typeQtos.length > 0
         ? mergeInheritedQuantitySets(ownQtos, typeQtos)
         : ownQtos;
-      const matchingQtys = findAllQuantitiesInSets(mergedQtos, targetSet, filter.propName);
+      const matchingQtys = findAllQuantitiesInSets(mergedQtos, targetSet, filter.propName)
+        .filter((qty) => Reflect.get(qty, MISSING_MEASUREMENT_SYMBOL) !== true);
       if (matchingQtys.length === 0) return false;
       if (filter.operator === 'exists') return true;
       return matchingQtys.some((qty) => compareFilterValue(qty.value, filter.operator, filter.value));

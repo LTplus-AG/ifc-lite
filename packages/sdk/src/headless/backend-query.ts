@@ -45,6 +45,8 @@ import { createEntityUnitsResolver, createStoreQuantityMapper } from './quantity
 // so this module's consumers are unaffected by where it lives.
 export { expandTypes };
 
+const QUERY_REVISION_SYMBOL = Symbol.for('ifc-lite.query.mutationRevision');
+
 /** Shared predicate for unfiltered headless object queries. */
 export const isProductType = isQueryableObjectType;
 
@@ -373,5 +375,10 @@ export function createQueryAdapter(
       return out.map((expressId: number) => ({ modelId: ref.modelId, expressId }));
     },
   };
+  Object.defineProperty(adapter, QUERY_REVISION_SYMBOL, {
+    value: () => mutationView()?.getMutationRevision?.() ?? -1,
+    enumerable: false,
+    configurable: true,
+  });
   return adapter;
 }

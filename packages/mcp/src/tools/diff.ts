@@ -27,6 +27,8 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { firstNonBlank } from '../material-naming.js';
 import { READ_ONLY } from './annotations.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 function resolveTwo(ctx: ToolContext, a: string, b: string) {
   const left = ctx.registry.get(a);
   const right = ctx.registry.get(b);
@@ -236,6 +238,7 @@ const quantityDiff: Tool = {
         let value: number | null = null;
         for (const qset of model.bim.quantities(e.ref)) {
           for (const q of qset.quantities) {
+            if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
             if (q.name.endsWith(qName)) { value = q.value; break; }
           }
           if (value !== null) break;

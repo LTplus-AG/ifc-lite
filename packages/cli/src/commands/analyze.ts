@@ -111,6 +111,8 @@ function getPropertyValue(
   return undefined;
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 function getQuantityValue(
   bim: BimContext,
   ref: EntityRef,
@@ -121,6 +123,7 @@ function getQuantityValue(
   for (const qset of qsets) {
     if (qsetName && qset.name !== qsetName) continue;
     for (const q of qset.quantities) {
+      if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
       if (q.name === qName) return typeof q.value === 'number' ? q.value : undefined;
     }
   }
@@ -261,27 +264,27 @@ async function runRule(
 
   if (rule.heatmap) {
     const palette = rule.palette ?? 'blue-red';
-    // Spreading every match into Math.min/max exceeds the engine's argument
-    // limit on large models. Keep only the numeric values alongside matchedIds.
-    const values = new Float64Array(matched.length);
+    const heatmapIds: number[] = [];
+    const heatmapValues: number[] = [];
     let min = Infinity;
     let max = -Infinity;
     for (let i = 0; i < matched.length; i++) {
-      const value = getNumericValue(bim, matched[i].ref, rule.heatmap) ?? 0;
-      values[i] = value;
-      min = Math.min(min, value);
-      max = Math.max(max, value);
+      const value = getNumericValue(bim, matched[i].ref, rule.heatmap);
+      if (value === undefined || !Number.isFinite(value)) continue;
+      heatmapIds.push(matchedIds[i]);
+      heatmapValues.push(value);
+      if (value < min) min = value;
+      if (value > max) max = value;
     }
     const range = max - min || 1;
-
     // Batch by color bucket (~20 steps) to minimize HTTP roundtrips
     const BUCKET_COUNT = 20;
     const buckets = new Map<number, number[]>();
-    for (let i = 0; i < values.length; i++) {
-      const t = (values[i] - min) / range;
+    for (let i = 0; i < heatmapValues.length; i++) {
+      const t = (heatmapValues[i] - min) / range;
       const bucket = Math.min(BUCKET_COUNT - 1, Math.floor(t * BUCKET_COUNT));
       if (!buckets.has(bucket)) buckets.set(bucket, []);
-      buckets.get(bucket)!.push(matchedIds[i]);
+      buckets.get(bucket)!.push(heatmapIds[i]);
     }
     for (const [bucket, ids] of buckets) {
       const t = (bucket + 0.5) / BUCKET_COUNT;

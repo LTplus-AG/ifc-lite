@@ -63,13 +63,16 @@ function otherProjectScale(store: IfcDataStore, unitType: string, fallback: stri
   return units.unitForType(unitType, fallback)?.siScale ?? Number.NaN;
 }
 
-type QuantityConversion = { kind: 'ok'; value: number } | { kind: 'unconvertible' };
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+type QuantityConversion = { kind: 'ok'; value: number } | { kind: 'unconvertible' } | { kind: 'missing' };
 
 function quantityInTargetUnit(
   q: { value: number; explicitUnitSiScale?: number; explicitUnitUnresolved?: boolean },
   target: ResolvedProjectUnit | null,
   otherProject: number | undefined,
 ): QuantityConversion {
+  if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) return { kind: 'missing' };
   if (q.explicitUnitUnresolved || !Number.isFinite(q.value)) return { kind: 'unconvertible' };
   const siScale = q.explicitUnitSiScale ?? otherProject;
   if (siScale !== undefined) {
@@ -194,6 +197,7 @@ const geometryBbox: Tool = {
           const side = /^(?:Gross)?(Length|Width|Height)$/.exec(q.name)?.[1];
           if (!side) continue;
           const converted = quantityInTargetUnit(q, target, otherProject);
+          if (converted.kind === 'missing') continue;
           if (converted.kind === 'unconvertible') { unconvertible = true; continue; }
           if (side === 'Length') length = converted.value;
           else if (side === 'Width') width = converted.value;
@@ -254,6 +258,7 @@ const geometryVolume: Tool = {
         for (const q of qset.quantities) {
           if (q.type === QuantityType.Volume && /Volume$/i.test(q.name)) {
             const converted = quantityInTargetUnit(q, target, otherProjectScale(m.store, 'VOLUMEUNIT', 'm³', id));
+            if (converted.kind === 'missing') continue;
             if (converted.kind === 'ok') volume = converted.value;
             else {
               rowUnconvertible = true;
@@ -312,6 +317,7 @@ const geometryArea: Tool = {
         for (const q of qset.quantities) {
           if (q.type === QuantityType.Area && /(GrossSideArea|GrossArea|NetArea|Area)$/i.test(q.name)) {
             const converted = quantityInTargetUnit(q, target, otherProjectScale(m.store, 'AREAUNIT', 'm²', id));
+            if (converted.kind === 'missing') continue;
             if (converted.kind === 'ok') area = converted.value;
             else {
               rowUnconvertible = true;

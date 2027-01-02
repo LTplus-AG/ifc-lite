@@ -11,6 +11,8 @@ import { getRawNamedAttributes, extractRootAttributesFromEntity } from '@ifc-lit
 import { resolveEntityTypeName } from './resolve-type-name.js';
 import { RelationshipType } from '@ifc-lite/data';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 function coerceRaw(raw: IfcAttributeValue): string | number | boolean | null {
   if (typeof raw === 'string') {
     if (raw === '.U.' || raw === '.X.') return null;
@@ -309,10 +311,12 @@ export class EntityNode {
 
   quantity(qsetName: string, quantityName: string): number | null {
     // Mirrors property() above: check every same-named quantity set rather
-    // than stopping at the first one.
+    // than stopping at the first one, skipping omitted (`$`) measurements.
     for (const qset of this.store.getQuantities(this.expressId)) {
       if (qset.name !== qsetName) continue;
-      const quantity = qset.quantities.find(q => q.name === quantityName);
+      const quantity = qset.quantities.find(
+        q => q.name === quantityName && Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) !== true,
+      );
       if (quantity) return quantity.value;
     }
     return null;

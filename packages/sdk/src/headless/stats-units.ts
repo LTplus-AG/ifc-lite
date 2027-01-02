@@ -17,6 +17,19 @@ import {
 } from '@ifc-lite/parser';
 import type { EntityData, EntityRef } from '../types.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+function copyMissingMeasurement<T extends object>(source: object, target: T): T {
+  if (Reflect.get(source, MISSING_MEASUREMENT_SYMBOL) === true) {
+    Object.defineProperty(target, MISSING_MEASUREMENT_SYMBOL, {
+      value: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return target;
+}
+
 type RelatedLookup = NonNullable<Parameters<typeof resolveOwningIfcProjectId>[1]>;
 
 interface ScalableQuantity {
@@ -117,15 +130,15 @@ export function withSiQuantities<B extends { quantities: (ref: never) => Scalabl
               projectUnits,
             );
             if (!Number.isFinite(scale)) {
-              return { ...q, value: Number.NaN, explicitUnitUnresolved: true as const };
+              return copyMissingMeasurement(q, { ...q, value: Number.NaN, explicitUnitUnresolved: true as const });
             }
             const sourceUnit = resolveQuantitySourceUnit(q, projectUnits);
-            return {
+            return copyMissingMeasurement(q, {
               ...q,
               value: Number(q.value) * scale,
               ...(sourceUnit ? { sourceUnit } : {}),
               ...(scale !== 1 ? { convertedFromNonSi: true as const } : {}),
-            };
+            });
           }),
         }));
       };

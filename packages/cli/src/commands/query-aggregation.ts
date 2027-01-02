@@ -61,14 +61,39 @@ export const STANDARD_QTO_MAP: Record<string, Record<string, string[]>> = {
   },
 };
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+function isMissingMeasurement(q: object): boolean {
+  return Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true;
+}
+
+/**
+ * Match either an unqualified quantity name (`Run`) or a qualified `Qset.Name`
+ * path (`Takeoff.Run`). When `quantityName` contains a dot, only qualified
+ * `qsetName.qName` matches qualify — an unrelated set carrying a literal dotted
+ * quantity name is never matched in place of the requested set.
+ */
+export function matchesQuantityName(qsetName: string, qName: string, quantityName: string): boolean {
+  if (quantityName.indexOf('.') > 0) {
+    return qsetName.length > 0
+      && quantityName.length > qsetName.length + 1
+      && quantityName.charCodeAt(qsetName.length) === 46
+      && quantityName.startsWith(qsetName)
+      && qName === quantityName.slice(qsetName.length + 1);
+  }
+  return qName === quantityName;
+}
+
 /**
  * Helper: get a quantity value for an entity by name (searching all qsets).
+ * Skips quantities whose STEP numeric measure was omitted (`$`).
  */
 export function getQuantityValue(bim: CliQuantityBim, ref: CliEntityRef, quantityName: string): number | null {
   const qsets = bim.quantities(ref);
   for (const qset of qsets) {
     for (const q of qset.quantities) {
-      if (q.name === quantityName) {
+      if (isMissingMeasurement(q)) continue;
+      if (matchesQuantityName(qset.name, q.name, quantityName)) {
         // `Number(x) || 0` only catches NaN (an unparseable value): an
         // extreme STEP REAL literal (e.g. 1.0E400) parses to Infinity
         // without erroring at the decode boundary, and `Number(Infinity) ||
@@ -164,20 +189,28 @@ export function sortEntities<T extends CliEntityLike>(
 
   // BIM reads can materialize entire sets. Keep just the sort value per row
   // for this call, so later sorts still see any intervening edits.
-  const [setName, itemName] = sortBy.split('.', 2);
+  const dot = sortBy.indexOf('.');
+  const setName = dot > 0 ? sortBy.slice(0, dot) : sortBy;
+  const itemName = dot > 0 ? sortBy.slice(dot + 1) : undefined;
   const sortValue = (entity: T): unknown => {
-    if (itemName === undefined) return getQuantityValue(bim, entity.ref, sortBy) ?? 0;
+    if (itemName === undefined) return getQuantityValue(bim, entity.ref, sortBy);
     const prop = findPropertyInSets<CliPropertyItem>(bim.properties(entity.ref), setName, itemName);
     if (prop?.value != null) return prop.value;
     const qty = findQuantityInSets<CliQuantityItem>(bim.quantities(entity.ref), setName, itemName);
-    return qty?.value ?? null;
+    return qty && !isMissingMeasurement(qty) ? qty.value ?? null : null;
   };
   return entities.map(entity => ({ entity, value: sortValue(entity) }))
     .sort(({ value: a }, { value: b }) => {
+      const aMissing = a == null;
+      const bMissing = b == null;
+      if (aMissing || bMissing) {
+        if (aMissing && bMissing) return 0;
+        return aMissing ? 1 : -1;
+      }
       if (typeof a === 'number' && typeof b === 'number') {
         return descending ? b - a : a - b;
       }
-      const cmp = String(a ?? '').localeCompare(String(b ?? ''));
+      const cmp = String(a).localeCompare(String(b));
       return descending ? -cmp : cmp;
     })
     .map(row => row.entity);

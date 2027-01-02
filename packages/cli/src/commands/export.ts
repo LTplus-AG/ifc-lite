@@ -12,6 +12,8 @@
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { CliColumnBim, CliEntityLike, CliPropertyItem, CliQuantityItem } from './cli-bim-types.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export {
   columnValueToCsv,
   exportCommand,
@@ -46,7 +48,7 @@ export function resolveColumnValue(entity: CliEntityLike, col: string, bim: CliC
     // Search quantity sets
     const qsets = bim.quantities(entity.ref);
     const qty = findQuantityInSets<CliQuantityItem>(qsets, setName, valueName);
-    if (qty?.value != null) return qty.value;
+    if (qty && Reflect.get(qty, MISSING_MEASUREMENT_SYMBOL) !== true && qty.value != null) return qty.value;
     // Opening dimensions are native IFC attributes even when the authoring
     // tool supplied no Qto set. Preserve an explicit quantity when present.
     const opening = /^Qto_(Door|Window)BaseQuantities\.(Width|Height)$/.exec(col);
@@ -61,6 +63,7 @@ export function resolveColumnValue(entity: CliEntityLike, col: string, bim: CliC
   const qsets = bim.quantities(entity.ref);
   for (const qset of qsets) {
     for (const q of qset.quantities) {
+      if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
       if (q.name === col && q.value != null) return q.value;
     }
   }

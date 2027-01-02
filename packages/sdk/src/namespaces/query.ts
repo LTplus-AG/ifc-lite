@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { selectorToQueryDescriptor } from '@ifc-lite/query';
+import { SpatialReachResolver } from './query-spatial-reach.js';
 import type {
   BimBackend,
   EntityRef,
@@ -137,7 +138,14 @@ export class QueryBuilder {
  * need `@ifc-lite/lists`, which a read-only command should not have to load.
  */
 export class QueryReader {
-  constructor(protected readonly backend: Pick<BimBackend, 'query'>) {}
+  private readonly spatialReach: SpatialReachResolver;
+
+  constructor(protected readonly backend: Pick<BimBackend, 'query'>) {
+    this.spatialReach = new SpatialReachResolver(
+      backend.query,
+      (ref) => this.decompositionRefs(ref, 'inverse'),
+    );
+  }
 
   /** Start a new query chain */
   create(): QueryBuilder {
@@ -225,8 +233,7 @@ export class QueryReader {
   /** IfcRelContainedInSpatialStructure (inverse) — what spatial element contains this entity */
   containedIn(ref: EntityRef): EntityData | null {
     const refs = this.backend.query.related(ref, 'IfcRelContainedInSpatialStructure', 'inverse');
-    if (refs.length === 0) return null;
-    return this.backend.query.entityData(refs[0]);
+    return this.spatialReach.pickPreferredRef(ref, refs, 'containedIn');
   }
 
   /** IfcRelContainedInSpatialStructure (forward) — elements contained in this spatial element */
@@ -237,8 +244,7 @@ export class QueryReader {
   /** IfcRelAggregates / IfcRelNests (inverse) — the whole that this entity is a part of */
   decomposedBy(ref: EntityRef): EntityData | null {
     const refs = this.decompositionRefs(ref, 'inverse');
-    if (refs.length === 0) return null;
-    return this.backend.query.entityData(refs[0]);
+    return this.spatialReach.pickPreferredRef(ref, refs, 'decomposedBy');
   }
 
   /** IfcRelAggregates / IfcRelNests (forward) — parts of this entity */

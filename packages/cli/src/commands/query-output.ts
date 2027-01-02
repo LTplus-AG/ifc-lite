@@ -9,11 +9,13 @@
 
 import { findPropertyInSets } from '@ifc-lite/query';
 import { printJson, formatTable, hasFlag, fatal, firstNonBlank } from '../output.js';
-import { getQuantityValue, aggregateFinite } from './query-aggregation.js';
+import { getQuantityValue, aggregateFinite, matchesQuantityName } from './query-aggregation.js';
 import {
   extractFirstMaterialName,
   type CliDetailBim, type CliEntityLike, type CliGroupBim, type CliPropertyItem, type CliQuantityBim,
 } from './cli-bim-types.js';
+
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
 
 /** Valid built-in grouping keys */
 export const VALID_GROUP_BY_KEYS = ['type', 'storey', 'material'];
@@ -35,28 +37,23 @@ export function outputSum(entities: readonly CliEntityLike[], quantityName: stri
 
   for (const e of entities) {
     const qsets = bim.quantities(e.ref);
+    let entityMatched = false;
     for (const qset of qsets) {
       for (const q of qset.quantities) {
-        // Track all quantities for disambiguation
+        if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
         const key = `${qset.name}.${q.name}`;
         const existing = allQuantityNames.get(key);
-        if (existing) {
-          existing.count++;
-        } else {
-          allQuantityNames.set(key, { qsetName: qset.name, count: 1 });
-        }
-        if (q.name === quantityName) {
-          // Mirrors getQuantityValue in query-aggregation.ts: `Number(x) ||
-          // 0` lets a present-but-Infinite value through (Infinity is
-          // truthy), which would poison `total` for every other entity in
-          // the sum. Number.isFinite catches NaN and both infinities.
+        if (existing) existing.count++;
+        else allQuantityNames.set(key, { qsetName: qset.name, count: 1 });
+        if (matchesQuantityName(qset.name, q.name, quantityName)) {
           const n = Number(q.value);
           total += Number.isFinite(n) ? n : 0;
-          matched++;
+          entityMatched = true;
           matchedQsets.add(qset.name);
         }
       }
     }
+    if (entityMatched) matched++;
   }
 
   // B10: Better error when quantity not found
@@ -87,17 +84,17 @@ export function outputSum(entities: readonly CliEntityLike[], quantityName: stri
   }
 
   // Check for ambiguous area/volume quantities and warn
+  const searchName = (quantityName.includes('.') ? quantityName.slice(quantityName.indexOf('.') + 1) : quantityName).toLowerCase();
   const similarNames = [...allQuantityNames.entries()]
     .filter(([key]) => {
       const qName = key.split('.').pop()!.toLowerCase();
-      const searchName = quantityName.toLowerCase();
       // Warn if there are other quantities with similar base concept (area, volume, etc.)
       if (searchName.includes('area')) return qName.includes('area') || qName.includes('surface');
       if (searchName.includes('volume')) return qName.includes('volume');
       if (searchName.includes('length')) return qName.includes('length');
       return false;
     })
-    .filter(([key]) => key.split('.').pop() !== quantityName);
+    .filter(([key, info]) => !matchesQuantityName(info.qsetName, key.slice(info.qsetName.length + 1), quantityName));
 
   if (jsonOutput) {
     const result: Record<string, unknown> = {

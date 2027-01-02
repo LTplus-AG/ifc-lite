@@ -18,6 +18,8 @@ import {
 import { parseWhereFilter, type ParsedWhereFilter } from './where-parse.js';
 import type { CliEntityLike, CliPropertyItem, CliPropertyQuantityBim, CliQuantityItem } from './cli-bim-types.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export { parseWhereFilter, type ParsedWhereFilter };
 
 /**
@@ -50,7 +52,8 @@ export function applyWhereFilter<T extends CliEntityLike>(
 
     // B3: Also search quantity sets
     const qsets = bim.quantities(e.ref);
-    const matchingQtys = findAllQuantitiesInSets<CliQuantityItem>(qsets, parsed.psetName, parsed.propName);
+    const matchingQtys = findAllQuantitiesInSets<CliQuantityItem>(qsets, parsed.psetName, parsed.propName)
+      .filter(qty => Reflect.get(qty, MISSING_MEASUREMENT_SYMBOL) !== true);
     if (matchingQtys.length > 0) {
       if (parsed.operator === 'exists') return true;
       return matchingQtys.some(qty => compareValues(qty.value, parsed.operator, parsed.value));

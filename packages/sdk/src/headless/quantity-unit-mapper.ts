@@ -33,6 +33,8 @@ import {
   type DimensionUnitType,
 } from './project-units-data.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 const QUANTITY_IFC_TYPE: Readonly<Record<number, string>> = {
   [QuantityType.Length]: 'IFCQUANTITYLENGTH',
   [QuantityType.Area]: 'IFCQUANTITYAREA',
@@ -245,7 +247,7 @@ function buildStoreUnitResolvers(
     };
   };
 
-  const mapper: StoreQuantityMapper = (q: Quantity, entityId: number, setName: string): QuantityData => {
+  const mapQuantity: StoreQuantityMapper = (q: Quantity, entityId: number, setName: string): QuantityData => {
     const base: QuantityData = { name: q.name, type: q.type, value: q.value };
 
     // 1. Already resolved explicit unit (or explicit refusal) from the parser.
@@ -348,6 +350,18 @@ function buildStoreUnitResolvers(
     return unit.unresolved
       ? { ...base, explicitUnitUnresolved: true }
       : { ...base, explicitUnit: unit.symbol, explicitUnitSiScale: unit.siScale };
+  };
+
+  const mapper: StoreQuantityMapper = (q: Quantity, entityId: number, setName: string): QuantityData => {
+    const mapped = mapQuantity(q, entityId, setName);
+    if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) {
+      Object.defineProperty(mapped, MISSING_MEASUREMENT_SYMBOL, {
+        value: true,
+        enumerable: false,
+        configurable: true,
+      });
+    }
+    return mapped;
   };
 
   return { mapper, entityUnits };

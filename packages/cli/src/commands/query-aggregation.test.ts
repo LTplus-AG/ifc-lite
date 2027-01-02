@@ -28,6 +28,14 @@ interface FakeEntity {
   objectType?: string;
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+function missingQty(name: string, value = 0): { name: string; value: number } {
+  const q = { name, value };
+  Object.defineProperty(q, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
+  return q;
+}
+
 /** Minimal stand-in for the SDK surface `sortEntities` actually touches. */
 function fakeBim(
   quantities: Record<number, Array<{ name: string; quantities: Array<{ name: string; value: unknown }> }>> = {},
@@ -91,6 +99,23 @@ describe('getQuantityValue', () => {
     expect(Number.isFinite(pos)).toBe(true);
     expect(Number.isFinite(neg)).toBe(true);
   });
+
+  it('skips missing ($) measurements while keeping explicit 0 and does not match literal dotted names in unrelated sets', () => {
+    const dottedBim = fakeBim({
+      10: [
+        { name: 'Other', quantities: [{ name: 'Takeoff.Run', value: 99 }] },
+        { name: 'Takeoff', quantities: [missingQty('Run', 0)] },
+        { name: 'Takeoff', quantities: [{ name: 'Run', value: 7 }] },
+      ],
+      11: [{ name: 'Other', quantities: [{ name: 'Takeoff.Run', value: 99 }] }],
+      12: [{ name: 'Takeoff', quantities: [{ name: 'Run', value: 0 }] }],
+      13: [{ name: 'Takeoff', quantities: [missingQty('Run', 0)] }],
+    });
+    expect(getQuantityValue(dottedBim, 10, 'Takeoff.Run')).toBe(7);
+    expect(getQuantityValue(dottedBim, 11, 'Takeoff.Run')).toBeNull();
+    expect(getQuantityValue(dottedBim, 12, 'Takeoff.Run')).toBe(0);
+    expect(getQuantityValue(dottedBim, 13, 'Takeoff.Run')).toBeNull();
+  });
 });
 
 describe('sortEntities — quantity sort', () => {
@@ -115,9 +140,26 @@ describe('sortEntities — quantity sort', () => {
     expect(sortEntities(entities, 'Area', true, bim).map((e) => e.ref)).toEqual([4, 3, 2, 1]);
   });
 
-  it('treats a missing quantity as 0 rather than dropping the row', () => {
+  it('sorts absent and omitted ($) quantities last as null rather than 0, while sorting explicit 0 numerically', () => {
     const withMissing = [...entities, { ref: 9, name: 'Z' }];
-    expect(sortEntities(withMissing, 'Area', false, bim).map((e) => e.ref)).toEqual([9, 1, 2, 3, 4]);
+    expect(sortEntities(withMissing, 'Area', false, bim).map((e) => e.ref)).toEqual([1, 2, 3, 4, 9]);
+    expect(sortEntities(withMissing, 'Area', true, bim).map((e) => e.ref)).toEqual([4, 3, 2, 1, 9]);
+
+    const mixedBim = fakeBim({
+      1: [{ name: 'Qto', quantities: [missingQty('Length', 0)] }],
+      2: [{ name: 'Qto', quantities: [{ name: 'Length', value: 0 }] }],
+      3: [{ name: 'Qto', quantities: [{ name: 'Length', value: 5 }] }],
+      4: [],
+      5: [
+        { name: 'Qto', quantities: [missingQty('Length', 0)] },
+        { name: 'Qto', quantities: [{ name: 'Length', value: 2 }] },
+      ],
+    });
+    const rows = [{ ref: 1 }, { ref: 3 }, { ref: 4 }, { ref: 5 }, { ref: 2 }];
+    expect(sortEntities(rows, 'Length', false, mixedBim).map((e) => e.ref)).toEqual([2, 5, 3, 1, 4]);
+    expect(sortEntities(rows, 'Length', true, mixedBim).map((e) => e.ref)).toEqual([3, 5, 2, 1, 4]);
+    expect(sortEntities(rows, 'Qto.Length', false, mixedBim).map((e) => e.ref)).toEqual([2, 5, 3, 1, 4]);
+    expect(sortEntities(rows, 'Qto.Length', true, mixedBim).map((e) => e.ref)).toEqual([3, 5, 2, 1, 4]);
   });
 
   it('does not mutate the caller\'s array', () => {

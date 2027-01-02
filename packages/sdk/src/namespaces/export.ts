@@ -22,6 +22,8 @@ import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { BimBackend, EntityRef, EntityData, EntityAttributeData, PropertySetData, QuantitySetData } from '../types.js';
 import { buildTargetUnitsCsv, validateQuantityColumnsOptions } from './export-csv-plan.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export interface ExportCsvOptions {
   columns: string[];
   filename?: string;
@@ -158,7 +160,7 @@ export class ExportNamespace {
           const prop = psets ? findPropertyInSets(psets, setName, valueName) : null;
           if (prop?.value != null) { row.push(String(prop.value)); continue; }
           const qty = qsets ? findQuantityInSets(qsets, setName, valueName) : null;
-          if (qty?.value != null) { row.push(String(qty.value)); continue; }
+          if (qty && Reflect.get(qty, MISSING_MEASUREMENT_SYMBOL) !== true && qty.value != null) { row.push(String(qty.value)); continue; }
           row.push(String(this.openingDimension(data, col, () => attrs ??= this.backend.query.attributes(ref)) ?? ''));
         } else {
           row.push('');
@@ -216,7 +218,7 @@ export class ExportNamespace {
           // Fall back to quantity sets
           if (!resolved && qsets) {
             const qty = findQuantityInSets(qsets, setName, valueName);
-            if (qty?.value != null) { row[col] = qty.value; resolved = true; }
+            if (qty && Reflect.get(qty, MISSING_MEASUREMENT_SYMBOL) !== true && qty.value != null) { row[col] = qty.value; resolved = true; }
           }
 
           if (!resolved) row[col] = this.openingDimension(data, col, () => attrs ??= this.backend.query.attributes(ref));

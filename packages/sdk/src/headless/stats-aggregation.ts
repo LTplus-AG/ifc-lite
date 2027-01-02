@@ -27,6 +27,8 @@ export {
   type UnresolvedQuantityRecorder,
 } from './stats-units.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 const isBlank = (value: string | undefined | null): boolean => value == null || value.trim() === '';
 const firstNonBlank = (...values: Array<string | undefined | null>): string | undefined =>
   values.find((value): value is string => !isBlank(value));
@@ -61,7 +63,7 @@ export function sumQuantity<R>(
       const quantities = qsets[qi]!.quantities;
       for (let mi = 0; mi < quantities.length; mi++) {
         const q = quantities[mi]!;
-        if (!quantityNames.includes(q.name)) continue;
+        if (!quantityNames.includes(q.name) || Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
         if (q.explicitUnitUnresolved) { onUnresolved?.(ref, qi, mi); continue; }
         total += Number(q.value) || 0;
         unitTracker?.record(q);
@@ -128,6 +130,7 @@ export function aggregateWalls<R>(
       const qset = qsets[qsetIndex]!;
       for (let quantityIndex = 0; quantityIndex < qset.quantities.length; quantityIndex++) {
         const q = qset.quantities[quantityIndex]!;
+        if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
         if (q.name === 'GrossSideArea' || q.name === 'NetSideArea') {
           if (q.explicitUnitUnresolved) {
             onUnresolved?.(w.ref, qsetIndex, quantityIndex);
@@ -254,6 +257,7 @@ export function computeMaterialSummary<R>(
       const qset = qsets[qsetIndex]!;
       for (let quantityIndex = 0; quantityIndex < qset.quantities.length; quantityIndex++) {
         const q = qset.quantities[quantityIndex]!;
+        if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
         if (q.name === 'GrossVolume' || q.name === 'NetVolume') {
           if (q.explicitUnitUnresolved) {
             onUnresolved?.(e.ref, qsetIndex, quantityIndex);

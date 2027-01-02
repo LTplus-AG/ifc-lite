@@ -135,12 +135,15 @@ export function flattenPsets(
   return out;
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export function flattenQtys(
   qtos: ReturnType<typeof extractQuantitiesOnDemand>,
 ): QtyRows {
   const out: QtyRow[] = [];
   for (const set of qtos) {
     for (const q of set.quantities) {
+      if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
       out.push({ setName: set.name, quantityName: q.name, value: q.value });
     }
   }

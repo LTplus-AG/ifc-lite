@@ -9,7 +9,7 @@ import { standardUnit } from './named-units.js';
 import { statedUnitType } from './unit-record-type.js';
 import type { ProjectUnits } from './project-units.js';
 import { measureUnit, unitSiOffset } from './project-units-symbols.js';
-import type { CollectedQuantity } from './quantity-collect.js';
+import { missingMeasurements, type CollectedQuantity } from './quantity-collect.js';
 import { projectUnitSiScale, QUANTITY_UNIT_TYPE, quantitySiScale } from './quantity-scale.js';
 
 /**
@@ -146,12 +146,17 @@ export function scaledPropertyValue(
   return property && unitType ? { UnitType: unitType, value: rounded } : rounded;
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 /**
  * The same for a quantity: its rounded SI value, or {@link inUnknownUnit} when
  * its own unit or the project's cannot be read. How the file writes an own
  * unit is not kept with the quantity, so only the number tells two apart then.
+ * An omitted STEP measure (`$`) returns `'$'` so diff fingerprints keep it
+ * distinct from an explicit `0.`.
  */
 export function scaledQuantityValue(quantity: CollectedQuantity, projectUnits: ProjectUnits): number | string {
+  if (missingMeasurements.has(quantity) || Reflect.get(quantity, MISSING_MEASUREMENT_SYMBOL) === true) return '$';
   const scale = quantitySiScale(quantity, projectUnits), unitType = QUANTITY_UNIT_TYPE[quantity.type];
   if (!Number.isNaN(scale)) return roundToScale(quantity.value * scale, unitType);
   return inUnknownUnit(quantity.value, quantity.explicitUnitUnresolved || !unitType ? '' : unreadUnitText(projectUnits, unitType));

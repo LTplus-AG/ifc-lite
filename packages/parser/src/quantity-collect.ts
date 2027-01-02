@@ -72,8 +72,8 @@ export function sourceQuantityRead(onMissingMember?: (id?: number) => void): Qua
 }
 export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord | null;
 
-// Keep the shared zero fallback and record shape. Only material volumes need
-// to distinguish a missing measurement from a measured zero (#13363).
+// Keep the shared zero fallback and record shape; readers needing a measured value check missingMeasurements or the symbol (#13363).
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
 export const missingMeasurements = new WeakSet<CollectedQuantity>();
 /** The `Unit` record of each quantity it could not be resolved for, for a reader that refuses such a unit. */
 export const unresolvedUnitRefs = new WeakMap<CollectedQuantity, number>();
@@ -83,8 +83,7 @@ export interface CollectedQuantity {
     name: string;
     type: number;
     value: number;
-    /** SI factor of this quantity's explicit `Unit`, when it declares one.
-     *  An omitted unit inherits the project's unit assignment. */
+    /** SI factor of explicit `Unit` when declared; omitted inherits project unit. */
     explicitUnitSiScale?: number;
     /** A present member Unit could not be resolved; never inherit project SI silently. */
     explicitUnitUnresolved?: true;
@@ -261,7 +260,9 @@ function collectQuantitiesFromRefs(
             ...(unit ? { explicitUnitSiScale: unit.resolved.siScale, explicitUnit: unit.resolved.symbol }
                 : unitRef !== null && unitRef !== undefined ? { explicitUnitUnresolved: true as const } : {}),
         };
-        if (typeof rawValue !== 'number') missingMeasurements.add(quantity);
+        if (typeof rawValue !== 'number') {
+            missingMeasurements.add(quantity); Object.defineProperty(quantity, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
+        }
         if (!unit && typeof unitRef === 'number') unresolvedUnitRefs.set(quantity, unitRef);
         quantities.push(quantity);
     }

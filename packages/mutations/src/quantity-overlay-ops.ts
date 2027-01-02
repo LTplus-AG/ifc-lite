@@ -28,6 +28,19 @@ import {
   type Mutation, type QuantityMutation, type SetOverlaySnapshot,
 } from './types.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+function copyMissingMeasurement<T extends object>(source: object, target: T): T {
+  if (Reflect.get(source, MISSING_MEASUREMENT_SYMBOL) === true) {
+    Object.defineProperty(target, MISSING_MEASUREMENT_SYMBOL, {
+      value: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return target;
+}
+
 export interface QuantityOverlayContext extends Pick<SetRenameContext, 'attributeMutations' | 'positionalAttrMutations' | 'newEntities'> {
   detachedSets: DetachedSets;
   originalQuantitySets(id: number): QuantitySet[];
@@ -117,13 +130,14 @@ export function readQuantitiesForEntity(
       byRecord ? new Set(rows.keys()) : ctx.quantityKeysByEntity.get(entityId),
       (q, mutation) => {
         const effective = resolvePendingRow(qset.name, q.name, (mutation.quantityType ?? q.type) as QuantityType, mutation, q);
-        return {
+        const next: Quantity = {
           name: q.name,
           type: effective.quantityType ?? q.type,
           value: effective.value ?? q.value,
           unit: effective.unitRemoved ? undefined : effective.unit ?? q.unit,
           ...keptExplicitUnit(q, effective),
         };
+        return effective.value === undefined ? copyMissingMeasurement(q, next) : next;
       },
       q => q,
       (name, mutation) => {
@@ -154,7 +168,7 @@ export function readQuantitiesForEntity(
           }
         }
       }
-      result.push({ ...qset, quantities: qset.quantities.map(q => ({ ...q })) });
+      result.push({ ...qset, quantities: qset.quantities.map(q => copyMissingMeasurement(q, { ...q })) });
     }
   }
 

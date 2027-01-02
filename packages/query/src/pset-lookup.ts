@@ -21,6 +21,8 @@
  * of hand-rolling a two-step `.find`.
  */
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 /** Minimal shape a property/quantity needs to be matched by name. */
 interface Named {
   readonly name: string;
@@ -70,7 +72,9 @@ export function findQuantityInSets<Q extends Named>(
 ): Q | undefined {
   for (const set of sets) {
     if (set.name !== setName) continue;
-    const match = set.quantities.find((q) => q.name === quantityName);
+    const match = set.quantities.find(
+      (q) => q.name === quantityName && Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) !== true,
+    );
     if (match) return match;
   }
   // IFC2X3 has no `Qto_*BaseQuantities` sets: the same quantities travel in a
@@ -79,7 +83,9 @@ export function findQuantityInSets<Q extends Named>(
   if (legacyName !== undefined) {
     for (const set of sets) {
       if (set.name !== legacyName) continue;
-      const match = set.quantities.find((q) => q.name === quantityName);
+      const match = set.quantities.find(
+        (q) => q.name === quantityName && Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) !== true,
+      );
       if (match) return match;
     }
   }
@@ -132,7 +138,7 @@ export function findAllQuantitiesInSets<Q extends Named>(
   for (const set of sets) {
     if (set.name !== setName) continue;
     for (const q of set.quantities) {
-      if (q.name === quantityName) matches.push(q);
+      if (q.name === quantityName && Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) !== true) matches.push(q);
     }
   }
   return matches;

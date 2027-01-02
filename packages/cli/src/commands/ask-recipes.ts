@@ -66,10 +66,18 @@ export const RECIPES: Recipe[] = [
     execute: (bim) => {
       const walls = bim.query().byType('IfcWall').toArray();
       let total = 0;
+      let matched = 0;
       for (const w of walls) {
-        total += getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
+        const val = getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
+        if (val !== undefined) {
+          total += val;
+          matched++;
+        }
       }
-      return { answer: `${round(total)} m2 total wall area`, value: round(total), unit: 'm2' };
+      if (matched === 0 && walls.length > 0) {
+        return { answer: `No measured wall area found across ${walls.length} walls`, value: null, matchedEntities: 0, totalEntities: walls.length, unit: 'm2' };
+      }
+      return { answer: `${round(total)} m2 total wall area`, value: round(total), matchedEntities: matched, totalEntities: walls.length, unit: 'm2' };
     },
   },
   {
@@ -79,10 +87,18 @@ export const RECIPES: Recipe[] = [
     execute: (bim) => {
       const slabs = bim.query().byType('IfcSlab').toArray();
       let total = 0;
+      let matched = 0;
       for (const s of slabs) {
-        total += getQuantity(bim, s.ref, ['GrossArea', 'NetArea']);
+        const val = getQuantity(bim, s.ref, ['GrossArea', 'NetArea']);
+        if (val !== undefined) {
+          total += val;
+          matched++;
+        }
       }
-      return { answer: `${round(total)} m2 total floor area`, value: round(total), unit: 'm2' };
+      if (matched === 0 && slabs.length > 0) {
+        return { answer: `No measured floor area found across ${slabs.length} slabs`, value: null, matchedEntities: 0, totalEntities: slabs.length, unit: 'm2' };
+      }
+      return { answer: `${round(total)} m2 total floor area`, value: round(total), matchedEntities: matched, totalEntities: slabs.length, unit: 'm2' };
     },
   },
   {
@@ -92,7 +108,10 @@ export const RECIPES: Recipe[] = [
     execute: (bim) => {
       const windows = bim.query().byType('IfcWindow').toArray();
       let windowArea = 0;
-      for (const w of windows) windowArea += getQuantity(bim, w.ref, ['Area']);
+      for (const w of windows) {
+        const val = getQuantity(bim, w.ref, ['Area']);
+        if (val !== undefined) windowArea += val;
+      }
 
       // Per ISO 13790, WWR should use exterior wall area only
       const { exteriorWalls, area: extWallArea, hasIsExternalData } = getExteriorWalls(bim);
@@ -106,7 +125,10 @@ export const RECIPES: Recipe[] = [
         // Fallback to all walls only when IsExternal data is truly missing
         const allWalls = bim.query().byType('IfcWall').toArray();
         wallArea = 0;
-        for (const w of allWalls) wallArea += getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
+        for (const w of allWalls) {
+          const val = getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
+          if (val !== undefined) wallArea += val;
+        }
         wallSource = `${allWalls.length} walls (all, IsExternal not available)`;
       }
 
@@ -126,11 +148,20 @@ export const RECIPES: Recipe[] = [
     description: 'Sum volumes across all elements',
     execute: (bim) => {
       let total = 0;
+      let matched = 0;
       const typed = bim.query().toArray().filter((e): e is CliAskEntity & { type: string } => typeof e.type === 'string');
-      for (const e of filterBuildingElements(typed)) {
-        total += getQuantity(bim, e.ref, ['GrossVolume', 'NetVolume']);
+      const elements = filterBuildingElements(typed);
+      for (const e of elements) {
+        const val = getQuantity(bim, e.ref, ['GrossVolume', 'NetVolume']);
+        if (val !== undefined) {
+          total += val;
+          matched++;
+        }
       }
-      return { answer: `${round(total)} m3 total volume`, value: round(total), unit: 'm3' };
+      if (matched === 0 && elements.length > 0) {
+        return { answer: `No measured volume found across ${elements.length} elements`, value: null, matchedEntities: 0, totalEntities: elements.length, unit: 'm3' };
+      }
+      return { answer: `${round(total)} m3 total volume`, value: round(total), matchedEntities: matched, totalEntities: elements.length, unit: 'm3' };
     },
   },
 
@@ -265,7 +296,10 @@ export const RECIPES: Recipe[] = [
         // Fallback: no IsExternal property data available
         const allWalls = bim.query().byType('IfcWall').toArray();
         let totalArea = 0;
-        for (const w of allWalls) totalArea += getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
+        for (const w of allWalls) {
+          const val = getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
+          if (val !== undefined) totalArea += val;
+        }
         return {
           answer: `${allWalls.length} walls (IsExternal property not available — showing all walls), ${round(totalArea)} m2 total area`,
           count: allWalls.length,

@@ -62,6 +62,8 @@ interface QuantitySetLike {
   readonly quantities: readonly QuantityLike[];
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export function matchesPropertyFilter(
   props: readonly PropertySetLike[],
   filter: QueryFilterLike,
@@ -72,7 +74,8 @@ export function matchesPropertyFilter(
     if (filter.operator === 'exists') return true;
     return matchingProps.some((prop) => compareFilterValue(prop.value, filter.operator, filter.value));
   }
-  const matchingQtys = findAllQuantitiesInSets(qsets, filter.psetName, filter.propName);
+  const matchingQtys = findAllQuantitiesInSets(qsets, filter.psetName, filter.propName)
+    .filter((qty) => Reflect.get(qty, MISSING_MEASUREMENT_SYMBOL) !== true);
   if (matchingQtys.length === 0) return false;
   if (filter.operator === 'exists') return true;
   return matchingQtys.some((qty) => compareFilterValue(qty.value, filter.operator, filter.value));

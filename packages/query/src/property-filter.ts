@@ -16,6 +16,8 @@
 
 import { comparePropertyValues, type PropertySet, type PropertyValue, type QuantitySet } from '@ifc-lite/data';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 /**
  * True when ANY property named `propName`, in ANY property set named
  * `psetName`, satisfies `operator`/`value`.
@@ -60,7 +62,7 @@ export function matchesQsetFilter(
   for (const qset of qsets) {
     if (qset.name !== qsetName) continue;
     for (const quantity of qset.quantities) {
-      if (quantity.name !== quantityName) continue;
+      if (quantity.name !== quantityName || Reflect.get(quantity, MISSING_MEASUREMENT_SYMBOL) === true) continue;
       if (comparePropertyValues(quantity.value, operator, value)) return true;
     }
   }

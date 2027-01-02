@@ -10,6 +10,8 @@
 
 import type { ProjectUnitsData, PropertyData, PropertySetData, QuantityData, QuantitySetData } from '../types.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export type CsvUnitDim = 'length' | 'area' | 'volume';
 export type CsvQuantityKind = CsvUnitDim | 'count' | 'weight' | 'time' | 'number' | 'other';
 
@@ -63,7 +65,7 @@ export function resolveQuantityCore(
   entityUnits: ProjectUnitsData | null,
   targetUnits: CsvTargetUnits,
 ): ResolvedQuantitySpec | null {
-  if (q.value == null || !Number.isFinite(q.value) || q.explicitUnitUnresolved) return null;
+  if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true || q.value == null || !Number.isFinite(q.value) || q.explicitUnitUnresolved) return null;
   const kind = csvQuantityKind(q);
 
   if (isUnitDim(kind)) {
@@ -201,7 +203,7 @@ function scanQuantitiesForColumn(
   let sawUnreadable = false;
   let sawSkipped = false;
   for (const q of qset.quantities) {
-    if (q.value == null || !Number.isFinite(q.value)) continue;
+    if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true || q.value == null || !Number.isFinite(q.value)) continue;
     const colMatch = matchQuantityRest(rest, q.name);
     if (!colMatch.matched) continue;
     const { expectedUnit } = colMatch;

@@ -20,6 +20,15 @@ import { warnAboutRecords } from './record-warnings.js';
 import { retainReusedMember } from './step-shared-atom-retention.js';
 import { carryRenamedTypeQuantityEdits, type CarriedQuantityEdits } from './step-renamed-set-carry.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
+function copyMissingMeasurement<T extends object>(source: object, target: T): T {
+  if (Reflect.get(source, MISSING_MEASUREMENT_SYMBOL) === true) {
+    Object.defineProperty(target, MISSING_MEASUREMENT_SYMBOL, { value: true, enumerable: false, configurable: true });
+  }
+  return target;
+}
+
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
 export interface TypeQuantitySource {
   readonly setId: number;
@@ -67,7 +76,7 @@ export function projectTypeQuantityEdits(
   const mutationView = ctx.mutationView!;
   const ownIds = new Set(pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
   const ownBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, mutationView).map(set => copySetIdentity(set, {
-    name: set.name, globalId: set.globalId, quantities: set.quantities.map(q => ({
+    name: set.name, globalId: set.globalId, quantities: set.quantities.map(q => copyMissingMeasurement(q, {
       name: q.name, type: q.type, value: q.value, unit: q.explicitUnit,
       ...(q.explicitUnitUnresolved ? { explicitUnitUnresolved: q.explicitUnitUnresolved } : {}),
     })),
@@ -109,7 +118,7 @@ export function projectTypeQuantityEdits(
       throw new Error('Relationship-attached Type quantity edits are unsupported');
     }
     relatedBase.push(copySetIdentity(source, { name: source.name, globalId: source.globalId,
-      quantities: source.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));
+      quantities: source.quantities.map(q => copyMissingMeasurement(q, { name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));
   }
   const projected = mutationView.getQuantitiesForEntity(entityId, () => [...ownBase, ...relatedBase], true);
   for (const set of relatedBase) {
@@ -156,7 +165,7 @@ export function collectTypeQuantitySources(
   const view = ctx.mutationView;
   if (view) {
     // What an undone edit left as the file has it is not written again, and so needs no GlobalId to find it by.
-    const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
+    const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => copyMissingMeasurement(q, { ...q, unit: q.explicitUnit })) }));
     const moved = new Set([...carried?.keys() ?? []].map(set => set.name));
     const unchanged = new Set([...raw.keys()].filter(name => !moved.has(name) && quantitySetsUnchanged(view, entityId, name, base, qsets)));
     for (const name of unchanged) raw.delete(name);
@@ -179,7 +188,7 @@ export function collectTypeQuantitySources(
     if (!source && raw.has(qset.name) && !ctx.mutationView?.isQuantitySetDeleted?.(entityId, qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
     if (qset.globalId) seen.add(qset.globalId);
     const base = canonical.find(set => set.globalId === qset.globalId);
-    const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
+    const quantities = base?.quantities.map(q => copyMissingMeasurement(q, { name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
     // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
     const redirected = carried?.get(qset);
     const edit = (name: string) => acceptedQuantityEdit(

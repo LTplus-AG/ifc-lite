@@ -49,6 +49,8 @@ import type { GeoreferencingBackendMethods } from '../georef/types.js';
 import { createGeorefBackendMethods } from '../georef/doctor/backend.js';
 
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export class HeadlessBackend implements BimBackend {
   readonly model: ModelBackendMethods;
   readonly query: QueryBackendMethods;
@@ -303,7 +305,7 @@ export class HeadlessBackend implements BimBackend {
         }
         if (qsets) {
           const qty = findQuantityInSets(qsets, setName, valueName);
-          if (qty?.value != null) return String(qty.value);
+          if (qty && Reflect.get(qty, MISSING_MEASUREMENT_SYMBOL) !== true && qty.value != null) return String(qty.value);
         }
       }
       return '';

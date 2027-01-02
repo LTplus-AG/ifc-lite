@@ -22,13 +22,16 @@ export interface Recipe {
   execute: (bim: CliAskBim, store: CliAskStore, match?: RegExpMatchArray) => RecipeResult;
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 /**
  * Get exterior walls and their total area. Returns whether IsExternal data exists at all.
  */
-export function getExteriorWalls(bim: CliAskBim): { exteriorWalls: CliAskEntity[]; area: number; hasIsExternalData: boolean } {
+export function getExteriorWalls(bim: CliAskBim): { exteriorWalls: CliAskEntity[]; area: number; measuredWalls: number; hasIsExternalData: boolean } {
   const walls = bim.query().byType('IfcWall').toArray();
   const exteriorWalls: CliAskEntity[] = [];
   let area = 0;
+  let measuredWalls = 0;
   let hasIsExternalData = false;
 
   for (const w of walls) {
@@ -37,30 +40,36 @@ export function getExteriorWalls(bim: CliAskBim): { exteriorWalls: CliAskEntity[
       hasIsExternalData = true;
       if (isExt === true || isExt === 'TRUE' || isExt === '.T.') {
         exteriorWalls.push(w);
-        area += getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
+        const wallArea = getQuantity(bim, w.ref, ['GrossSideArea', 'NetSideArea']);
+        if (wallArea !== undefined) {
+          area += wallArea;
+          measuredWalls++;
+        }
       }
     }
   }
 
-  return { exteriorWalls, area, hasIsExternalData };
+  return { exteriorWalls, area, measuredWalls, hasIsExternalData };
 }
 
-/** Read the first matching numeric quantity value across an entity's quantity sets. */
-export function getQuantity(bim: CliAskBim, ref: CliEntityRef | undefined, names: string[]): number {
-  if (ref === undefined) return 0;
+/** Read the first matching measured numeric quantity value across an entity's quantity sets, or undefined when missing/omitted. */
+export function getQuantity(bim: CliAskBim, ref: CliEntityRef | undefined, names: string[]): number | undefined {
+  if (ref === undefined) return undefined;
   try {
     const qsets = bim.quantities(ref);
     for (const qset of qsets) {
       for (const q of qset.quantities) {
+        if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
         if (names.includes(q.name)) {
-          return Number(q.value) || 0;
+          const n = Number(q.value);
+          if (Number.isFinite(n)) return n;
         }
       }
     }
   } catch {
-    // swallow-ok: entity lacks readable quantity sets in this recipe aggregate; treat as 0
+    // swallow-ok: entity lacks readable quantity sets in this recipe aggregate; treat as missing
   }
-  return 0;
+  return undefined;
 }
 
 /** Read a single property value from a named property set on an entity, or undefined when missing. */
@@ -95,10 +104,11 @@ export function findExtremeElement(bim: CliAskBim, typeHint: string, mode: 'larg
   const typed = bim.query().byType(ifcType).toArray().filter((e): e is CliAskEntity & { type: string } => typeof e.type === 'string');
   const entities = filterBuildingElements(typed);
   let bestEntity: CliAskEntity | null = null;
-  let bestValue = mode === 'largest' ? 0 : Infinity;
+  let bestValue = mode === 'largest' ? -Infinity : Infinity;
   for (const e of entities) {
-    const val = getQuantity(bim, e.ref, areaNames) || getQuantity(bim, e.ref, ['GrossVolume', 'NetVolume']);
-    if (mode === 'largest' ? val > bestValue : val > 0 && val < bestValue) {
+    const val = getQuantity(bim, e.ref, areaNames) ?? getQuantity(bim, e.ref, ['GrossVolume', 'NetVolume']);
+    if (val === undefined) continue;
+    if (mode === 'largest' ? val > bestValue : val < bestValue) {
       bestValue = val;
       bestEntity = e;
     }

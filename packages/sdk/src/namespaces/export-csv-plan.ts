@@ -28,6 +28,8 @@ import {
   type CsvTargetUnits,
 } from './export-csv-units.js';
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 export interface ExportCsvQuantityColumnsOptions {
   nameIncludes?: string[];
   maxColumns?: number;
@@ -161,7 +163,7 @@ function hasNamedQuantity(qsets: readonly QuantitySetData[], entityType: string,
   for (const qset of qsets) {
     if (qset.name !== setName && (!allowLegacy || qset.name !== LEGACY_BASE_QUANTITIES)) continue;
     for (const q of qset.quantities) {
-      if (q.name === qtyName && q.value != null && Number.isFinite(q.value)) return true;
+      if (q.name === qtyName && Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) !== true && q.value != null && Number.isFinite(q.value)) return true;
     }
   }
   return false;
@@ -189,7 +191,7 @@ export function buildQuantityColumnPlan(
   for (const input of rowInputs) {
     for (const qset of input.qsets) {
       for (const q of qset.quantities) {
-        if (q.value == null || !Number.isFinite(q.value) || !matchesFilter(q.name)) continue;
+        if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true || q.value == null || !Number.isFinite(q.value) || !matchesFilter(q.name)) continue;
         const resolved = resolveQuantityCore(q, input.entityUnits, targetUnits);
         if (!resolved) {
           input.omittedForEntity ??= new Set<QuantityData>();
@@ -262,7 +264,7 @@ export function resolvePlannedQuantityCell(
     for (const qset of input.qsets) {
       if (qset.name !== setName) continue;
       for (const q of qset.quantities) {
-        if (q.name !== col.quantityName || q.value == null || !Number.isFinite(q.value)) continue;
+        if (q.name !== col.quantityName || Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true || q.value == null || !Number.isFinite(q.value)) continue;
         sawName = true;
         const resolved = resolveQuantityCore(q, input.entityUnits, targetUnits);
         if (resolved && resolved.kind === col.kind && resolved.unitSymbol === col.unitSymbol && resolved.unitSiScale === col.unitSiScale) {

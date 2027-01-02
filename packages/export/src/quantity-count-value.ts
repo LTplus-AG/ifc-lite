@@ -19,6 +19,7 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 import { quantityTypeToIfcType, stepIntegerDigits, toStepReal } from './step-serialization.js';
 
 const COUNT_VALUE_SLOT = 3;
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
 
 /** Whether a count in a file of `schema` holds whole numbers only. */
 export function countsAreWhole(schema: IfcSchemaVersion): boolean {
@@ -32,6 +33,7 @@ function isWholeCount(quantity: Pick<Quantity, 'type'>, target: IfcSchemaVersion
 
 /** The token for `quantity` in a file of `target`. */
 export function quantityValueToken(quantity: Pick<Quantity, 'name' | 'type' | 'value'>, target: IfcSchemaVersion): string {
+  if (Reflect.get(quantity, MISSING_MEASUREMENT_SYMBOL) === true) return '$';
   if (!isWholeCount(quantity, target)) return toStepReal(quantity.value);
   const digits = stepIntegerDigits(quantity.value);
   if (digits === null) throw new Error(`Cannot write quantity '${quantity.name}': ${target} holds a count as a whole number below 1e21, not ${quantity.value}`);
@@ -43,6 +45,7 @@ export function changedCount(
   store: IfcDataStore, entityId: number, recordId: number, setName: string,
   quantity: Pick<Quantity, 'name' | 'type' | 'value'>, target: IfcSchemaVersion,
 ): ChangedValue | null {
+  if (Reflect.get(quantity, MISSING_MEASUREMENT_SYMBOL) === true) return null;
   if (!isWholeCount(quantity, target)) return null;
   const written = quantityValueToken(quantity, target);
   if (isGivenValue(quantity.value, written)) return null;

@@ -22,8 +22,11 @@
 import { rereadModelSource } from '../loaded-source.js';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import {
+  classifyRuleCoverage,
   createClashEngine,
+  describeEmptyRuleSides,
   disciplineMatrixRules,
+  ruleHadNoMatch,
   sortClashes,
   type Clash,
   type ClashMode,
@@ -159,6 +162,44 @@ function topClashes(clashes: Clash[], cap: number): {
   return { rows, truncated: null };
 }
 
+function serializeRuleCoverage(result: ClashResult) {
+  return result.ruleCoverage?.map(({ matchedElements: _objects, ...coverage }) => coverage) ?? null;
+}
+
+function emptyRuleDescriptions(result: ClashResult): string[] {
+  const rules = new Map(result.rulesRun.map((r) => [r.id, r]));
+  return (result.ruleCoverage ?? [])
+    .filter(ruleHadNoMatch)
+    .map((coverage) => {
+      const rule = rules.get(coverage.rule);
+      if (!rule) return coverage.rule;
+      return `"${rule.name}": ${describeEmptyRuleSides(rule, coverage)}`;
+    });
+}
+
+function coverageNote(result: ClashResult, isMatrix: boolean): string {
+  const outcome = classifyRuleCoverage(result);
+  if (outcome === 'no-match') {
+    const empty = emptyRuleDescriptions(result);
+    if (isMatrix) {
+      return (
+        ` WARNING: none of the ${result.rulesRun.length} rule(s) matched any elements in this model.`
+        + ` The clash matrix did NOT run — "${result.summary.total} clash(es)" means nothing was checked, not that the model is clean.`
+        + ` Empty rules: ${empty.join(', ')}.`
+      );
+    }
+    return (
+      ` WARNING: ${empty.join(', ')} — no comparison ran,`
+      + ` so "${result.summary.total} clash(es)" means nothing was checked, not that the model is clean.`
+    );
+  }
+  if (outcome === 'partial') {
+    const empty = emptyRuleDescriptions(result);
+    return ` Note: ${empty.length} of ${result.rulesRun.length} rule(s) never ran a comparison: ${empty.join(', ')}.`;
+  }
+  return '';
+}
+
 export const clashCheck = {
   name: 'clash_check', title: 'Clash check', annotations: READ_ONLY,
   description:
@@ -207,13 +248,18 @@ export const clashCheck = {
     const capNote = truncated
       ? ` Showing top ${truncated.shown} by distance; ${truncated.dropped} more not shown.`
       : '';
+    const ruleCoverageOutcome = classifyRuleCoverage(result);
+    const ruleCoverage = serializeRuleCoverage(result);
+    const note = coverageNote(result, false);
     return okResult(
-      `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}`,
+      `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}${note}`,
       {
         summary: result.summary,
         settings,
         engineSettings: result.settings,
         truncated: result.truncated ?? null,
+        ruleCoverageOutcome,
+        ruleCoverage,
         clashes: rows,
         clashesTruncated: truncated,
       },
@@ -249,8 +295,11 @@ const clashMatrix: Tool = {
     const capNote = truncated
       ? ` Sampling top ${truncated.shown} by distance; ${truncated.dropped} more not shown.`
       : '';
+    const ruleCoverageOutcome = classifyRuleCoverage(result);
+    const ruleCoverage = serializeRuleCoverage(result);
+    const note = coverageNote(result, true);
     return okResult(
-      `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}`,
+      `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}${note}`,
       {
         mode,
         ruleCount: rules.length,
@@ -260,6 +309,8 @@ const clashMatrix: Tool = {
         summary: result.summary,
         engineSettings: result.settings,
         truncated: result.truncated ?? null,
+        ruleCoverageOutcome,
+        ruleCoverage,
         sampleClashes: rows,
         sampleTruncated: truncated,
       },

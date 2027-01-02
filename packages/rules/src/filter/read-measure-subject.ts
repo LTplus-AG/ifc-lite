@@ -215,6 +215,8 @@ function inheritedTypeQsets(store: IfcDataStore, expressId: number, runCache?: R
   ));
 }
 
+const MISSING_MEASUREMENT_SYMBOL = Symbol.for('ifc-lite.quantity.missingMeasurement');
+
 function readQuantity(
   subject: Extract<MeasureSubject, { kind: 'quantity' }>,
   store: IfcDataStore,
@@ -241,6 +243,7 @@ function readQuantity(
     if (!nameMatches(subject.setName, qset.name, subject.setNameKind)) continue;
     for (const q of qset.quantities) {
       if (!nameMatches(subject.quantityName, q.name, subject.quantityNameKind)) continue;
+      if (Reflect.get(q, MISSING_MEASUREMENT_SYMBOL) === true) continue;
       const measureType = QUANTITY_MEASURE_TYPE[q.type as QuantityType];
       values.push(q.value);
       // An explicit `IfcPhysicalSimpleQuantity.Unit` overrides the project

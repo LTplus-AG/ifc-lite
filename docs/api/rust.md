@@ -6,21 +6,23 @@ API documentation for the Rust crates.
 
 ## Workspace
 
-All crates live in one Cargo workspace (versioned together, MPL-2.0 licensed):
+These crates share the workspace version and MPL-2.0 licence. The Python wheel builds separately.
 
 | Crate | Path | Rustdoc | Description |
 |-------|------|---------|-------------|
-| `ifc-lite-core` | `rust/core` | [docs.rs](https://docs.rs/ifc-lite-core) | High-performance IFC/STEP parser for building data |
+| `ifc-lite-core` | `rust/core` | [docs.rs](https://docs.rs/ifc-lite-core) | IFC/STEP parser for building data |
+| `ifc-lite-clash` | `rust/clash` | [docs.rs](https://docs.rs/ifc-lite-clash) | Geometry kernel for IFC clash detection |
 | `ifc-lite-geometry` | `rust/geometry` | [docs.rs](https://docs.rs/ifc-lite-geometry) | Geometry processing and mesh generation for IFC models |
 | `ifc-lite-processing` | `rust/processing` | [docs.rs](https://docs.rs/ifc-lite-processing) | Shared IFC processing pipeline and types used by server and FFI |
-| `ifc-lite-export` | `rust/export` | local `cargo doc` | Domain-format exporters (HBJSON, OBJ, glTF/GLB, CSV, JSON, JSON-LD, STEP/IFC, IFC5/IFCX, Merged, Parquet/.bos) |
-| `ifc-lite-clash` | `rust/clash` | [docs.rs](https://docs.rs/ifc-lite-clash) | High-performance geometry kernel for IFC clash detection |
-| `ifc-lite-ffi` | `rust/ffi` | [docs.rs](https://docs.rs/ifc-lite-ffi) | C FFI bindings: native cdylib for in-process IFC parsing |
-| `ifc-lite-wasm` | `rust/wasm-bindings` | [docs.rs](https://docs.rs/ifc-lite-wasm) | WebAssembly bindings for IFC-Lite |
 | `ifc-lite-landxml` | `rust/landxml` | [docs.rs](https://docs.rs/ifc-lite-landxml) | Bounded pull-parser ingestion for LandXML terrain sources |
+| `ifc-lite-export` | `rust/export` | [docs.rs](https://docs.rs/ifc-lite-export) | Domain-format exporters (HBJSON, OBJ, glTF/GLB, CSV, JSON, JSON-LD, STEP/IFC, IFC5/IFCX, Merged, Parquet/.bos) |
+| `ifc-lite-ffi` | `rust/ffi` | [docs.rs](https://docs.rs/ifc-lite-ffi) | C FFI bindings: native cdylib for in-process IFC parsing |
+| `ifc-lite-ifcx-kernel` | `rust/ifcx-kernel` | [docs.rs](https://docs.rs/ifc-lite-ifcx-kernel) | IFCX parametric solid evaluation (`ifcx-param` + boolean kernel) |
+| `ifc-lite-city-model` | `rust/city-model` | [docs.rs](https://docs.rs/ifc-lite-city-model) | CityJSON, CityGML, and height-grid ingestion into bounded intermediate geometry |
+| `ifc-lite-wasm` | `rust/wasm-bindings` | [docs.rs](https://docs.rs/ifc-lite-wasm) | WebAssembly bindings for IFC-Lite |
 | `ifc-lite-geometry-runtime` | `rust/geometry-runtime` | [docs.rs](https://docs.rs/ifc-lite-geometry-runtime) | Explicit isolated native geometry worker client (opt-in, source-only) |
 
-The crates above are the ones `pnpm release:crates` publishes (`scripts/lib/crates-io.mjs`). The workspace also holds `apps/server` (`ifc-lite-server`) and crates that are not published to crates.io: `ifc-lite-cache`, `ifc-lite-diff`, `ifc-lite-diff-wasm`, `ifc-lite-rhino-wasm`, `ifc-lite-git`, `ifc-lite-cloud-import`, `ifc-lite-imported-geometry`, `ifc-lite-retained-native` and `ifc-lite-testkit`.
+The 11 crates above are the ones `pnpm release:crates` publishes (`scripts/lib/crates-io.mjs`). The workspace also holds `apps/server` (`ifc-lite-server`) and crates that are not published to crates.io: `ifc-lite-cache`, `ifc-lite-context`, `ifc-lite-solar`, `ifc-lite-diff`, `ifc-lite-diff-wasm`, `ifc-lite-rhino-wasm`, `ifc-lite-geoparquet-wasm`, `ifc-lite-semantic-wasm`, `ifc-lite-render-optics-wasm`, `ifc-lite-git`, `ifc-lite-cloud-import`, `ifc-lite-imported-geometry`, `ifc-lite-retained-native` and `ifc-lite-testkit`.
 
 The Python bindings (`rust/python`, PyPI package `ifclite-geom`) are excluded from the workspace and documented on the [Python API page](python.md).
 
@@ -1864,6 +1866,7 @@ opening-perf-trace = [...] # opt-in route-work diagnostic
 
 `--no-default-features --features core,tools,appearance,console_error_panic_hook` builds the geometry-core bundle (`@ifc-lite/wasm/core`):
 parsing, mesh streaming, styles, appearance tools, and 2D/grid/alignment helpers.
+For JavaScript and TypeScript use the default `@ifc-lite/wasm` entry point.
 Rust consumers using `default-features = false` keep the geometry, appearance, and authoring APIs, including `MeshCollection`.
 The default shipped package builds `pkg/` (`--no-default-features --features core,console_error_panic_hook`) plus the lazy secondary `pkg-extras/` (`--no-default-features --features extras,console_error_panic_hook`).
 

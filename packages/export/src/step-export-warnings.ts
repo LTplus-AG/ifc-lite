@@ -125,7 +125,7 @@ const ROUTINE_STYLE_EMPTY_SLOT: ReadonlyMap<string, number> = new Map([
  * already holds (no extra record reads or graph walks): deleted, unlinked
  * decomposition, readable geometry-excluded, or readable hidden/excluded root.
  */
-function isIntentionallyOmitted(pass: ExportPass, id: number): boolean {
+function isIntentionallyOmitted(pass: ExportPass, id: number, deltaOnly: boolean): boolean {
   if (pass.enums.boundaries.leftOut(id)) return false;
   if (pass.effective.isDeleted(id)) return true;
   if (pass.skipRelationshipIds.has(id) && isDecompositionRelation(pass, id)) return true;
@@ -133,7 +133,7 @@ function isIntentionallyOmitted(pass: ExportPass, id: number): boolean {
   if (!ref) return false;
   const isOverlay = pass.effective.isOverlayCreated(id);
   if (!isOverlay && !pass.isReadableSourceRef(ref)) return false;
-  if (pass.isGeometryExcluded(id, ref.type) && (isOverlay || !pass.deltaOnly)) return true;
+  if (pass.isGeometryExcluded(id, ref.type) && (isOverlay || !deltaOnly)) return true;
   return pass.hiddenProductIds?.has(id) === true;
 }
 
@@ -184,6 +184,7 @@ export function isRoutineWithheld(
   line: string,
   filtered: WithheldFilter,
   isExcluded: (id: number) => boolean,
+  deltaOnly = false,
 ): boolean {
   if (filtered.reason !== 'empty-list' || filtered.excludedIds.length === 0) return false;
   if (filtered.entityType !== entityType) return false;
@@ -196,7 +197,7 @@ export function isRoutineWithheld(
     const parentType = parentMatch ? pass.effective.typeOf(Number(parentMatch[1])) : undefined;
     if (parentType === undefined || MANDATORY_AGGREGATION_PARENTS.has(parentType)) return false;
   }
-  return filtered.excludedIds.every((id) => isIntentionallyOmitted(pass, id));
+  return filtered.excludedIds.every((id) => isIntentionallyOmitted(pass, id, deltaOnly));
 }
 
 /** Positive-list routine-cleanup predicate for visibility-filtered `MergedExporter` styles (O(1), no walk). */

@@ -280,7 +280,7 @@ export function* writeSourceEntityLines(
         if (filtered.kind === 'withheld') {
           pass.withheldRecordIds.add(expressId);
           pass.enums.boundaries.noteWithheldReferrer(expressId);
-          const routine = isRoutineWithheld(pass, effectiveRelType, 'rel', nextEntityText, filtered, isOmittedFromOutput);
+          const routine = isRoutineWithheld(pass, effectiveRelType, 'rel', nextEntityText, filtered, isOmittedFromOutput, options.deltaOnly === true);
           warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), ctx.relationshipWithheldWarning(expressId, displayRelType, routine));
           continue;
         }
@@ -290,7 +290,7 @@ export function* writeSourceEntityLines(
         if (filtered.kind === 'withheld') {
           pass.withheldRecordIds.add(expressId);
           pass.enums.boundaries.noteWithheldReferrer(expressId);
-          const routine = isRoutineWithheld(pass, effectiveRelType, 'style', nextEntityText, filtered, isOmittedFromOutput);
+          const routine = isRoutineWithheld(pass, effectiveRelType, 'style', nextEntityText, filtered, isOmittedFromOutput, options.deltaOnly === true);
           warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), styleEntityWithheldWarning(expressId, displayRelType, routine));
           continue;
         }

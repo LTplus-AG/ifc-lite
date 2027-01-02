@@ -235,7 +235,7 @@ export function* writeOverlayCreatedEntities(
       if (filtered.kind === 'withheld') {
         pass.withheldRecordIds.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        const routine = isRoutineWithheld(pass, upperType, 'rel', line, filtered, isOmittedFromOutput);
+        const routine = isRoutineWithheld(pass, upperType, 'rel', line, filtered, isOmittedFromOutput, options.deltaOnly === true);
         warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType, routine));
         continue;
       }
@@ -249,7 +249,7 @@ export function* writeOverlayCreatedEntities(
       if (filtered.kind === 'withheld') {
         pass.withheldRecordIds.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        const routine = isRoutineWithheld(pass, upperType, 'style', line, filtered, isOmittedFromOutput);
+        const routine = isRoutineWithheld(pass, upperType, 'style', line, filtered, isOmittedFromOutput, options.deltaOnly === true);
         warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType, routine));
         continue;
       }

@@ -279,6 +279,27 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
     const shortDetails = assertDetailsAlign(shortRes.stats.warnings, shortRes.stats.warningDetails);
     expect(shortDetails.some((d) => d.code === 'quantityNegativeRefused' && !('routine' in d))).toBe(true);
     expect(shortCalls).toEqual([shortDetails]);
+
+    // Delta save with includeGeometry: false and an overlay-created, geometry-excluded polyline:
+    // layer #201 naming the created polyline #200 is routine: true, while layer #202 naming an
+    // unreadable source polyline #22 stays a real loss (no routine).
+    const { store: dStore, view: dView } = await parseStore(['#22=IFCPOLYLINE((#10,#11));']);
+    const ref22 = dStore.entityIndex.byId.get(22);
+    expect(ref22).toBeDefined();
+    const dBadById = new Map(dStore.entityIndex.byId);
+    dBadById.set(22, { ...ref22!, byteOffset: dStore.source.byteLength + 100, byteLength: 10 });
+    const dBrokenStore = { ...dStore, entityIndex: { ...dStore.entityIndex, byId: dBadById } } as IfcDataStore;
+    dView.createEntity('IfcPolyline', [['#10', '#11']], { expressId: 200 });
+    dView.createEntity('IfcPresentationLayerAssignment', ['OverlayLayer', null, ['#200'], null], { expressId: 201 });
+    dView.createEntity('IfcPresentationLayerAssignment', ['UnreadableLayer', null, ['#22'], null], { expressId: 202 });
+    const deltaGeom = new StepExporter(dBrokenStore, dView).export({ deltaOnly: true, includeGeometry: false });
+    const deltaGeomDetails = assertDetailsAlign(deltaGeom.stats.warnings, deltaGeom.stats.warningDetails);
+    const layer201 = deltaGeomDetails.find((d) => d.code === 'styleWithheld' && d.params?.id === 201);
+    const layer202 = deltaGeomDetails.find((d) => d.code === 'styleWithheld' && d.params?.id === 202);
+    expect(layer201).toBeDefined();
+    expect(layer201!.routine).toBe(true);
+    expect(layer202).toBeDefined();
+    expect('routine' in layer202!).toBe(false);
   });
 
   it('marks routine: true only on positive-list empty lists, never on retained-endpoint connectors, unreadable records, or mixed causes', async () => {

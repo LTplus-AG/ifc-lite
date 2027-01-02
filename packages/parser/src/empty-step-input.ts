@@ -4,7 +4,8 @@
 
 import { isSpaceByte } from './step-lexing.js';
 import { IfcInputError } from './ifc-input-error.js';
-import { inspectStepEnvelope, inspectStepEnvelopeSource, type StepEnvelope } from './step-envelope.js';
+import { inspectStepEnvelope, type StepEnvelope } from './step-envelope.js';
+import { inspectStepEnvelopeSource } from './step-envelope-source.js';
 import { isSourceBytes, type IfcSourceBytes } from './source-bytes-contract.js';
 
 const PREFIX_CHUNK_BYTES = 64 * 1024;

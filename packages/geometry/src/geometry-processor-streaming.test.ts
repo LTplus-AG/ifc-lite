@@ -292,10 +292,10 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     wasmMocks.buildPrePassOnce.mockReturnValue({
       jobs: Uint32Array.of(20, 0, 1), totalJobs: 1, unitScale: 1, unitRefused: false, buildingRotation: 0.75,
       projectUnits: {
+        jobIds: Uint32Array.of(20),
+        jobClasses: Uint32Array.of(1),
         lengthScales: Float64Array.of(1.0, Number.NaN),
-        planeAngleToRadians: Float64Array.of(1.0, 1.0),
-        nonDefaultProductIds: Uint32Array.of(20),
-        nonDefaultClassIndices: Uint32Array.of(1),
+        planeAngles: Float64Array.of(1.0, 1.0),
       },
       rtcOffset: new Float64Array(3), needsShift: false,
     });
@@ -313,6 +313,7 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
         }
         expect(events).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
       }
+      expect(wasmMocks.processGeometryBatch).not.toHaveBeenCalled();
       expect(frames[0]).toMatchObject({ buildingRotation: 0.75 });
       expect(frames[1]).toEqual(frames[0]);
     } finally {

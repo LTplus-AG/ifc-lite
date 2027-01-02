@@ -17,6 +17,7 @@
  */
 
 import { useMemo } from 'react';
+import { useTranslation } from '@/i18n';
 import { ACCEPTED_AMBIGUOUS_REASON, SUCCESSOR_REASON_PREFIX } from '@ifc-lite/diff';
 import { featureRefusal } from '@/lib/feature-refusals';
 import { useViewerStore } from '@/store';
@@ -39,6 +40,7 @@ export function useCompareSuggestions(
   accept: (decision: SuggestionDecision) => void;
   reject: (decision: SuggestionDecision) => void;
 } {
+  const { revision } = useTranslation();
   const acceptedAll = useViewerStore((s) => s.compareAcceptedIdentity);
   const rejectedAll = useViewerStore((s) => s.compareRejectedClaims);
   const pair = result ?? NO_PAIR;
@@ -61,9 +63,9 @@ export function useCompareSuggestions(
           )
         : [],
     // `nameOf` is a fresh closure per render over the same `models`; the rows
-    // only change with the result or a decision.
+    // change with the result, a decision or the active translations.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [result, decisions],
+    [result, decisions, revision],
   );
 
   const kindAndReason = (d: SuggestionDecision): { kind: 'successor' | 'ambiguous'; reason: string } =>

@@ -152,7 +152,7 @@ export function CompareSuggestions({
               variant="ghost"
               type="button"
               onClick={() => onFocus(row)}
-              title={row.evidence}
+              title={row.evidenceNote ? `${row.evidence}. ${row.evidenceNote}` : row.evidence}
               className="flex h-auto w-full min-w-0 justify-start gap-2 rounded px-2 py-1 text-left text-xs font-normal hover:bg-muted hover:text-foreground"
             >
               <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ backgroundColor: rgbaCss(SUGGESTION_COLOR) }} />

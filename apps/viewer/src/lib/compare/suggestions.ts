@@ -32,6 +32,7 @@ import type {
   SuccessorClaim,
   SuccessorConfidence,
 } from '@ifc-lite/diff';
+import { resolve as t } from '@/i18n/registry';
 import type { CompareRef } from './buildFingerprints.js';
 import { claimSignature } from './acceptedIdentity.js';
 import { isRetiringMatch, MATCH_KIND_LABEL } from './contentMatches.js';
@@ -60,6 +61,7 @@ export interface SuggestionRow {
   /** The kind's label plus the numbers it rests on, e.g.
    *  `Replaced · footprint 0.81 · 0.02 m · agrees on Pset_WallCommon`. */
   evidence: string;
+  evidenceNote?: string;
   ifcType: string;
   name: string;
   /** Present when a class changed on the way (successor or split/merge). */
@@ -96,12 +98,16 @@ export function successorEvidence(claim: SuccessorClaim<unknown>): string {
   return parts.join(' · ');
 }
 
-/** `Split into 3 · verified · Δvol −1.2%` / `Merged from 2 · extent`. */
+/** `Split into 3 · volumes match · Δvol −1.2%` */
 export function splitMergeEvidence(claim: SplitMergeClaim<unknown>): string {
+  const count = claim.pieces.length;
   const head = claim.kind === 'split'
-    ? `Split into ${claim.pieces.length}`
-    : `Merged from ${claim.pieces.length}`;
-  const parts = [head, claim.confidence];
+    ? t('comparePanel.suggestions.splitInto', { count })
+    : t('comparePanel.suggestions.mergedFrom', { count });
+  const evidence = claim.confidence === 'extent' ? t('comparePanel.suggestions.extent')
+    : claim.confidence === 'displaced' ? t('comparePanel.suggestions.movedVolumes')
+    : t('comparePanel.suggestions.volumesMatch');
+  const parts = [head, evidence];
   if (claim.volumeResidual !== undefined) {
     const pct = claim.volumeResidual * 100;
     const sign = pct < 0 ? '−' : pct > 0 ? '+' : '';
@@ -186,6 +192,7 @@ export function suggestionRows(
       key: `suggest:${claim.kind}:${keysOf(bases)}>${keysOf(heads)}`,
       kind: claim.kind,
       evidence: splitMergeEvidence(claim),
+      evidenceNote: claim.confidence === 'extent' ? undefined : t('comparePanel.suggestions.volumeLimits'),
       ifcType: claim.whole.ifcType || 'IfcProduct',
       name: nameOf(claim.whole.ref),
       crossClass: !!claim.crossClass,

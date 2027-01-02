@@ -36,8 +36,8 @@ export type SplitMergeKind = 'split' | 'merge';
  *
  * - `verified` — the pieces sit inside the whole's own extent, every
  *   participant carried a {@link EntityFingerprint.volume}, and the volumes sum
- *   to the whole's within {@link DiffOptions.splitVolumeTolerance}. The only
- *   profile where the geometry was measured rather than bounded.
+ *   to the whole's within {@link DiffOptions.splitVolumeTolerance}. The viewer
+ *   calls this “volumes match”.
  * - `extent` — the pieces sit inside the whole's extent and their boxes cover
  *   it on all three axes, but a volume was MISSING somewhere (and never
  *   refuted). The weakest profile: an axis-aligned box cannot tell a genuine
@@ -48,6 +48,11 @@ export type SplitMergeKind = 'split' | 'merge';
  *   tolerance PLUS congruent sorted extents PLUS a pairing that is unique in
  *   both directions. Lower confidence than `verified` because position, the
  *   strongest single piece of evidence, is exactly what is absent.
+ *
+ * Both volume profiles require each piece to fit inside its own box. Each
+ * pair and the full group must fit inside the union of their axis-aligned
+ * boxes, within tolerance. These checks cannot establish that the solids
+ * cover the original shape without gaps or overlap.
  */
 export type SplitMergeConfidence = 'verified' | 'extent' | 'displaced';
 

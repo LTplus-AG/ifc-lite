@@ -142,6 +142,12 @@ export const pack22En = {
   'comparePanel.runControls.geometryUnavailableFull':
     'One model has no geometry fingerprints (loaded outside the WASM mesh path), so geometry changes can’t be detected. Data changes are still accurate — switch to the Data scope for reliable results.',
   // CompareSuggestions
+  'comparePanel.suggestions.splitInto': 'Split into {count}',
+  'comparePanel.suggestions.mergedFrom': 'Merged from {count}',
+  'comparePanel.suggestions.extent': 'extents match',
+  'comparePanel.suggestions.movedVolumes': 'moved, volumes match',
+  'comparePanel.suggestions.volumesMatch': 'volumes match',
+  'comparePanel.suggestions.volumeLimits': 'The volumes agree within tolerance. The boxes rule out some overlaps but cannot prove that the pieces cover the whole without gaps or overlaps.',
   'comparePanel.suggestions.classChangedTitle': 'The IFC class changed on the way',
   'comparePanel.suggestions.classChangedLabel': 'class changed',
   'comparePanel.suggestions.selectAllTitle': 'Select every suggested element in 3D',

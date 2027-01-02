@@ -55,6 +55,7 @@ pub mod class_families;
 #[doc(hidden)]
 pub mod class_normalization;
 pub mod split_types;
+mod split_box_volume;
 mod split_lanes;
 pub mod split_merge;
 pub mod successor;

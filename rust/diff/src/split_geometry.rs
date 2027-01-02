@@ -47,10 +47,10 @@ pub fn extent_coverage(whole: &EntityAabb, pieces: &[EntityAabb], pad: f64) -> b
     }
     true
 }
-fn box_volume(b: &EntityAabb) -> f64 {
+pub(super) fn box_volume(b: &EntityAabb) -> f64 {
     (b.max[0] - b.min[0]).max(0.0) * (b.max[1] - b.min[1]).max(0.0) * (b.max[2] - b.min[2]).max(0.0)
 }
-pub fn box_iou(a: &EntityAabb, b: &EntityAabb) -> f64 {
+pub(super) fn box_intersection(a: &EntityAabb, b: &EntityAabb) -> f64 {
     let mut intersection = 1.0;
     for axis in 0..3 {
         let lo = a.min[axis].max(b.min[axis]);
@@ -58,6 +58,10 @@ pub fn box_iou(a: &EntityAabb, b: &EntityAabb) -> f64 {
         if hi <= lo { return 0.0; }
         intersection *= hi - lo;
     }
+    intersection
+}
+pub(crate) fn box_iou(a: &EntityAabb, b: &EntityAabb) -> f64 {
+    let intersection = box_intersection(a, b);
     let union = box_volume(a) + box_volume(b) - intersection;
     if union > 0.0 { intersection / union } else { 0.0 }
 }

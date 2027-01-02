@@ -6,6 +6,7 @@ use crate::split_types::*;
 use crate::split_geometry::*;
 use crate::split_grid::{BoxGrid, cluster_by_proximity};
 use crate::split_evidence::*;
+use crate::split_box_volume::volumes_fit;
 fn bbox<R>(entity: &EntityFingerprint<R>) -> &EntityAabb {
     entity.aabb.as_ref().expect("split candidate has a usable box")
 }
@@ -35,6 +36,7 @@ pub(crate) fn in_place<'a, R>(wholes: &[&'a EntityFingerprint<R>], pieces: &[&'a
             if final_verdict.kind != VolumeKind::Confirmed { continue; }
         }
         if final_verdict.kind == VolumeKind::Confirmed {
+            if !volumes_fit(&kept, settings.volume_tolerance) { continue; }
             claims.push(claim_of(kind, SplitConfidence::Verified, whole, kept,
                 Some((final_verdict.whole_volume.unwrap(), final_verdict.pieces_volume.unwrap(), final_verdict.residual.unwrap())), excluded));
         } else {
@@ -56,6 +58,7 @@ pub(crate) fn displaced<'a, R>(wholes: &[&'a EntityFingerprint<R>], pieces: &[&'
         if component.len() < 2 || component.len() as f64 > settings.max_pieces { continue; }
         let members: Vec<_> = component.iter().map(|&i| pieces[i]).collect();
         let Some(volumes) = members.iter().map(|m| usable_volume(m.volume)).collect::<Option<Vec<_>>>() else { continue; };
+        if !volumes_fit(&members, settings.volume_tolerance) { continue; }
         let volume = volumes.iter().fold(0.0, |sum, v| sum + v);
         let cluster_box = box_union(&members.iter().map(|p| bbox(p).clone()).collect::<Vec<_>>());
         let extents = sorted_extents(&cluster_box);

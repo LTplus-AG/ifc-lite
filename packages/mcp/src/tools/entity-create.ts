@@ -101,37 +101,25 @@ function createEffectiveLookup(m: ReturnType<typeof resolveModel>): EffectiveEnt
 export const entityCreate: Tool = {
   name: 'entity_create', title: 'Create entity', annotations: EDIT,
   description:
-    'Create a new IFC entity with raw positional attributes. Returns the new expressId. ' +
-    'Entity classes and positional attributes are validated against the model\'s active IFC schema before writing: ' +
-    'unknown or abstract classes, surplus or missing mandatory attributes, non-positive lengths/radii, wrong list shapes, ' +
-    'and unresolved or wrong-type "#N" references are refused with INVALID_INPUT. ' +
-    'STEP enum values MUST use dot-wrapped syntax (e.g. ".DIFFERENCE.", ".AREA.", ".NOTDEFINED.") — ' +
-    'plain strings like "DIFFERENCE" or "AREA" are refused because STEP writes them as quoted text. ' +
-    'Entity references use "#N" pointing to an existing or staged entity of a compatible type; null or "$" omits an optional attribute. ' +
-    'Typed SELECT values accept {"typed":{"type":"IfcLengthMeasure","value":2}}, ["IfcLengthMeasure",2], or "IFCLENGTHMEASURE(2.)". ' +
-    'Optional `global_id` sets the GlobalId of an IfcRoot subtype (attribute 0); it must be a valid ' +
-    '22-character IFC GUID not already used in the model.',
+    'Create an IFC entity with schema-validated positional attributes; returns expressId. ' +
+    'Enums must be dot-wrapped (".DIFFERENCE.", ".AREA."); refs use "#N"; null/"$" omits optionals. ' +
+    'Optional `global_id` sets a unique 22-char IFC GUID at slot 0 (IfcRoot only).',
   scope: 'mutate',
   inputSchema: {
     type: 'object',
     properties: {
       model_id: { type: 'string' },
-      type: { type: 'string', description: 'Concrete IFC entity name in the model schema, e.g. IfcWall or IfcBooleanResult.' },
+      type: { type: 'string', description: 'IFC entity name, e.g. IfcWall.' },
       attributes: {
         type: 'array',
-        description:
-          'Positional STEP attributes in schema order: strings, numbers, booleans, null/"$" (optional slots only), "*" (derived), ' +
-          'dot-wrapped STEP enums (e.g. ".AREA.", ".DIFFERENCE.", NOT "AREA" or "DIFFERENCE"), ' +
-          'existing/staged typed entity refs ("#42"), typed SELECT values, or lists matching the attribute schema.',
+        description: 'Positional STEP attributes (literals, dot-wrapped enums, "#42" refs, null/"$", "*", typed SELECTs).',
         items: {},
       },
       global_id: {
         type: 'string',
         minLength: 22,
         maxLength: 22,
-        description:
-          'GlobalId for the new entity (IfcRoot subtypes only), written to attribute 0. ' +
-          'A 22-character IFC GUID; refused if invalid or already used in the model.',
+        description: 'Unique 22-char IFC GlobalId for attribute 0 (IfcRoot only).',
       },
     },
     required: ['type'],

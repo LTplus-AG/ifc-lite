@@ -415,7 +415,7 @@ ifc-lite query model.ifc --type IfcWall --limit 10 --offset 20
 | `--all` | Include all data (properties, quantities, materials, etc.) |
 | `--count` | Return count instead of entities |
 | `--sum` / `--avg` / `--min` / `--max <Qty>` | Aggregate a quantity across matches |
-| `--group-by <key>` | Group results (e.g. `material`) |
+| `--group-by <key>` | Group results (`type`, `storey`, `material`, or `PsetName.PropName`; duplicate or unnamed storeys keep separate `#id` labels) |
 | `--unique <prop>` | List distinct values of a property |
 | `--quantity-names` | List quantity names present on a type (requires `--type`) |
 | `--property-names` | List property names present on a type (requires `--type`) |

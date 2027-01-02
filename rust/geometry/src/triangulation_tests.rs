@@ -646,3 +646,251 @@ fn vertical_face_projects_its_hole_in_the_outer_frame_13373() {
     }
     assert_eq!(area, 20.0);
 }
+
+#[test]
+fn axis_earcut_keeps_winding_far_from_origin() {
+    // Clockwise pentagon, twice signed area = -6 (or -600 at 10x / 20 mm wide).
+    const BASE: [(f64, f64); 5] = [(1.0, 2.0), (2.0, 3.0), (3.0, 2.0), (3.0, 1.0), (1.0, 1.0)];
+    let cases = [
+        ("origin", 0.0, 0.0, 1.0),
+        ("2^28", (1u64 << 28) as f64, (1u64 << 28) as f64, 1.0),
+        ("2^29", (1u64 << 29) as f64, (1u64 << 29) as f64, 1.0),
+        ("mm_20mm", 2_600_000_000.0, 1_200_000_000.0, 10.0),
+    ];
+
+    for (label, dx, dy, scale) in cases {
+        for cw in [true, false] {
+            let mut pts2: Vec<(f64, f64)> = BASE
+                .iter()
+                .map(|&(x, y)| (dx + x * scale, dy + y * scale))
+                .collect();
+            if !cw {
+                pts2.reverse();
+            }
+            for (axis_name, axis) in [("XY", 0), ("XZ", 1), ("YZ", 2)] {
+                let ring: Vec<Point3<f64>> = pts2
+                    .iter()
+                    .map(|&(u, v)| match axis {
+                        0 => Point3::new(u, v, 0.0),
+                        1 => Point3::new(u, 0.0, v),
+                        _ => Point3::new(0.0, u, v),
+                    })
+                    .collect();
+                let anchored: Vector3<f64> = ring[1..]
+                    .windows(2)
+                    .map(|w| (w[0] - ring[0]).cross(&(w[1] - ring[0])))
+                    .sum();
+                let expected_area2 = 6.0 * scale * scale;
+                assert!(
+                    (anchored.norm() - expected_area2).abs() < 1e-6,
+                    "{label} cw={cw} {axis_name}: unexpected ring area {}",
+                    anchored.norm()
+                );
+                let normal = calculate_polygon_normal(&ring);
+                assert!(
+                    normal.dot(&anchored) > 0.0,
+                    "{label} cw={cw} {axis_name}: normal opposes ring"
+                );
+
+                let axis_idx = axis_earcut(&ring, &normal).expect("axis_earcut");
+                let planar_idx: Vec<usize> = triangulate_planar_face(&ring, &[])
+                    .expect("triangulate_planar_face")
+                    .into_iter()
+                    .map(|i| i as usize)
+                    .collect();
+                for (entry, idx) in [("axis_earcut", axis_idx), ("triangulate_planar_face", planar_idx)] {
+                    assert_eq!(idx.len(), 9, "{entry} {label} cw={cw} {axis_name}");
+                    let mut sum = Vector3::zeros();
+                    for t in idx.chunks_exact(3) {
+                        let cross = (ring[t[1]] - ring[t[0]]).cross(&(ring[t[2]] - ring[t[0]]));
+                        assert!(
+                            cross.dot(&anchored) > 0.0,
+                            "{entry} {label} cw={cw} {axis_name}: triangle {t:?} flipped (cross={cross:?}, anchored={anchored:?})"
+                        );
+                        sum += cross;
+                    }
+                    assert!(
+                        (sum - anchored).norm() < 1e-6,
+                        "{entry} {label} cw={cw} {axis_name}: area sum mismatch"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn axis_earcut_keeps_winding_with_far_first_corner_and_random_rings() {
+    let far = (1u64 << 28) as f64;
+    let cw_2d = [
+        [-far, -far],
+        [0.0, 0.0],
+        [-0.25, 1.5],
+        [5.0, 3.0],
+        [2.0, 1.999999940395355224609375],
+    ];
+    let ccw_2d = [cw_2d[0], cw_2d[4], cw_2d[3], cw_2d[2], cw_2d[1]];
+
+    let lift = |axis_name: &str, pts: &[[f64; 2]]| -> (Vec<Point3<f64>>, usize, usize) {
+        match axis_name {
+            "XY" => (pts.iter().map(|p| Point3::new(p[0], p[1], 0.0)).collect(), 0, 1),
+            "XZ" => (pts.iter().map(|p| Point3::new(p[0], 0.0, p[1])).collect(), 0, 2),
+            "YZ" => (pts.iter().map(|p| Point3::new(0.0, p[0], p[1])).collect(), 1, 2),
+            _ => unreachable!(),
+        }
+    };
+
+    for (cw, ring_2d) in [(true, &cw_2d[..]), (false, &ccw_2d[..])] {
+        let expected_sign = if cw { -1.0 } else { 1.0 };
+        for axis_name in ["XY", "XZ", "YZ"] {
+            let (ring, a, b) = lift(axis_name, ring_2d);
+            let normal = calculate_polygon_normal(&ring);
+            let axis_idx = axis_earcut(&ring, &normal).expect("axis_earcut");
+            let planar_idx: Vec<usize> = triangulate_planar_face(&ring, &[])
+                .expect("triangulate_planar_face")
+                .into_iter()
+                .map(|i| i as usize)
+                .collect();
+            for (entry, idx) in [("axis_earcut", axis_idx), ("triangulate_planar_face", planar_idx)] {
+                assert_eq!(idx.len(), 9, "far-first {entry} cw={cw} {axis_name}");
+                for t in idx.chunks_exact(3) {
+                    let o = geometry_predicates::orient2d(
+                        [ring[t[0]][a], ring[t[0]][b]],
+                        [ring[t[1]][a], ring[t[1]][b]],
+                        [ring[t[2]][a], ring[t[2]][b]],
+                    );
+                    assert!(
+                        o * expected_sign > 0.0,
+                        "far-first {entry} cw={cw} {axis_name}: triangle {t:?} flipped (orient2d={o})"
+                    );
+                }
+            }
+        }
+    }
+
+    // Deterministic random star-shaped integer rings (near zero, shifted by 2^29,
+    // and with a far first corner at -(2^27, 2^27)) verified against exact i128 twice-area.
+    const DIRS: [(i64, i64); 16] = [
+        (-1, -1), (-1, -2), (0, -1), (1, -2),
+        (1, -1), (2, -1), (1, 0), (2, 1),
+        (1, 1), (1, 2), (0, 1), (-1, 2),
+        (-1, 1), (-2, 1), (-1, 0), (-2, -1),
+    ];
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next_u64 = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        state
+    };
+
+    for trial in 0..60usize {
+        let k = 5 + (next_u64() % 8) as usize;
+        let mut pool: Vec<usize> = (1..16).collect();
+        let mut picked = Vec::with_capacity(k);
+        picked.push(0);
+        for _ in 1..k {
+            let idx = (next_u64() % (pool.len() as u64)) as usize;
+            picked.push(pool.remove(idx));
+        }
+        picked.sort_unstable();
+
+        let mut pts_i: Vec<(i64, i64)> = picked
+            .iter()
+            .map(|&di| {
+                let r = 1 + (next_u64() % 20) as i64;
+                (DIRS[di].0 * r, DIRS[di].1 * r)
+            })
+            .collect();
+        let shift = match trial % 3 {
+            0 => (0_i64, 0_i64),
+            1 => (1_i64 << 29, 1_i64 << 29),
+            _ => {
+                pts_i[0] = (-(1_i64 << 27), -(1_i64 << 27));
+                (0_i64, 0_i64)
+            }
+        };
+        for p in &mut pts_i {
+            p.0 += shift.0;
+            p.1 += shift.1;
+        }
+
+        for cw in [false, true] {
+            let ordered: Vec<(i64, i64)> = if cw {
+                std::iter::once(pts_i[0])
+                    .chain(pts_i[1..].iter().rev().copied())
+                    .collect()
+            } else {
+                pts_i.clone()
+            };
+            let n = ordered.len();
+            let exact_area2: i128 = (0..n)
+                .map(|i| {
+                    let (ax, ay) = ordered[i];
+                    let (bx, by) = ordered[(i + 1) % n];
+                    (ax as i128) * (by as i128) - (bx as i128) * (ay as i128)
+                })
+                .sum();
+            assert_ne!(exact_area2, 0, "trial={trial} cw={cw}: degenerate ring");
+            let expected_sign = if exact_area2 > 0 { 1.0 } else { -1.0 };
+
+            let ring_2d: Vec<[f64; 2]> = ordered.iter().map(|&(x, y)| [x as f64, y as f64]).collect();
+            let axis_name = ["XY", "XZ", "YZ"][trial % 3];
+            let (ring, a, b) = lift(axis_name, &ring_2d);
+            let normal = calculate_polygon_normal(&ring);
+            let idx = axis_earcut(&ring, &normal).expect("axis_earcut");
+            assert!(
+                idx.len() >= 3 && idx.len().is_multiple_of(3),
+                "trial={trial} cw={cw} {axis_name}: bad index count {}",
+                idx.len()
+            );
+            let mut strict_count = 0usize;
+            for t in idx.chunks_exact(3) {
+                let o = geometry_predicates::orient2d(
+                    [ring[t[0]][a], ring[t[0]][b]],
+                    [ring[t[1]][a], ring[t[1]][b]],
+                    [ring[t[2]][a], ring[t[2]][b]],
+                );
+                assert!(
+                    o * expected_sign >= 0.0,
+                    "trial={trial} cw={cw} {axis_name}: triangle {t:?} flipped (orient2d={o}, exact={exact_area2})"
+                );
+                if o * expected_sign > 0.0 {
+                    strict_count += 1;
+                }
+            }
+            assert!(strict_count > 0, "trial={trial} cw={cw} {axis_name}: all zero-area");
+        }
+    }
+}
+
+#[test]
+fn axis_earcut_extreme_aspect_pentagon_matches_main_ccw() {
+    // Coordinates around 2^1000 in X and 2^-122 in Y lie outside [1e-140, 1e140].
+    // Power-of-2 scaling would round Y into MIN_POSITIVE and invert the pentagon;
+    // returning main's sum keeps every triangle counter-clockwise.
+    let sx = 2.0_f64.powi(1000);
+    let sy = 2.0_f64.powi(-175);
+    let base_y = (1u64 << 53) as f64;
+    let ring: Vec<Point3<f64>> = [
+        (1.0, 0.0),
+        (0.0, -1.0),
+        (49.0 / 16.0, 2.0),
+        (9.0, 8.0),
+        (79.0 / 16.0, 4.0),
+    ]
+    .into_iter()
+    .map(|(a, b)| Point3::new(a * sx, (base_y + b) * sy, 0.0))
+    .collect();
+
+    let idx = axis_earcut(&ring, &Vector3::z()).expect("axis_earcut");
+    assert_eq!(idx.len(), 9, "5-corner pentagon must emit 3 triangles");
+    for t in idx.chunks_exact(3) {
+        let (p0, p1, p2) = (ring[t[0]], ring[t[1]], ring[t[2]]);
+        let cross = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+        assert!(
+            cross > 0.0,
+            "extreme-aspect pentagon triangle {t:?} flipped clockwise (cross={cross:e})"
+        );
+    }
+}

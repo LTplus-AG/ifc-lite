@@ -7,7 +7,7 @@ import { resolveCrs, type CrsDatumShift, type CrsTransformer } from '@ifc-lite/g
 import { extractWktHorizontalCrs, extractWktSpatialMetadata } from '@ifc-lite/geo/wkt';
 import type { ProjectedCRS } from '@ifc-lite/parser';
 import { formatLocaleNumber, useTranslation } from '@/i18n';
-import { subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
+import { crsNetworkStarts, subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
 import { OPERATION_ACCURACY, SAMPLE_ERROR } from '@/lib/geo/datum-errors.generated';
 
 interface DatumNoticeSnapshot {
@@ -155,6 +155,11 @@ export function useDatumNoticeCode(
   crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> | undefined,
 ): number | undefined {
   return useDatumNotice(crs)?.code;
+}
+
+/** Re-render whenever `restartCrsNetwork()` resets the projection engine caches. */
+export function useCrsNetworkEpoch(): number {
+  return useSyncExternalStore(subscribeCrsNetworkStarts, crsNetworkStarts, crsNetworkStarts);
 }
 
 /** Show the verdict of the active engine, including a loaded grid or a WKT override. */

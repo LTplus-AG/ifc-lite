@@ -273,14 +273,15 @@ compound CRS (`extractWktHorizontalCrs`) and its declared extent
   CRS's catalogue area of use) and whose known error is at most 5 m,
   `georef fix` derives and writes the site position automatically with a
   warning. For datum-accuracy blockers (known error > 5 m, unknown accuracy,
-  missing downloadable or required grid, `grid-unavailable`, or unmapped
-  compound CRS), it withholds derived site coordinates by default; these can be
-  overridden with `--accept-approximate-datum` (`acceptApproximateDatum: true`
-  in the SDK) or resolved by `--allow-network` when a grid loads.
-  Non-overridable blockers — unsupported WKT axes, probe-availability failures,
-  plausibility failures (such as positions outside the effective CRS's area of
-  use), and permanently refused CRSs (`EPSG:2000`, `EPSG:9311`) — remain
-  blocking with either `--accept-approximate-datum` or `--allow-network`.
+  missing downloadable or required grid, `grid-unavailable`, unmapped
+  compound CRS, or an EPSG-only placement probe failure), it withholds derived
+  site coordinates by default; these can be overridden with
+  `--accept-approximate-datum` (`acceptApproximateDatum: true` in the SDK) or
+  resolved by `--allow-network` when a grid loads.
+  Non-overridable blockers — unsupported WKT axes, WKT probe-availability
+  failures, plausibility failures (such as positions outside the effective
+  CRS's area of use), and permanently refused CRSs (`EPSG:2000`, `EPSG:9311`) —
+  remain blocking with either `--accept-approximate-datum` or `--allow-network`.
 
   A warning about the offline comparison does not remove a projection from
   the renderer. For example, the New York survey-foot grid still uses the

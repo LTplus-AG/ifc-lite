@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { registerLocale, resolve, setLocale } from '@/i18n/registry.js';
+import { restartCrsNetwork } from '@/lib/geo/crs-network.js';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support.js';
 import { reprojectFromLatLon } from '@/lib/geo/reproject.js';
 import { useViewerStore } from '@/store';
@@ -480,5 +481,203 @@ describe('a picked position before writing the map conversion', () => {
       'grid-unavailable EPSG:7405 reports unknown accuracy',
     );
     assert.equal(ui.textContent?.includes('about 2 m off'), false);
+  });
+
+  it('honors mapZone precedence over a conflicting UTM zone in name, while valid WKT wins over mapZone', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    const meridian9E = { lat: 47, lon: 9, displayName: 'Meridian 9E' };
+    stubLocationApis(null, meridian9E);
+    const applyLabel = resolve('properties.locationMap.applyToEastingsNorthings');
+
+    const mapZoneCrs: ProjectedCRS = { ...EPSG_32632, name: 'WGS 84 / UTM zone 33N', mapZone: '32N' };
+    const appliedMapZone: PickedPosition[] = [];
+    const ui1 = render(
+      <LocationMap
+        mapConversion={CONVERSION}
+        projectedCRS={mapZoneCrs}
+        editable
+        startPicking
+        onApplyPosition={(pos) => appliedMapZone.push(pos)}
+      />,
+    );
+    await searchAndSelect(ui1, meridian9E.displayName, meridian9E);
+    await waitFor(() => findButtonByText(applyLabel)?.disabled === false, 'Apply enables for mapZone precedence');
+    click(findButtonByText(applyLabel)!);
+    const expectedMapZone = await reprojectFromLatLon({ lat: meridian9E.lat, lon: meridian9E.lon }, mapZoneCrs, 1);
+    assert.ok(expectedMapZone);
+    assert.equal(appliedMapZone.length, 1);
+    assert.equal(appliedMapZone[0].easting, 500_000);
+    assert.equal(appliedMapZone[0].easting, Math.round(expectedMapZone.easting * 1000) / 1000);
+    assert.equal(appliedMapZone[0].northing, Math.round(expectedMapZone.northing * 1000) / 1000);
+    cleanup();
+
+    const invalidWktCrs: ProjectedCRS = {
+      ...EPSG_32632,
+      wellKnownText: 'invalid-wkt',
+      name: 'WGS 84 / UTM zone 33N',
+      mapZone: '32N',
+    };
+    const appliedInvalidWkt: PickedPosition[] = [];
+    const ui2 = render(
+      <LocationMap
+        mapConversion={CONVERSION}
+        projectedCRS={invalidWktCrs}
+        editable
+        startPicking
+        onApplyPosition={(pos) => appliedInvalidWkt.push(pos)}
+      />,
+    );
+    await searchAndSelect(ui2, meridian9E.displayName, meridian9E);
+    await waitFor(() => findButtonByText(applyLabel)?.disabled === false, 'Apply enables for invalid WKT fallback');
+    click(findButtonByText(applyLabel)!);
+    assert.equal(appliedInvalidWkt.length, 1);
+    assert.equal(appliedInvalidWkt[0].easting, 500_000);
+    cleanup();
+
+    const utm33Wkt =
+      'PROJCRS["Custom UTM 33N",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",'
+      + 'ELLIPSOID["WGS 84",6378137,298.257223563]]],CONVERSION["tm",METHOD["Transverse Mercator"],'
+      + 'PARAMETER["Latitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433]],'
+      + 'PARAMETER["Longitude of natural origin",15,ANGLEUNIT["degree",0.0174532925199433]],'
+      + 'PARAMETER["Scale factor at natural origin",0.9996,SCALEUNIT["unity",1]],'
+      + 'PARAMETER["False easting",500000,LENGTHUNIT["metre",1]],'
+      + 'PARAMETER["False northing",0,LENGTHUNIT["metre",1]]],'
+      + 'CS[Cartesian,2],AXIS["E",east],AXIS["N",north],LENGTHUNIT["metre",1]]';
+    const wktCrs: ProjectedCRS = { ...EPSG_32632, name: 'Custom WKT', mapZone: '32N', wellKnownText: utm33Wkt };
+    const appliedWkt: PickedPosition[] = [];
+    const ui3 = render(
+      <LocationMap
+        mapConversion={CONVERSION}
+        projectedCRS={wktCrs}
+        editable
+        startPicking
+        onApplyPosition={(pos) => appliedWkt.push(pos)}
+      />,
+    );
+    await searchAndSelect(ui3, meridian9E.displayName, meridian9E);
+    await waitFor(() => findButtonByText(applyLabel)?.disabled === false, 'Apply enables for valid WKT without EPSG');
+    click(findButtonByText(applyLabel)!);
+    const expectedWkt = await reprojectFromLatLon({ lat: meridian9E.lat, lon: meridian9E.lon }, wktCrs, 1);
+    assert.ok(expectedWkt);
+    assert.equal(appliedWkt.length, 1);
+    assert.equal(appliedWkt[0].easting, Math.round(expectedWkt.easting * 1000) / 1000);
+    assert.equal(appliedWkt[0].northing, Math.round(expectedWkt.northing * 1000) / 1000);
+    assert.notEqual(appliedWkt[0].easting, 500_000, 'valid WKT wins over mapZone');
+  });
+
+  it('re-projects an active pin when restartCrsNetwork loads a previously missing grid', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    const zeroGrid = new Uint8Array(1032);
+    zeroGrid.set(Buffer.from(
+      'TU0AKgAAAAgAEAEAAAMAAAABAAIAAAEBAAMAAAABAAIAAAECAAMAAAACACAAIAEDAAMAAAABAAEAAAEGAAMAAAABAAEAAAERAAQAAAABAAAD6AEVAAMAAAABAAIAAAEWAAQAAAABAAAAAgEXAAQAAAABAAAAIAEcAAMAAAABAAEAAAExAAIAAAALAAAAzgFSAAMAAAAAAAAAAAFTAAMAAAACAAMAA4MOAAwAAAADAAAA2oSCAAwAAAAGAAAA8oevAAMAAAAIAAABIgAAAABnZW90aWZmLmpzAABAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAEAAAAAAAAEBLAAAAAAAAAAAAAAAAAAAAAQABAAAAAQgAAAAAARDm',
+      'base64',
+    ));
+    let allowGrid = false;
+    const previousLoaders = configureCrsLoaders({
+      gridFile: async () => (allowGrid ? zeroGrid.buffer.slice(0) : null),
+    });
+    try {
+      const amersfoort = { lat: 52.155, lon: 5.387, displayName: 'Amersfoort' };
+      stubLocationApis(ELEVATION_M, amersfoort);
+      const applied: PickedPosition[] = [];
+      const rdNewCrs: ProjectedCRS = { ...EPSG_32632, name: 'EPSG:28992' };
+      const ui = render(
+        <LocationMap
+          mapConversion={CONVERSION}
+          projectedCRS={rdNewCrs}
+          editable
+          startPicking
+          onApplyPosition={(pos) => applied.push(pos)}
+        />,
+      );
+      const warning = 'This position can be about 1 m off. Check it before saving.';
+      await waitFor(() => ui.textContent?.includes(warning) === true, 'initial grid miss shows RD New datum warning');
+
+      await searchAndSelect(ui, amersfoort.displayName, amersfoort);
+      const applyLabel = resolve('properties.locationMap.applyToEastingsNorthingsHeight');
+      await waitFor(() => findButtonByText(applyLabel)?.disabled === false, 'Apply enables with approximate coordinates');
+      assert.equal(ui.textContent?.includes(warning), true, 'warning stays visible before restart');
+
+      const approx = await reprojectFromLatLon({ lat: amersfoort.lat, lon: amersfoort.lon }, rdNewCrs, 1);
+      assert.ok(approx);
+      const approxRounded = {
+        easting: Math.round(approx.easting * 1000) / 1000,
+        northing: Math.round(approx.northing * 1000) / 1000,
+      };
+
+      allowGrid = true;
+      act(() => restartCrsNetwork());
+
+      await waitFor(
+        () => ui.querySelector('[role="alert"]') === null && findButtonByText(applyLabel)?.disabled === false,
+        'warning clears and Apply re-enables with post-restart exact grid coordinates',
+      );
+      click(findButtonByText(applyLabel)!);
+      assert.equal(applied.length, 1);
+
+      const exact = await reprojectFromLatLon({ lat: amersfoort.lat, lon: amersfoort.lon }, rdNewCrs, 1);
+      assert.ok(exact);
+      assert.deepEqual(applied[0], {
+        easting: Math.round(exact.easting * 1000) / 1000,
+        northing: Math.round(exact.northing * 1000) / 1000,
+        terrainHeight: ELEVATION_M,
+      });
+      assert.ok(
+        applied[0].easting !== approxRounded.easting || applied[0].northing !== approxRounded.northing,
+        'Apply saves post-restart exact grid coordinates rather than stale approximate coordinates',
+      );
+    } finally {
+      configureCrsLoaders(previousLoaders);
+    }
+  });
+
+  it('keeps the datum warning and approximate coordinates when restartCrsNetwork still cannot load the grid', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    let gridRequests = 0;
+    const previousLoaders = configureCrsLoaders({
+      gridFile: async () => {
+        gridRequests += 1;
+        return null;
+      },
+    });
+    try {
+      const amersfoort = { lat: 52.155, lon: 5.387, displayName: 'Amersfoort offline' };
+      stubLocationApis(null, amersfoort);
+      const applied: PickedPosition[] = [];
+      const rdNewCrs: ProjectedCRS = { ...EPSG_32632, name: 'EPSG:28992' };
+      const ui = render(
+        <LocationMap
+          mapConversion={CONVERSION}
+          projectedCRS={rdNewCrs}
+          editable
+          startPicking
+          onApplyPosition={(pos) => applied.push(pos)}
+        />,
+      );
+      const warning = 'This position can be about 1 m off. Check it before saving.';
+      await waitFor(() => ui.textContent?.includes(warning) === true, 'initial grid miss shows RD New datum warning');
+
+      await searchAndSelect(ui, amersfoort.displayName, amersfoort);
+      const applyLabel = resolve('properties.locationMap.applyToEastingsNorthings');
+      await waitFor(() => findButtonByText(applyLabel)?.disabled === false, 'Apply enables with approximate coordinates');
+
+      const requestsBeforeRestart = gridRequests;
+      act(() => restartCrsNetwork());
+
+      await waitFor(
+        () => gridRequests > requestsBeforeRestart && findButtonByText(applyLabel)?.disabled === false,
+        'failed restart re-queries the grid and re-enables Apply',
+      );
+      assert.equal(ui.textContent?.includes(warning), true, 'warning remains visible after failed restart');
+      click(findButtonByText(applyLabel)!);
+      assert.equal(applied.length, 1);
+
+      const approx = await reprojectFromLatLon({ lat: amersfoort.lat, lon: amersfoort.lon }, rdNewCrs, 1);
+      assert.ok(approx);
+      assert.equal(applied[0].easting, Math.round(approx.easting * 1000) / 1000);
+      assert.equal(applied[0].northing, Math.round(approx.northing * 1000) / 1000);
+    } finally {
+      configureCrsLoaders(previousLoaders);
+    }
   });
 });

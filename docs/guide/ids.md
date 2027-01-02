@@ -2,6 +2,15 @@
 
 IFClite supports **IDS (Information Delivery Specification)**, the buildingSMART standard for defining and validating information requirements in BIM models. The `@ifc-lite/ids` package implements IDS 1.0 with full facet and constraint support.
 
+### Which check tool to use
+
+| What you want to check | CLI command | Other surfaces |
+|---|---|---|
+| Check file structure (add `--express` for EXPRESS checks) | `ifc-lite validate model.ifc` ([CLI](cli.md#validate-structural-express-schema-validation)) | — |
+| Check IDS XML (for an `.idsz` archive, open it in IDS Studio and export `.ids` first) | `ifc-lite ids model.ifc rules.ids` ([CLI](cli.md#ids-ids-validation)) | Viewer **Data validation** & **IDS Studio** (this page) · `@ifc-lite/ids` TS API (below) · MCP `ids_validate` ([MCP](mcp.md)) · SDK `bim.ids.validateModel` / sandbox `bim.ids.validate` ([Scripting SDK](scripting-sdk.md)) |
+| Check your own JSON rule set (`.rules.json`) | `ifc-lite check model.ifc --rules file.rules.json` ([CLI](cli.md#check-rule-set-validation)) | Viewer **Data validation** · MCP `check_rules` |
+| Lint or audit an IDS document while authoring | Lint with `ifc-lite ids lint rules.ids` ([IDS Lint Rules](ids-lint/index.md)). Audit with `ifc-lite ids audit rules.ids`. | Viewer **IDS Studio** · `@ifc-lite/ids-authoring` · MCP `ids_lint` / `ids_audit` / `ids_apply_ops` · [Viewer Assistant](viewer-assistant.md#reviewed-ids-rule-and-report-drafts) |
+
 
 ## IDS Studio drafts
 

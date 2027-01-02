@@ -921,23 +921,70 @@ companion flag noted below):
   corridor planner and writes the bounded window plan JSON. Reports stop reasons
   and window/evaluation caps without fabricating unsupported transforms.
 - **Neighborhood solar and shadow occlusion** (`--solar-shadow request.json --out report.json [--json]`):
-  Runs Context-on-BIM and Right-to-Light occlusion checks on explicit input meshes
+  Runs headless Context-on-BIM and Right-to-Light occlusion checks on explicit input meshes
   and solar vectors, writing deterministic sun-hour and occlusion reports. Analysis
-  is limited to the supplied mesh geometry and solar sampling schedule.
+  is limited to the supplied mesh geometry and solar sampling schedule. For interactive
+  viewer PV/irradiance and sun-study analysis, see [Solar Analysis](solar.md#solar-analysis-in-the-viewer).
 - **Survey control residual certification** (`--certify-controls request.json --out receipt.json [--json]`):
   Certifies independent XY/Z survey control residuals against declared horizontal and
   vertical tolerances and `IFCG` geoid grid SHA-256 digests, writing a deterministic
   `receipt_sha256` placement receipt.
 - **Bounded 3D Tiles camera replay** (`--camera-trace trace.json --tileset-origin https://tiles.example --out report.json [--json]`):
   Replays 1–256 explicit WGS84 camera windows with cumulative network, residency and
-  typed source-identity caps without exporting source geometry. Requires an explicit
-  `--tileset-origin` (HTTPS, or HTTP for localhost only); embedded URL credentials,
-  cross-origin URLs and HTTP redirects are refused before or during transport.
-  Reports headless decoded residency only (GPU/codec heaps are host responsibilities).
+  typed source-identity caps without exporting source geometry (see [Finite camera replay](#finite-camera-replay) below).
 - **Offline elevation materialization** (`--materialize-elevation request.json --out new-package-directory [--elevation-service URL] [--json]`):
   Fetches a finite elevation region/overview into a verified new frozen package
-  directory using either the pinned catalog or an explicit `--elevation-service`
-  relay, refusing credentials, redirects and pre-existing output directories.
+  directory (see [Finite elevation materialization](#finite-elevation-materialization) below).
+
+### Finite camera replay
+
+Run `ifc-lite site-context --camera-trace trace.json --tileset-origin https://example.org --out report.json` to run a finite decoded
+3D Tiles window session. Requires an explicit `--tileset-origin` (HTTPS, or HTTP for localhost only); embedded URL credentials,
+cross-origin URLs and HTTP redirects are refused before or during transport. Replace the example origin and tileset URL with the same real origin and a tileset that declares `gml_id`. For example:
+
+```json
+{"version":1,"url":"https://example.org/tileset.json","identityProperty":"gml_id","frames":[{"bounds":[7.4,46.9,7.41,46.91],"maxGeometricError":10}]}
+```
+
+A source-declared identity column is required. Traversal and decoding use the
+existing 3D Tiles reader. Network requests/bytes, encoded LRU cache, decoded
+residency, lifetime identities and update count remain finite across the entire
+trace. A complete next query replaces atomically; failed or partial queries keep
+the previous view. IDs survive eviction and are never recycled within a session.
+Exhaustion requires a fresh scene/session or narrower request. The report measures
+headless decoded residency; it does not measure GPU/codec heaps or establish
+progressive per-child viewer streaming. An application sink must reserve actual
+renderer allocations before its atomic adoption.
+
+### Finite elevation materialization
+
+Request the region and provider overview explicitly, independently of camera
+cache contents, using either the pinned catalog or an explicit `--elevation-service`
+relay (refusing credentials, redirects and pre-existing output directories):
+
+```json
+{"version":1,"provider":"copernicus-pilot","bounds":[18.423,-33.926,18.425,-33.924],"imageIndex":3}
+```
+
+```bash
+ifc-lite site-context --materialize-elevation request.json --elevation-service http://localhost:18080/api/context/elevation --out new-package --json
+ifc-lite site-context --verify-frozen new-package --json
+```
+
+Omit `--elevation-service` to use the finite committed catalog directly. The
+viewer and CLI share the same snapshot adapter, existing geo operations and Rust
+height-grid mesher. A single snapshot must fit one UTM/hemisphere applicability
+partition. The output contains exact rendered bytes, source releases/pins,
+requested bounds and overview, notices and gap/seam declarations. It preserves
+source EGM2008 heights and does not claim survey accuracy or raw transformation
+reproduction. A materialization with no received mesh is refused.
+
+The new package's `manifest.json` is the atomic completion marker. Snapshot bytes
+and a pending manifest are read back and verified before that marker appears;
+interrupted packages without it cannot replay as complete. Existing output
+packages are never overwritten. Offline replay needs no upstream source access;
+application assets still need to be available locally. Rights denial/unknown
+permissions continue to block freezing.
 
 ## Official aerial images on worldwide terrain
 
@@ -1082,52 +1129,4 @@ declared height system, and its 3D modes need terrain loaded first. A descriptor
 properties, and Z=0 is not measured ground. All use permissions remain unknown; preview does not grant permission for
 export, offline or persistent cache. Frozen export remains refused until those
 permissions are explicitly allowed. Source notices and rights-review warnings
-remain visible. The server guide describes opt-in fixed-manifest configuration.
-
-### Finite camera replay
-
-`site-context --camera-trace trace.json --tileset-origin https://example.org --out report.json` runs a finite decoded
-3D Tiles window session. For example:
-
-```json
-{"version":1,"url":"https://example.org/tileset.json","identityProperty":"gml_id","frames":[{"bounds":[7.4,46.9,7.41,46.91],"maxGeometricError":10}]}
-```
-
-A source-declared identity column is required. Traversal and decoding use the
-existing 3D Tiles reader. Network requests/bytes, encoded LRU cache, decoded
-residency, lifetime identities and update count remain finite across the entire
-trace. A complete next query replaces atomically; failed or partial queries keep
-the previous view. IDs survive eviction and are never recycled within a session.
-Exhaustion requires a fresh scene/session or narrower request. The report measures
-headless decoded residency; it does not measure GPU/codec heaps or establish
-progressive per-child viewer streaming. An application sink must reserve actual
-renderer allocations before its atomic adoption.
-
-### Finite elevation materialization
-
-Request the region and provider overview explicitly, independently of camera
-cache contents:
-
-```json
-{"version":1,"provider":"copernicus-pilot","bounds":[18.423,-33.926,18.425,-33.924],"imageIndex":3}
-```
-
-```bash
-ifc-lite site-context --materialize-elevation request.json --elevation-service http://localhost:18080/api/context/elevation --out new-package --json
-ifc-lite site-context --verify-frozen new-package --json
-```
-
-Omit `--elevation-service` to use the finite committed catalog directly. The
-viewer and CLI share the same snapshot adapter, existing geo operations and Rust
-height-grid mesher. A single snapshot must fit one UTM/hemisphere applicability
-partition. The output contains exact rendered bytes, source releases/pins,
-requested bounds and overview, notices and gap/seam declarations. It preserves
-source EGM2008 heights and does not claim survey accuracy or raw transformation
-reproduction. A materialization with no received mesh is refused.
-
-The new package's `manifest.json` is the atomic completion marker. Snapshot bytes
-and a pending manifest are read back and verified before that marker appears;
-interrupted packages without it cannot replay as complete. Existing output
-packages are never overwritten. Offline replay needs no upstream source access;
-application assets still need to be available locally. Rights denial/unknown
-permissions continue to block freezing.
+remain visible. The [Server Guide](server.md#pinned-elevation-catalog-preparation) describes opt-in fixed-manifest configuration.

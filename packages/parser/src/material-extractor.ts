@@ -19,6 +19,7 @@
  */
 
 import type { IfcEntity } from './entity-extractor.js';
+import { getEntityIdsByType, isEntityType } from './entity-type-lookup.js';
 import { getString, getNumber, getReference, getReferences } from './attribute-helpers.js';
 import {
   LAYER_THICKNESS_SLOT,
@@ -107,7 +108,7 @@ export function extractMaterials(
   };
 
   // Extract IfcMaterial
-  const materialIds = entitiesByType.get('IfcMaterial') || [];
+  const materialIds = getEntityIdsByType(entitiesByType, 'IfcMaterial');
   for (const id of materialIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -116,7 +117,7 @@ export function extractMaterials(
   }
 
   // Extract IfcMaterialLayer
-  const layerIds = entitiesByType.get('IfcMaterialLayer') || [];
+  const layerIds = getEntityIdsByType(entitiesByType, 'IfcMaterialLayer');
   for (const id of layerIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -136,7 +137,7 @@ export function extractMaterials(
   }
 
   // Extract IfcMaterialLayerSet
-  const layerSetIds = entitiesByType.get('IfcMaterialLayerSet') || [];
+  const layerSetIds = getEntityIdsByType(entitiesByType, 'IfcMaterialLayerSet');
   for (const id of layerSetIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -145,7 +146,7 @@ export function extractMaterials(
   }
 
   // Extract IfcMaterialProfile
-  const profileIds = entitiesByType.get('IfcMaterialProfile') || [];
+  const profileIds = getEntityIdsByType(entitiesByType, 'IfcMaterialProfile');
   for (const id of profileIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -154,7 +155,7 @@ export function extractMaterials(
   }
 
   // Extract IfcMaterialProfileSet
-  const profileSetIds = entitiesByType.get('IfcMaterialProfileSet') || [];
+  const profileSetIds = getEntityIdsByType(entitiesByType, 'IfcMaterialProfileSet');
   for (const id of profileSetIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -163,7 +164,7 @@ export function extractMaterials(
   }
 
   // Extract IfcMaterialConstituent
-  const constituentIds = entitiesByType.get('IfcMaterialConstituent') || [];
+  const constituentIds = getEntityIdsByType(entitiesByType, 'IfcMaterialConstituent');
   for (const id of constituentIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -172,7 +173,7 @@ export function extractMaterials(
   }
 
   // Extract IfcMaterialConstituentSet
-  const constituentSetIds = entitiesByType.get('IfcMaterialConstituentSet') || [];
+  const constituentSetIds = getEntityIdsByType(entitiesByType, 'IfcMaterialConstituentSet');
   for (const id of constituentSetIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -181,7 +182,7 @@ export function extractMaterials(
   }
 
   // Extract IfcRelAssociatesMaterial relationships
-  const relIds = entitiesByType.get('IfcRelAssociatesMaterial') || [];
+  const relIds = getEntityIdsByType(entitiesByType, 'IfcRelAssociatesMaterial');
   for (const id of relIds) {
     const entity = entities.get(id);
     if (entity) {
@@ -283,11 +284,11 @@ function extractMaterialAssociation(
 
   // Determine material type
   let materialType: 'Material' | 'LayerSet' | 'ProfileSet' | 'ConstituentSet' = 'Material';
-  if (materialEntity.type === 'IfcMaterialLayerSet') {
+  if (isEntityType(materialEntity, 'IfcMaterialLayerSet')) {
     materialType = 'LayerSet';
-  } else if (materialEntity.type === 'IfcMaterialProfileSet') {
+  } else if (isEntityType(materialEntity, 'IfcMaterialProfileSet')) {
     materialType = 'ProfileSet';
-  } else if (materialEntity.type === 'IfcMaterialConstituentSet') {
+  } else if (isEntityType(materialEntity, 'IfcMaterialConstituentSet')) {
     materialType = 'ConstituentSet';
   }
 

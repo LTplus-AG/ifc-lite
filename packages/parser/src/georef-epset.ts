@@ -21,6 +21,7 @@
  */
 
 import type { IfcEntity } from './entity-extractor.js';
+import { getEntityIdsByType } from './entity-type-lookup.js';
 import type { GeoreferenceInfo, MapConversion, ProjectedCRS } from './georef-extractor.js';
 import { computeTransformMatrix } from './georef-transform.js';
 import {
@@ -165,7 +166,7 @@ function findGeorefPsets(
   entitiesByType: Map<string, number[]>,
 ): Partial<Record<GeorefPsetKey, IfcEntity>> {
   const found: Partial<Record<GeorefPsetKey, IfcEntity>> = {};
-  for (const psetId of entitiesByType.get('IfcPropertySet') || []) {
+  for (const psetId of getEntityIdsByType(entitiesByType, 'IfcPropertySet')) {
     const pset = entities.get(psetId);
     const key = georefPsetKey(getString(pset?.attributes[2]));
     if (pset && key && !found[key]) found[key] = pset;
@@ -372,7 +373,7 @@ function readRigidOperation(
   const angleUnitToDegrees = !geographic
     ? undefined
     : angleUnit === undefined
-      ? projectPlaneAngleUnitToDegrees(entitiesByType.get('IfcProject') ?? [], (id) => entities.get(id))
+      ? projectPlaneAngleUnitToDegrees(getEntityIdsByType(entitiesByType, 'IfcProject'), (id) => entities.get(id))
       : planeAngleLabelToDegrees(angleUnit);
   return readRigidTranslation(
     nominal.get('FirstCoordinate'),

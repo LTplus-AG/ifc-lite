@@ -30,6 +30,7 @@ export {
  */
 
 import type { IfcEntity } from './entity-extractor.js';
+import { getEntityIdsByType, isEntityType } from './entity-type-lookup.js';
 import {
   getNumber,
   getReference,
@@ -186,7 +187,7 @@ export function extractIfc4Georeferencing(entities: Map<number, IfcEntity>, enti
   // file georeferenced this way was placed at its local origin instead of its
   // map position.
   const mapConversionIds = MAP_CONVERSION_TYPE_NAMES.flatMap(
-    (typeName) => entitiesByType.get(typeName) ?? [],
+    (typeName) => getEntityIdsByType(entitiesByType, typeName),
   );
   if (mapConversionIds.length > 0) {
     const entity = entities.get(mapConversionIds[0]);
@@ -209,7 +210,7 @@ export function extractIfc4Georeferencing(entities: Map<number, IfcEntity>, enti
   const resolve = (id: number) => entities.get(id);
   let rigidOperationId: number | undefined;
   if (!info.mapConversion) {
-    rigidOperationId = (entitiesByType.get('IfcRigidOperation') ?? [])[0];
+    rigidOperationId = getEntityIdsByType(entitiesByType, 'IfcRigidOperation')[0];
   }
   const operationEntity = info.mapConversion
     ? entities.get(info.mapConversion.id)
@@ -217,17 +218,20 @@ export function extractIfc4Georeferencing(entities: Map<number, IfcEntity>, enti
 
   // The operation's own TargetCRS, else the file's first IfcProjectedCRS, else
   // its first IfcGeographicCRS.
+  const firstOf = (typeName: string): IfcEntity | undefined => {
+    const id = getEntityIdsByType(entitiesByType, typeName)[0];
+    return id === undefined ? undefined : entities.get(id);
+  };
   const targetId = getReference(operationEntity?.attributes?.[1]);
   const target = targetId === undefined ? undefined : entities.get(targetId);
-  const crsEntity = isCrsEntity(target, 'IfcProjectedCRS') || isCrsEntity(target, 'IfcGeographicCRS')
+  const crsEntity = isEntityType(target, 'IfcProjectedCRS') || isEntityType(target, 'IfcGeographicCRS')
     ? target
-    : entities.get((entitiesByType.get('IfcProjectedCRS') ?? [])[0] as number)
-      ?? entities.get((entitiesByType.get('IfcGeographicCRS') ?? [])[0] as number);
+    : firstOf('IfcProjectedCRS') ?? firstOf('IfcGeographicCRS');
   if (crsEntity) {
-    const crs = isCrsEntity(crsEntity, 'IfcGeographicCRS')
+    const crs = isEntityType(crsEntity, 'IfcGeographicCRS')
       ? extractGeographicCRS(crsEntity)
       : extractProjectedCRS(crsEntity, resolve);
-    const wellKnownText = wellKnownTextFor(crsEntity.expressId, entitiesByType.get('IfcWellKnownText') ?? [], resolve);
+    const wellKnownText = wellKnownTextFor(crsEntity.expressId, getEntityIdsByType(entitiesByType, 'IfcWellKnownText'), resolve);
     if (wellKnownText) crs.wellKnownText = wellKnownText;
     info.projectedCRS = crs;
     // A CRS without a non-blank Name declares none on its own: it still scales
@@ -243,7 +247,7 @@ export function extractIfc4Georeferencing(entities: Map<number, IfcEntity>, enti
       angleUnitToDegrees: geographic && crsEntity
         ? planeAngleUnitToDegrees(crsEntity.attributes?.[4], resolve)
           ?? (getReference(crsEntity.attributes?.[4]) === undefined
-            ? projectPlaneAngleUnitToDegrees(entitiesByType.get('IfcProject') ?? [], resolve)
+            ? projectPlaneAngleUnitToDegrees(getEntityIdsByType(entitiesByType, 'IfcProject'), resolve)
             : undefined)
         : undefined,
     });
@@ -259,10 +263,6 @@ export function extractIfc4Georeferencing(entities: Map<number, IfcEntity>, enti
     info.transformMatrix = computeTransformMatrix(info.mapConversion);
   }
   return info;
-}
-
-function isCrsEntity(entity: IfcEntity | undefined, typeName: string): entity is IfcEntity {
-  return (entity?.type ?? '').toUpperCase() === typeName.toUpperCase();
 }
 
 /** Positional attribute indices on `IfcSite` (identical across IFC2X3, IFC4, and IFC4X3). */
@@ -310,7 +310,7 @@ export function extractLegacySiteGeoreference(
   entities: Map<number, IfcEntity>,
   entitiesByType: Map<string, number[]>,
 ): GeoreferenceInfo | null {
-  const siteIds = entitiesByType.get('IfcSite') || [];
+  const siteIds = getEntityIdsByType(entitiesByType, 'IfcSite');
   for (const siteId of siteIds) {
     const site = entities.get(siteId);
     if (!site) continue;

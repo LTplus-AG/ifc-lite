@@ -19,7 +19,9 @@ function coerceRaw(raw: IfcAttributeValue): string | number | boolean | null {
     return raw.startsWith('.') && raw.endsWith('.') ? raw.slice(1, -1) : raw;
   }
   if (typeof raw === 'number' || typeof raw === 'boolean') return raw;
-  if (Array.isArray(raw) && raw.length === 2 && typeof raw[0] === 'string' && /^IFC[A-Z0-9_]+$/i.test(raw[0])) {
+  // A typed value is `[keyword, value]`. Two strings are one only under an IFC keyword, otherwise a list.
+  if (Array.isArray(raw) && raw.length === 2 && typeof raw[0] === 'string'
+    && (typeof raw[1] !== 'string' || /^IFC[A-Z0-9_]+$/i.test(raw[0]))) {
     const tag = raw[0].toUpperCase();
     const inner = raw[1];
     if (tag.includes('BOOLEAN')) return inner === '.T.' || inner === true;

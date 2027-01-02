@@ -24,6 +24,8 @@ DATA;
 #15=IFCSURFACEREINFORCEMENTAREA('Mesh-1',(0.0005,0.0005),(0.0004,0.0004,0.0004),0.0001);
 #17=IFCCOSTVALUE('Cost-1',$,IFCREAL(42.5),$,$,$,$,$,$,$);
 #18=IFCPROPERTYSINGLEVALUE('Flag',$,IFCBOOLEAN(.T.),$);
+#19=IFCPROPERTYSINGLEVALUE('Count',$,INTEGER(42),$);
+#20=IFCPERSON('P-1','Doe','Jane',('Ann','Bea'),$,$,$,$);
 #100=IFCWALL('0WALL00000000000000100',$,'W-1',$,$,$,$,$,.STANDARD.);
 #101=IFCWALL('0WALL00000000000000101',$,'W-2',$,$,$,$,$,.STANDARD.);
 #300=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RELC00000000000000300',$,'Rel-1',$,(#100,#101),#10);
@@ -50,5 +52,12 @@ describe('EntityNode.allAttributes two-element STEP lists (#16136)', () => {
 
     const propAttrs = new EntityNode(store, 18).allAttributes();
     expect(propAttrs.find((a) => a.name === 'NominalValue')?.value).toBe(true);
+
+    // A typed value outside the IFC naming convention still reads as its value.
+    const countAttrs = new EntityNode(store, 19).allAttributes();
+    expect(countAttrs.find((a) => a.name === 'NominalValue')?.value).toBe(42);
+
+    const personAttrs = new EntityNode(store, 20).allAttributes();
+    expect(personAttrs.find((a) => a.name === 'MiddleNames')).toBeUndefined();
   });
 });

@@ -47,6 +47,7 @@ mod profile_curve;
 mod refs;
 mod revolution;
 pub(super) mod shared_steps;
+pub(super) mod sloping_cuts;
 mod surfaces;
 #[cfg(test)]
 mod ramp_trim_tests;

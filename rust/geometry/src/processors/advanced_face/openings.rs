@@ -191,7 +191,8 @@ fn cut_side(
             if !plans.iter().all(|plan| fills(plan) && plan.hole_points.iter().all(alone)) {
                 return None;
             }
-            cuts.push((face, FaceGeometry::of_plane(plans)));
+            let geometry = if plans.is_empty() { FaceGeometry::Opening } else { FaceGeometry::of_plane(plans) };
+            cuts.push((face, geometry));
         }
     }
     Some(())

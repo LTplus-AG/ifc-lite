@@ -21,6 +21,8 @@ pub(crate) struct FacePlan {
 #[derive(Debug, Clone)]
 pub(super) enum FaceGeometry {
     Empty,
+    /// A face that fills an opening of another one, which has it as a hole now (`openings.rs`).
+    Opening,
     Planar(PlanarPlan),
     /// A planar face of several disjoint outer-bound regions (#9945), meshed region by region.
     PlanarRegions(Vec<PlanarPlan>),
@@ -47,18 +49,9 @@ impl FaceGeometry {
 
     pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
         match self {
-            Self::Empty => Ok((Vec::new(), Vec::new())),
+            Self::Empty | Self::Opening => Ok((Vec::new(), Vec::new())),
             Self::Planar(plan) => plan.evaluate(),
-            Self::PlanarRegions(plans) => {
-                let (mut positions, mut indices) = (Vec::new(), Vec::new());
-                for plan in plans {
-                    let (region_positions, region_indices) = plan.evaluate()?;
-                    let offset = (positions.len() / 3) as u32;
-                    positions.extend(region_positions);
-                    indices.extend(region_indices.into_iter().map(|i| i + offset));
-                }
-                Ok((positions, indices))
-            }
+            Self::PlanarRegions(plans) => evaluate_regions(&plans),
             Self::BSpline(plan) => plan.evaluate(),
             Self::TrimmedBSpline(plan) => plan.evaluate(),
             Self::Cylinder(plan) => plan.evaluate(),
@@ -69,20 +62,54 @@ impl FaceGeometry {
         }
     }
 }
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn evaluate_regions(plans: &[PlanarPlan]) -> Result<(Vec<f32>, Vec<u32>)> {
+    let (mut positions, mut indices) = (Vec::new(), Vec::new());
+    for plan in plans {
+        let (region_positions, region_indices) = plan.evaluate()?;
+        let offset = (positions.len() / 3) as u32;
+        positions.extend(region_positions);
+        indices.extend(region_indices.into_iter().map(|i| i + offset));
+    }
+    Ok((positions, indices))
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn turned((positions, mut indices): (Vec<f32>, Vec<u32>), reverse: bool) -> (Vec<f32>, Vec<u32>) {
+    if reverse {
+        for triangle in indices.chunks_exact_mut(3) {
+            triangle.swap(0, 2);
+        }
+    }
+    (positions, indices)
+}
+
 impl FacePlan {
     #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     pub(crate) fn surface_kind(&self) -> &str {
         &self.surface_type
     }
+
+    /// Whether `openings.rs` made this face a hole of another one.
+    pub(in crate::processors) fn is_opening(&self) -> bool {
+        matches!(self.geometry, FaceGeometry::Opening)
+    }
+
+    /// The triangles of a face on a plane or a cylinder, which stays as it is.
+    pub(in crate::processors) fn draw(&self) -> Option<(Vec<f32>, Vec<u32>)> {
+        let drawn = match &self.geometry {
+            FaceGeometry::Empty | FaceGeometry::Opening => Ok((Vec::new(), Vec::new())),
+            FaceGeometry::Planar(plan) => plan.evaluate(),
+            FaceGeometry::PlanarRegions(plans) => evaluate_regions(plans),
+            FaceGeometry::Cylinder(plan) => plan.evaluate(),
+            _ => return None,
+        };
+        drawn.ok().map(|drawn| turned(drawn, self.reverse))
+    }
+
     pub(crate) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
-        let result = self.geometry.evaluate().map(|(positions, mut indices)| {
-            if self.reverse {
-                for triangle in indices.chunks_exact_mut(3) {
-                    triangle.swap(0, 2);
-                }
-            }
-            (positions, indices)
-        });
+        let result = self.geometry.evaluate().map(|drawn| turned(drawn, self.reverse));
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         if let Ok((ref pos, ref idx)) = result {
             if pos.is_empty() || idx.is_empty() {
@@ -105,7 +132,7 @@ impl FacePlan {
     /// (`planar_slab`). Only a planar face has one.
     pub(crate) fn evaluate_slab(self, thickness: f64) -> Result<Mesh> {
         match self.geometry {
-            FaceGeometry::Empty => Ok(Mesh::new()),
+            FaceGeometry::Empty | FaceGeometry::Opening => Ok(Mesh::new()),
             FaceGeometry::Planar(plan) => plan.evaluate_slab(thickness),
             FaceGeometry::PlanarRegions(plans) => {
                 let mut mesh = Mesh::new();

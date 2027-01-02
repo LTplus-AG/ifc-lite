@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/processors/advanced_plan/second_try.rs b/rust/geometry/src/processors/advanced_plan/second_try.rs
+--- a/rust/geometry/src/processors/advanced_plan/second_try.rs
++++ b/rust/geometry/src/processors/advanced_plan/second_try.rs
+@@ -96,7 +96,7 @@ impl Drawn {
+             let (first, end) = (3 * new.len(), 3 * new.len() + face.indices.len());
+             let near = match (face.off, before.off) {
+                 // What is no number is not near enough.
+-                (Some(now), Some(was)) => now - was <= 1.0e9 + sloping_cuts::may_grow(face.beside.unwrap_or(0.0), step, unit),
++                (Some(now), Some(was)) => now - was <= sloping_cuts::may_grow(face.beside.unwrap_or(0.0), step, unit),
+                 (now, was) => now.is_none() && was.is_none(),
+             };
+             // A round face already runs as the file says it looks, and was not turned.

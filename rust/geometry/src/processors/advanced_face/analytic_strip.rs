@@ -46,7 +46,7 @@ fn push_fan(
 /// fans along the vertical generators that carry interior samples, each given
 /// as its first vertex and its count.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn stitch_open_strip(
+pub(in crate::processors::advanced_face) fn stitch_open_strip(
     (lo_base, lo_rim): (u32, &[(f64, f64)]),
     (hi_base, hi_rim): (u32, &[(f64, f64)]),
     start_mid: (u32, usize),

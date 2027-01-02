@@ -83,7 +83,7 @@ pub(super) fn boxes_overlap(
 
 #[cold]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn triangles_touch_or_intersect(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3]) -> bool {
+pub(super) fn triangles_touch_or_intersect(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3]) -> bool {
     match (projection_plane(t1), projection_plane(t2)) {
         (Some(uv1), Some(uv2)) => {
             let s1 = plane_signs(t2, t1);
@@ -247,7 +247,7 @@ fn point_in_closed_tri_2d(p: [f64; 2], tri: [[f64; 2]; 3]) -> bool {
 }
 
 #[inline]
-fn tri_bounds(t: &[[f64; 3]; 3]) -> ([f64; 3], [f64; 3]) {
+pub(super) fn tri_bounds(t: &[[f64; 3]; 3]) -> ([f64; 3], [f64; 3]) {
     let (mut lo, mut hi) = (t[0], t[0]);
     for p in &t[1..] {
         for k in 0..3 {

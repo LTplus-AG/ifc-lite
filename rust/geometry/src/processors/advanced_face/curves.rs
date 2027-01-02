@@ -344,7 +344,7 @@ fn sample_between(
 
     // Refine each span independently within its share of the edge budget.
     // The uniform grid remains the seed when no bending knots intervene.
-    let seeds = scale_segments(parsed.control_points.len() * 2, 4, 16, quality);
+    let seeds = super::sloping_cuts::seeds(scale_segments(parsed.control_points.len() * 2, 4, 16, quality));
     let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
     // Reconstructing the last parameter from the range can lose t_hi to cancellation.
     let mut grid = Vec::with_capacity(seeds + 1);

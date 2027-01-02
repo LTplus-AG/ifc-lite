@@ -6,6 +6,8 @@ use super::advanced_face::{
 use crate::{Error, Mesh, Result, TessellationQuality};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
+mod second_try;
+
 /// A face that fails to triangulate (e.g. an un-triangulable holed planar
 /// face, #5053) is skipped rather than aborting the whole solid, mirroring
 /// `FaceBasedSurfaceModelProcessor::process` in `brep/surface_model.rs`.
@@ -57,25 +59,33 @@ pub(crate) fn lower_brep(
         .as_list()
         .ok_or_else(|| Error::geometry("Expected face list".to_string()))?;
     let round = faces.iter().filter_map(AttributeValue::as_entity_ref).any(|id| shared_steps::is_on_round_surface(id, decoder));
-    let (plans, _) = shared_steps::lower_shell(
-        round,
-        quality,
-        || {
-            let mut entries = lower_faces(faces, decoder, quality, rtc_file_units);
-            let shell: Option<Vec<_>> = entries.iter_mut().map(|entry| Some((entry.id, entry.plan.as_mut()?))).collect();
-            if let Some(mut shell) = shell {
-                openings::cut_openings(&mut shell, decoder, quality);
-            }
-            entries
-        },
-        |entry| entry.plan.as_mut().map(shared_steps::ShellFace::Planned),
-    );
+    let plans = faces_with_openings(faces, round, decoder, quality, rtc_file_units);
+    let plans = second_try::or_closed(plans, faces, decoder, quality, rtc_file_units);
     Ok(AdvancedBrepPlan {
         faces: plans,
         rtc_applied: rtc_file_units.is_some(),
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         entity_id: entity.id,
     })
+}
+
+/// Every face, `round` if one of them lies on a round surface, its openings cut.
+fn faces_with_openings(
+    faces: &[AttributeValue],
+    round: bool,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
+) -> Vec<FaceEntry> {
+    let lower = || {
+        let mut entries = lower_faces(faces, decoder, quality, rtc_file_units);
+        let shell: Option<Vec<_>> = entries.iter_mut().map(|entry| Some((entry.id, entry.plan.as_mut()?))).collect();
+        if let Some(mut shell) = shell {
+            openings::cut_openings(&mut shell, decoder, quality);
+        }
+        entries
+    };
+    shared_steps::lower_shell(round, quality, lower, |entry| entry.plan.as_mut().map(shared_steps::ShellFace::Planned)).0
 }
 
 fn lower_faces(

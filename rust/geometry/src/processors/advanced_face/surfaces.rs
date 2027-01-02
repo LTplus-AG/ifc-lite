@@ -11,6 +11,7 @@ use super::edge_loop::{extract_boundary_loops, BoundaryLoop};
 use super::plan::FaceGeometry;
 use super::FacePlan;
 use super::shared_steps::SHORT_GAP;
+use super::sloping_cuts;
 use crate::math::tol;
 use crate::placement::Axis2Placement;
 use crate::{Error, Result, TessellationQuality};
@@ -104,6 +105,7 @@ pub(super) fn lower_cylindrical(
     let inv_transform = axis_transform
         .try_inverse()
         .unwrap_or(Matrix4::identity());
+    let authored = sloping_cuts::following(&loops);
     for p in loops.iter_mut().flatten() {
         p.point = inv_transform.transform_point(&p.point);
     }
@@ -130,11 +132,19 @@ pub(super) fn lower_cylindrical(
         Polar { radius: r, angle, rim }
     });
 
-    let refined = refine_point_rims(&mut rims, &loops, min_z, max_z, z_eps, quality);
+    let mut sloping = false;
+    for ring in &loops {
+        for p in ring {
+            sloping |= p.follows_curve && p.point.z > min_z + z_eps && p.point.z < max_z - z_eps;
+        }
+    }
+    let edge_rims = authored.and_then(|points| sloping_cuts::take(&loops, &points, &mut rims, radius, decoder.length_unit_scale()));
+    let level_at_slope = sloping && edge_rims.is_none();
+    let refined = edge_rims.is_none() && refine_point_rims(&mut rims, &loops, min_z, max_z, z_eps, quality);
     let RimSteps { first: bottom_rim, second: top_rim, full_turn, bare } = rims;
     let bare = bare && bottom_rim.last().is_some_and(|&(span, _)| span <= SHORT_GAP);
 
-    let (start_mid_heights, end_mid_heights) = if full_turn {
+    let (start_mid_heights, end_mid_heights) = if full_turn || edge_rims.is_some() {
         (Vec::new(), Vec::new())
     } else {
         let start_angle = bottom_rim.first().map(|&(_, a)| a);
@@ -168,6 +178,8 @@ pub(super) fn lower_cylindrical(
         end_mid_heights,
         full_turn,
         bare,
+        level_at_slope,
+        edge_rims,
         rtc,
     };
     noting_refusal(face, plan.checked_counts())?;

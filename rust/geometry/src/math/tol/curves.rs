@@ -43,6 +43,34 @@ pub(crate) const PLANE_CORNER_REL: f64 = 8.0 * f64::EPSILON;
 /// Unit: relative.
 pub(crate) const CYLINDER_AXIS_REL: f64 = 1e-12;
 
+/// A round face takes the points of its edges only if each is this near its cylinder.
+/// The curves of the handles in #14983 are up to 0.0233 mm beside theirs, and a face may
+/// go no further with one. Unit: metres.
+pub(crate) const EDGE_OFF_CYLINDER_M: f64 = 2.5e-5;
+
+/// A round face with the points of its edges may be this much further off its cylinder
+/// than it was before, as it is stored, and no more than those points are off it
+/// themselves and one step of the stored numbers. That is most in the files of #14983.
+/// Unit: metres.
+pub(crate) const CYLINDER_GROWTH_M: f64 = 2.4e-5;
+
+/// Of two faces, one of them drawn anew by a repair, a corner keeps this far off the other
+/// face, and a side off a side, but for what they share. It holds in the solid's own size:
+/// a mapped item that shrinks the solid shrinks the distance too. In full size two points
+/// come at most 0.215 mm nearer where the solid is stored again, in steps of 0.061 mm up to
+/// 1,024 m from zero. Only for a mapped item on a turned site it can be 0.364 mm. Unit:
+/// metres.
+pub(crate) const FACES_APART_M: f64 = 2.5e-4;
+
+/// Two sides have to be this much further apart than [`FACES_APART_M`], as a part of it.
+/// For sides of 30 m that run nearly along each other, the distance can come out 0.00001 mm
+/// too long, which is less than half of it. Unit: relative.
+pub(crate) const SIDES_APART_REL: f64 = 1e-4;
+
+/// A solid is built once more only this near the zero of its own numbers, where their
+/// steps are under 0.001 mm. In the files of #14983 it is at most 4.7 m. Unit: metres.
+pub(crate) const REPAIR_FROM_ZERO_M: f64 = 10.0;
+
 /// Two consecutive composite-curve segment end points closer than this (per
 /// axis) are the same joint and the repeat is dropped. Unit: model units.
 pub const SEAM_EPS: f64 = 1e-9;

@@ -18,6 +18,7 @@
  */
 
 import type { IfcEntity } from './entity-extractor.js';
+import { isEntityType } from './entity-type-lookup.js';
 import type { MapConversion, ProjectedCRS } from './georef-extractor.js';
 import { getNumber, getReference, getString, isUnrepresentableNumericValue } from './attribute-helpers.js';
 import { isDecodedTyped } from './decoded-step-kind.js';
@@ -27,9 +28,6 @@ export type EntityResolver = (id: number) => IfcEntity | undefined;
 
 const DEGREES_PER_RADIAN = 180 / Math.PI;
 const MAX_UNIT_DEPTH = 8;
-
-const isType = (entity: IfcEntity | undefined, upper: string): boolean =>
-  (entity?.type ?? '').toUpperCase() === upper;
 
 /** `['IFCLENGTHMEASURE', 0]` → `{ type, value }`; a bare or unrepresentable value is refused. */
 function typedMeasure(raw: unknown): { type: string; value: number } | 'unrepresentable' | null {
@@ -53,14 +51,14 @@ export function planeAngleUnitToDegrees(unitRef: unknown, resolve: EntityResolve
   const id = getReference(unitRef);
   const unit = id === undefined ? undefined : resolve(id);
   if (!unit || getString(unit.attributes?.[1])?.replace(/\./g, '').toUpperCase() !== 'PLANEANGLEUNIT') return undefined;
-  if (isType(unit, 'IFCSIUNIT')) {
+  if (isEntityType(unit, 'IfcSIUnit')) {
     // [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
     if (getString(unit.attributes?.[3])?.replace(/\./g, '').toUpperCase() !== 'RADIAN') return undefined;
     const prefix = getString(unit.attributes?.[2])?.replace(/\./g, '').toUpperCase();
     const multiplier = prefix ? SI_PREFIX_MULTIPLIERS[prefix] : 1;
     return multiplier === undefined ? undefined : multiplier * DEGREES_PER_RADIAN;
   }
-  if (isType(unit, 'IFCCONVERSIONBASEDUNIT')) {
+  if (isEntityType(unit, 'IfcConversionBasedUnit')) {
     // [3] ConversionFactor: IfcMeasureWithUnit([0] ValueComponent, [1] UnitComponent)
     const measureId = getReference(unit.attributes?.[3]);
     const measure = measureId === undefined ? undefined : resolve(measureId);

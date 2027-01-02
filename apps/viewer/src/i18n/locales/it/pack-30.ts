@@ -120,9 +120,19 @@ export const pack30It = {
   "measure.quantities.coverageCounts": "{authored} righe di quantità definite nel modello; {volumes} volumi chiusi verificati; {areas} aree di mesh triangolate",
   "measure.quantities.authoredIncomplete": "Alcune righe di quantità definite nel modello coprono solo una parte della selezione; i relativi conteggi dei contributi restano accanto ai totali.",
   "measure.quantities.noDensity": {
-    one: "{count} elemento non ha una densità del materiale dichiarata da cui ricavare una massa.",
-    other: "{count} elementi non hanno una densità del materiale dichiarata da cui ricavare delle masse.",
-    many: "{count} elementi non hanno una densità del materiale dichiarata da cui ricavare delle masse.",
+    one: "{count} elemento non ha una densità utilizzabile per calcolare la massa.",
+    other: "{count} elementi non hanno una densità utilizzabile per calcolare la massa.",
+    many: "{count} elementi non hanno una densità utilizzabile per calcolare la massa.",
+  },
+  "measure.quantities.densityIncomplete": {
+    one: "Per {count} elemento la densità è nota solo in parte. Impossibile calcolare la massa.",
+    other: "Per {count} elementi la densità è nota solo in parte. Impossibile calcolare la massa.",
+    many: "Per {count} elementi la densità è nota solo in parte. Impossibile calcolare la massa.",
+  },
+  "measure.quantities.densityUnitUnreadable": {
+    one: "L’unità di densità è illeggibile per {count} elemento. Impossibile calcolare la massa.",
+    other: "L’unità di densità è illeggibile per {count} elementi. Impossibile calcolare la massa.",
+    many: "L’unità di densità è illeggibile per {count} elementi. Impossibile calcolare la massa.",
   },
   "measure.quantities.authoredHeading": "Qto IFC definite nel modello",
   "measure.quantities.computedHeading": "Calcolate dalla mesh",

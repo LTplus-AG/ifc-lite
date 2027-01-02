@@ -1413,6 +1413,8 @@ The classification readers accept an optional native mutation view: `extractClas
 
 `extractMaterialPropertiesOnDemand(store, entityId, view, revision)` uses the same current assignments for generic material property groups. The newest edit wins across named and positional spellings for the same slot, matching exported records. An unset layer `IsVentilated` remains undefined rather than becoming an explicit false value.
 
+Measure can use a common density across all materials without knowing their proportions. Different densities require a complete set of volume fractions or layer thicknesses. An explicitly declared density unit must identify mass per volume.
+
 `materialAssignmentsAvailable(store, entityId, view)` reports whether the supplied graph and current edits can prove the complete selected material membership. Source-empty transport without membership data, or with relevant edits to unavailable source relationship records, yields `false`; retained source markers and authored records do not establish a complete count. The Assistant reports null totals and unverified source markers in those cases.
 
 ### Canonical names in a schema registry

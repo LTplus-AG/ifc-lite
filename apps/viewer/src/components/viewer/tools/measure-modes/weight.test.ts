@@ -47,7 +47,18 @@ const materialGroup = (
   materialName: string,
   psetName: string,
   properties: Array<{ name: string; value: unknown }>,
-): MaterialPsetGroupLike => ({ materialName, psets: [{ name: psetName, properties }] });
+): MaterialPsetGroupLike => ({ materialId: materialIdOf(materialName), materialName, psets: [{ name: psetName, properties }] });
+
+/** A stable express id per material name, so a test can name materials only. */
+const materialNames: string[] = [];
+function materialIdOf(name: string): number {
+  if (!materialNames.includes(name)) materialNames.push(name);
+  return 100 + materialNames.indexOf(name);
+}
+
+/** The density of an element made of exactly the materials in `groups`. */
+const pickOf = (groups: MaterialPsetGroupLike[], toSi?: (value: number) => number) =>
+  pickIfcDensity(groups, toSi, { ids: groups.map((group) => group.materialId), complete: true });
 
 describe('resolveElementWeight — derivation (#2736 acceptance 1)', () => {
   it('derives a mass from geometry volume and material density when nothing is declared', () => {
@@ -214,7 +225,7 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   it('reads the density off Pset_MaterialCommon.MassDensity', () => {
     // Pins BOTH names. Mutating either the pset name or the property name the
     // lookup matches on reds this test.
-    const out = pickIfcDensity([
+    const out = pickOf([
       materialGroup('Concrete C30/37', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 2400 }]),
     ]);
     assert.equal(out.kind, 'density');
@@ -225,7 +236,7 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   });
 
   it('ignores a density-looking property in a DIFFERENT pset', () => {
-    const out = pickIfcDensity([
+    const out = pickOf([
       materialGroup('Steel', 'Pset_MaterialSteel', [{ name: 'MassDensity', value: 7850 }]),
     ]);
     assert.ok(out.kind === 'none');
@@ -233,7 +244,7 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   });
 
   it('ignores a different property in the right pset', () => {
-    const out = pickIfcDensity([
+    const out = pickOf([
       materialGroup('Timber', 'Pset_MaterialCommon', [{ name: 'Porosity', value: 0.3 }]),
     ]);
     assert.ok(out.kind === 'none');
@@ -241,7 +252,7 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   });
 
   it('matches the pset and property names case-insensitively', () => {
-    const out = pickIfcDensity([
+    const out = pickOf([
       materialGroup('Brick', 'PSET_MATERIALCOMMON', [{ name: 'massdensity', value: 1800 }]),
     ]);
     assert.ok(out.kind === 'density');
@@ -249,7 +260,7 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   });
 
   it('refuses a stringly-typed density instead of coercing it', () => {
-    const out = pickIfcDensity([
+    const out = pickOf([
       materialGroup('Concrete', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: '2400' }]),
     ]);
     assert.ok(out.kind === 'none');
@@ -257,7 +268,7 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   });
 
   it('applies the SI converter, so a file declaring g/cm³ does not out-weigh one in kg/m³', () => {
-    const out = pickIfcDensity(
+    const out = pickOf(
       [materialGroup('Concrete', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 2.4 }])],
       (v) => v * 1000,
     );
@@ -266,18 +277,18 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   });
 
   it('drops a value the converter turned non-finite', () => {
-    const out = pickIfcDensity(
+    const out = pickOf(
       [materialGroup('Concrete', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 2400 }])],
       () => Number.NaN,
     );
     assert.ok(out.kind === 'none');
-    assert.equal(out.reason, 'no-density');
+    assert.equal(out.reason, 'density-unit-unreadable');
   });
 
   it('reports a conflict when two materials declare different densities, rather than picking one', () => {
     // A layered wall is not its heaviest layer, and it is not the mean of its
     // layers either. Without each layer's volume there is no answer.
-    const out = pickIfcDensity([
+    const out = pickOf([
       materialGroup('Concrete', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 2400 }]),
       materialGroup('Insulation', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 30 }]),
     ]);
@@ -286,7 +297,7 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   });
 
   it('accepts two materials that agree on the density', () => {
-    const out = pickIfcDensity([
+    const out = pickOf([
       materialGroup('Concrete A', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 2400 }]),
       materialGroup('Concrete B', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 2400 }]),
     ]);
@@ -295,9 +306,56 @@ describe('pickIfcDensity — the density lookup (#2736 acceptance 3)', () => {
   });
 
   it('finds no density in an element with no materials at all', () => {
-    const out = pickIfcDensity([]);
+    const out = pickOf([]);
     assert.ok(out.kind === 'none');
     assert.equal(out.reason, 'no-density');
+  });
+});
+
+describe('pickIfcDensity — a density that does not cover the element (#16154)', () => {
+  const concrete = materialGroup('Concrete', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 2400 }]);
+  const [concreteId, insulationId] = [concrete.materialId, materialIdOf('Insulation')];
+  const reasonFor = (groups: MaterialPsetGroupLike[], ids: number[], complete = true) => {
+    const out = pickIfcDensity(groups, undefined, { ids, complete });
+    return out.kind === 'none' ? out.reason : out.pick.density;
+  };
+
+  it('gives no density when only one of several materials declares one, in any order', () => {
+    // The insulation has no property set at all, so it is in no group.
+    assert.equal(reasonFor([concrete], [concreteId, insulationId]), 'density-incomplete');
+    assert.equal(reasonFor([concrete], [insulationId, concreteId]), 'density-incomplete');
+  });
+
+  it('counts a material whose property set holds no usable density as one without', () => {
+    for (const value of [0, -1, '30', Number.NaN]) {
+      const insulation = materialGroup('Insulation', 'Pset_MaterialCommon', [{ name: 'MassDensity', value }]);
+      assert.equal(reasonFor([concrete, insulation], [concreteId, insulationId]), 'density-incomplete', String(value));
+    }
+  });
+
+  it('gives no density when a part of the element names no material, such as an air gap', () => {
+    assert.equal(reasonFor([concrete], [concreteId], false), 'density-incomplete');
+  });
+
+  it('still says that densities differ when they do, and that there is none when there is none', () => {
+    const steel = materialGroup('Steel', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 7850 }]);
+    assert.equal(reasonFor([concrete, steel], [concreteId, steel.materialId, insulationId]), 'density-ambiguous');
+    assert.equal(reasonFor([], [concreteId, insulationId]), 'no-density');
+  });
+
+  it('takes a density the material set declares for the whole element', () => {
+    const set = { ...concrete, materialId: 7 };
+    assert.equal(reasonFor([set], [concreteId, insulationId], false), 'density-incomplete');
+    const out = pickIfcDensity([set], undefined, { ids: [concreteId, insulationId], complete: false, wholeSetId: 7 });
+    assert.ok(out.kind === 'density');
+    assert.equal(out.pick.density, 2400);
+  });
+
+  it('leads to no weight, and the summary says why', () => {
+    const density = pickIfcDensity([concrete], undefined, { ids: [concreteId, insulationId], complete: true });
+    const out = resolveElementWeight({ volume: 3.6, volumeTrusted: true, density });
+    assert.deepEqual(out, { kind: 'none', reason: 'density-incomplete' });
+    assert.equal(rollupWeights([out]).withheld['density-incomplete'], 1);
   });
 });
 
@@ -385,6 +443,32 @@ describe('rollupWeights', () => {
   it('is empty for an empty selection, with every reason at zero', () => {
     const { rows, withheld } = rollupWeights([]);
     assert.deepEqual(rows, []);
-    assert.deepEqual(Object.values(withheld), [0, 0, 0, 0, 0]);
+    assert.ok(Object.values(withheld).every(count => count === 0));
+  });
+});
+
+describe('density units on the material property (#16154)', () => {
+  const density = (unit: string, unitSiScale?: number, unitSiOffset?: number) => ({
+    materialId: 20, materialName: 'Concrete',
+    psets: [{ name: 'Pset_MaterialCommon', properties: [
+      { name: 'MassDensity', value: 2.4, unit, unitSiScale, unitSiOffset },
+    ] }],
+  });
+
+  it('uses the property unit before the project unit', () => {
+    const out = pickOf([density('g/cm³', 1000)]);
+    assert.ok(out.kind === 'density');
+    assert.equal(out.pick.density, 2400);
+  });
+
+  it('compares only after applying scale and offset, including when the project unit differs', () => {
+    const other = materialGroup('B', 'Pset_MaterialCommon', [{ name: 'MassDensity', value: 1201 }]);
+    const out = pickOf([density('own', 1000, 2), other], v => v * 2);
+    assert.ok(out.kind === 'density');
+    assert.equal(out.pick.density, 2402);
+  });
+
+  it('refuses an unreadable explicit unit', () => {
+    assert.deepEqual(pickOf([density('#99')]), { kind: 'none', reason: 'density-unit-unreadable' });
   });
 });

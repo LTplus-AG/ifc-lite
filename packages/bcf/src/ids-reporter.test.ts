@@ -1538,4 +1538,29 @@ describe('mixed unreadable and proven IDS failures (#16208)', () => {
       'IfcWall: Clean Wall',
     ]);
   });
+
+  it('labels omitted incomplete diagnostics past the 50-entry cap as diagnostics, not elements', () => {
+    // 26 entities × 2 distinct reasons = 52 entries (2 omitted diagnostics from 1 entity).
+    const gaps = Array.from({ length: 26 }, (_, i) => [
+      { expressId: i + 1, reason: UNREADABLE_FIRE },
+      { expressId: i + 1, reason: UNREADABLE_LOAD },
+    ]).flat();
+    const pluralReport = createMockReport();
+    Object.assign(pluralReport.specificationResults[0], {
+      error: 'Specification could not be checked.',
+      notEvaluated: gaps,
+    });
+    const pluralTopic = [...createBCFFromIDSReport(pluralReport).topics.values()][0];
+    expect(pluralTopic.description).toContain('… and 2 more diagnostics');
+    expect(pluralTopic.description).not.toContain('more elements');
+
+    const singularReport = createMockReport();
+    Object.assign(singularReport.specificationResults[0], {
+      error: 'Specification could not be checked.',
+      notEvaluated: gaps.slice(0, 51),
+    });
+    const singularTopic = [...createBCFFromIDSReport(singularReport).topics.values()][0];
+    expect(singularTopic.description).toContain('… and 1 more diagnostic');
+    expect(singularTopic.description).not.toContain('more diagnostics');
+  });
 });

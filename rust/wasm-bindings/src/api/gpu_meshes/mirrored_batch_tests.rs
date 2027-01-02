@@ -178,3 +178,44 @@ fn consecutive_batches_switch_template_handedness_14582() {
         [&[146, 166, 186, 206], &[236, 256, 276, 296]],
     );
 }
+
+#[test]
+fn recovered_mapped_solids_match_flat_winding_normals_and_volume() {
+    // #8341 shared recovery, first with mixed winding and then wholly inward.
+    for mixed in [true, false] {
+        let model = oriented::inward_tetrahedron(std::str::from_utf8(MODEL).unwrap(), mixed);
+        let content = model.as_bytes();
+        let p = prepare(content);
+        assert!(p.sources.contains(&40) && !p.pre.meta.frame.needs_shift());
+        // #106 supplies the template. Below the gate, both the reflected
+        // #116 and the ordinary #126 must be recovered from the raw source.
+        let batch = jobs(&p, &[106, 116, 126]);
+        let worker = || {
+            let api = IfcAPI::new();
+            api.build_prepass_once_data(content);
+            api
+        };
+        let flat = worker().batch_flat(BatchSource::Borrowed(content), wire(&batch, &p.pre));
+        let api = worker();
+        api.set_mapped_instance_plan(&p.sources);
+        let mut part = api.batch_partitioned(BatchSource::Borrowed(content), wire(&batch, &p.pre));
+        assert_eq!(part.instanced_occurrences(), 0);
+        let recovered = part.take_meshes().expect("flat carrier");
+        for meshes in [&flat, &recovered] {
+            let rows = meshes.test_meshes();
+            assert_eq!(rows.len(), 3);
+            for (id, pos, idx, ..) in rows {
+                assert_eq!(idx.len(), 12);
+                let verts: Vec<_> = pos.chunks_exact(3)
+                    .map(|v| std::array::from_fn(|k| f64::from(v[k]))).collect();
+                let volume = super::signed_volume(&verts, idx);
+                assert!((volume - 1.0).abs() < 1e-6, "#{id} signed volume {volume}");
+            }
+        }
+        let drawn = flat_triangles(&recovered);
+        assert_eq!(drawn, flat_triangles(&flat));
+        for triangles in drawn.values() {
+            oriented::assert_tetrahedron_volume(triangles, 1.);
+        }
+    }
+}

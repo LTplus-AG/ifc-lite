@@ -90,6 +90,7 @@ mod assembly_job;
 use assembly_job::AssemblyJob;
 mod presentation;
 mod presentation_source;
+pub(crate) use presentation_source::orient_submesh;
 mod assembly_submeshes;
 mod assembly_fallback;
 mod assembly_types;

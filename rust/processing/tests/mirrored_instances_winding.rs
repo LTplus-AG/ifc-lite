@@ -464,3 +464,26 @@ fn mirrored_thin_instances_keep_both_caps_outward_14582() {
         }
     }
 }
+
+/// #14582. Stretching the rotated, compressed template would amplify its
+/// rounding past 0.5 mm. The second copy must use the raw source, and the
+/// third must draw from that newly finished anchor.
+#[test]
+fn a_source_baked_anchor_and_its_next_copy_face_outward() {
+    for sign in [1., -1.] {
+        let stretched = ([1., 0., 0.], [0., sign, 0.], 1., 10.);
+        let ops = [([1., 1., 0.], [-1., 1., 0.], 1., 1e-4), stretched, stretched];
+        let model = oriented::inward_tetrahedron(&non_uniform_square_model(1., &ops), false);
+        let flat = meshes(&run_file(&model, false));
+        let packed = run_file(&model, true);
+        assert_eq!(packed.meshes.len(), 2);
+        assert_eq!(packed.instances.len(), 1);
+        let copy = &packed.instances[0];
+        assert_eq!((copy.express_id, copy.template_express_id), (127, 117));
+        let drawn = expanded(&packed);
+        for id in [117, 127] {
+            assert_eq!(drawn[&id], flat[&id], "source anchor or copy #{id}, sign {sign}");
+            oriented::assert_tetrahedron_volume(&drawn[&id], 10.);
+        }
+    }
+}

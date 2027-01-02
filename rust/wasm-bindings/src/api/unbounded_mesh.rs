@@ -359,9 +359,14 @@ fn pack_tile_instances(
         let grp_idx = match rep_to_group.get(&side) {
             Some(&idx) => idx as usize,
             None => {
-                let mut indices = src_mesh.indices.clone();
-                ifc_lite_geometry::rewind_if_mirrored(&mut indices, &stored);
-                let packed = pack_canonical_prototype(rep_id, &src_mesh.positions, &src_mesh.normals, &indices);
+                // Finish the raw source once per prototype, before the mirror
+                // swap. Normals stay in source space for the instance transform.
+                let mut mesh = src_mesh.as_ref().clone();
+                if ifc_lite_geometry::orient_mesh_outward(&mut mesh) || mesh.normals.len() != mesh.positions.len() {
+                    ifc_lite_geometry::calculate_normals(&mut mesh);
+                }
+                ifc_lite_geometry::rewind_if_mirrored(&mut mesh.indices, &stored);
+                let packed = pack_canonical_prototype(rep_id, &mesh.positions, &mesh.normals, &mesh.indices);
                 let hash64 = u64::from(packed.content_hash_lo) | (u64::from(packed.content_hash_hi) << 32);
                 let idx = inst_groups.len();
                 group_bounds.push((packed.local_min, packed.local_max));

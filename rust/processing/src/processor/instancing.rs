@@ -280,7 +280,7 @@ fn bake_stable_copy(
             let (baked, origin, origin_err) =
                 ifc_lite_geometry::bake_source_with_origin(&source, &occ.world_transform, rtc)?;
             let promotable = origin_err.iter().all(|v| v.is_finite());
-            Some((occurrence_mesh(occ, baked).with_origin(origin), origin_err, promotable))
+            Some((source_occurrence_mesh(occ, baked).with_origin(origin), origin_err, promotable))
         }
         None => {
             let (baked, origin, inherited_error) = ifc_lite_geometry::bake_template_at_world(
@@ -359,9 +359,7 @@ fn recover_occurrences<'a, T>(
         .unwrap_or_else(|e| e.into_inner())
         .get(&source_id)
         .cloned();
-    let Some(source) = source else {
-        return false;
-    };
+    let Some(source) = source else { return false };
     for (occ, context) in occs {
         let baked = ifc_lite_geometry::bake_source_at_world(&source, &occ.world_transform, rtc);
         if baked.0.is_empty()
@@ -371,9 +369,20 @@ fn recover_occurrences<'a, T>(
         {
             continue;
         }
-        emit(occurrence_mesh(occ, baked), context);
+        emit(source_occurrence_mesh(occ, baked), context);
     }
     true
+}
+
+/// Source bakes handle reflections but skip submesh finishing. Repair them
+/// before drawing flat or promoting to an anchor. Template bakes are finished.
+fn source_occurrence_mesh(
+    occ: &RawInstanceOccurrence,
+    (positions, normals, indices): (Vec<f32>, Vec<f32>, Vec<u32>),
+) -> MeshData {
+    let mut mesh = ifc_lite_geometry::Mesh { positions, normals, indices, ..Default::default() };
+    crate::element::orient_submesh(&mut mesh);
+    occurrence_mesh(occ, (mesh.positions, mesh.normals, mesh.indices))
 }
 
 /// A don't-bake occurrence as a mesh of its own, carrying its item id (#2985, #3199).

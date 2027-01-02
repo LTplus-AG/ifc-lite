@@ -240,7 +240,7 @@ export function planRemoveWithParts(
       keptQueue.push(id);
       continue;
     }
-    const externalHosts = (featureGraph.hostsOfFeature.get(id) ?? [])
+    const externalHosts = featureGraph.hostsOf(id)
       .filter((host) => !reachableSet.has(host) && isLiveRemovableEntity(store, view, host));
     if (externalHosts.length > 0) {
       removedSet.delete(id);
@@ -264,7 +264,7 @@ export function planRemoveWithParts(
       keptReasons.set(child, `Held by kept part #${keptParent}`);
       keptQueue.push(child);
     }
-    for (const feature of featureGraph.featuresOfHost.get(keptParent) ?? []) {
+    for (const feature of featureGraph.featuresOf(keptParent)) {
       if (feature === rootId || !removedSet.has(feature)) continue;
       removedSet.delete(feature);
       keptReasons.set(feature, `Hosted by kept element #${keptParent}`);

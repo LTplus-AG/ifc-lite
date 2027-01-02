@@ -29,8 +29,9 @@ const MATERIAL_USAGES = new Set(['IFCMATERIALLAYERSETUSAGE', 'IFCMATERIALPROFILE
 
 /**
  * @internal
- * Plan or remove `rootId` together with its non-shared decomposed parts (`IfcRelAggregates` / `IfcRelNests`)
- * in one atomic transaction. Shared by `@ifc-lite/sdk` and the viewer store adapter.
+ * Shared by `@ifc-lite/sdk` and the viewer store adapter to plan or remove `rootId` together with its
+ * non-shared decomposed parts (`IfcRelAggregates` / `IfcRelNests`) in one atomic transaction; programs
+ * call `bim.store.removeWithParts`.
  */
 export function removeProductWithPartsInStore(
   store: IfcDataStore,

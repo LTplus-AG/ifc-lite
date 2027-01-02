@@ -298,4 +298,46 @@ describe('viewer bim.store.removeWithParts (#16138)', () => {
     assert.ok(meshArrayReads <= 2, `batch redo must scan meshes once (saw ${meshArrayReads} reads)`);
     assert.deepEqual(drawn(), [SHARED_PANEL]);
   });
+
+  it('rolls back applied redo steps and leaves both stacks unmoved if the final pending delete flush throws', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    await seed(FIXTURE, true);
+    const state = useViewerStore.getState;
+    // Remove PANEL's mesh so redo must resolve its published id via toGlobalId to hide it.
+    const model = state().models.get(MODEL)!;
+    const withoutPanel = {
+      ...model.geometryResult!,
+      meshes: model.geometryResult!.meshes.filter((m) => m.expressId !== PANEL),
+    } as GeometryResult;
+    const nextModels = new Map(state().models);
+    nextModels.set(MODEL, { ...model, geometryResult: withoutPanel });
+    useViewerStore.setState({ models: nextModels, geometryResult: withoutPanel });
+
+    const adapter = createStoreAdapter(useViewerStore);
+    adapter.removeWithParts!({ modelId: MODEL, expressId: CW1 });
+    state().undo(MODEL);
+
+    const view = state().mutationViews.get(MODEL)!;
+    const undoBefore = (state().undoStacks.get(MODEL) ?? []).map((m) => m.id);
+    const redoBefore = (state().redoStacks.get(MODEL) ?? []).map((m) => m.id);
+    assert.ok(redoBefore.length > 0);
+
+    const origToGlobalId = state().toGlobalId;
+    t.after(() => useViewerStore.setState({ toGlobalId: origToGlobalId }));
+    useViewerStore.setState({
+      toGlobalId: (modelId, expressId) => {
+        if (expressId === PANEL) throw new Error('published id lookup failed');
+        return origToGlobalId(modelId, expressId);
+      },
+    });
+
+    assert.doesNotThrow(() => state().redo(MODEL));
+    for (const id of [CW1, MULLION, PANEL, SUB_PART]) {
+      assert.equal(view.isDeleted(id), false, `#${id} rolled back when final redo flush threw`);
+    }
+    assert.deepEqual(drawn(), [MULLION, SHARED_PANEL, SUB_PART]);
+    assert.deepEqual([...state().hiddenEntities], []);
+    assert.deepEqual((state().undoStacks.get(MODEL) ?? []).map((m) => m.id), undoBefore, 'undo stack unmoved');
+    assert.deepEqual((state().redoStacks.get(MODEL) ?? []).map((m) => m.id), redoBefore, 'redo stack unmoved');
+  });
 });

@@ -227,20 +227,21 @@ function recordsOfTop(api: StoreApi<ViewerState>, stack: readonly Mutation[], ta
   return new Set([...topStep(api, stack, tags)].filter(({ type }) => types.includes(type)).map(({ entityId }) => entityId));
 }
 
-/** A step that failed part-way: put back what the run had applied, so it is still there to try again. False when part
- * of it could not be: the view, tree and meshes are back even so, since publishing comes last in every step. */
+/** A step that failed part-way: put back what the run had applied, so it is still there to try again. */
 function takeBack(failed: Replay, applied: readonly Mutation[], direction: Direction): boolean {
-  flushRedoDeletes(failed);
+  let whole = true;
+  const finishDeletes = (target: Replay) => {
+    try { flushRedoDeletes(target); }
+    catch (err) { whole = false; console.error('could not flush pending mesh removals during rollback', err); }
+  };
+  finishDeletes(failed);
   commitStash(failed);
   const replay = startReplay(failed.get, failed.set, failed.api, failed.modelId, applied[0], failed.created);
-  let whole = true;
   for (const mutation of applied) {
     try { replayStep(replay, mutation, direction === 'undo' ? 'redo' : 'undo'); }
-    catch (restoreError) {
-      whole = false;
-      console.error(`could not take back ${mutation.type} on #${mutation.entityId}`, restoreError);
-    }
+    catch (err) { whole = false; console.error(`could not take back ${mutation.type} on #${mutation.entityId}`, err); }
   }
+  finishDeletes(replay);
   commitStash(replay);
   return whole;
 }
@@ -261,13 +262,8 @@ function replayHistoryBatch(
   const { source } = stackKeys(direction);
   const moved: Mutation[] = [];
   let pushed = false;
-  const takeSeparate = () => {
-    const separate = !restoring && !pushed;
-    pushed = true;
-    return separate;
-  };
+  const takeSeparate = () => { const separate = !restoring && !pushed; pushed = true; return separate; };
   const flush = () => {
-    flushRedoDeletes(replay);
     if (moved.length === 0) return commitStash(replay);
     const run = moved.splice(0), stashed = takeStash(replay), separate = takeSeparate();
     set((s) => ({ ...moveTop(s, direction, modelId, run, separate), ...stashed(s) }));
@@ -292,6 +288,11 @@ function replayHistoryBatch(
     failed = true;
     rolledBackWhole = whole;
   };
+  const flushDeletes = (): boolean => {
+    if (replay.redoDeletes.length === 0) return true;
+    try { flushRedoDeletes(replay); return true; }
+    catch (error) { rollback(moved.splice(0).reverse(), error); return false; }
+  };
   for (let first = true; ; first = false) {
     const stack = get()[source].get(modelId) ?? [];
     const mutation = stack[stack.length - 1 - moved.length];
@@ -301,18 +302,14 @@ function replayHistoryBatch(
     batchId = tag;
 
     const inverseTarget = inverseMutationTargets(api).get(mutation.id);
-    if (inverseTarget) {
-      // The synthetic step replays the original command in the opposite
-      // direction. Flush older members before a georef state update, as the
-      // ordinary georef path below does.
-      if (isGeorefMutation(inverseTarget)) {
-        flush();
-        set((s) => georefPatch(s, modelId, inverseTarget, direction === 'undo' ? 'redo' : 'undo'));
-        moved.push(mutation);
-        continue;
-      }
+    const isDeferredDelete = ((direction === 'undo') === (inverseTarget !== undefined)) && (inverseTarget ?? mutation).type === 'DELETE_ENTITY';
+    if (!isDeferredDelete && !flushDeletes()) break;
+    if (inverseTarget && isGeorefMutation(inverseTarget)) {
+      flush();
+      set((s) => georefPatch(s, modelId, inverseTarget, direction === 'undo' ? 'redo' : 'undo'));
+      moved.push(mutation);
+      continue;
     }
-
     if (hasAppearanceHistoryEntry(api, mutation.id)) {
       flush();
       if (replayAppearanceHistory(api, modelId, direction)) { pushed = true; continue; }
@@ -333,6 +330,7 @@ function replayHistoryBatch(
     }
     moved.push(mutation);
   }
+  if (!failed) flushDeletes();
   if (!failed && (afterSteps || afterComplete)) {
     // Last, before the stack commits: a parent that comes back is in the room by now, and a failure here rolls back the
     // whole step (view, records and stack) together.

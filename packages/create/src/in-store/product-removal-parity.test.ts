@@ -174,4 +174,58 @@ END-ISO-10303-21;
     expect(view.isDeleted(42)).toBe(false);
     expect(removeProductRecorded(tabular, editor, 42)).toBe(false);
   });
+
+  it('does not decode a many-opening wall or its openings when deleting an unrelated product, and preserves opening tie order when deleting the wall', async () => {
+    const openingCount = 40;
+    const lines: string[] = [];
+    for (let i = 0; i < openingCount; i++) {
+      const openingId = 100 + i;
+      const relId = 200 + i;
+      lines.push(
+        `#${openingId}=IFCOPENINGELEMENT(${guid(openingId)},$,'O${i}',$,$,$,$,$,$);`,
+        `#${relId}=IFCRELVOIDSELEMENT(${guid(relId)},$,$,$,#20,#${openingId});`,
+      );
+    }
+    const step = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('many-openings.ifc','2027-01-02T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT(${guid(1)},$,'P',$,$,$,$,$,$);
+#20=IFCWALL(${guid(20)},$,'BusyWall',$,$,$,$,$,$);
+#30=IFCWALL(${guid(30)},$,'OtherWall',$,$,$,$,$,$);
+${lines.join('\n')}
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const store = await parse(step);
+    const view = new MutablePropertyView(null, 'm');
+    const editor = new StoreEditor(store, view);
+
+    const origGet = store.entityIndex.byId.get.bind(store.entityIndex.byId);
+    let busyWallReads = 0;
+    let openingReads = 0;
+    store.entityIndex.byId.get = (id: number) => {
+      if (id === 20) busyWallReads++;
+      if (id >= 100 && id < 100 + openingCount) openingReads++;
+      return origGet(id);
+    };
+    try {
+      expect(removeProductInStore(store, editor, 30)).toEqual([30]);
+    } finally {
+      store.entityIndex.byId.get = origGet;
+    }
+    expect(busyWallReads).toBe(0);
+    expect(openingReads).toBe(0);
+
+    // Deleting the busy wall itself retires its 40 voids in exact tie order followed by its 40 openings innermost-first.
+    const removedWall = removeProductInStore(store, editor, 20);
+    expect(removedWall).toEqual([
+      20,
+      ...Array.from({ length: openingCount }, (_, i) => 200 + i),
+      ...Array.from({ length: openingCount }, (_, i) => 100 + openingCount - 1 - i),
+    ]);
+  });
 });

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hostedFeatures, type FeatureReader } from './hosted-features.js';
+import { hostedFeatures, readFeatureHostGraph, type FeatureReader } from './hosted-features.js';
 
 const ADHERES = 'IFCRELADHERESTOELEMENT', PROJECTS = 'IFCRELPROJECTSELEMENT';
 const NAMES = {
@@ -80,5 +80,70 @@ describe('hostedFeatures', () => {
     expect(relationships).toHaveLength(ties.length);
     // One relationship per feature asked about every other one would be 160,000.
     expect(calls).toBeLessThan(40 * ties.length);
+  });
+
+  it('keeps legacy single-id hostedFeatures and batch readFeatureHostGraph linear without reading unrelated high-fan-out hosts/openings', () => {
+    const openingCount = 200;
+    const VOIDS = 'IFCRELVOIDSELEMENT';
+    const ties: Array<{ id: number; host: number; opening: number }> = [];
+    for (let i = 0; i < openingCount; i++) {
+      ties.push({ id: 1000 + i, host: 5, opening: 100 + i });
+    }
+    // Add one duplicate tie on opening #100 to exercise Set deduplication in readFeatureHostGraph.
+    ties.push({ id: 2000, host: 5, opening: 100 });
+    const byId = new Map(ties.map((t) => [t.id, t]));
+    const reads = new Map<number, number>();
+    const reader: FeatureReader = {
+      declares: (type: string) => type === VOIDS,
+      *ids(type: string) { if (type === VOIDS) for (const t of ties) yield t.id; },
+      entity(id: number) {
+        reads.set(id, (reads.get(id) ?? 0) + 1);
+        const tie = byId.get(id);
+        if (tie) {
+          return { type: VOIDS, names: ['RelatingBuildingElement', 'RelatedOpeningElement'], attributes: [`#${tie.host}`, `#${tie.opening}`] };
+        }
+        return { type: id < 10 ? 'IfcWall' : 'IfcOpeningElement', names: [], attributes: [] };
+      },
+    } as unknown as FeatureReader;
+
+    // 1. Unrelated deletion (#6 beside 200-opening wall #5): neither legacy hostedFeatures nor batch graph reads #5 or its openings
+    // or runs Array.prototype.includes deduplication scans.
+    const includesSpy = vi.spyOn(Array.prototype, 'includes');
+    const unrelatedSingle = hostedFeatures(reader, 6);
+    const singleIncludes = includesSpy.mock.calls.length;
+    const singleWallReads = reads.get(5) ?? 0;
+    const singleOpeningReads = Array.from({ length: openingCount }, (_, i) => reads.get(100 + i) ?? 0);
+
+    reads.clear();
+    includesSpy.mockClear();
+    const graph = readFeatureHostGraph(reader);
+    const unrelatedBatch = graph.resolveHosted([6]);
+    const batchIncludes = includesSpy.mock.calls.length;
+    const batchWallReads = reads.get(5) ?? 0;
+    const batchOpeningReads = Array.from({ length: openingCount }, (_, i) => reads.get(100 + i) ?? 0);
+    includesSpy.mockRestore();
+
+    expect(unrelatedSingle).toEqual({ features: [], relationships: [] });
+    expect(singleWallReads).toBe(0);
+    expect(singleOpeningReads.every((n) => n === 0)).toBe(true);
+    expect(singleIncludes).toBe(0);
+
+    expect(unrelatedBatch).toEqual({ features: [], relationships: [] });
+    expect(batchWallReads).toBe(0);
+    expect(batchOpeningReads.every((n) => n === 0)).toBe(true);
+    expect(batchIncludes).toBe(0);
+
+    // 2. Deleting the 200-opening wall #5 preserves exact tie order and reads each opening at most once.
+    reads.clear();
+    const single = hostedFeatures(reader, 5);
+    expect(single.relationships).toEqual(ties.map((t) => t.id));
+    expect(single.features).toEqual(Array.from({ length: openingCount }, (_, i) => 100 + openingCount - 1 - i));
+    expect(reads.get(5) ?? 0).toBe(0);
+    for (let i = 0; i < openingCount; i++) expect(reads.get(100 + i)).toBe(1);
+
+    // 3. Batch graph matches legacy order and deduplicates duplicate host-feature pairs with Set.
+    expect(graph.resolveHosted([5])).toEqual(single);
+    expect(graph.featuresOf(5)).toHaveLength(openingCount);
+    expect(graph.hostsOf(100)).toEqual([5]);
   });
 });

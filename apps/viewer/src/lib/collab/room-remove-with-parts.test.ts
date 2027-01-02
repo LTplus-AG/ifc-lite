@@ -14,6 +14,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import * as collab from '@ifc-lite/collab';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import { useViewerStore } from '@/store';
@@ -23,8 +24,66 @@ import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 const STOREY = '0storey000000000000000';
 const CW = '0cwall0000000000000000';
 const MULLION = '0mullion00000000000000';
+const PANEL = '0panel0000000000000000';
+const WALL = '0wall00000000000000000';
 const ADDED_PART = '1panel0000000000000000';
 const ADDED_REL = '1relagg000000000000000';
+
+const MESHED_STEP = stepFile([
+  "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
+  '#5=IFCCARTESIANPOINT((0.,0.,0.));',
+  '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
+  "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+  '#9=IFCUNITASSIGNMENT((#8));',
+  '#20=IFCLOCALPLACEMENT($,#6);',
+  `#30=IFCBUILDINGSTOREY('${STOREY}',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);`,
+  "#40=IFCRELAGGREGATES('0relproj00000000000000',$,$,$,#1,(#30));",
+  `#50=IFCCURTAINWALL('${CW}',$,'CW-1',$,$,#51,$,$,.NOTDEFINED.);`,
+  '#51=IFCLOCALPLACEMENT(#20,#6);',
+  `#60=IFCMEMBER('${MULLION}',$,'Mullion 1',$,$,#61,#80,$,.MULLION.);`,
+  '#61=IFCLOCALPLACEMENT(#51,#6);',
+  `#62=IFCPLATE('${PANEL}',$,'Panel 1',$,$,#63,#81,$,.CURTAIN_PANEL.);`,
+  '#63=IFCLOCALPLACEMENT(#51,#6);',
+  `#70=IFCWALL('${WALL}',$,'Wall 1',$,$,#71,#82,$,$);`,
+  '#71=IFCLOCALPLACEMENT(#20,#6);',
+  '#80=IFCPRODUCTDEFINITIONSHAPE($,$,(#84));',
+  '#81=IFCPRODUCTDEFINITIONSHAPE($,$,(#84));',
+  '#82=IFCPRODUCTDEFINITIONSHAPE($,$,(#84));',
+  "#84=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#85));",
+  '#85=IFCEXTRUDEDAREASOLID($,#6,$,1.);',
+  "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50,#70),#30);",
+  "#42=IFCRELAGGREGATES('0relcw0000000000000000',$,$,$,#50,(#60,#62));",
+]);
+
+function makeMesh(expressId: number): MeshData {
+  return {
+    expressId,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0]),
+    normals: new Float32Array(9),
+    indices: new Uint32Array([0, 1, 2]),
+    color: [1, 1, 1, 1],
+  } as MeshData;
+}
+
+function attachMeshes(modelId: string, expressIds: readonly number[]) {
+  const meshes = expressIds.map(makeMesh);
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+  const geometryResult = {
+    meshes,
+    totalTriangles: meshes.length,
+    totalVertices: 3 * meshes.length,
+    coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false },
+    instancedGeometryAabbs: new Map(),
+  } as unknown as GeometryResult;
+  const models = new Map(state().models);
+  const model = models.get(modelId)!;
+  models.set(modelId, { ...model, geometryResult });
+  useViewerStore.setState({ models, geometryResult, hiddenEntities: new Set(), pendingMeshRemovals: null });
+}
+
+const drawnIds = (modelId: string) =>
+  (state().models.get(modelId)!.geometryResult?.meshes ?? []).map((m) => m.expressId).sort((a, b) => a - b);
 
 const STEP = stepFile([
   "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
@@ -147,5 +206,107 @@ describe('shared-room bim.store.removeWithParts (#16138 Points 3 & 5)', () => {
     );
     assert.equal(state().mutationVersion, versionBefore);
     assert.equal(collab.hasEntity(room.doc, roomPath(CW)), true);
+  });
+
+  it('rolls back a failed undo of an ordinary meshed product deletion completely, then succeeds on retry', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const room = await joinRoom(MESHED_STEP, { owner: true });
+    const adapter = createStoreAdapter(useViewerStore);
+    const wallId = room.id(WALL);
+    const mullionId = room.id(MULLION);
+    const panelId = room.id(PANEL);
+    attachMeshes(room.modelId, [mullionId, panelId, wallId]);
+
+    assert.equal(adapter.removeEntity({ modelId: room.modelId, expressId: wallId }), true);
+    const view = state().mutationViews.get(room.modelId)!;
+    const undoBefore = (state().undoStacks.get(room.modelId) ?? []).map((m) => m.id);
+    assert.ok(undoBefore.length > 0);
+    assert.deepEqual(drawnIds(room.modelId), [mullionId, panelId]);
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${wallId}`), true);
+    assert.equal(collab.hasEntity(room.doc, roomPath(WALL)), false);
+
+    // Room refuses restore on undo: rollback must leave the product deleted everywhere (scene and stash included).
+    const origRestore = state().mirrorEntityRestore;
+    t.after(() => useViewerStore.setState({ mirrorEntityRestore: origRestore }));
+    useViewerStore.setState({
+      mirrorEntityRestore: (modelId, entityId, meshes) => {
+        if (entityId === wallId) throw new Error('room refused restore');
+        return origRestore(modelId, entityId, meshes);
+      },
+    });
+    state().undo(room.modelId);
+
+    assert.equal(view.isDeleted(wallId), true, 'tombstone stays after failed undo');
+    assert.deepEqual(drawnIds(room.modelId), [mullionId, panelId], 'deleted product must not reappear on screen');
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${wallId}`), true, 'mesh stays stashed for retry');
+    assert.deepEqual([...state().hiddenEntities], [], 'visibility stays clean');
+    assert.equal(collab.hasEntity(room.doc, roomPath(WALL)), false, 'room still has product deleted');
+    assert.deepEqual((state().undoStacks.get(room.modelId) ?? []).map((m) => m.id), undoBefore, 'undo stack unmoved');
+    assert.deepEqual(state().redoStacks.get(room.modelId) ?? [], [], 'redo stack still empty');
+
+    // Retry undo once the room accepts restores: everything returns cleanly.
+    useViewerStore.setState({ mirrorEntityRestore: origRestore });
+    state().undo(room.modelId);
+
+    assert.equal(view.isDeleted(wallId), false);
+    assert.deepEqual(drawnIds(room.modelId), [mullionId, panelId, wallId]);
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${wallId}`), false);
+    assert.deepEqual([...state().hiddenEntities], []);
+    assert.equal(collab.hasEntity(room.doc, roomPath(WALL)), true);
+    assert.deepEqual(state().undoStacks.get(room.modelId) ?? [], []);
+    assert.equal((state().redoStacks.get(room.modelId) ?? []).length, undoBefore.length);
+  });
+
+  it('rolls back a failed undo of removeWithParts completely (scene, stash, room, stacks), then succeeds on retry', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const room = await joinRoom(MESHED_STEP, { owner: true });
+    const adapter = createStoreAdapter(useViewerStore);
+    const cwId = room.id(CW);
+    const mullionId = room.id(MULLION);
+    const panelId = room.id(PANEL);
+    const wallId = room.id(WALL);
+    attachMeshes(room.modelId, [mullionId, panelId, wallId]);
+
+    const res = adapter.removeWithParts!({ modelId: room.modelId, expressId: cwId });
+    assert.deepEqual(res.removed.map((r) => r.expressId), [cwId, mullionId, panelId]);
+    const view = state().mutationViews.get(room.modelId)!;
+    const undoBefore = (state().undoStacks.get(room.modelId) ?? []).map((m) => m.id);
+    assert.ok(undoBefore.length > 0);
+    assert.deepEqual(drawnIds(room.modelId), [wallId]);
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${mullionId}`), true);
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${panelId}`), true);
+
+    // Refuse restore on one removed part during undo: all parts stay deleted locally, on screen, in stash, and in room.
+    const origRestore = state().mirrorEntityRestore;
+    t.after(() => useViewerStore.setState({ mirrorEntityRestore: origRestore }));
+    useViewerStore.setState({
+      mirrorEntityRestore: (modelId, entityId, meshes) => {
+        if (entityId === mullionId) throw new Error('room refused part restore');
+        return origRestore(modelId, entityId, meshes);
+      },
+    });
+    state().undo(room.modelId);
+
+    for (const id of [cwId, mullionId, panelId]) assert.equal(view.isDeleted(id), true, `#${id} tombstone stays`);
+    assert.deepEqual(drawnIds(room.modelId), [wallId], 'removed assembly meshes must not reappear on screen');
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${mullionId}`), true, 'mullion mesh stays stashed');
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${panelId}`), true, 'panel mesh stays stashed');
+    assert.deepEqual([...state().hiddenEntities], []);
+    for (const guid of [CW, MULLION, PANEL]) assert.equal(collab.hasEntity(room.doc, roomPath(guid)), false);
+    assert.deepEqual((state().undoStacks.get(room.modelId) ?? []).map((m) => m.id), undoBefore, 'undo stack unmoved');
+    assert.deepEqual(state().redoStacks.get(room.modelId) ?? [], [], 'redo stack still empty');
+
+    // Retry undo once room accepts restores: full assembly returns cleanly.
+    useViewerStore.setState({ mirrorEntityRestore: origRestore });
+    state().undo(room.modelId);
+
+    for (const id of [cwId, mullionId, panelId]) assert.equal(view.isDeleted(id), false);
+    assert.deepEqual(drawnIds(room.modelId), [mullionId, panelId, wallId]);
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${mullionId}`), false);
+    assert.equal(state().removedMeshes.has(`${room.modelId}:${panelId}`), false);
+    assert.deepEqual([...state().hiddenEntities], []);
+    for (const guid of [CW, MULLION, PANEL]) assert.equal(collab.hasEntity(room.doc, roomPath(guid)), true);
+    assert.deepEqual(state().undoStacks.get(room.modelId) ?? [], []);
+    assert.equal((state().redoStacks.get(room.modelId) ?? []).length, undoBefore.length);
   });
 });

@@ -21,12 +21,12 @@ export function refs(value: unknown): number[] {
 export const featureTie = (reader: FeatureReader, entity: { readonly type: string }) =>
   HOST_FEATURE_RELATIONS.find(({ type }) => type === entity.type.toUpperCase() && reader.declares(type));
 
-/** Pre-scanned declared host-feature ties, reusable for both planning and batch removal. */
+/** Pre-scanned declared host-feature ties, reusable for batch planning and removal. */
 export interface FeatureHostGraph {
-  /** Live feature id -> live hosts holding it via declared feature relations. */
-  readonly hostsOfFeature: ReadonlyMap<number, readonly number[]>;
-  /** Live host id -> live features it hosts via declared feature relations. */
-  readonly featuresOfHost: ReadonlyMap<number, readonly number[]>;
+  /** Live hosts holding `featureId` via declared feature relations (empty if `featureId` is not a feature). */
+  hostsOf(featureId: number): readonly number[];
+  /** Live features hosted by `hostId` via declared feature relations. */
+  featuresOf(hostId: number): readonly number[];
   /** Features losing all hosts under `removedIds` (innermost first) and their tying relationships. */
   resolveHosted(removedIds: readonly number[]): { features: number[]; relationships: number[] };
 }
@@ -38,7 +38,7 @@ interface ScannedTie {
   readonly features: ReadonlySet<number>;
 }
 
-/** Scan each declared `HOST_FEATURE_RELATIONS` type once and build reusable host/feature lookup tables. */
+/** Scan each declared `HOST_FEATURE_RELATIONS` type once with O(1) Set deduplication and lazy endpoint classification. */
 export function readFeatureHostGraph(reader: FeatureReader): FeatureHostGraph {
   const isFeatureCache = new Map<number, boolean>();
   const isFeature = (id: number): boolean => {
@@ -49,10 +49,19 @@ export function readFeatureHostGraph(reader: FeatureReader): FeatureHostGraph {
     }
     return hit;
   };
+  const isLiveHostCache = new Map<number, boolean>();
+  const isLiveHost = (id: number): boolean => {
+    let hit = isLiveHostCache.get(id);
+    if (hit === undefined) {
+      hit = reader.entity(id) !== null;
+      isLiveHostCache.set(id, hit);
+    }
+    return hit;
+  };
 
   const scanned: ScannedTie[] = [];
-  const hostsOfFeature = new Map<number, number[]>();
-  const featuresOfHost = new Map<number, number[]>();
+  const rawHostsOf = new Map<number, Set<number>>();
+  const rawFeaturesOf = new Map<number, Set<number>>();
   const declared = HOST_FEATURE_RELATIONS.filter(({ type }) => reader.declares(type));
 
   declared.forEach(({ type, hostAttr, featureAttr }, kind) => {
@@ -63,19 +72,34 @@ export function readFeatureHostGraph(reader: FeatureReader): FeatureHostGraph {
       const host = refId(slot(hostAttr));
       const features = new Set(refs(slot(featureAttr)));
       scanned.push({ kind, id, host, features });
-      if (host !== null && reader.entity(host)) {
+      if (host !== null) {
+        let hosted = rawFeaturesOf.get(host);
+        if (!hosted) { hosted = new Set(); rawFeaturesOf.set(host, hosted); }
         for (const feature of features) {
-          if (!isFeature(feature)) continue;
-          let hosts = hostsOfFeature.get(feature);
-          if (!hosts) { hosts = []; hostsOfFeature.set(feature, hosts); }
-          if (!hosts.includes(host)) hosts.push(host);
-          let hosted = featuresOfHost.get(host);
-          if (!hosted) { hosted = []; featuresOfHost.set(host, hosted); }
-          if (!hosted.includes(feature)) hosted.push(feature);
+          hosted.add(feature);
+          let hosts = rawHostsOf.get(feature);
+          if (!hosts) { hosts = new Set(); rawHostsOf.set(feature, hosts); }
+          hosts.add(host);
         }
       }
     }
   });
+
+  const hostsOf = (featureId: number): readonly number[] => {
+    const hosts = rawHostsOf.get(featureId);
+    if (!hosts || !isFeature(featureId)) return [];
+    const live: number[] = [];
+    for (const host of hosts) if (isLiveHost(host)) live.push(host);
+    return live;
+  };
+
+  const featuresOf = (hostId: number): readonly number[] => {
+    const features = rawFeaturesOf.get(hostId);
+    if (!features || !isLiveHost(hostId)) return [];
+    const live: number[] = [];
+    for (const feature of features) if (isFeature(feature)) live.push(feature);
+    return live;
+  };
 
   const resolveHosted = (removedIds: readonly number[]): { features: number[]; relationships: number[] } => {
     const removedSet = new Set(removedIds);
@@ -115,7 +139,7 @@ export function readFeatureHostGraph(reader: FeatureReader): FeatureHostGraph {
     return { features: [...gone].reverse(), relationships };
   };
 
-  return { hostsOfFeature, featuresOfHost, resolveHosted };
+  return { hostsOf, featuresOf, resolveHosted };
 }
 
 /** The features (openings, projections, surface features) that lose their host with `removedId`, innermost first, and the
@@ -125,5 +149,44 @@ export function readFeatureHostGraph(reader: FeatureReader): FeatureHostGraph {
  * nothing says that it needs a host, and whatever a malformed relationship names that is no feature, such as a wall.
  * Each relationship is looked at once per feature it names, however many features the host has. */
 export function hostedFeatures(reader: FeatureReader, removedId: number): { features: number[]; relationships: number[] } {
-  return readFeatureHostGraph(reader).resolveHosted([removedId]);
+  const ties: Tie[] = HOST_FEATURE_RELATIONS.filter(({ type }) => reader.declares(type)).flatMap(({ type, hostAttr, featureAttr }) => {
+    // For each feature, the relationships of this kind that still give it a host.
+    const remaining = new Map<number, number>();
+    return [...reader.ids(type)].flatMap(id => {
+      const entity = reader.entity(id);
+      if (!entity) return [];
+      const slot = (name: string) => entity.attributes[entity.names.indexOf(name)];
+      const features = new Set(refs(slot(featureAttr)));
+      if (id !== removedId) for (const feature of features) remaining.set(feature, (remaining.get(feature) ?? 0) + 1);
+      return [{ id, host: refId(slot(hostAttr)), features, remaining }];
+    });
+  });
+  const byHost = new Map<number, Tie[]>();
+  for (const tie of ties) {
+    // The removed relationship is taken up in place of a host, by its own id.
+    const key = tie.id === removedId ? removedId : tie.host;
+    if (key === null) continue;
+    const hosted = byHost.get(key);
+    if (hosted) hosted.push(tie);
+    else byHost.set(key, [tie]);
+  }
+
+  const isFeature = (id: number) => getInheritanceChainAcrossSchemas(reader.entity(id)?.type ?? '').includes('IfcFeatureElement');
+  const relationships: number[] = [];
+  const gone = new Set<number>();
+  const remove = (host: number) => {
+    if (gone.has(host)) return;
+    gone.add(host);
+    for (const { id, features, remaining } of byHost.get(host) ?? []) {
+      if (id !== removedId) for (const feature of features) remaining.set(feature, remaining.get(feature)! - 1);
+    }
+  };
+  remove(removedId);
+  // A Set visits what is added to it on the way, so a feature that hosts another one takes that along.
+  for (const host of gone) for (const { id, features, remaining } of byHost.get(host) ?? []) {
+    if (id !== removedId) relationships.push(id);
+    for (const feature of features) if (!remaining.get(feature) && isFeature(feature)) remove(feature);
+  }
+  gone.delete(removedId);
+  return { features: [...gone].reverse(), relationships };
 }

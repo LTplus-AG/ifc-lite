@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Decoded f64 loops and analytic patch parameters, before triangle emission.
 use super::super::helpers::push_rebased;
+use super::sloping_cuts::EdgeRims;
 use crate::triangulation::triangulate_planar_face;
 use crate::{Error, Point3, Result};
 use nalgebra::{Matrix4, Vector3};
@@ -35,7 +36,7 @@ pub(super) struct PlanarPlan {
     pub(super) rtc: (f64, f64, f64),
 }
 impl PlanarPlan {
-    pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
+    pub(super) fn evaluate(&self) -> Result<(Vec<f32>, Vec<u32>)> {
         let Self {
             outer,
             hole_points,
@@ -47,10 +48,10 @@ impl PlanarPlan {
         push_rebased(
             &mut positions,
             outer.iter().chain(hole_points.iter().flatten()),
-            rtc,
+            *rtc,
         );
 
-        let indices = triangulate_planar_face(&outer, &hole_points)
+        let indices = triangulate_planar_face(outer, hole_points)
             .map_err(|error| Error::geometry(error.to_string()))?;
 
         Ok((positions, indices))
@@ -71,6 +72,11 @@ pub(super) struct CylinderPlan {
     pub(super) full_turn: bool,
     /// A shallow strip with no edge along its bottom rim.
     pub(super) bare: bool,
+    /// An edge of the face slopes, and its rims are level all the same.
+    pub(super) level_at_slope: bool,
+    /// The rims as the face's edges give them, instead of those on the radius at one
+    /// height.
+    pub(super) edge_rims: Option<EdgeRims>,
     pub(super) rtc: (f64, f64, f64),
 }
 impl CylinderPlan {
@@ -108,16 +114,21 @@ impl CylinderPlan {
         ]);
     }
 
-    pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn evaluate(&self) -> Result<(Vec<f32>, Vec<u32>)> {
         let (pos_cap, idx_cap) = self.checked_counts()?;
         if pos_cap == 0 || idx_cap == 0 {
             return Ok((Vec::new(), Vec::new()));
         }
         let mut positions = Vec::with_capacity(pos_cap);
         let mut indices = Vec::with_capacity(idx_cap);
-        for (rim, z) in [(&self.bottom_rim, self.min_z), (&self.top_rim, self.max_z)] {
-            for &(_, angle) in rim {
-                self.push(&mut positions, angle, z);
+        if let Some(own) = &self.edge_rims {
+            push_rebased(&mut positions, own.points.iter().flatten(), self.rtc);
+        } else {
+            for (rim, z) in [(&self.bottom_rim, self.min_z), (&self.top_rim, self.max_z)] {
+                for &(_, angle) in rim {
+                    self.push(&mut positions, angle, z);
+                }
             }
         }
         let nb = self.bottom_rim.len();
@@ -141,7 +152,7 @@ impl CylinderPlan {
             let end_mid = (start_mid.0 + start_mid.1 as u32, self.end_mid_heights.len());
             strip::stitch_open_strip(bottom, top, start_mid, end_mid, &mut indices);
         } else {
-            grid::stitch(&self, &mut positions, &mut indices);
+            grid::stitch(self, &mut positions, &mut indices);
         }
         Ok((positions, indices))
     }

@@ -47,6 +47,7 @@
 //! The module is `pub(crate)`, and `pub` under the `test-support` feature so
 //! the shared test oracles can delegate to it.
 
+mod apart;
 mod area;
 mod shell_contact;
 mod shell_winding;
@@ -54,6 +55,7 @@ mod closure;
 mod connected;
 mod hairline;
 mod ledger;
+mod sealed;
 mod shape;
 mod volume;
 
@@ -83,5 +85,7 @@ pub use shape::TriangleShape;
 pub use volume::{signed_volume, signed_volume_about, volume_reference};
 // The opening-volume check (#14997).
 pub(crate) use area::{cut_measures, triangle_balance, CutMeasures};
+pub(crate) use apart::keep_apart;
+pub(crate) use sealed::is_sealed;
 pub(crate) use shell_winding::{has_conflicting_shell_winding, winding};
 pub(crate) use volume::referenced_bounds;

@@ -213,4 +213,89 @@ describe('viewer bim.store.removeWithParts (#16138)', () => {
     assert.deepEqual(unknown, { removed: [], kept: [], preview: false });
     assert.equal(useViewerStore.getState().mutationVersion, 0);
   });
+
+  it('preserves a surviving sibling after a named RelatedObjects edit across remove, save, undo, and redo (Point 1)', async () => {
+    const { ifcDataStore } = await seed(FIXTURE, true);
+    const view = useViewerStore.getState().mutationViews.get(MODEL)!;
+    view.setAttribute(90, 'RelatedObjects', '(#60,#61)');
+
+    const adapter = createStoreAdapter(useViewerStore);
+    const result = adapter.removeWithParts!({ modelId: MODEL, expressId: MULLION });
+    assert.deepEqual(result.removed.map((r) => r.expressId), [MULLION, SUB_PART]);
+    assert.equal(view.isDeleted(90), false, 'rel #90 stays alive for sibling #61');
+    assert.deepEqual(view.getPositionalMutationsForEntity(90)?.get(5), ['#61']);
+
+    const exported = new TextDecoder().decode(
+      new StepExporter(ifcDataStore, view).export({
+        schema: 'IFC4',
+        applyMutations: true,
+        timeStamp: '2027-01-02T00:00:00',
+      }).content,
+    );
+    assert.match(exported, /^#90=IFCRELAGGREGATES\([^;]*,#50,\(#61\)\);$/m);
+
+    useViewerStore.getState().undo(MODEL);
+    assert.equal(view.isDeleted(MULLION), false);
+    assert.equal(view.isDeleted(SUB_PART), false);
+    assert.equal(view.getAttributeMutationsForEntity(90).find((a) => a.name === 'RelatedObjects')?.value, '(#60,#61)');
+
+    useViewerStore.getState().redo(MODEL);
+    assert.equal(view.isDeleted(MULLION), true);
+    assert.equal(view.isDeleted(SUB_PART), true);
+    assert.equal(view.isDeleted(90), false);
+    assert.deepEqual(view.getPositionalMutationsForEntity(90)?.get(5), ['#61']);
+  });
+
+  it('plans only once per viewer call and scans meshes only once across batch redo (Speed)', async (t) => {
+    const { ifcDataStore } = await seed(FIXTURE, true);
+    const state = useViewerStore.getState;
+    const origGetEdges = ifcDataStore.relationships.forward.getEdges.bind(ifcDataStore.relationships.forward);
+    let cwForwardReads = 0;
+    ifcDataStore.relationships.forward.getEdges = (id, type) => {
+      if (id === CW1 && type === undefined) cwForwardReads++;
+      return origGetEdges(id, type);
+    };
+    const origPrune = state().pruneGeometryMeshes;
+    let pruneCalls = 0;
+    useViewerStore.setState({
+      pruneGeometryMeshes: (ids) => {
+        pruneCalls++;
+        return origPrune(ids);
+      },
+    });
+    t.after(() => {
+      ifcDataStore.relationships.forward.getEdges = origGetEdges;
+      useViewerStore.setState({ pruneGeometryMeshes: origPrune });
+    });
+
+    const adapter = createStoreAdapter(useViewerStore);
+    adapter.removeWithParts!({ modelId: MODEL, expressId: CW1 });
+    // One plan: extractExactRelatedIds reads forward edges for Aggregates + Nests once (2 calls), never 4.
+    assert.equal(cwForwardReads, 2, 'viewer must plan only once per removeWithParts call');
+    assert.equal(pruneCalls, 1, 'initial remove prunes all removed part meshes in one batch');
+
+    state().undo(MODEL);
+    assert.deepEqual(drawn(), [MULLION, PANEL, SHARED_PANEL, SUB_PART]);
+
+    // Track mesh scans on redo: batch redo must prune and scan meshes once, not once per deleted record.
+    pruneCalls = 0;
+    let meshArrayReads = 0;
+    const model = state().models.get(MODEL)!;
+    const rawMeshes = model.geometryResult!.meshes;
+    const countedGeo = {
+      ...model.geometryResult!,
+      get meshes() {
+        meshArrayReads++;
+        return rawMeshes;
+      },
+    } as unknown as GeometryResult;
+    const nextModels = new Map(state().models);
+    nextModels.set(MODEL, { ...model, geometryResult: countedGeo });
+    useViewerStore.setState({ models: nextModels, geometryResult: countedGeo });
+
+    state().redo(MODEL);
+    assert.equal(pruneCalls, 1, 'batch redo must call pruneGeometryMeshes once, not once per deleted entity');
+    assert.ok(meshArrayReads <= 2, `batch redo must scan meshes once (saw ${meshArrayReads} reads)`);
+    assert.deepEqual(drawn(), [SHARED_PANEL]);
+  });
 });

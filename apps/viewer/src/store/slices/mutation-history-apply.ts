@@ -19,7 +19,7 @@ import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js';
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
-import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
+import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh, type RedoDeletionMeshItem } from './mutation-mesh-stash.js';
 import { readEffectiveEntity } from '@/lib/effective-entity';
 import { restoreHistoryOverlay, undoPropertyEdit } from './mutation-property-undo.js';
 import { deleteQuantityAgain, replayedRecord } from './mutation-quantity-alone.js';
@@ -286,8 +286,12 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
 /** Whether an element that comes back goes to the room too. Someone who can no longer edit undoes and redoes here only. */
 const sharesReplay = (state: ViewerState, modelId: string): boolean => Boolean(roomSlotFor(state, modelId)) && state.canCollabEdit();
 
-/** Re-apply `mutation` to `view` (one redo step, stacks untouched). */
-export function applyRedoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
+/** Re-apply `mutation` to `view` (one redo step, stacks untouched). A batch passes `redoBatch` so overlay stashing and
+ * mesh pruning/hiding run in one pass rather than scanning all meshes per deleted record. */
+export function applyRedoToView(
+  get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation,
+  redoBatch?: { stash: Map<string, NewEntity>; deletions: RedoDeletionMeshItem[] },
+): void {
   if (replaysInRoom(get, set, modelId, view, mutation, 'redo')) return; // Revisit other retained domain state at the Redo head.
   // Re-apply mutation (skipHistory=true); same tombstone guard as undo() (#5223)
   if (isTargetTombstoned(view, mutation)) {
@@ -296,11 +300,14 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
   }
   // Named for the view's journal, which then need not find out what is undone or redone (#14640).
   const record = replayedRecord(mutation);
-  view.replayRecord(record, 'redo', () => writeRedo(get, set, modelId, view, record));
+  view.replayRecord(record, 'redo', () => writeRedo(get, set, modelId, view, record, redoBatch));
   mirrorHistoryStep(get, set, modelId, mutation, 'redo');
 }
 
-function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
+function writeRedo(
+  get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation,
+  redoBatch?: { stash: Map<string, NewEntity>; deletions: RedoDeletionMeshItem[] },
+): void {
   if (mutation.setOverlay) {
     // ...and from right after, so redo lands the edit exactly again (#5965).
     restoreHistoryOverlay(view, mutation.setOverlay.after, mutation.propName);
@@ -352,7 +359,8 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // Redo of a delete: tombstone again. For overlay-only entities we
     // first stash the NewEntity (it'll be re-fetched for the next undo).
     const overlay = view.getNewEntity(mutation.entityId);
-    if (overlay) {
+    if (overlay && redoBatch) redoBatch.stash.set(`${modelId}:${mutation.entityId}`, overlay);
+    else if (overlay) {
       set((s) => {
         const next = new Map(s.removedNewEntities);
         next.set(`${modelId}:${mutation.entityId}`, overlay);
@@ -366,12 +374,14 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     view.deleteEntity(mutation.entityId);
     try { get().mirrorEntityRemove(modelId, mutation.entityId); }
     finally {
-      // Drop the mesh back out, inverse of the undo handler's restore (#4925). What pruning leaves on screen is hidden,
-      // as the first delete does; a record that is never drawn is not, or it counts as a hidden element (#14680).
-      const gone = mayHaveMesh(overlay) && stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
-      const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
-      if (!gone && (!entity || mayBeDrawn(entity)) && cross.toGlobalId && cross.hideEntity) {
-        cross.hideEntity(cross.toGlobalId(modelId, mutation.entityId));
+      if (redoBatch) {
+        redoBatch.deletions.push({ expressId: mutation.entityId, mayHaveMesh: mayHaveMesh(overlay), mayBeDrawn: !entity || mayBeDrawn(entity) });
+      } else {
+        const gone = mayHaveMesh(overlay) && stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
+        const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
+        if (!gone && (!entity || mayBeDrawn(entity)) && cross.toGlobalId && cross.hideEntity) {
+          cross.hideEntity(cross.toGlobalId(modelId, mutation.entityId));
+        }
       }
     }
   } else if (mutation.type === 'UPDATE_ENTITY_TYPE') {

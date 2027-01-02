@@ -232,34 +232,50 @@ export function removeProductWithHistory(store: ModellingStore, target: ModelEdi
 }
 
 /**
- * Delete `expressId` and its non-shared decomposed parts (`IfcRelAggregates` / `IfcRelNests`)
- * together with their hosted features and unique helper records as one undo batch, updating
+ * Plan (and when `!preview`, delete) `expressId` and its non-shared decomposed parts
+ * (`IfcRelAggregates` / `IfcRelNests`) in ONE planning pass and ONE undo batch, updating
  * the 3D scene and spatial tree in one batch pass.
  */
 export function removeProductWithPartsWithHistory(
-  store: ModellingStore,
-  target: ModelEditTarget,
+  store: ModellingStore | null,
+  dataStore: IfcDataStore,
+  modelId: string,
   expressId: number,
+  existingView: MutablePropertyView | null,
+  getEditor: () => StoreEditor | null,
+  preview: boolean,
   mirror = true,
 ) {
-  const { modelId, dataStore, view } = target;
-  const outcome = recordResolvedModellingCommit(
-    store,
-    target,
-    (editor, source) => removeProductWithPartsInStore(source, editor, expressId),
-    undefined,
-    false,
-    undefined,
-    undefined,
-    mirror,
-  );
+  let committedView: MutablePropertyView | null = existingView;
+  const outcome = removeProductWithPartsInStore(dataStore, null, expressId, {
+    preview,
+    view: existingView,
+    runCommit: preview ? undefined : (apply) => {
+      if (!store) throw new Error('bim.store.removeWithParts: removal requires a writable viewer store');
+      const editor = getEditor();
+      if (!editor) throw new Error(`bim.store.removeWithParts: no mutation view for model id "${modelId}"`);
+      const view = editor.getMutationView();
+      committedView = view;
+      return recordResolvedModellingCommit(
+        store,
+        { modelId, editor, dataStore, view },
+        (draft) => draft.runAtomic(apply),
+        undefined,
+        false,
+        undefined,
+        undefined,
+        mirror,
+      );
+    },
+  });
+  if (preview || !store || !committedView || outcome.deletedIds.length === 0) return outcome;
   const elementSet = new Set(outcome.removed);
   const stashedNew = store.getState().removedNewEntities;
   const items: Array<{ expressId: number; record: NewEntity | null | undefined; mayBeDrawn: boolean }> = [];
   for (const id of outcome.deletedIds) {
     const record = stashedNew.get(`${modelId}:${id}`);
     const source = record ? null : dataStore.getEntity(id);
-    const entity = record ? { type: record.type, attributes: [] } : source && withSessionEdits(dataStore, id, source, view);
+    const entity = record ? { type: record.type, attributes: [] } : source && withSessionEdits(dataStore, id, source, committedView);
     const drawn = Boolean(entity && mayBeDrawn(entity));
     if (drawn || elementSet.has(id)) items.push({ expressId: id, record, mayBeDrawn: drawn });
   }

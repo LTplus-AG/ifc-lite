@@ -108,21 +108,25 @@ export class StoreNamespace extends StoreStructuralNamespace {
 
   /**
    * Remove an entity together with its decomposed parts (`IfcRelAggregates`
-   * and `IfcRelNests`) at every level in a single undo step.
+   * and `IfcRelNests`) at every level as one atomic operation.
    *
+   * Recorded as a single undo step (undo and redo work in the viewer;
+   * headless `bim.mutate.undo` / `redo` are not implemented for any call).
    * Returns `{ removed, kept, preview }`: `removed` lists the whole and its
    * removed parts (not helper records such as shapes, placements, hosted
    * features or relationships); `kept` lists parts that stay because another
-   * living whole outside the removed set still holds them (along with
+   * living whole or host outside the removed set still holds them (along with
    * anything below them). Pass `{ preview: true }` to inspect the result
    * without changing the model, history, revision or dirty flag. Returns an
    * empty `removed` list when `ref` is unknown or already deleted.
    *
-   * Refuses cycles and spatial elements (`IfcProject`, `IfcSite`,
-   * `IfcBuilding`, `IfcBuildingStorey`, `IfcSpace`, etc.) without changing
-   * anything: use `deleteStorey` for storeys, or rehome/remove contents
-   * explicitly and use `removeEntity` for other spatial elements. Doors and
-   * windows filling a removed opening stay, as with `removeEntity`.
+   * Refuses cycles, contradictory graphs where keeping a shared feature would
+   * leave it without a host, IFCX/tabular or empty-index room models, and
+   * spatial elements (`IfcProject`, `IfcSite`, `IfcBuilding`,
+   * `IfcBuildingStorey`, `IfcSpace`, etc.) without changing anything: use
+   * `deleteStorey` for storeys, or rehome/remove contents explicitly and use
+   * `removeEntity` for other spatial elements. Doors and windows filling a
+   * removed opening stay, as with `removeEntity`.
    */
   removeWithParts(ref: EntityRef, options?: RemoveWithPartsOptions): RemoveWithPartsResult {
     const method = this.backend.store.removeWithParts;

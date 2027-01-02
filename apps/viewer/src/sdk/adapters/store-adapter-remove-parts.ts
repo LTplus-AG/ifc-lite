@@ -4,7 +4,6 @@
 
 /** Viewer store-adapter handler for `bim.store.removeWithParts`. */
 
-import { removeProductWithPartsInStore } from '@ifc-lite/create';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EntityRef, RemoveWithPartsOptions, RemoveWithPartsResult } from '@ifc-lite/sdk';
@@ -16,7 +15,6 @@ export interface RemoveWithPartsViewerDeps {
   assertCanEdit(operation: string, modelId: string): void;
   resolveDataStore(modelId: string): IfcDataStore | null;
   getEditor(modelId: string): StoreEditor | null;
-  isSharedRoomModel(modelId: string): boolean;
 }
 
 export function removeWithPartsInViewer(
@@ -26,47 +24,29 @@ export function removeWithPartsInViewer(
   deps: RemoveWithPartsViewerDeps,
 ): RemoveWithPartsResult {
   const preview = typeof options === 'object' && options !== null && !Array.isArray(options) && options.preview === true;
+  if (!preview) deps.assertCanEdit('removeWithParts', ref.modelId);
   const dataStore = deps.resolveDataStore(ref.modelId);
   if (!dataStore) {
-    if (!preview) deps.assertCanEdit('removeWithParts', ref.modelId);
     return { removed: [], kept: [], preview };
   }
   const existingView = getMutationViewForModel(store, ref.modelId);
-  if (preview) {
-    const plan = removeProductWithPartsInStore(dataStore, null, ref.expressId, { preview: true, view: existingView });
-    return {
-      removed: plan.removed.map((expressId) => ({ modelId: ref.modelId, expressId })),
-      kept: plan.kept.map(({ expressId, reason }) => ({ ref: { modelId: ref.modelId, expressId }, reason })),
-      preview: true,
-    };
-  }
-  deps.assertCanEdit('removeWithParts', ref.modelId);
-  // Pre-validate (spatial element, cycle, or unknown/already-deleted ref) before allocating a view or history entry.
-  const precheck = removeProductWithPartsInStore(dataStore, null, ref.expressId, { preview: true, view: existingView });
-  if (precheck.removed.length === 0) {
-    return { removed: [], kept: [], preview: false };
-  }
   const setState = store.setState;
-  if (!setState) throw new Error('bim.store.removeWithParts: removal requires a writable viewer store');
-  const editor = deps.getEditor(ref.modelId);
-  if (!editor) return { removed: [], kept: [], preview: false };
-  const view = editor.getMutationView();
-  const shared = deps.isSharedRoomModel(ref.modelId);
-  const overlayBefore = shared ? new Set(view.getNewEntities().map((entity) => entity.expressId)) : null;
+  if (!preview && !setState) {
+    throw new Error('bim.store.removeWithParts: removal requires a writable viewer store');
+  }
   const normalizedModelId = normalizeMutationModelId(store.getState(), ref.modelId);
   const outcome = removeProductWithPartsWithHistory(
-    { ...store, setState },
-    { modelId: normalizedModelId, editor, dataStore, view },
+    setState ? { ...store, setState } : null,
+    dataStore,
+    normalizedModelId,
     ref.expressId,
+    existingView,
+    () => deps.getEditor(ref.modelId),
+    preview,
   );
-  if (overlayBefore) {
-    for (const id of outcome.deletedIds) {
-      if (overlayBefore.has(id)) store.getState().mirrorEntityRemove(ref.modelId, id);
-    }
-  }
   return {
     removed: outcome.removed.map((expressId) => ({ modelId: ref.modelId, expressId })),
     kept: outcome.kept.map(({ expressId, reason }) => ({ ref: { modelId: ref.modelId, expressId }, reason })),
-    preview: false,
+    preview: outcome.preview,
   };
 }

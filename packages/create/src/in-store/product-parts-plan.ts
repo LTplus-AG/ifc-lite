@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Plan recursive removal of a whole and its decomposed parts (`IfcRelAggregates`
- * and `IfcRelNests`) against the live effective state (source + unsaved overlay).
+ * Unified planning for `removeWithParts`: resolves decomposition (`IfcRelAggregates`
+ * / `IfcRelNests`) AND hosted-feature ownership against the live effective state
+ * before any mutation happens.
  */
 
 import { RelationshipType } from '@ifc-lite/data';
@@ -17,27 +18,51 @@ import {
   type EffectiveRelationshipOverlay,
   type IfcDataStore,
 } from '@ifc-lite/parser';
+import { readFeatureHostGraph, refs } from './hosted-features.js';
+import { AnchorEntityReader } from './resolve-anchor.js';
 
 const DECOMP_RELS = ['IfcRelAggregates', 'IfcRelNests'] as const;
 /** Spatial elements hold contained elements and spatial structure beyond parts. */
 const SPATIAL_BASES = ['IfcProject', 'IfcSpatialElement', 'IfcSpatialStructureElement'] as const;
 
+export interface ResolvedDecompRel {
+  readonly relating: readonly number[];
+  readonly related: readonly number[];
+}
+
 export interface RemoveWithPartsPlan {
   readonly removed: number[];
   readonly removedSet: Set<number>;
   readonly kept: Array<{ expressId: number; reason: string }>;
-  readonly decompRelIds: Set<number>;
+  readonly hosted: { readonly features: number[]; readonly relationships: number[] };
+  /** Effective endpoints of every decomposition relation touching removed entities/features. */
+  readonly decompRels: Map<number, ResolvedDecompRel>;
 }
 
 const isDecompType = (type: string): boolean => type === 'IfcRelAggregates' || type === 'IfcRelNests';
 
-function isAlive(store: IfcDataStore, view: MutablePropertyView | null | undefined, id: number): boolean {
+/** Single membership predicate shared by preview and commit (matches `StoreEditor.removeEntity`). */
+export function isLiveRemovableEntity(
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+  id: number,
+): boolean {
   if (view?.isDeleted(id)) return false;
-  if (storeHasSourceEntity(store, id)) return true;
   if ((view?.readNewEntity?.(id) ?? view?.getNewEntity(id)) != null) return true;
-  if (store.sharedFile?.records.has(id)) return true;
-  // Reconstructed IFCX stores keep base entities outside entityIndex.byId.
-  return store.entityIndex.byId.size === 0 && store.getEntity?.(id) != null;
+  return storeHasSourceEntity(store, id);
+}
+
+/** Refuse IFCX, tabular, or hydrated room stores lacking a STEP entity index in both preview and commit. */
+function assertSupportedStore(store: IfcDataStore): void {
+  const unsupported = store.sourceKind === 'tabular'
+    || store.schemaVersion === 'IFC5'
+    || (store.entityIndex.byId.size === 0
+      && (store.entities.count > 0 || (store.sharedFile?.records.size ?? 0) > 0));
+  if (unsupported) {
+    throw new Error(
+      'bim.store.removeWithParts: not supported for IFCX, tabular, or hydrated room models without a STEP entity index; use bim.store.removeEntity instead.',
+    );
+  }
 }
 
 function effectiveTypeName(
@@ -48,9 +73,7 @@ function effectiveTypeName(
   const created = view?.readNewEntity?.(id) ?? view?.getNewEntity(id);
   const raw = view?.getEntityTypeMutation(id)?.newType
     ?? created?.type
-    ?? (storeHasSourceEntity(store, id) ? store.entities.getTypeName(id) : undefined)
-    ?? store.sharedFile?.records.get(id)?.type
-    ?? (store.entityIndex.byId.size === 0 ? store.getEntity?.(id)?.type : undefined);
+    ?? (storeHasSourceEntity(store, id) ? store.entities.getTypeName(id) : undefined);
   return raw && raw !== 'Unknown' ? normalizeIfcTypeName(raw) : null;
 }
 
@@ -80,14 +103,19 @@ function readRelOverlay(
   if (!view || !view.hasPendingChanges()) return null;
   return resolveEffectiveRelationshipOverlay(store, {
     createdEntities: () => view.readNewEntities?.() ?? view.getNewEntities(),
-    mutatedEntityIds: () => view.getEffectiveChanges().flatMap(({ entityId }) => {
-      if (view.isDeleted(entityId)) return [];
-      const src = store.entities.getTypeName(entityId);
-      const next = view.getEntityTypeMutation(entityId)?.newType;
-      return src === 'Unknown' || src.toUpperCase().startsWith('IFCREL') || next?.toUpperCase().startsWith('IFCREL')
-        ? [entityId]
-        : [];
-    }),
+    mutatedEntityIds: () => {
+      const editedIds = view.getEditedEntityIds?.() ?? new Set(view.getEffectiveChanges().map((c) => c.entityId));
+      const relIds: number[] = [];
+      for (const entityId of editedIds) {
+        if (view.isDeleted(entityId)) continue;
+        const src = store.entities.getTypeName(entityId);
+        const next = view.getEntityTypeMutation(entityId)?.newType;
+        if (src === 'Unknown' || src.toUpperCase().startsWith('IFCREL') || next?.toUpperCase().startsWith('IFCREL')) {
+          relIds.push(entityId);
+        }
+      }
+      return relIds;
+    },
     namedAttributes: (id) => view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
     positionalAttributes: (id) => view.getPositionalMutationsForEntity(id) ?? [],
     entityType: (id) => view.getEntityTypeMutation(id)?.newType,
@@ -96,17 +124,23 @@ function readRelOverlay(
 }
 
 /**
- * Resolve `rootId` and all live decomposed parts (`IfcRelAggregates` / `IfcRelNests`),
- * refusing spatial elements and cycles without writing anything. Parts that also belong
- * to a living whole outside the removed set stay along with everything below them.
+ * Resolve `rootId`, all live decomposed parts (`IfcRelAggregates` / `IfcRelNests`),
+ * and all hosted features/relationships in one read-only pass before any mutation.
  */
 export function planRemoveWithParts(
   store: IfcDataStore,
   view: MutablePropertyView | null | undefined,
   rootId: number,
 ): RemoveWithPartsPlan {
-  if (!isAlive(store, view, rootId)) {
-    return { removed: [], removedSet: new Set(), kept: [], decompRelIds: new Set() };
+  assertSupportedStore(store);
+  if (!isLiveRemovableEntity(store, view, rootId)) {
+    return {
+      removed: [],
+      removedSet: new Set(),
+      kept: [],
+      hosted: { features: [], relationships: [] },
+      decompRels: new Map(),
+    };
   }
   assertNotSpatial(effectiveTypeName(store, view, rootId), rootId, rootId);
 
@@ -137,13 +171,13 @@ export function planRemoveWithParts(
     if (store.relationships) {
       for (const relType of DECOMP_RELS) {
         for (const target of extractExactRelatedIds(store, id, relType, direction, isDeletedRel)) {
-          if (isAlive(store, view, target)) seen.add(target);
+          if (isLiveRemovableEntity(store, view, target)) seen.add(target);
         }
       }
     }
     const overlayMap = direction === 'forward' ? overlayForward : overlayInverse;
     for (const target of overlayMap.get(id) ?? []) {
-      if (isAlive(store, view, target)) seen.add(target);
+      if (isLiveRemovableEntity(store, view, target)) seen.add(target);
     }
     return [...seen];
   };
@@ -182,28 +216,46 @@ export function planRemoveWithParts(
     stack.push({ id: child, children: grandChildren, idx: 0 });
   }
 
+  const reader = new AnchorEntityReader(store, view);
+  const featureGraph = readFeatureHostGraph(reader);
+
   const reachableSet = new Set(reachable);
   const removedSet = new Set(reachable);
   const keptReasons = new Map<number, string>();
   const keptQueue: number[] = [];
 
-  // Wave 1: any strict descendant with a living whole outside the reachable subtree stays.
+  // Wave 1: any strict descendant owned by a living whole or living host outside the reachable subtree stays.
   for (const id of reachable) {
     if (id === rootId) continue;
     const externalWholes = relatedIds(id, 'inverse').filter((parent) => !reachableSet.has(parent));
-    if (externalWholes.length === 0) continue;
-    removedSet.delete(id);
-    const wholeRefs = externalWholes.map((whole) => `#${whole}`).join(', ');
-    keptReasons.set(
-      id,
-      externalWholes.length === 1
-        ? `Also a part of living whole ${wholeRefs}`
-        : `Also a part of living wholes ${wholeRefs}`,
-    );
-    keptQueue.push(id);
+    if (externalWholes.length > 0) {
+      removedSet.delete(id);
+      const wholeRefs = externalWholes.map((whole) => `#${whole}`).join(', ');
+      keptReasons.set(
+        id,
+        externalWholes.length === 1
+          ? `Also a part of living whole ${wholeRefs}`
+          : `Also a part of living wholes ${wholeRefs}`,
+      );
+      keptQueue.push(id);
+      continue;
+    }
+    const externalHosts = (featureGraph.hostsOfFeature.get(id) ?? [])
+      .filter((host) => !reachableSet.has(host) && isLiveRemovableEntity(store, view, host));
+    if (externalHosts.length > 0) {
+      removedSet.delete(id);
+      const hostRefs = externalHosts.map((host) => `#${host}`).join(', ');
+      keptReasons.set(
+        id,
+        externalHosts.length === 1
+          ? `Hosted by living element ${hostRefs}`
+          : `Hosted by living elements ${hostRefs}`,
+      );
+      keptQueue.push(id);
+    }
   }
 
-  // Wave 2: anything held by a kept part stays too (BFS fixpoint).
+  // Wave 2: anything held (decomposed or hosted) by a kept element stays too.
   for (let qi = 0; qi < keptQueue.length; qi++) {
     const keptParent = keptQueue[qi];
     for (const child of childrenInSubtree.get(keptParent) ?? []) {
@@ -212,38 +264,71 @@ export function planRemoveWithParts(
       keptReasons.set(child, `Held by kept part #${keptParent}`);
       keptQueue.push(child);
     }
+    for (const feature of featureGraph.featuresOfHost.get(keptParent) ?? []) {
+      if (feature === rootId || !removedSet.has(feature)) continue;
+      removedSet.delete(feature);
+      keptReasons.set(feature, `Hosted by kept element #${keptParent}`);
+      keptQueue.push(feature);
+    }
   }
 
-  // Collect only decomposition relationships touching removed elements so cleanup stays O(degree).
-  const decompRelIds = new Set<number>();
+  const removed = reachable.filter((id) => removedSet.has(id));
+  const hosted = featureGraph.resolveHosted(removed);
+
+  // Contradiction check: a feature cannot stay without a living host.
+  for (const featureId of hosted.features) {
+    if (keptReasons.has(featureId)) {
+      throw new Error(
+        `bim.store.removeWithParts: cannot keep shared part #${featureId} because its host is being removed and a hosted feature cannot stay without a host.`,
+      );
+    }
+    const externalWhole = relatedIds(featureId, 'inverse').find((parent) => !removedSet.has(parent));
+    if (externalWhole !== undefined) {
+      throw new Error(
+        `bim.store.removeWithParts: cannot remove host of feature #${featureId} because #${featureId} is still a part of living whole #${externalWhole} and cannot stay without a host.`,
+      );
+    }
+  }
+
+  // Resolve effective endpoints of every decomposition relation touching removed elements/features.
+  // Overlay/edited relations keep the exact endpoints resolved above (preserving named list vs quoted positional string).
+  const decompRels = new Map<number, ResolvedDecompRel>();
+  const allDoomed = new Set<number>([...removedSet, ...hosted.features]);
+  for (const rel of overlayDecompRels) {
+    if (rel.relating.some((id) => allDoomed.has(id)) || rel.related.some((id) => allDoomed.has(id))) {
+      decompRels.set(rel.relationshipId, { relating: rel.relating, related: rel.related });
+    }
+  }
   if (store.relationships) {
-    for (const id of removedSet) {
+    for (const id of allDoomed) {
       for (const half of [store.relationships.forward, store.relationships.inverse]) {
         for (const relType of [RelationshipType.Aggregates, RelationshipType.Nests]) {
           for (const edge of half.getEdges(id, relType)) {
-            if (edge.relationshipId > 0 && !isDeletedRel(edge.relationshipId)) {
-              decompRelIds.add(edge.relationshipId);
-            }
-            for (const shadowed of edge.shadowedRelationshipIds ?? []) {
-              if (shadowed > 0 && !isDeletedRel(shadowed)) decompRelIds.add(shadowed);
+            const relIds = edge.shadowedRelationshipIds
+              ? [edge.relationshipId, ...edge.shadowedRelationshipIds]
+              : [edge.relationshipId];
+            for (const relId of relIds) {
+              if (relId <= 0 || isDeletedRel(relId) || decompRels.has(relId)) continue;
+              const entity = reader.entity(relId);
+              if (!entity) continue;
+              decompRels.set(relId, {
+                relating: refs(entity.attributes[4]),
+                related: refs(entity.attributes[5]),
+              });
             }
           }
         }
       }
     }
   }
-  for (const rel of overlayDecompRels) {
-    if (rel.relating.some((id) => removedSet.has(id)) || rel.related.some((id) => removedSet.has(id))) {
-      decompRelIds.add(rel.relationshipId);
-    }
-  }
 
   return {
-    removed: reachable.filter((id) => removedSet.has(id)),
+    removed,
     removedSet,
     kept: reachable
       .filter((id) => keptReasons.has(id))
       .map((expressId) => ({ expressId, reason: keptReasons.get(expressId)! })),
-    decompRelIds,
+    hosted,
+    decompRels,
   };
 }

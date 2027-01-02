@@ -73,8 +73,19 @@ function retireOwnedRecords(
 ): number[] {
   const view = editor.getMutationView();
   const reader = new AnchorEntityReader(store, view);
-  const referencers = effectiveReferencers(store, view);
-  return retireOwnedRecordsBatch(editor, reader, referencers, new Set(), [rootId], owned);
+  const removed: number[] = [];
+  const pending = [rootId];
+  let work = 0;
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    if (++work > RETIRE_WORK_LIMIT) throw new Error(`Retiring #${rootId} exceeds its work budget`);
+    const entity = reader.entity(id);
+    if (!entity || entity.names.includes('GlobalId')) continue;
+    if (effectiveReferencers(store, view)(id).length > 0) continue;
+    if (!editor.removeEntity(id)) continue;
+    removed.push(id);
+    for (const slot of owned[entity.type.toUpperCase()] ?? []) pending.push(...slotRefs(entity.attributes[slot]));
+  }
+  return removed;
 }
 
 function retireOwnedRecordsBatch(
@@ -92,7 +103,7 @@ function retireOwnedRecordsBatch(
   const pending: number[] = [];
   const nextCheck = new Map<number, number>();
   for (let i = rootIds.length - 1; i >= 0; i--) pending.push(rootIds[i]);
-  const budget = Math.max(RETIRE_WORK_LIMIT, rootIds.length * 500);
+  const budget = Math.max(RETIRE_WORK_LIMIT, rootIds.length * RETIRE_WORK_LIMIT);
   let work = 0;
   for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
     if (++work > budget) throw new Error(`Retiring #${id} exceeds its work budget`);

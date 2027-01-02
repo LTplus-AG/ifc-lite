@@ -322,7 +322,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       if (removed) store.getState().recordEntityRemoval?.(normalizedModelId, ref.expressId, overlayRecord, !base);
       return removed;
     },
-    removeWithParts: (ref, options) => removeWithPartsInViewer(store, ref, options, { assertCanEdit, resolveDataStore, getEditor, isSharedRoomModel }),
+    removeWithParts: (ref, options) => removeWithPartsInViewer(store, ref, options, { assertCanEdit, resolveDataStore, getEditor }),
     setPositionalAttribute(ref: EntityRef, index: number, value: unknown): void {
       assertCanEdit('setPositionalAttribute', ref.modelId);
       const editor = getEditor(ref.modelId);

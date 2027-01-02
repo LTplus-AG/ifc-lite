@@ -21,6 +21,7 @@ import type { Mutation, NewEntity } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { hasAppearanceHistoryEntry, replayAppearanceHistory } from '@/lib/appearance/history.js';
 import { applyRedoToView, applyUndoToView } from './mutation-history-apply.js';
+import { completeRedoBatchMeshes, type RedoDeletionMeshItem } from './mutation-mesh-stash.js';
 import { inverseMutationTargets, markReverted, pruneInverseMutationTargets } from './mutation-inverse-registry.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
@@ -153,14 +154,10 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
 
 /** One run of undo or redo over the steps of a batch. */
 interface Replay {
-  get: Get;
-  set: Set;
-  api: StoreApi<ViewerState>;
-  modelId: string;
-  /** The records the batch added, null for a mutation that is no batch. */
+  get: Get; set: Set; api: StoreApi<ViewerState>; modelId: string;
   created: ReadonlySet<number> | null;
-  /** The records taken back so far. They are in the store before any step that could read them. */
   stash: Map<string, NewEntity>;
+  redoDeletes: RedoDeletionMeshItem[];
   inUse: PartsInUse;
 }
 
@@ -168,33 +165,36 @@ function startReplay(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: st
   const target = top && (inverseMutationTargets(api).get(top.id) ?? top);
   const inUse = new PartsInUse(getModelForRef(get(), modelId)?.ifcDataStore ?? undefined,
     (target && viewForHistory(get(), modelId, target)) ?? undefined, created ?? new Set(target ? [target.entityId] : []));
-  return { get, set, api, modelId, created, stash: new Map(), inUse };
+  return { get, set, api, modelId, created, stash: new Map(), redoDeletes: [], inUse };
 }
 
 /** Apply one step of the view's own history, or of the command a synthetic step reverses. False without its view. */
 function replayStep(replay: Replay, mutation: Mutation, direction: Direction): boolean {
-  const { get, set, api, modelId, created, stash } = replay;
+  const { get, set, api, modelId, created, stash, redoDeletes } = replay;
   const inverseTarget = inverseMutationTargets(api).get(mutation.id);
-  // A synthetic step replays the original command in the opposite direction.
   const target = inverseTarget ?? mutation;
   const view = viewForHistory(get(), modelId, target);
   if (!view) return false;
   const takingBack = (direction === 'undo') !== (inverseTarget !== undefined);
-  // Only taking back an added record does not read what was taken back before it.
-  if (target.type !== 'CREATE_ENTITY' || !takingBack) commitStash(replay);
+  const deferredDelete = !takingBack && target.type === 'DELETE_ENTITY';
+  if (!deferredDelete && redoDeletes.length > 0) flushRedoDeletes(replay);
+  if ((target.type !== 'CREATE_ENTITY' || !takingBack) && !deferredDelete) commitStash(replay);
   if (takingBack) {
     if (target.type === 'CREATE_ENTITY' && replay.inUse.mustStay(target.entityId)) return true;
     applyUndoToView(get, set, modelId, view, target, stash);
-    // What the batch added is on its way out; only the records it edited go back to a value of their own.
     if (!created?.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
     if (!created?.has(target.entityId)) mirrorMetadataReplayStep(get(), modelId, view, target);
   } else {
-    applyRedoToView(get, set, modelId, view, target);
+    applyRedoToView(get, set, modelId, view, target, deferredDelete ? { stash, deletions: redoDeletes } : undefined);
     mirrorSlotStep(get(), modelId, view, target, created);
     mirrorMetadataReplayStep(get(), modelId, view, target);
   }
   return true;
 }
+
+const flushRedoDeletes = (replay: Replay): void => {
+  if (replay.redoDeletes.length > 0) completeRedoBatchMeshes(replay.get, replay.set, replay.modelId, replay.redoDeletes.splice(0));
+};
 
 /** The records taken back so far, for a redo to restore, as part of a store update. */
 function takeStash({ stash }: Replay): (s: ViewerState) => Partial<ViewerState> {
@@ -204,9 +204,7 @@ function takeStash({ stash }: Replay): (s: ViewerState) => Partial<ViewerState> 
   return (s) => ({ removedNewEntities: new Map([...s.removedNewEntities, ...taken]) });
 }
 
-function commitStash(replay: Replay): void {
-  if (replay.stash.size > 0) replay.set(takeStash(replay));
-}
+const commitStash = (replay: Replay): void => { if (replay.stash.size > 0) replay.set(takeStash(replay)); };
 
 /** The step on top of the stack: one mutation or a batch, and for a synthetic one what it reverses. */
 function* topStep(api: StoreApi<ViewerState>, stack: readonly Mutation[], tags: ReadonlyMap<string, string>): Generator<Mutation> {
@@ -232,6 +230,7 @@ function recordsOfTop(api: StoreApi<ViewerState>, stack: readonly Mutation[], ta
 /** A step that failed part-way: put back what the run had applied, so it is still there to try again. False when part
  * of it could not be: the view, tree and meshes are back even so, since publishing comes last in every step. */
 function takeBack(failed: Replay, applied: readonly Mutation[], direction: Direction): boolean {
+  flushRedoDeletes(failed);
   commitStash(failed);
   const replay = startReplay(failed.get, failed.set, failed.api, failed.modelId, applied[0], failed.created);
   let whole = true;
@@ -268,6 +267,7 @@ function replayHistoryBatch(
     return separate;
   };
   const flush = () => {
+    flushRedoDeletes(replay);
     if (moved.length === 0) return commitStash(replay);
     const run = moved.splice(0), stashed = takeStash(replay), separate = takeSeparate();
     set((s) => ({ ...moveTop(s, direction, modelId, run, separate), ...stashed(s) }));

@@ -4,14 +4,17 @@
 
 /**
  * `bim.store.removeWithParts` — recursive assembly/part removal with shared-part
- * retention, preview mode, cycle/spatial refusals, single-step undo, clean export,
- * and remote/unsupported backend contracts (#16138).
+ * retention, preview mode, cycle/spatial/contradiction refusals, compound
+ * mutation recording, clean export, and remote/unsupported backend contracts (#16138).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcParser, buildTabularDataStore } from '@ifc-lite/parser';
+import {
+  EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder, StringTable,
+} from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
-import { undoRecordedMutationOperations } from '@ifc-lite/mutations';
+import { StoreEditor, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { createBimContext } from '../context.js';
 import { BimHost } from '../host.js';
 import { RemoteBackend } from '../transport/remote-backend.js';
@@ -274,7 +277,7 @@ describe('bim.store.removeWithParts (#16138)', () => {
     expect(hasId(100)).toBe(false);
   });
 
-  it('removes a part created in the session and restores everything in one undo step', async () => {
+  it('removes a part created in the session and records one compound mutation (headless undo/redo stay false)', async () => {
     const { backend, bim, exportStep } = await openBackend(curtainWallIfc());
     const addedPart = bim.store.addEntity('model', {
       type: 'IfcPlate',
@@ -291,12 +294,140 @@ describe('bim.store.removeWithParts (#16138)', () => {
     expect(danglingRefs(exportStep())).toEqual([]);
     expect(bim.entity(addedPart)).toBeNull();
 
-    // One single compound undo restores source whole, source parts, helper records, and the session-created part.
+    // Headless bim.mutate.undo/redo are not implemented for any call today; the recorded compound stays intact.
+    expect(bim.mutate.undo('model')).toBe(false);
+    expect(bim.mutate.redo('model')).toBe(false);
     const reverted = undoRecordedMutationOperations(backend.getMutationView()!, 1, () => {
       throw new Error('removeWithParts must record one compound undo step');
     });
     expect(reverted).toBeGreaterThan(0);
     expect(exportStep()).toBe(beforeRemove);
+  });
+
+  it('narrows a named RelatedObjects list without orphaning surviving siblings and leaves a quoted positional string untouched (Point 1)', async () => {
+    const named = await openBackend(curtainWallIfc());
+    named.bim.mutate.setAttribute({ modelId: 'model', expressId: 30 }, 'RelatedObjects', '(#100,#110)');
+    const res = named.bim.store.removeWithParts({ modelId: 'model', expressId: 100 });
+    expect(res.removed.map((r) => r.expressId)).toEqual([100]);
+    expect(named.bim.decomposes({ modelId: 'model', expressId: 20 }).map((e) => e.ref.expressId)).toEqual([110]);
+    const saved = named.exportStep();
+    expect(danglingRefs(saved)).toEqual([]);
+    expect(saved).toMatch(/^#30=IFCRELAGGREGATES\([^;]*,#20,\(#110\)\);$/m);
+    const reopened = await openBackend(saved);
+    expect(reopened.bim.decomposes({ modelId: 'model', expressId: 20 }).map((e) => e.ref.expressId)).toEqual([110]);
+
+    // A positional string value is quoted STEP text, not a ref list: removing #100 must not touch #30.
+    const quoted = await openBackend(curtainWallIfc());
+    quoted.bim.store.setPositionalAttribute({ modelId: 'model', expressId: 30 }, 5, '(#100,#110)');
+    quoted.bim.store.removeWithParts({ modelId: 'model', expressId: 100 });
+    expect(quoted.backend.getMutationView()!.isDeleted(30)).toBe(false);
+    expect(quoted.backend.getMutationView()!.getPositionalMutationsForEntity(30)?.get(5)).toBe('(#100,#110)');
+  });
+
+  it('refuses a contradictory graph where keeping a shared feature would leave it hostless, and truly keeps a feature with another living host (Point 2)', async () => {
+    const contradictory = nestedStairIfc().replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      [
+        `#90=IFCWALL(${guid(90)},$,'Other Whole',$,$,#2,$,$,$);`,
+        `#91=IFCRELAGGREGATES(${guid(91)},$,$,$,#30,(#60));`,
+        `#92=IFCRELAGGREGATES(${guid(92)},$,$,$,#90,(#60));`,
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+      ].join('\n'),
+    );
+    const bad = await openBackend(contradictory);
+    const before = bad.exportStep();
+    expect(() => bad.bim.store.removeWithParts({ modelId: 'model', expressId: 20 }, { preview: true }))
+      .toThrow(/cannot keep shared part #60.*without a host/i);
+    expect(() => bad.bim.store.removeWithParts({ modelId: 'model', expressId: 20 }))
+      .toThrow(/cannot keep shared part #60.*without a host/i);
+    expect(bad.backend.hasPendingChanges()).toBe(false);
+    expect(bad.backend.getMutationView()).toBeNull();
+    expect(bad.exportStep()).toBe(before);
+
+    // When #90 ALSO hosts #60 via IfcRelVoidsElement, keeping #60 is valid and #60 really stays after export and reopen.
+    const dualHosted = contradictory.replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      `#93=IFCRELVOIDSELEMENT(${guid(93)},$,$,$,#90,#60);\nENDSEC;\nEND-ISO-10303-21;`,
+    );
+    const ok = await openBackend(dualHosted);
+    const preview = ok.bim.store.removeWithParts({ modelId: 'model', expressId: 20 }, { preview: true });
+    expect(preview.kept.map((k) => k.ref.expressId)).toEqual([60]);
+    const applied = ok.bim.store.removeWithParts({ modelId: 'model', expressId: 20 });
+    expect(applied.kept.map((k) => k.ref.expressId)).toEqual([60]);
+    expect(applied.removed.map((r) => r.expressId)).not.toContain(60);
+    const exported = ok.exportStep();
+    expect(danglingRefs(exported)).toEqual([]);
+    const reopened = await openBackend(exported);
+    expect(reopened.bim.entity({ modelId: 'model', expressId: 60 })).not.toBeNull();
+    expect(reopened.bim.entity({ modelId: 'model', expressId: 20 })).toBeNull();
+  });
+
+  it('refuses IFCX/tabular stores in both preview and commit, keeps preview/commit membership identical for deferred source ids, and rolls back atomically on a missed planned deletion (Point 3)', async () => {
+    const strings = new StringTable();
+    const entities = new EntityTableBuilder(1, strings);
+    entities.add(1, 'IFCWALL', '0000000000000000000001', 'Wall 1', '', '');
+    const tabular = buildTabularDataStore(
+      {
+        strings,
+        entities: entities.build(),
+        properties: new PropertyTableBuilder(strings).build(),
+        quantities: new QuantityTableBuilder(strings).build(),
+        relationships: new RelationshipGraphBuilder().build(),
+      },
+      {
+        schemaVersion: 'IFC5',
+        source: new ArrayBuffer(0),
+        fileSize: 0,
+        parseTime: 0,
+        lengthUnitScale: 1,
+        lengthUnitSource: 'default',
+      },
+    );
+    const tabBackend = new HeadlessBackend(tabular, 'model.ifcx', 'model');
+    const tabBim = createBimContext({ backend: tabBackend });
+    expect(() => tabBim.store.removeWithParts({ modelId: 'model', expressId: 1 }, { preview: true }))
+      .toThrow(/not supported for IFCX, tabular, or hydrated room models/i);
+    expect(() => tabBim.store.removeWithParts({ modelId: 'model', expressId: 1 }))
+      .toThrow(/not supported for IFCX, tabular, or hydrated room models/i);
+    expect(tabBackend.hasPendingChanges()).toBe(false);
+
+    // Deferred-only source entity: present in deferredEntityIndex, absent from entityIndex.byId.
+    const deferredIfc = curtainWallIfc(
+      `#200=IFCPROPERTYSINGLEVALUE('Tag',$,IFCLABEL('X'),$);\n`,
+    );
+    const buf = bytes(deferredIfc);
+    const store = await new IfcParser().parseColumnar(
+      buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+      { disableWorkerScan: true, deferPropertyAtomIndex: true },
+    );
+    const backend = new HeadlessBackend(store, 'd.ifc', 'model');
+    const bim = createBimContext({ backend });
+    const prev = bim.store.removeWithParts({ modelId: 'model', expressId: 200 }, { preview: true });
+    expect(prev.removed).toEqual([{ modelId: 'model', expressId: 200 }]);
+    const done = bim.store.removeWithParts({ modelId: 'model', expressId: 200 });
+    expect(done.removed).toEqual([{ modelId: 'model', expressId: 200 }]);
+    expect(backend.getMutationView()!.isDeleted(200)).toBe(true);
+
+    // Atomic rollback if any planned deletion fails mid-transaction.
+    const atomic = await openBackend(curtainWallIfc());
+    const beforeRollback = atomic.exportStep();
+    const origRemove = StoreEditor.prototype.removeEntity;
+    const spy = vi.spyOn(StoreEditor.prototype, 'removeEntity').mockImplementation(function (this: StoreEditor, id: number) {
+      if (id === 110) return false;
+      return origRemove.call(this, id);
+    });
+    try {
+      expect(() => atomic.bim.store.removeWithParts({ modelId: 'model', expressId: 20 }))
+        .toThrow(/failed to remove planned entity #110/i);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(atomic.backend.hasPendingChanges()).toBe(false);
+    expect(atomic.exportStep()).toBe(beforeRollback);
+    for (const alive of [20, 100, 110]) {
+      expect(atomic.bim.entity({ modelId: 'model', expressId: alive })).not.toBeNull();
+    }
   });
 
   it('refuses decomposition cycles without hanging or modifying the model', async () => {

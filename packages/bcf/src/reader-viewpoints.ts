@@ -121,14 +121,25 @@ function snapshotMimeFormat(entryName: string): 'jpeg' | 'png' {
   return /\.jpe?g$/i.test(entryName) ? 'jpeg' : 'png';
 }
 
-async function readSnapshotFields(snapshotFile: JSZip.JSZipObject, budget: ExpansionBudget, usedEntries?: Set<string>): Promise<{ snapshot: string; snapshotData: Uint8Array }> {
-  usedEntries?.add(snapshotFile.name);
-  const snapshotData = await readEntryCapped(snapshotFile, 'uint8array', budget);
-  const format = snapshotMimeFormat(snapshotFile.name);
-  return {
-    snapshotData,
-    snapshot: `data:image/${format};base64,${uint8ArrayToBase64(snapshotData)}`,
-  };
+async function tryReadSnapshot(
+  snapshotFile: JSZip.JSZipObject,
+  budget: ExpansionBudget,
+  usedEntries: Set<string> | undefined,
+  warn: ReportWarning,
+): Promise<{ snapshot: string; snapshotData: Uint8Array } | null> {
+  try {
+    usedEntries?.add(snapshotFile.name);
+    const snapshotData = await readEntryCapped(snapshotFile, 'uint8array', budget);
+    const format = snapshotMimeFormat(snapshotFile.name);
+    return {
+      snapshotData,
+      snapshot: `data:image/${format};base64,${uint8ArrayToBase64(snapshotData)}`,
+    };
+  } catch (error) {
+    if (error instanceof BCFResourceLimitError) throw error;
+    warn(`Failed to read snapshot ${snapshotFile.name}:`, error);
+    return null;
+  }
 }
 
 function viewpointSpecificSnapshotPaths(topicFolder: string, viewpointPath: string, guid: string): string[] {
@@ -312,12 +323,8 @@ export async function parseViewpoints(
         decl.snapshotFile, claimedSnapshots, totalViewpointCount, warn,
       );
       if (snapshotFile) {
-        try {
-          Object.assign(matchedViewpoint, await readSnapshotFields(snapshotFile, budget, usedEntries));
-        } catch (error) {
-          if (error instanceof BCFResourceLimitError) throw error;
-          warn(`Failed to read snapshot ${snapshotFile.name}:`, error);
-        }
+        const fields = await tryReadSnapshot(snapshotFile, budget, usedEntries, warn);
+        if (fields) Object.assign(matchedViewpoint, fields);
       }
       viewpoints.push(matchedViewpoint);
       continue;
@@ -327,13 +334,10 @@ export async function parseViewpoints(
     if (decl.snapshotFile && !emittedGuids.has(decl.guid)) {
       const snapshotFile = resolveTopicRelative(zip, topicEntries, topicFolder, decl.snapshotFile);
       if (snapshotFile) {
-        try {
-          const fields = await readSnapshotFields(snapshotFile, budget, usedEntries);
+        const fields = await tryReadSnapshot(snapshotFile, budget, usedEntries, warn);
+        if (fields) {
           emittedGuids.add(decl.guid);
           viewpoints.push({ guid: decl.guid, ...fields });
-        } catch (error) {
-          if (error instanceof BCFResourceLimitError) throw error;
-          warn(`Failed to read snapshot ${snapshotFile.name}:`, error);
         }
       } else {
         warn(`Declared snapshot "${decl.snapshotFile}" not found in ${topicFolder}`);
@@ -354,12 +358,8 @@ export async function parseViewpoints(
       undefined, claimedSnapshots, totalViewpointCount, warn,
     );
     if (snapshotFile) {
-      try {
-        Object.assign(viewpoint, await readSnapshotFields(snapshotFile, budget, usedEntries));
-      } catch (error) {
-        if (error instanceof BCFResourceLimitError) throw error;
-        warn(`Failed to read snapshot ${snapshotFile.name}:`, error);
-      }
+      const fields = await tryReadSnapshot(snapshotFile, budget, usedEntries, warn);
+      if (fields) Object.assign(viewpoint, fields);
     }
     viewpoints.push(viewpoint);
   }
@@ -370,8 +370,8 @@ export async function parseViewpoints(
       resolveTopicPath(zip, topicEntries, `${topicFolder}/snapshot.png`) ||
       resolveTopicPath(zip, topicEntries, `${topicFolder}/snapshot.jpg`);
     if (defaultSnapshot) {
-      const fields = await readSnapshotFields(defaultSnapshot, budget, usedEntries);
-      viewpoints.push({ guid: topicFolder, ...fields });
+      const fields = await tryReadSnapshot(defaultSnapshot, budget, usedEntries, warn);
+      if (fields) viewpoints.push({ guid: topicFolder, ...fields });
     }
   }
 

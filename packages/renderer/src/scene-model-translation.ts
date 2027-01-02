@@ -11,15 +11,10 @@ import { worldAabbFromPieces } from './scene-geometry.js';
 import { invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { batchEntities } from './batch-entities.js';
 import { emptyInstanceExtent, measureInstance, type InstanceExtent, type InstanceFrame, type InstancePointMap, type InstanceSource } from './instance-frame.js';
+import type { InstancedTemplateCpu } from './scene-instance-types.js';
+import { instanceWorldBox, retainInstanceSupport } from './scene-instance-bounds.js';
+import { mergeOptionalBoxes } from './released-entity-bounds.js';
 
-type Triple = [number, number, number];
-interface CpuTemplate {
-  instanceData: ArrayBuffer;
-  canonicalAnchors: Float64Array;
-  canonicalMatrixTranslations: Float32Array;
-  localMin: Triple;
-  localMax: Triple;
-}
 interface TranslationScene {
   translations: ModelTranslations;
   pieces: Map<number, MeshData[]>;
@@ -28,17 +23,20 @@ interface TranslationScene {
   meshes: Mesh[];
   textured: TexturedMesh[];
   templates: (InstancedTemplateGPU | undefined)[];
-  cpu: (CpuTemplate | undefined)[];
+  cpu: (InstancedTemplateCpu | undefined)[];
   occurrences: Map<number, { templateIndex: number; byteOffset: number }[]>;
   device: GPUDevice | undefined;
   evictHighlight: (id: number) => void;
   clearPartial: () => void;
   /** GPU-driven pool hook: a template's records and anchors were rewritten. */
   placedTemplate?: (slot: number) => void;
-  unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: Triple, max: Triple) => {
+  unionBounds: (id: number, cpu: InstancedTemplateCpu, offset: number) => {
     minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number;
   };
   clearUnfolded?: (id: number) => void;
+  isSuppressed?: (id: number) => boolean;
+  coldFlatBounds?: (id: number) => BoundingBox | null;
+  coldFlatEntityIds?: (modelIndex: number) => Iterable<number>;
 }
 
 /**
@@ -50,6 +48,7 @@ export type StageMove = (from: readonly [number, number, number], to: readonly [
 /** The released boxes of `modelIndex` at the scene's offset, which was `previous`. Changes nothing. */
 function stageReleasedBounds(scene: TranslationScene, modelIndex: number, previous: readonly [number, number, number]): Map<number, BoundingBox | null> {
   const releasedIds = new Set(scene.translations.releasedEntityIds(modelIndex));
+  for (const id of scene.coldFlatEntityIds?.(modelIndex) ?? []) releasedIds.add(id);
   for (const batch of scene.batches) {
     if ((batch.modelIndices?.[0] ?? 0) === modelIndex) for (const id of batchEntities(batch)) releasedIds.add(id);
   }
@@ -58,7 +57,8 @@ function stageReleasedBounds(scene: TranslationScene, modelIndex: number, previo
   for (const id of releasedIds) {
     if (scene.pieces.has(id)) continue;
     const box = scene.bounds.get(id);
-    staged.set(id, scene.translations.releasedEntityBounds(id) ?? (box ? scene.translations.placeReleasedBounds(box, previous, modelIndex) : null));
+    const retained = mergeOptionalBoxes(scene.translations.releasedEntityBounds(id), scene.coldFlatBounds?.(id));
+    staged.set(id, retained ?? (box ? scene.translations.placeReleasedBounds(box, previous, modelIndex) : null));
   }
   return staged;
 }
@@ -73,11 +73,15 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
   try {
     translations.beginMove(modelIndex);
     released = stageReleasedBounds(scene, modelIndex, previous);
+    const nonWarmFlatIds = new Set<number>(scene.translations.releasedEntityIds(modelIndex));
+    for (const id of scene.coldFlatEntityIds?.(modelIndex) ?? []) nonWarmFlatIds.add(id);
     const seen = new Set<MeshData>();
     for (const entry of scene.pieces) {
-      const [, pieces] = entry;
-      if (!pieces.some((piece) => (piece.modelIndex ?? 0) === modelIndex)) continue;
+      const [id, pieces] = entry;
+      const hasWarmInModel = pieces.some((piece) => (piece.modelIndex ?? 0) === modelIndex);
+      if (!hasWarmInModel && !nonWarmFlatIds.has(id)) continue;
       moving.push(entry);
+      if (!hasWarmInModel) continue;
       for (const piece of pieces) {
         if (seen.has(piece)) continue;
         seen.add(piece);
@@ -95,19 +99,27 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
   }
   for (const place of shapes) takeMeshPlace(place);
   for (const place of drawables) takeDrawablePlace(place);
-  for (const [id, box] of released) if (box) scene.bounds.set(id, box);
+  const flatRebuilt = new Set<number>();
+  for (const [id, box] of released) {
+    scene.clearUnfolded?.(id);
+    if (box) { scene.bounds.set(id, box); flatRebuilt.add(id); }
+  }
   // From here on each part is placed from its baseline alone, so a move that stops is made again as a whole.
   for (const id of released.keys()) scene.evictHighlight(id);
   for (const [id] of moving) scene.bounds.delete(id);
   for (const [id, pieces] of moving) {
     scene.clearUnfolded?.(id);
     scene.evictHighlight(id);
-    const flat = worldAabbFromPieces(pieces, id);
+    const flat = mergeOptionalBoxes(
+      mergeOptionalBoxes(worldAabbFromPieces(pieces, id), scene.translations.releasedEntityBounds(id)),
+      scene.coldFlatBounds?.(id),
+    );
     if (flat) scene.bounds.set(id, flat);
+    flatRebuilt.add(id);
   }
   for (const mesh of scene.meshes) scene.translations.placeAuthoredMesh(mesh);
   scene.clearPartial();
-  placeSceneInstances(scene, modelIndex);
+  placeSceneInstances(scene, modelIndex, flatRebuilt);
   translations.endMove(modelIndex);
   return true;
 }
@@ -116,7 +128,7 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
  * the current translation + yaw) and refold the affected bounds. Shared by
  * `translateSceneModel`, `rotateSceneModelInstances` and `frameSceneModelInstances`,
  * the writers of an instanced occurrence's transform (#4890, #14862). */
-function placeSceneInstances(scene: TranslationScene, modelIndex: number): void {
+function placeSceneInstances(scene: TranslationScene, modelIndex: number, flatRebuilt?: ReadonlySet<number>): void {
   // CPU placement can succeed before the record or cull upload fails. Until both and
   // the bounds have finished, resend even an unchanged pose (including yaw/frame retries).
   const retry = scene.translations.instancesPending(modelIndex);
@@ -145,16 +157,33 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
     if (gpu.maxOccRadius !== Infinity) gpu.maxOccRadius = 0;
   }
   // Visit occurrences once, not once per template. Rebuild the full entity union
-  // only after all its matrices have moved (a multi-template entity must not lose pieces).
+  // only after all its matrices have moved (a multi-template entity must not lose pieces),
+  // and re-fold surviving instances for any entity whose flat bounds just replaced the cache.
   for (const [id, occurrences] of scene.occurrences) {
-    if (!occurrences.some((occ) => scene.templates[occ.templateIndex]?.modelIndex === modelIndex)) continue;
-    const flat = scene.pieces.has(id) ? worldAabbFromPieces(scene.pieces.get(id)!, id) : scene.translations.releasedEntityBounds(id);
-    if (flat) scene.bounds.set(id, flat); else scene.bounds.delete(id);
-    scene.evictHighlight(id);
+    const ownsModel = occurrences.some((occ) => scene.templates[occ.templateIndex]?.modelIndex === modelIndex);
+    if (!ownsModel && !flatRebuilt?.has(id)) continue;
+    const suppressed = scene.isSuppressed?.(id) === true;
+    if (ownsModel) {
+      const flat = mergeOptionalBoxes(
+        mergeOptionalBoxes(
+          scene.pieces.has(id) ? worldAabbFromPieces(scene.pieces.get(id)!, id) : null,
+          scene.translations.releasedEntityBounds(id),
+        ),
+        scene.coldFlatBounds?.(id),
+      );
+      if (flat) scene.bounds.set(id, flat); else scene.bounds.delete(id);
+      scene.evictHighlight(id);
+    }
     for (const occ of occurrences) {
       const gpu = scene.templates[occ.templateIndex], cpu = scene.cpu[occ.templateIndex];
       if (!gpu || !cpu) continue;
-      const world = scene.unionBounds(id, new DataView(cpu.instanceData), occ.byteOffset, cpu.canonicalAnchors, cpu.localMin, cpu.localMax);
+      if (suppressed) {
+        if (gpu.modelIndex === modelIndex) {
+          foldOccurrenceWorldBox(gpu, instanceWorldBox(cpu, new DataView(cpu.instanceData), occ.byteOffset, cpu.canonicalAnchors));
+        }
+        continue;
+      }
+      const world = scene.unionBounds(id, cpu, occ.byteOffset);
       if (gpu.modelIndex === modelIndex) foldOccurrenceWorldBox(gpu, world);
     }
     scene.clearUnfolded?.(id);
@@ -200,10 +229,11 @@ export function measureSceneModelInstances(
 
 /** Release template vertices while retaining the occurrence records required for
  * model placement, visibility and bounds in GPU-resident mode. Returns whether any template held some. */
-export function releaseInstanceVertices(templates: readonly ({ positions: Float32Array; normals: Float32Array; indices: Uint32Array } | undefined)[]): boolean {
+export function releaseInstanceVertices(templates: readonly (InstancedTemplateCpu | undefined)[]): boolean {
   let released = false;
   for (const template of templates) {
     if (!template) continue;
+    retainInstanceSupport(template);
     released ||= template.positions.length > 0;
     template.positions = new Float32Array();
     template.normals = new Float32Array();

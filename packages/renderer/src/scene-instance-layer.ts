@@ -9,7 +9,7 @@
  */
 
 import { SceneCore, sceneCodecDevices } from './scene-core.js';
-import type { InstancedTemplateGPU } from './scene-instance-types.js';
+import type { InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 import { EMPTY_INSTANCED_CLASH_SNAPSHOT, iterateInstancedPieces, type InstancedClashSnapshot } from './scene-instance-materialization.js';
 import type { SceneInstancedPiece } from './scene-contents.js';
 import type { MeshData, DecodedInstancedShard } from '@ifc-lite/geometry';
@@ -28,7 +28,7 @@ import {
   type SceneInstancedLifecycleBridge,
 } from './scene-instanced-lifecycle.js';
 import { releaseInstanceVertices } from './scene-model-translation.js';
-import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance-bounds.js';
+import { instanceWorldBox } from './scene-instance-bounds.js';
 import { worldAabbFromPieces } from './scene-geometry.js';
 
 const EMPTY_INSTANCED_TEMPLATES: readonly InstancedTemplateGPU[] = [];
@@ -156,9 +156,9 @@ export abstract class SceneInstanceLayer extends SceneCore {
   addInstancedShard(device: GPUDevice, shard: DecodedInstancedShard, modelIndex = 0, upcoming = 0): void {
     addInstancedShardIn(this, SceneInstanceLayer.lifecycleBridge, device, shard, modelIndex, upcoming);
   }
-  unionInstancedWorldAabb(eid: number, dv: DataView, matOffset: number, anchors: Float64Array, lmnx: number, lmny: number, lmnz: number, lmxx: number, lmxy: number, lmxz: number): { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } {
-    if (!this.boundingBoxes.has(eid) && this.meshDataMap.has(eid)) this.flatBoundsUnfolded.add(eid);
-    return unionInstanceBounds(this.boundingBoxes, eid, dv, matOffset, anchors, lmnx, lmny, lmnz, lmxx, lmxy, lmxz);
+  unionInstancedWorldAabb(eid: number, cpu: InstancedTemplateCpu, matOffset: number) {
+    if (!this.boundingBoxes.has(eid) && (this.meshDataMap.has(eid) || this.coldBuckets.size > 0)) this.flatBoundsUnfolded.add(eid);
+    return instanceWorldBox(cpu, new DataView(cpu.instanceData), matOffset, cpu.canonicalAnchors, this.boundingBoxes, eid);
   }
   /** Drawn templates holding an occurrence of `expressId` (in `modelIndex` if given), for the hover outline (#5745). */
   getInstancedTemplatesOf(expressId: number, modelIndex?: number): InstancedTemplateGPU[] {
@@ -202,7 +202,7 @@ export abstract class SceneInstanceLayer extends SceneCore {
   }
 
   /** World-space AABB for an instanced occurrence (union over its occurrences),
-   *  or null if not instanced. Populated at upload time, so this is O(1). */
+   *  or null if not instanced. Projected once on first read, then cached. */
   getInstancedEntityBounds(expressId: number): BoundingBox | null {
     if (!this.instancedEntityMap.has(expressId) || this.instanceSuppression.has(expressId)) return null;
     return this.boundingBoxes.get(expressId) ?? null;

@@ -10,6 +10,7 @@ import type { RenderPipeline } from './pipeline.js';
 import { flushQueuedMeshes } from './scene-flush.js';
 import { groupStreamingPieces } from './scene-fragment-pieces.js';
 import { cachedWorldAabb, unionOfBoxes, worldAabbOfPieceLists } from './scene-geometry.js';
+import { coldFlatBoundsOf, coldFlatSceneBounds, mergeOptionalBoxes } from './released-entity-bounds.js';
 import type { SceneGpuBatches } from './scene-gpu-batches.js';
 import type { Scene } from './scene.js';
 
@@ -144,7 +145,12 @@ export function getSceneBounds(
 ): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
   const base = scene.geometryReleased
     ? unionOfBoxes(scene.boundingBoxes.values())
-    : worldAabbOfPieceLists(scene.meshDataMap.values());
+    : mergeOptionalBoxes(
+      worldAabbOfPieceLists(scene.meshDataMap.values()),
+      scene.coldBuckets.size > 0
+        ? coldFlatSceneBounds(scene.buckets, scene.coldBuckets, (m) => scene.modelTranslations.get(m))
+        : null,
+    );
   return bridge.gpuBatches(scene).unionSceneBounds(base);
 }
 
@@ -164,7 +170,26 @@ export function getEntityBoundingBoxInScene(
   bridge: SceneQueueAndBoundsBridge,
   expressId: number,
 ): BoundingBox | null {
-  const cpu = scene.instanceSuppression.has(expressId) && !scene.meshDataMap.has(expressId)
-    ? null : cachedWorldAabb(expressId, scene.meshDataMap.get(expressId), scene.boundingBoxes, scene.flatBoundsUnfolded);
+  const hasWarm = scene.meshDataMap.has(expressId);
+  let cpu: BoundingBox | null;
+  if (scene.instanceSuppression.has(expressId) && !hasWarm) {
+    cpu = mergeOptionalBoxes(
+      scene.modelTranslations.releasedEntityBounds(expressId),
+      coldFlatBoundsOf(scene.buckets, scene.coldBuckets, expressId, (m) => scene.modelTranslations.get(m)),
+    );
+  } else {
+    const needsFlatSync = !scene.boundingBoxes.has(expressId) || scene.flatBoundsUnfolded.has(expressId);
+    const base = cachedWorldAabb(expressId, scene.meshDataMap.get(expressId), scene.boundingBoxes, scene.flatBoundsUnfolded);
+    if (needsFlatSync) {
+      const extra = mergeOptionalBoxes(
+        scene.modelTranslations.releasedEntityBounds(expressId),
+        coldFlatBoundsOf(scene.buckets, scene.coldBuckets, expressId, (m) => scene.modelTranslations.get(m)),
+      );
+      cpu = mergeOptionalBoxes(base, extra);
+      if (cpu && cpu !== base) scene.boundingBoxes.set(expressId, cpu);
+    } else {
+      cpu = base;
+    }
+  }
   return bridge.gpuBatches(scene).mergeEntityBounds(expressId, cpu);
 }

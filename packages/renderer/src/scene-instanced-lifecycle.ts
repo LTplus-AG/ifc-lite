@@ -12,7 +12,7 @@ import { materializeInstances } from './scene-instance-materialization.js';
 import { destroyInstancedTemplateGpu, type InstancedOccurrence, type InstancedTemplateGPU } from './scene-instance-types.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
 import { applyInstancedOccurrenceOverride, type SceneInstancedAppearanceState } from './scene-instanced-appearance.js';
-import { unionBox } from './released-entity-bounds.js';
+import { coldFlatBoundsOf, mergeOptionalBoxes, unionBox } from './released-entity-bounds.js';
 import { worldAabbFromPieces } from './scene-geometry.js';
 import type { SceneInstanceLayer } from './scene-instance-layer.js';
 
@@ -31,43 +31,14 @@ export interface SceneInstancedLifecycleBridge {
 
 /**
  * Recompute `boundingBoxes[eid]` from exactly `occurrences` (REPLACING any
- * existing entry rather than unioning into it), reading each occurrence's
- * template-local AABB + packed instance matrix the same way
- * `unionInstancedWorldAabb` does at upload time. Used when a model-level
- * template removal (`removeInstancedTemplatesForModel`) prunes some but not
- * all of a shared id's occurrences — a plain union only ever grows, so it
- * cannot shrink to reflect occurrences that no longer exist. Deletes the
- * entry outright if no surviving occurrence has a finite local box (#2073).
+ * existing entry, so removal can shrink it). Use the same points and
+ * canonical anchors as registration, including after CPU release (#16115).
  */
 function recomputeInstancedWorldAabb(scene: SceneInstanceLayer, eid: number, occurrences: InstancedOccurrence[]): void {
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  let any = false;
+  scene.boundingBoxes.delete(eid);
   for (const occ of occurrences) {
     const cpu = scene.instancedTemplateCpu[occ.templateIndex];
-    if (!cpu || !Number.isFinite(cpu.localMin[0])) continue;
-    const dv = new DataView(cpu.instanceData);
-    const [lmnx, lmny, lmnz] = cpu.localMin;
-    const [lmxx, lmxy, lmxz] = cpu.localMax;
-    const b = occ.byteOffset;
-    const m0 = dv.getFloat32(b + 0, true), m1 = dv.getFloat32(b + 4, true), m2 = dv.getFloat32(b + 8, true);
-    const m4 = dv.getFloat32(b + 16, true), m5 = dv.getFloat32(b + 20, true), m6 = dv.getFloat32(b + 24, true);
-    const m8 = dv.getFloat32(b + 32, true), m9 = dv.getFloat32(b + 36, true), m10 = dv.getFloat32(b + 40, true);
-    const m12 = dv.getFloat32(b + 48, true), m13 = dv.getFloat32(b + 52, true), m14 = dv.getFloat32(b + 56, true);
-    for (let c = 0; c < 8; c++) {
-      const x = (c & 1) ? lmxx : lmnx, y = (c & 2) ? lmxy : lmny, z = (c & 4) ? lmxz : lmnz;
-      const wx = m0 * x + m4 * y + m8 * z + m12;
-      const wy = m1 * x + m5 * y + m9 * z + m13;
-      const wz = m2 * x + m6 * y + m10 * z + m14;
-      if (wx < minX) minX = wx; if (wy < minY) minY = wy; if (wz < minZ) minZ = wz;
-      if (wx > maxX) maxX = wx; if (wy > maxY) maxY = wy; if (wz > maxZ) maxZ = wz;
-    }
-    any = true;
-  }
-  if (any) {
-    scene.boundingBoxes.set(eid, { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } });
-  } else {
-    scene.boundingBoxes.delete(eid);
+    if (cpu && Number.isFinite(cpu.localMin[0])) scene.unionInstancedWorldAabb(eid, cpu, occ.byteOffset);
   }
 }
 
@@ -113,16 +84,32 @@ export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, br
       // Shared id: some occurrences survive in another model. The cached box
       // is a union that also covered the freed occurrences — recompute it
       // from exactly the survivors rather than leave it oversized.
+      if (scene.instanceSuppression.has(eid)) {
+        scene.boundingBoxes.delete(eid);
+        scene.flatBoundsUnfolded.delete(eid);
+        if (!scene.meshDataMap.has(eid)) {
+          const flat = mergeOptionalBoxes(
+            scene.modelTranslations.releasedEntityBounds(eid),
+            coldFlatBoundsOf(scene.buckets, scene.coldBuckets, eid, (m) => scene.modelTranslations.get(m)),
+          );
+          if (flat) scene.boundingBoxes.set(eid, flat);
+        }
+        continue;
+      }
       recomputeInstancedWorldAabb(scene, eid, kept);
       if (scene.meshDataMap.has(eid) && scene.boundingBoxes.has(eid)) {
         scene.flatBoundsUnfolded.add(eid);
       } else {
         scene.flatBoundsUnfolded.delete(eid);
-        const releasedFlat = !scene.meshDataMap.has(eid) ? scene.modelTranslations.releasedEntityBounds(eid) : undefined;
-        if (releasedFlat) {
-          const current = scene.boundingBoxes.get(eid);
-          scene.boundingBoxes.set(eid, current ? unionBox(current, releasedFlat) : releasedFlat);
-        }
+      }
+      const nonWarmFlat = mergeOptionalBoxes(
+        scene.modelTranslations.releasedEntityBounds(eid),
+        coldFlatBoundsOf(scene.buckets, scene.coldBuckets, eid, (m) => scene.modelTranslations.get(m)),
+      );
+      if (nonWarmFlat) {
+        const current = scene.boundingBoxes.get(eid);
+        if (!current && scene.meshDataMap.has(eid)) scene.flatBoundsUnfolded.add(eid);
+        scene.boundingBoxes.set(eid, current ? unionBox(current, nonWarmFlat) : nonWarmFlat);
       }
       continue;
     }
@@ -133,14 +120,18 @@ export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, br
     scene.instancedHidden.delete(eid);
     scene.instancedOverridden.delete(eid);
     // Drop the removed occurrence's contribution: recompute from surviving flat
-    // pieces (or released flat bounds after CPU release) when present, or drop
+    // pieces (or released/cold flat bounds) when present, or drop
     // the cached box when instanced-only (#2073, #15027).
     scene.flatBoundsUnfolded.delete(eid);
     const flatPieces = scene.meshDataMap.get(eid);
     const validFlat = flatPieces?.filter((piece) => Boolean(piece?.positions || piece?.compact));
-    const flatBox = validFlat && validFlat.length > 0
-      ? worldAabbFromPieces(validFlat, eid)
-      : (!flatPieces ? scene.modelTranslations.releasedEntityBounds(eid) : null);
+    const flatBox = mergeOptionalBoxes(
+      mergeOptionalBoxes(
+        validFlat && validFlat.length > 0 ? worldAabbFromPieces(validFlat, eid) : null,
+        scene.modelTranslations.releasedEntityBounds(eid),
+      ),
+      coldFlatBoundsOf(scene.buckets, scene.coldBuckets, eid, (m) => scene.modelTranslations.get(m)),
+    );
     if (flatBox) {
       scene.boundingBoxes.set(eid, flatBox);
     } else if (!flatPieces) {

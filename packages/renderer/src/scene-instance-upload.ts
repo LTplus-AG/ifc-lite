@@ -24,7 +24,7 @@ import {
 } from './instanced-render.js';
 import type { ModelTranslations } from './model-translation.js';
 import type { BoundingBox } from './scene-raycaster.js';
-import { templateLocalBox, unionInstancedWorldAabb } from './scene-instance-bounds.js';
+import { templateLocalBox, instanceWorldBox } from './scene-instance-bounds.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 
 /** The Scene state an instanced upload writes. */
@@ -36,6 +36,7 @@ export interface InstanceUploadHost {
   instancedOverrideColors: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   boundingBoxes: Map<number, BoundingBox>;
   meshDataMap?: ReadonlyMap<number, unknown>;
+  coldBuckets?: ReadonlySet<string>;
   flatBoundsUnfolded?: Set<number>;
   modelTranslations: ModelTranslations;
   instancePool: SceneInstancePool;
@@ -126,7 +127,7 @@ export function uploadInstancedTemplate(
       canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
       localMin: box.min, localMax: box.max,
     };
-    registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
+    registerInstancedOccurrences(host, templateIndex, template, t, 0, late, poolBase, poolRadii);
     if (pool && poolRadii) {
       host.instancePool.addTemplate(pool, templateIndex, poolBase, template, host.instancedTemplateCpu[templateIndex]!, poolRadii);
     }
@@ -149,8 +150,8 @@ export function uploadInstancedTemplate(
  *
  * Maps each occurrence's express_id -> (template, byte offset, original
  * colour) so selection (flag byte) + lens/IDS overlays (colour bytes) can patch
- * individual occurrences via writeBuffer without a re-upload. Also folds each
- * occurrence's world AABB (template local box × its mat4) into boundingBoxes so
+ * individual occurrences via writeBuffer without a re-upload. Also registers each
+ * occurrence for exact projection through boundingBoxes so
  * getEntityBoundingBox + the CPU raycast-bounds path (BCF anchors,
  * large/released-model picking, frame-selection) see instanced geometry.
  * (Templates with no finite local box — empty geometry — are skipped.)
@@ -161,16 +162,13 @@ export function registerInstancedOccurrences(
   template: InstancedTemplateGPU,
   t: InstancedRenderTemplate,
   firstSlot: number,
-  localMin: readonly [number, number, number],
-  localMax: readonly [number, number, number],
   late: LateInstanceIds,
   poolBase = -1,
   poolRadii: Float32Array | null = null,
 ): void {
-  const [lmnx, lmny, lmnz] = localMin;
-  const [lmxx, lmxy, lmxz] = localMax;
+  const cpu = host.instancedTemplateCpu[templateIndex]!;
   const cdv = new DataView(t.instanceBuffer);
-  const haveBox = Number.isFinite(lmnx);
+  const haveBox = Number.isFinite(cpu.localMin[0]);
   for (let i = 0; i < t.instanceCount; i++) {
     const byteOffset = i * INSTANCE_STRIDE_BYTES;
     const eid = t.entityIds[i];
@@ -203,8 +201,10 @@ export function registerInstancedOccurrences(
     }
     if (host.instancedOverrideColors?.has(eid)) late.overridden.add(eid);
     if (haveBox) {
-      if (!host.boundingBoxes.has(eid) && host.meshDataMap?.has(eid)) host.flatBoundsUnfolded?.add(eid);
-      const w = unionInstancedWorldAabb(host.boundingBoxes, eid, cdv, byteOffset, t.canonicalAnchors, lmnx, lmny, lmnz, lmxx, lmxy, lmxz);
+      if (!host.boundingBoxes.has(eid) && (host.meshDataMap?.has(eid) || (host.coldBuckets !== undefined && host.coldBuckets.size > 0))) {
+        host.flatBoundsUnfolded?.add(eid);
+      }
+      const w = instanceWorldBox(cpu, cdv, byteOffset, t.canonicalAnchors, host.boundingBoxes, eid, true);
       // Fold the occurrence's world box into the template's cull metadata
       // (union bounds + largest occurrence bounding-sphere radius) for the
       // per-frame instanced frustum/contribution culls. Non-finite boxes

@@ -9,6 +9,7 @@ import type { BatchQuantization } from './scene-derived-batches.js';
 import { createSceneBatch } from './scene-batch-upload.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { cachedWorldAabb, topologySafeBatchOrigin } from './scene-geometry.js';
+import { retainColdFlatBounds, unionBox } from './released-entity-bounds.js';
 import { LATTICE_KEY_SUFFIX } from './scene-bucket-routing.js';
 import type { SceneBatchLayer } from './scene-batch-layer.js';
 
@@ -54,9 +55,17 @@ export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: 
   // entity to every CPU consumer with a garbage box (#2480).
   for (const [expressId, pieces] of scene.meshDataMap) {
     cachedWorldAabb(expressId, pieces, scene.boundingBoxes, scene.flatBoundsUnfolded);
+    const releasedFlat = scene.modelTranslations.releasedEntityBounds(expressId);
+    if (releasedFlat) {
+      const existing = scene.boundingBoxes.get(expressId);
+      scene.boundingBoxes.set(expressId, existing ? unionBox(existing, releasedFlat) : releasedFlat);
+    }
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
+  if (scene.coldBuckets.size > 0) {
+    retainColdFlatBounds(scene.buckets, scene.coldBuckets, scene.boundingBoxes, scene.modelTranslations);
+  }
   scene.streamingFragments = [];
   scene.fragmentPieces.retainOnly([]);
   scene.buckets.clear();
@@ -109,9 +118,17 @@ export function releaseGeometryDataInScene(scene: SceneBatchLayer): void {
   // gets no entry rather than the inverted-empty sentinel (#2480).
   for (const [expressId, pieces] of scene.meshDataMap) {
     cachedWorldAabb(expressId, pieces, scene.boundingBoxes, scene.flatBoundsUnfolded);
+    const releasedFlat = scene.modelTranslations.releasedEntityBounds(expressId);
+    if (releasedFlat) {
+      const existing = scene.boundingBoxes.get(expressId);
+      scene.boundingBoxes.set(expressId, existing ? unionBox(existing, releasedFlat) : releasedFlat);
+    }
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
+  if (scene.coldBuckets.size > 0) {
+    retainColdFlatBounds(scene.buckets, scene.coldBuckets, scene.boundingBoxes, scene.modelTranslations);
+  }
   scene.modelTranslations.forgetPlacements(); // placed copies share the source arrays
   // 2. Clear the heavy data structures — typed arrays become GC-eligible
   scene.meshDataMap.clear();
@@ -123,6 +140,7 @@ export function releaseGeometryDataInScene(scene: SceneBatchLayer): void {
   // but keep the bucket shells so batchedMesh references remain valid
   for (const bucket of scene.buckets.values()) {
     bucket.meshData = [];
+    delete bucket.coldMembers;
   }
   scene.meshDataBucket = new Map();
   scene.activeBucketKey.clear();

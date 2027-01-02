@@ -62,10 +62,11 @@ export function raycastBoundingBoxes(
   rayDir: Vec3,
   rayDirInv: Vec3,
   rayDirSign: [number, number, number],
-  boundingBoxes: Map<number, BoundingBox>,
+  boundingBoxes: Iterable<readonly [number, BoundingBox]>,
   hiddenIds?: Set<number>,
   isolatedIds?: Set<number> | null,
   clip?: PickClipState | null,
+  hiddenModels?: ReadonlySet<number> | null,
 ): RaycastHit | null {
   let closestHit: RaycastHit | null = null;
   let closestDistance = Infinity;
@@ -108,6 +109,7 @@ export function raycastTriangles(
   hiddenIds?: Set<number>,
   isolatedIds?: Set<number> | null,
   clip?: PickClipState | null,
+  hiddenModels?: ReadonlySet<number> | null,
 ): RaycastHit | null {
   let closestHit: RaycastHit | null = null;
   let closestDistance = Infinity;
@@ -141,6 +143,7 @@ export function raycastTriangles(
     if (!pieces) continue;
 
     for (const piece of pieces) {
+      if (hiddenModels?.has(piece.modelIndex ?? 0)) continue;
       const positions = piece.positions;
       const indices = piece.indices;
       const pieceEntityIds = piece.entityIds;

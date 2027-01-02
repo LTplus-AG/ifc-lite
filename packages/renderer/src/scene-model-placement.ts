@@ -2,11 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { InstancedTemplateCpu } from './scene-instance-types.js';
 import { assertModelTranslation, assertModelYaw, type ModelYaw, yawEqual } from './model-translation.js';
 import { bucketModelIndex } from './scene-batch-rebuild.js';
 import type { SceneEntityTransformBridge } from './scene-entity-transforms.js';
 import type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
 import { frameSceneModelInstances, measureSceneModelInstances, rotateSceneModelInstances, translateSceneModel } from './scene-model-translation.js';
+import { coldFlatBoundsOf, coldFlatEntityIds } from './released-entity-bounds.js';
 import type { SceneEntityLayer } from './scene-entity-layer.js';
 
 /** Shared `TranslationScene` view for `setModelTranslation`/`setModelRotation`
@@ -24,15 +26,21 @@ function translationScope(scene: SceneEntityLayer, bridge: SceneEntityTransformB
     device: scene.instancedDevice, evictHighlight: (id: number) => scene.evictHighlightMeshes(id, true),
     clearPartial: () => scene.dropAllPartialCaches(),
     placedTemplate: (slot: number) => scene.refreshPoolTemplates([slot]),
-    unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: [number, number, number], max: [number, number, number]) =>
-      scene.unionInstancedWorldAabb(id, view, offset, anchors, ...min, ...max),
+    unionBounds: (id: number, cpu: InstancedTemplateCpu, offset: number) => scene.unionInstancedWorldAabb(id, cpu, offset),
     clearUnfolded: (id: number) => { scene.flatBoundsUnfolded.delete(id); },
+    isSuppressed: (id: number) => scene.instanceSuppression.has(id),
+    coldFlatBounds: (id: number) => coldFlatBoundsOf(scene.buckets, scene.coldBuckets, id, (m) => scene.modelTranslations.get(m)),
+    coldFlatEntityIds: (modelIndex: number) => coldFlatEntityIds(scene.buckets, scene.coldBuckets, modelIndex),
   };
 }
 
 function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
   for (const id of scene.instanceSuppression.suppressedIds()) {
-    if (!scene.meshDataMap.has(id)) {
+    if (
+      !scene.meshDataMap.has(id)
+      && !scene.modelTranslations.releasedEntityBounds(id)
+      && !coldFlatBoundsOf(scene.buckets, scene.coldBuckets, id, (m) => scene.modelTranslations.get(m))
+    ) {
       scene.boundingBoxes.delete(id);
       scene.flatBoundsUnfolded.delete(id);
     }

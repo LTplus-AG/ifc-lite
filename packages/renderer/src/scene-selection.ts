@@ -15,16 +15,18 @@ import {
   rayIntersectsBox,
 } from './scene-raycaster.js';
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
+import { coldFlatBoxEntries } from './scene-selection-boxes.js';
 
 type SelectionScene = Pick<Scene,
   | 'geometryReleased' | 'snapshots' | 'boundingBoxes' | 'meshDataMap'
+  | 'buckets' | 'coldBuckets' | 'modelTranslations'
   | 'instancedEntityMap' | 'instancedTemplates' | 'instancedTemplateCpu'
   | 'getEntityBoundingBox' | 'getInstancedEntityBounds'
   | 'getInstancedMeshDataPieces' | 'getAllMeshDataExpressIds'
 >;
 
 function visibleBoxes(scene: SelectionScene) {
-  return scene.snapshots.visibleSelectionBoxes(
+  return scene.snapshots.visibleSelectionBoxEntries(
     scene.boundingBoxes, scene.meshDataMap, scene.instancedEntityMap,
     scene.instancedTemplates, scene.instancedTemplateCpu,
   );
@@ -48,6 +50,7 @@ export function raycastScene(
     return batches ? batches.raycastAgainstCpu(cpu, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpu;
   }
 
+  const hiddenModels = scene.snapshots.directHiddenModelIndices();
   // Full triangle-level raycast with bounding-box pre-filter
   const flatHit = raycastTriangles(
     rayOrigin,
@@ -59,6 +62,7 @@ export function raycastScene(
     hiddenIds,
     isolatedIds,
     clip,
+    hiddenModels,
   );
 
   // Instanced-only occurrences live in the shard, not meshDataMap, so the CPU
@@ -72,7 +76,7 @@ export function raycastScene(
       if (!isEntityVisible(eid, hiddenIds, isolatedIds)) continue;
       const bounds = scene.getInstancedEntityBounds(eid);
       if (!bounds || !rayIntersectsBox(rayOrigin, rayDirInv, rayDirSign, bounds)) continue;
-      const pieces = scene.getInstancedMeshDataPieces(eid, scene.snapshots.directHiddenModelIndices());
+      const pieces = scene.getInstancedMeshDataPieces(eid, hiddenModels);
       if (pieces && pieces.length > 0) instancedMap.set(eid, pieces);
     }
     if (instancedMap.size > 0) {
@@ -91,7 +95,14 @@ export function raycastScene(
   }
 
   // Preserve the flat hit on equal depth, including its model and item identity.
-  const cpuHit = instancedHit && (!flatHit || instancedHit.distance < flatHit.distance) ? instancedHit : flatHit;
+  let cpuHit = instancedHit && (!flatHit || instancedHit.distance < flatHit.distance) ? instancedHit : flatHit;
+  if (scene.coldBuckets.size > 0) {
+    const coldBoxes = coldFlatBoxEntries(
+      scene.buckets, scene.coldBuckets, (m) => scene.modelTranslations.get(m), hiddenModels ?? undefined,
+    );
+    const coldHit = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, coldBoxes, hiddenIds, isolatedIds, clip);
+    if (coldHit && (!cpuHit || coldHit.distance < cpuHit.distance)) cpuHit = coldHit;
+  }
   return batches ? batches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpuHit;
 }
 

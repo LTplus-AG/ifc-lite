@@ -11,12 +11,15 @@ import type { ModelTranslations } from './model-translation.js';
 import type { selectEvictions, ResidencyShell } from './residency.js';
 import type { SubsetParentResidency } from './scene-subset-residency.js';
 import type { BatchedMesh } from './types.js';
+import type { BoundingBox } from './scene-raycaster.js';
+import type { worldAabbFromPieces } from './scene-geometry.js';
 
 interface ColdResidencyDeps {
   selectEvictions: typeof selectEvictions;
   hashGeometry: typeof hashGeometry;
   copyMeshShell: typeof copyMeshShell;
   repartitionHydratedRecoveryBucket: typeof repartitionHydratedRecoveryBucket;
+  worldAabbFromPieces: typeof worldAabbFromPieces;
   latticeSuffix: string;
   vertexBytes: number;
 }
@@ -53,10 +56,125 @@ function pieceKey(mesh: MeshData, hashGeometry: ColdResidencyDeps['hashGeometry'
 export class ColdPieceMembership {
   readonly ids: Set<number>;
   readonly keys: string[];
+  private readonly keyOwners: number[];
+  private readonly sourceBounds: Map<number, Map<number, BoundingBox>>;
+  private readonly sourcePieces: Map<number, Map<number, BoundingBox[]>>;
 
-  constructor(sources: MeshData[], hashGeometry: ColdResidencyDeps['hashGeometry']) {
+  constructor(
+    sources: MeshData[],
+    hashGeometry: ColdResidencyDeps['hashGeometry'],
+    worldAabbFromPieces: ColdResidencyDeps['worldAabbFromPieces'],
+  ) {
     this.ids = new Set(sources.map(mesh => mesh.expressId));
     this.keys = sources.map(mesh => pieceKey(mesh, hashGeometry));
+    this.keyOwners = sources.map(mesh => mesh.expressId);
+    this.sourceBounds = new Map();
+    this.sourcePieces = new Map();
+    for (const mesh of sources) {
+      const box = worldAabbFromPieces([mesh]);
+      if (!box) continue;
+      const modelIndex = mesh.modelIndex ?? 0;
+      let byModel = this.sourceBounds.get(mesh.expressId);
+      if (!byModel) this.sourceBounds.set(mesh.expressId, byModel = new Map());
+      const prior = byModel.get(modelIndex);
+      byModel.set(modelIndex, prior ? {
+        min: { x: Math.min(prior.min.x, box.min.x), y: Math.min(prior.min.y, box.min.y), z: Math.min(prior.min.z, box.min.z) },
+        max: { x: Math.max(prior.max.x, box.max.x), y: Math.max(prior.max.y, box.max.y), z: Math.max(prior.max.z, box.max.z) },
+      } : box);
+      if (prior) {
+        let pieceModels = this.sourcePieces.get(mesh.expressId);
+        if (!pieceModels) this.sourcePieces.set(mesh.expressId, pieceModels = new Map());
+        const list = pieceModels.get(modelIndex);
+        if (list) list.push(box);
+        else pieceModels.set(modelIndex, [prior, box]);
+      }
+    }
+  }
+
+  /** Drop every cold piece owned by `id`; returns whether any were present. */
+  drop(id: number): boolean {
+    if (!this.ids.delete(id)) return false;
+    this.sourceBounds.delete(id);
+    this.sourcePieces.delete(id);
+    let write = 0;
+    for (let i = 0; i < this.keys.length; i++) {
+      if (this.keyOwners[i] === id) continue;
+      this.keys[write] = this.keys[i];
+      this.keyOwners[write] = this.keyOwners[i];
+      write++;
+    }
+    this.keys.length = write;
+    this.keyOwners.length = write;
+    return true;
+  }
+
+  /** Whether `id` has a cold piece owned by `modelIndex` in this bucket. */
+  hasModel(id: number, modelIndex: number): boolean {
+    return this.sourceBounds.get(id)?.has(modelIndex) === true;
+  }
+
+  /** Pre-translation source bounds per entity and model index. */
+  sourceBoundsEntries(): IterableIterator<[number, ReadonlyMap<number, BoundingBox>]> {
+    return this.sourceBounds.entries();
+  }
+
+  /** Pre-translation per-piece source bounds by model index when an entity owns multiple cold pieces in a model. */
+  sourcePieceBoundsOf(id: number): ReadonlyMap<number, readonly BoundingBox[]> | undefined {
+    return this.sourcePieces.get(id);
+  }
+
+  /** Per-piece/per-model placed world AABBs of `id`'s cold pieces in this bucket, or `undefined` when absent. */
+  worldBoxesOf(
+    id: number,
+    offsetOf: (modelIndex: number) => readonly [number, number, number],
+    hiddenModels?: ReadonlySet<number>,
+  ): BoundingBox[] | undefined {
+    const byModel = this.sourceBounds.get(id);
+    if (!byModel) return undefined;
+    const pieceModels = this.sourcePieces.get(id);
+    const boxes: BoundingBox[] = [];
+    for (const [modelIndex, box] of byModel) {
+      if (hiddenModels?.has(modelIndex)) continue;
+      const [dx, dy, dz] = offsetOf(modelIndex);
+      const pieces = pieceModels?.get(modelIndex);
+      if (pieces) {
+        for (const piece of pieces) {
+          boxes.push({
+            min: { x: piece.min.x + dx, y: piece.min.y + dy, z: piece.min.z + dz },
+            max: { x: piece.max.x + dx, y: piece.max.y + dy, z: piece.max.z + dz },
+          });
+        }
+      } else {
+        boxes.push({
+          min: { x: box.min.x + dx, y: box.min.y + dy, z: box.min.z + dz },
+          max: { x: box.max.x + dx, y: box.max.y + dy, z: box.max.z + dz },
+        });
+      }
+    }
+    return boxes;
+  }
+
+  /** Placed world AABB of `id`'s cold pieces in this bucket at current model offsets. */
+  worldBoundsOf(
+    id: number,
+    offsetOf: (modelIndex: number) => readonly [number, number, number],
+    hiddenModels?: ReadonlySet<number>,
+  ): BoundingBox | null {
+    const byModel = this.sourceBounds.get(id);
+    if (!byModel) return null;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const [modelIndex, box] of byModel) {
+      if (hiddenModels?.has(modelIndex)) continue;
+      const [dx, dy, dz] = offsetOf(modelIndex);
+      if (box.min.x + dx < minX) minX = box.min.x + dx;
+      if (box.min.y + dy < minY) minY = box.min.y + dy;
+      if (box.min.z + dz < minZ) minZ = box.min.z + dz;
+      if (box.max.x + dx > maxX) maxX = box.max.x + dx;
+      if (box.max.y + dy > maxY) maxY = box.max.y + dy;
+      if (box.max.z + dz > maxZ) maxZ = box.max.z + dz;
+    }
+    return minX <= maxX ? { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } } : null;
   }
 }
 
@@ -99,7 +217,11 @@ export function evictColdBuckets(
     for (const key of evictKeys) {
       const bucket = host.buckets.get(key);
       if (!bucket || bucket.meshData.length === 0) continue;
-      bucket.coldMembers = new ColdPieceMembership(bucket.meshData.map(m => host.modelTranslations.sourceMesh(m)), deps.hashGeometry);
+      bucket.coldMembers = new ColdPieceMembership(
+        bucket.meshData.map(m => host.modelTranslations.sourceMesh(m)),
+        deps.hashGeometry,
+        deps.worldAabbFromPieces,
+      );
       for (const md of bucket.meshData) {
         evictedBytes += md.positions.byteLength + md.normals.byteLength + md.indices.byteLength;
         host.meshDataBucket.delete(md);
@@ -148,6 +270,7 @@ export function evictColdBuckets(
 }
 
 function restoreMembers(membership: ColdPieceMembership, candidates: MeshData[], deps: ColdResidencyDeps): MeshData[] {
+  if (membership.keys.length === 0) return [];
   const slots = new Map<string, number[]>();
   membership.keys.forEach((key, index) => {
     const group = slots.get(key);

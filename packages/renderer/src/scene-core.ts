@@ -28,6 +28,7 @@ import { RgbaTexturePool } from './rgba-texture-pool.js';
 import type { Mesh, BatchedMesh } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderPipeline } from './pipeline.js';
+import { SceneBoundsMap } from './scene-instance-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import type { PrecisionBucket } from './scene-bucket-routing.js';
@@ -57,7 +58,7 @@ export abstract class SceneCore {
   protected derivedMeshProvenance = new DerivedMeshProvenance();
   modelTranslations = new ModelTranslations();
   meshDataMap: Map<number, MeshData[]> = new Map();         // Map expressId -> MeshData[] (for lazy buffer creation, accumulates multiple pieces)
-  boundingBoxes: Map<number, BoundingBox> = new Map();      // Map expressId -> bounding box (computed lazily)
+  boundingBoxes: Map<number, BoundingBox> = new SceneBoundsMap(this);      // Map expressId -> bounding box (computed lazily)
   /** Ids whose `boundingBoxes` entry does not yet fold resident `meshDataMap` pieces (#15027). */
   flatBoundsUnfolded: Set<number> = new Set();
   texturedMeshes: TexturedMesh[] = [];                      // #961: IFC surface-textured meshes (own buffers/texture/bindGroup)
@@ -130,6 +131,10 @@ export abstract class SceneCore {
     this.boundingBoxes.delete(id);
     this.flatBoundsUnfolded.delete(id);
     if (!this.instanceSuppression.has(id)) this.recomputeInstancedBounds(id);
+    else if (!this.meshDataMap.has(id)) {
+      const flat = this.modelTranslations.releasedEntityBounds(id);
+      if (flat) this.boundingBoxes.set(id, flat);
+    }
     this.evictHighlightMeshes(id);
     this.instancedEntityRevision++; this.geometryChanges.changed();
   });

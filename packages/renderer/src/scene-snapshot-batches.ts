@@ -11,15 +11,14 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { compactRow } from '@ifc-lite/geometry/compact';
 import type { BatchedMesh } from './types.js';
-import type { BoundingBox } from './scene-raycaster.js';
-import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
-import { unionInstancedWorldAabb } from './scene-instance-bounds.js';
 import type { RenderPipeline } from './pipeline.js';
 import { entityIdAnchor, pinBatchEntityIdAnchor } from './entity-color-table.js';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot, SceneSnapshotBatch, SceneSnapshotCompactPage } from './scene-snapshot.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { meshUniformArena, type MeshUniformSlot } from './mesh-uniform-arena.js';
-import { destroyGpuResources, worldAabbFromPieces } from './scene-geometry.js';
+import { destroyGpuResources } from './scene-geometry.js';
+
+export { filterVisibleSelectionBoxes, filterVisibleSelectionBoxEntries } from './scene-selection-boxes.js';
 
 export interface MergedBatchBytes {
   vertexData: ArrayBuffer | Float32Array;
@@ -278,29 +277,4 @@ export function reorderSnapshotPieces(snapshot: SceneSnapshot, sources: readonly
   const remap = new Uint32Array(sources.length);
   for (let i = 0; i < sources.length; i++) remap[i] = moved.get(sources[i])! + (i - firstOrdinal.get(sources[i])!);
   return { ...snapshot, batches: snapshot.batches.map((batch) => ({ ...batch, ordinals: batch.ordinals.map((o) => remap[o]) })) };
-}
-
-/** Filter CPU selection bounding boxes to exclude occurrences belonging to hidden direct-snapshot models (before and after release). */
-export function filterVisibleSelectionBoxes(
-  boxes: Map<number, BoundingBox>,
-  hiddenModels: ReadonlySet<number>,
-  meshDataMap: ReadonlyMap<number, MeshData[]>,
-  instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>,
-  templates: readonly (InstancedTemplateGPU | undefined)[],
-  cpuTemplates: readonly (InstancedTemplateCpu | undefined)[],
-): Map<number, BoundingBox> {
-  const out = new Map<number, BoundingBox>();
-  for (const [eid, box] of boxes) {
-    const occ = instancedEntityMap.get(eid);
-    if (!occ || !occ.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1))) { out.set(eid, box); continue; }
-    const flatBox = worldAabbFromPieces(meshDataMap.get(eid), eid);
-    if (flatBox) out.set(eid, flatBox);
-    for (const o of occ) {
-      if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
-      const cpu = cpuTemplates[o.templateIndex];
-      if (!cpu) continue;
-      unionInstancedWorldAabb(out, eid, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, cpu.localMin[0], cpu.localMin[1], cpu.localMin[2], cpu.localMax[0], cpu.localMax[1], cpu.localMax[2]);
-    }
-  }
-  return out;
 }

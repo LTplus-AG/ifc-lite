@@ -534,11 +534,10 @@ function rotateYUp(point: readonly [number, number, number], angle: number, px: 
   return [px + dx * cos + dz * sin, point[1], pz - dx * sin + dz * cos];
 }
 
-/** Rotate every corner of a world AABB about the pivot and re-union — a
- *  rotated box need not stay axis-aligned to its pre-rotation self. */
-function rotatedBox(box: Box, angle: number, px: number, pz: number): Box {
+/** The fixture is a triangle. Its missing fourth corner must not determine a face (#16115). */
+function rotatedTriangle(angle: number, px: number, pz: number): Box {
   let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+  for (const [x, y, z] of [[0, 0, 0], [1, 0, 0], [0, 0, -1]]) {
     const [rx, ry, rz] = rotateYUp([x, y, z], angle, px, pz);
     minX = Math.min(minX, rx); minY = Math.min(minY, ry); minZ = Math.min(minZ, rz);
     maxX = Math.max(maxX, rx); maxY = Math.max(maxY, ry); maxZ = Math.max(maxZ, rz);
@@ -563,10 +562,9 @@ describe('Scene.setModelRotation (#4890)', () => {
   it('turns only the target model\'s occurrences about the pivot', () => {
     const { scene } = twoModelScene();
     const before10 = scene.getEntityBoundingBox(10)!;
-    const before20 = scene.getEntityBoundingBox(20)!;
     const angle = 0.6528, px = 0.5, pz = -0.25; // 37.4 deg, off-origin pivot
     assert.strictEqual(scene.setModelRotation(7, angle, [px, 0, pz]), true);
-    assertBoxClose(scene.getInstancedEntityBounds(20), rotatedBox(before20, angle, px, pz));
+    assertBoxClose(scene.getInstancedEntityBounds(20), rotatedTriangle(angle, px, pz));
     assert.deepStrictEqual(scene.getInstancedEntityBounds(10), before10, 'model 3\'s occurrences are untouched');
   });
 
@@ -575,16 +573,15 @@ describe('Scene.setModelRotation (#4890)', () => {
     const angle = 1.1, px = 2, pz = -1;
     scene.setModelRotation(7, angle, [px, 0, pz]);
     scene.addInstancedShard(device, shard(1, [99]), 7);
-    assertBoxClose(scene.getInstancedEntityBounds(99), rotatedBox(UPRIGHT_UNIT_BOX, angle, px, pz));
+    assertBoxClose(scene.getInstancedEntityBounds(99), rotatedTriangle(angle, px, pz));
   });
 
   it('still moves bounds after releaseGeometryData()', () => {
     const { scene } = twoModelScene();
     scene.releaseGeometryData();
-    const before = scene.getEntityBoundingBox(20)!;
     const angle = -0.9, px = 1, pz = 1;
     scene.setModelRotation(7, angle, [px, 0, pz]);
-    assertBoxClose(scene.getInstancedEntityBounds(20), rotatedBox(before, angle, px, pz));
+    assertBoxClose(scene.getInstancedEntityBounds(20), rotatedTriangle(angle, px, pz));
   });
 
   it('leaves a model re-added on a new index unrotated', () => {

@@ -192,7 +192,7 @@ export class KeyedInstancing {
     const nextMatTransView = slot.matrixTranslations.subarray(0, (count + n) * 3);
     const commitAppend = (): void => {
       extendInstancedRteDeltas(device, template.rteDeltas, nextAnchorsView, count, n);
-      registerInstancedOccurrences(host, slot.templateIndex, template, chunk, count, cpu.localMin, cpu.localMax, late);
+      registerInstancedOccurrences(host, slot.templateIndex, template, chunk, count, late);
     };
     const codec = batch && getGpuCodecFor(device);
     if (codec) return codec.add(device, host, slot.templateIndex, template, cpu, chunk, count, nextAnchorsView, nextMatTransView, batch, commitAppend);

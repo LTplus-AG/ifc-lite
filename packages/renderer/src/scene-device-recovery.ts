@@ -21,6 +21,8 @@ import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { retainedStreamingFragments } from './scene-streaming-recovery.js';
 import type { ModelTranslations } from './model-translation.js';
 import type { PrecisionBucket } from './scene-bucket-routing.js';
+import type { BoundingBox } from './scene-raycaster.js';
+import { restoreColdInstancedFlatBounds } from './released-entity-bounds.js';
 
 export type RecoveryBucket = PrecisionBucket;
 
@@ -71,6 +73,8 @@ export interface SceneRecoveryHost extends OccurrenceColorWriter {
   residencyRestoreQueue: Set<string>;
   subsetResidency: { clear(): void };
   meshDataMap: Map<number, MeshData[]>;
+  boundingBoxes: Pick<Map<number, BoundingBox>, 'get' | 'set' | 'delete'>;
+  flatBoundsUnfolded: { delete(id: number): boolean };
   colorOverrides: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   readonly appearanceAccessState?: unknown;
   modelTranslations: Pick<ModelTranslations, 'registerDrawable' | 'get' | 'getYaw' | 'getInstanceFrame' | 'placeInstances'>;
@@ -85,11 +89,7 @@ export interface SceneRecoveryHost extends OccurrenceColorWriter {
   createTexturedMesh(mesh: MeshData, device: GPUDevice, pipeline: RenderPipeline): void;
   setColorOverrides(colors: Map<number, [number, number, number, number]>, device: GPUDevice, pipeline: RenderPipeline): void;
   writeInstanceFlags(device: GPUDevice, eid: number): void;
-  unionInstancedWorldAabb(
-    eid: number, view: DataView, offset: number, anchors: Float64Array,
-    minX: number, minY: number, minZ: number,
-    maxX: number, maxY: number, maxZ: number,
-  ): WorldBox;
+  unionInstancedWorldAabb(eid: number, cpu: InstancedTemplateCpu, offset: number): WorldBox;
   refreshLiveInstancedTemplates(): void;
   gpuInstancePoolEnabled?(): boolean; // GPU-driven instancing: stand-in records now, the pool rebuilt from the restored templates
   rebuildGpuInstancePool?(device: GPUDevice, radiiBySlot: ReadonlyMap<number, Float32Array>): void; dropGpuInstancePool?(): void;
@@ -339,19 +339,19 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
   for (const [eid, occurrences] of host.instancedEntityMap) {
     for (const { templateIndex: at } of occurrences) { const t = host.instancedTemplates[at]; if (t && !(eid >= t.firstEntityId!)) t.firstEntityId = eid; }
     if (host.instanceSuppression.has(eid)) continue;
+    host.boundingBoxes.delete(eid);
+    host.flatBoundsUnfolded.delete(eid);
     for (const occurrence of occurrences) {
       const cpu = host.instancedTemplateCpu[occurrence.templateIndex];
       const template = host.instancedTemplates[occurrence.templateIndex];
       if (!cpu || !template || !Number.isFinite(cpu.localMin[0])) continue;
-      const world = host.unionInstancedWorldAabb(
-        eid, new DataView(cpu.instanceData), occurrence.byteOffset, cpu.canonicalAnchors,
-        cpu.localMin[0], cpu.localMin[1], cpu.localMin[2], cpu.localMax[0], cpu.localMax[1], cpu.localMax[2],
-      );
+      const world = host.unionInstancedWorldAabb(eid, cpu, occurrence.byteOffset);
       foldOccurrenceWorldBox(template, world);
       const radii = radiiBySlot.get(occurrence.templateIndex), at = occurrence.byteOffset / INSTANCE_STRIDE_BYTES; if (radii) radii[at] = occurrenceSphereRadius(world, cpu.canonicalAnchors, at);
       if (host.instancedSelected.has(eid)) template.selectedCount++;
     }
   }
+  restoreColdInstancedFlatBounds(host.buckets, host.coldBuckets, host.instancedEntityMap, host.instanceSuppression, host.boundingBoxes, (m) => host.modelTranslations.get(m));
   if (pooled) host.rebuildGpuInstancePool?.(device, radiiBySlot);
   host.refreshLiveInstancedTemplates();
 }

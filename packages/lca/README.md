@@ -11,8 +11,9 @@ produce one uncalculated row with the reason `unresolved`.
 The package ships no database content. Load a KBOB edition from
 [lcadata.ch](https://www.lcadata.ch) with `lcadataSource`, a pinned
 ÖKOBAUDAT release (converted client-side from the unmodified official BMWSB/BBSR
-CSV) with `oekobaudatSource` / `oekobaudatFileSource`, or a `lcadata/dataset@1`
-file with `staticSource`.
+CSV) with `oekobaudatSource` / `oekobaudatFileSource`, user-supplied openEPD
+JSON files with `parseOpenEpdFiles` / `openEpdFilesSource`, or a
+`lcadata/dataset@1` file with `staticSource`.
 
 ```ts
 import { calculate, lcadataSource, matchMaterials, applyOverrides, type MaterialQuantity } from '@ifc-lite/lca';

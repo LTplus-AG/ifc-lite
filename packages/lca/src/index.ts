@@ -78,4 +78,14 @@ export {
 } from './oekobaudat-parse.js';
 export { parseOekobaudatIlcd, parseOekobaudatIlcdProcess } from './oekobaudat-ilcd.js';
 export { isUnreinforcedForReinforcedConcrete } from './oekobaudat-vocab.js';
+export {
+  OPENEPD_CAPABILITIES,
+  isValidityExpired,
+  openEpdFilesSource,
+  parseOpenEpdFiles,
+  type OpenEpdDiagnosticCode,
+  type OpenEpdFileInput,
+  type OpenEpdImportDiagnostic,
+  type OpenEpdImportResult,
+} from './openepd.js';
 export { sharesFromVolumes, type ElementVolumesInput, type VolumeShareInput } from './volumes.js';

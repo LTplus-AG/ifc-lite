@@ -22,10 +22,10 @@ export function entryName(material: LcaMaterial, locale: string): string {
   return material.name.de;
 }
 
-/** Compact display label: short codes (`01.002`) prefix the name; UUID codes omit the raw UUID prefix. */
+/** Compact display label: short codes (`01.002`) prefix the name; UUID and openEPD ids omit the raw id prefix. */
 export function entryDisplayLabel(material: LcaMaterial, locale: string): string {
   const name = entryName(material, locale);
-  return UUID_CODE.test(material.code) ? name : `${material.code} ${name}`;
+  return UUID_CODE.test(material.code) || material.uuid === material.code ? name : `${material.code} ${name}`;
 }
 
 /** Display name for a dataset source identifier. */
@@ -33,6 +33,7 @@ export function sourceDisplayName(source: string): string {
   switch (source.toLowerCase()) {
     case 'kbob': return 'KBOB';
     case 'oekobaudat': return 'ÖKOBAUDAT';
+    case 'openepd': return 'openEPD';
     default: return source.toUpperCase();
   }
 }

@@ -9,7 +9,7 @@
 
 import { useMemo, useState } from 'react';
 import { Pencil } from 'lucide-react';
-import { hasIndicator, isUnreinforcedForReinforcedConcrete, type IndicatorKey, type LcaDataset, type LcaResult, type Override } from '@ifc-lite/lca';
+import { hasIndicator, isUnreinforcedForReinforcedConcrete, isValidityExpired, type IndicatorKey, type LcaDataset, type LcaResult, type Override } from '@ifc-lite/lca';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -60,8 +60,14 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
           const label = row.materialName ?? t('lcaPanel.unnamed');
           const entry = row.code ? byCode.get(row.code) : undefined;
           const entryLabel = entry ? entryDisplayLabel(entry, locale) : undefined;
+          const entryExpired = isValidityExpired(entry?.validUntil);
           const entryTitle = entry
-            ? [entryLabel, entry.standard, entry.owner].filter(Boolean).join(' · ')
+            ? [
+              entryLabel,
+              entry.standard,
+              entry.publisher ?? entry.owner,
+              entry.validUntil ? t('lcaPanel.openepd.validUntil', { date: entry.validUntil }) : undefined,
+            ].filter(Boolean).join(' · ')
             : undefined;
           const override = row.materialName ? findOverride(overrides, row.materialName) : undefined;
           const missingRebar = Boolean(row.materialName && entry && isUnreinforcedForReinforcedConcrete(row.materialName, entry));
@@ -91,6 +97,18 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                 {missingRebar && (
                   <span className="block text-xs text-warn" data-testid="lca-no-reinforcement">
                     {t('lcaPanel.reinforcementNotIncluded')}
+                  </span>
+                )}
+                {dataset.source === 'openepd' && entry && (
+                  <span className={`block truncate text-xs ${entryExpired ? 'text-warn' : 'text-muted-foreground'}`}>
+                    {[
+                      entry.publisher ?? t('lcaPanel.openepd.unknownPublisher'),
+                      entry.validUntil
+                        ? (entryExpired
+                          ? `${t('lcaPanel.openepd.expiredBadge')} (${entry.validUntil})`
+                          : t('lcaPanel.openepd.validUntil', { date: entry.validUntil }))
+                        : undefined,
+                    ].filter(Boolean).join(' · ')}
                   </span>
                 )}
               </td>

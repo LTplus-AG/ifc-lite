@@ -182,9 +182,12 @@ function snapshotView(
       const value = roomAttributes[`bsi::ifc::prop::${name}`];
       const originalValue = original(sourceId);
       const index = slotNames.indexOf(name);
-      if (value === undefined || value === null) {
-        // `null` was cleared in the room. The table does not have every Description and ObjectType of the file.
-        if (value === undefined && !originalValue) continue;
+      if (value === null) {
+        if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
+      } else if (value === undefined) {
+        // An absent key is only a deletion when this room slot seeded that column; older rooms left
+        // ordinary elements' ObjectType unseeded, so keep the file's value unless cleared with `null`.
+        if (!originalValue || (name === 'ObjectType' && !portable.objectTypeSeeded)) continue;
         if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
       } else {
         const text = authoredText(value);

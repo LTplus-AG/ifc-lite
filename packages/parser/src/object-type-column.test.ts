@@ -36,6 +36,9 @@ DATA;
 #61=IFCWALL('0000000000000000000061',$,'Esc2','O''Brien','Wand-\\X\\DCberzug-\\S\\D',$,$,$,$);
 #62=IFCWALL('0000000000000000000062',$,'DerivedWall',*,*,$,$,$,$);
 #63=IFCWALL('0000000000000000000063',$,'Commented',/* , */'Desc',/* , */'ObjType',$,$,$,$);
+#64=IFCWALL('0000000000000000000064',/* , 'fake' */$,'Wall','Description','Level',$,$,$,$);
+#65=IFCWALL('0000000000000000000065',/* note */#5,'Wall2','Desc2','Level2',$,$,$,$);
+#66=IFCWALL('0000000000000000000066',$,'Wall3'/* , 'fake' */,'Desc3','Level3',$,$,$,$);
 ENDSEC;END-ISO-10303-21;`;
 
 function bytesOf(text = STEP): Uint8Array {
@@ -51,7 +54,7 @@ async function parseMain(text = STEP) {
   return new IfcParser().parseColumnar(bufferOf(text), { disableWorkerScan: true });
 }
 
-function expectObjectTypes(store: { entities: { getObjectType(id: number): string; getDescription(id: number): string } }) {
+function expectObjectTypes(store: { entities: { getName(id: number): string; getObjectType(id: number): string; getDescription(id: number): string } }) {
   expect(store.entities.getObjectType(10)).toBe('Level');
   expect(store.entities.getObjectType(11)).toBe('');
   expect(store.entities.getObjectType(12)).toBe('');
@@ -74,6 +77,15 @@ function expectObjectTypes(store: { entities: { getObjectType(id: number): strin
   expect(store.entities.getObjectType(62)).toBe('');
   expect(store.entities.getDescription(63)).toBe('Desc');
   expect(store.entities.getObjectType(63)).toBe('ObjType');
+  expect(store.entities.getName(64)).toBe('Wall');
+  expect(store.entities.getDescription(64)).toBe('Description');
+  expect(store.entities.getObjectType(64)).toBe('Level');
+  expect(store.entities.getName(65)).toBe('Wall2');
+  expect(store.entities.getDescription(65)).toBe('Desc2');
+  expect(store.entities.getObjectType(65)).toBe('Level2');
+  expect(store.entities.getName(66)).toBe('Wall3');
+  expect(store.entities.getDescription(66)).toBe('Desc3');
+  expect(store.entities.getObjectType(66)).toBe('Level3');
 }
 
 describe('entity table ObjectType', () => {

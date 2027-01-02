@@ -129,6 +129,8 @@ export interface RoomEntityReads {
   sameEntities?: () => boolean;
   /** True when the room slot was seeded with `IfcTypeObject.HasPropertySets` (#15360). */
   typeOwnPsetsSeeded?: () => boolean;
+  /** True when the room slot was seeded with ordinary elements' `ObjectType` column. */
+  objectTypeSeeded?: () => boolean;
 }
 
 /** Bind cached portable rows to one current reconstruction's synthetic ids. */
@@ -138,7 +140,7 @@ export function bindRoomStepSource(
   roomPathToId: ReadonlyMap<string, number>,
   {
     placementForPath, baselineForPath, pointForPath, pointProvenanceForPath,
-    structuredForPath, droppedRecordPaths, declaredQuantities, sameEntities, heldWalls, typeOwnPsetsSeeded,
+    structuredForPath, droppedRecordPaths, declaredQuantities, sameEntities, heldWalls, typeOwnPsetsSeeded, objectTypeSeeded,
   }: RoomEntityReads = {},
 ): RoomSymbolicSource {
   const ownerIds = new Map<number, number>(), paths = new Map<number, string>();
@@ -228,10 +230,11 @@ export function bindRoomStepSource(
     added,
     movesAlongModel: slot.movesAlong === 'model',
     typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true,
+    objectTypeSeeded: objectTypeSeeded?.() === true,
     ...readRoom(),
   };
   source.current = () => sameEntities?.() === false ? null
-    : { ...source, ...readRoom(), typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true, quantityNotes: declaredQuantities && notesByEntity(declaredQuantities(), paths) };
+    : { ...source, ...readRoom(), typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true, objectTypeSeeded: objectTypeSeeded?.() === true, quantityNotes: declaredQuantities && notesByEntity(declaredQuantities(), paths) };
   return source;
 }
 

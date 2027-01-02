@@ -51,8 +51,8 @@ export function findQuotedAttrRangeAfterOpen(buffer: Uint8Array, open: number, e
     return [pos + 1, close < 0 ? end : close - 1];
 }
 
-// Return the opening quote, or -1. Keep the same comment-blind slot walk
-// for both readers: a miss with a comment triggers full record extraction.
+// Return the opening quote, -1 when absent, or -2 when a `/*` comment was seen
+// outside a string literal so callers never trust a comment-blind slot cursor.
 function quotedAttrStart(buffer: Uint8Array, pos: number, end: number, attrIndex: number): number {
     // Skip commas to reach the target attribute. A string literal is skipped
     // whole by step-lexing's `skipStringLiteral`, the one rule for where a
@@ -69,6 +69,7 @@ function quotedAttrStart(buffer: Uint8Array, pos: number, end: number, attrIndex
                 pos = next;
                 continue;
             }
+            if (ch === 0x2f && pos + 1 < end && buffer[pos + 1] === 0x2a) return -2;
             if (ch === 0x28) depth++;
             else if (ch === 0x29) depth--;
             else if (ch === 0x2C && depth === 0) toSkip--;
@@ -78,7 +79,8 @@ function quotedAttrStart(buffer: Uint8Array, pos: number, end: number, attrIndex
 
     // Wrapped records and all six STEP whitespace bytes, including FF/VT (#3733).
     while (pos < end && isSpaceByte(buffer[pos])) pos++;
-    return pos < end && buffer[pos] === 0x27 ? pos : -1;
+    if (pos < end && buffer[pos] === 0x27) return pos;
+    return pos + 1 < end && buffer[pos] === 0x2f && buffer[pos + 1] === 0x2a ? -2 : -1;
 }
 
 /**
@@ -258,6 +260,7 @@ const MAX_PLAIN_BYTES = 128;
 class QuotedColumn {
     next = -1;
     plain = false;
+    sawComment = false;
     private readonly codes: number[] = [];
     private pending?: string[];
     private head = 0;
@@ -266,6 +269,7 @@ class QuotedColumn {
         const quote = start < 0 || slot < 0 ? -1 : quotedAttrStart(buffer, start, end, slot);
         this.next = -1;
         this.plain = true;
+        this.sawComment = quote === -2;
         const raw = quote < 0 ? '' : this.literal(buffer, quote, end, row);
         if (!this.pending && (this.plain || !raw.includes('\0'))) return raw;
 
@@ -350,8 +354,9 @@ export async function batchExtractGlobalIdAndName(
         // after it, still counting both delimiters on the way to Name.
         const resume = gidIndex === 0 && nameIndex > 0 && gids.next >= 0 ? gids.next : start;
         const raw = names.read(buffer, resume, end, nameIndex, i);
-        if (((gidIndex >= 0 && gids.next < 0) || (nameIndex >= 0 && names.next < 0))
-            && hasCommentOpener(buffer, ref)) suspects.push(ref);
+        const sawComment = gids.sawComment || names.sawComment;
+        if (sawComment || (((gidIndex >= 0 && gids.next < 0) || (nameIndex >= 0 && names.next < 0))
+            && hasCommentOpener(buffer, ref))) suspects.push(ref);
 
         // GlobalId stays raw. Only Name un-doubles quotes before decoding
         // directives. An explicit empty Name is distinct from $ (#4930).
@@ -359,8 +364,8 @@ export async function batchExtractGlobalIdAndName(
             : names.plain ? raw : decodeIfcString(raw.replace(/''/g, "'"));
 
         if (readRootText) {
-            const useName = names.next >= 0 && nameIndex >= 0;
-            const resumePos = useName ? names.next : (gids.next >= 0 && gidIndex >= 0 ? gids.next : -1);
+            const useName = !sawComment && names.next >= 0 && nameIndex >= 0;
+            const resumePos = sawComment ? -1 : (useName ? names.next : (gids.next >= 0 && gidIndex >= 0 ? gids.next : -1));
             readRootText.read(ref.type, buffer, ref.byteOffset, ref.byteLength, open, resumePos, useName ? nameIndex : gidIndex);
             result.set(ref.expressId, { globalId, name, description: readRootText.description, objectType: readRootText.objectType });
         } else {

@@ -11,6 +11,12 @@ import type { PickOptions, PickResult } from './types.js';
 import { hasRendererActiveClipping, pickRendererAt, pickRendererRect, probeRendererSurface } from './renderer-live-hdr-and-picking.js';
 import type { Intersection } from './raycaster.js';
 import type { SnapTarget, SnapOptions, EdgeLockInput, MagneticSnapResult } from './snap-detector.js';
+import type { ScreenCornerCandidate } from './snap-screen-corners.js';
+import {
+    clearStrictCornerPicker,
+    notifyStrictCornerReadback,
+    pickStrictCorner,
+} from './strict-corner-pick.js';
 import { RendererFrame } from './renderer-layer-frame.js';
 
 export abstract class RendererPicking extends RendererFrame {
@@ -103,7 +109,10 @@ export abstract class RendererPicking extends RendererFrame {
      * the current view (`readbackRaycastCovers`): a neighbourhood is not the
      * whole scene, so another ray could pass an unfed front surface.
      */
-    setReadbackRaycastMeshes(meshes: readonly MeshData[] | null, at?: { x: number; y: number }): void { this.raycastEngine.setReadbackMeshes(meshes, at); }
+    setReadbackRaycastMeshes(meshes: readonly MeshData[] | null, at?: { x: number; y: number }): void {
+        this.raycastEngine.setReadbackMeshes(meshes, at);
+        notifyStrictCornerReadback(this, meshes, at);
+    }
 
     /** Whether the readback pieces were prepared for the ray at (x, y) under the current view. */
     readbackRaycastCovers(x: number, y: number): boolean { return this.raycastEngine.readbackCovers(x, y); }
@@ -132,8 +141,41 @@ export abstract class RendererPicking extends RendererFrame {
         this.raycastEngine.setSourceSnapCurves(curves); this.pickSources.noteCurves(curves);
     }
 
+    /**
+     * Find the nearest visible sharp corner of the mesh within 10 CSS pixels of
+     * `(x, y)` inside the canvas, or `null` when every piece in the search area
+     * was checked and no visible sharp corner is there.
+     *
+     * Edges flatter than 25 degrees do not count (for example, a 2% roof ridge
+     * at about 2.3 degrees). Where the mesh carries smooth vertex normals along
+     * curved side faces, the rim of a cylinder does not count either; on a
+     * flat-shaded round shape made of few flat pieces (about 14 or fewer
+     * sides), the joints do count. No promise is made beyond that.
+     *
+     * Owns its own corner index, created lazily on the first call (independent
+     * of magnetic snapping, carrying the memory cost of one corner index).
+     * Rejects with `AbortError` if geometry, camera, section, visibility, or
+     * canvas size changes while waiting (no automatic retry), and rejects with
+     * an `Error` if any piece in or in front of the search area lacks CPU
+     * triangles in memory.
+     */
+    pickCorner(x: number, y: number): Promise<ScreenCornerCandidate | null> {
+        return pickStrictCorner(this, {
+            camera: this.camera,
+            scene: this.scene,
+            canvas: this.canvas,
+            readbackViewKey: () => this.raycastEngine.readbackViewKey(),
+            activePickClip: () => this.activePickClip(),
+            markerVisibility: this._markerVisibility,
+            visibilityVersion: () => this._visibilityEpochs.getVersion(),
+        }, x, y);
+    }
+
     /** Invalidate BVH cache (call when geometry changes). */
-    invalidateBVHCache(): void { this.raycastEngine.invalidateBVHCache(); }
+    invalidateBVHCache(): void {
+        this.raycastEngine.invalidateBVHCache();
+        clearStrictCornerPicker(this);
+    }
 
     /** True when the flat index is warm; ray-hit instance geometry may still materialize per ray. */
     isRaycastCacheWarm(): boolean { return this.raycastEngine.isCacheWarm(); }
@@ -143,5 +185,6 @@ export abstract class RendererPicking extends RendererFrame {
      */
     clearCaches(): void {
         this.raycastEngine.clearCaches();
+        clearStrictCornerPicker(this);
     }
 }

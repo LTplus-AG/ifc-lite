@@ -43,6 +43,7 @@ import { cancelDeferredQuantizedProbe } from './quantized-lifecycle.js';
 import { rendererDestroyedError } from './device-recovery.js';
 import type { DrawStreamConfig } from './draw-stream-config.js';
 import type { ExternalTileLayer } from './external-tile-layer.js';
+import { disposeStrictCornerPicker, visitStrictCornerCpuGeometry } from './strict-corner-pick.js';
 import { RendererOverlaySurface } from './renderer-layer-overlays.js';
 
 /**
@@ -171,7 +172,7 @@ export class Renderer extends RendererOverlaySurface {
     }
 
     /** Diagnostic (#10264): every CPU geometry array the scene and the raycast index reference; views only. */
-    visitCpuGeometry(visit: CpuGeometryVisitor): void { this.scene.visitCpuGeometry(visit); this.raycastEngine.visitCpuGeometry(visit); }
+    visitCpuGeometry(visit: CpuGeometryVisitor): void { this.scene.visitCpuGeometry(visit); this.raycastEngine.visitCpuGeometry(visit); visitStrictCornerCpuGeometry(this, visit); }
 
     /**
      * Tune the flat-batch draw stream (`draw-stream.ts`), which always draws
@@ -267,6 +268,7 @@ export class Renderer extends RendererOverlaySurface {
      */
     /* @internal */ protected teardown(clearScene: boolean = true): void {
         this.ready = false; cancelRendererColorFrame(this);
+        disposeStrictCornerPicker(this);
         if (clearScene) { this.scene.clear(); this._loggedSectionBounds = false; }
         teardownRendererResources({
             clearScene, isDestroyed: () => this.destroyed, scene: this.scene,

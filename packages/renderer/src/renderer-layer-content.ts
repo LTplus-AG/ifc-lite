@@ -37,6 +37,7 @@ import type { DeviationComputer, DeviationComputeOptions, DeviationComputeResult
 import type { DeviationAssetStats } from './deviation/deviation-readback.js';
 import type { DeviationDistances } from './deviation/deviation-statistics.js';
 import { runGuardedGpuUpload, type GpuUploadOutcome } from './gpu-upload-guard.js';
+import { notifyStrictCornerModelMoved } from './strict-corner-pick.js';
 import { RendererLifecycle } from './renderer-layer-lifecycle.js';
 
 export abstract class RendererContent extends RendererLifecycle {
@@ -137,6 +138,7 @@ export abstract class RendererContent extends RendererLifecycle {
     /** Absolute workspace translation in renderer Y-up metres (#4226). */
     setModelTranslation(modelIndex: number, translation: readonly [number, number, number]): void {
         setRendererModelTranslation(this.pointCloudHost(), modelIndex, translation);
+        notifyStrictCornerModelMoved(this, modelIndex);
     }
 
     /** Absolute workspace yaw about the render-frame pivot; GPU-instanced only (#4890). */

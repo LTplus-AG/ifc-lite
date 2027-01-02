@@ -87,4 +87,12 @@ export class LastingVisibility {
     this.isolated = isolated && new Set(isolated);
     return true;
   }
+
+  /** Latest lasting hide/isolate sets from the last non-transient render frame. */
+  current(): { hiddenIds: ReadonlySet<number> | undefined; isolatedIds: ReadonlySet<number> | null } {
+    return {
+      hiddenIds: this.hidden ?? undefined,
+      isolatedIds: this.isolated,
+    };
+  }
 }

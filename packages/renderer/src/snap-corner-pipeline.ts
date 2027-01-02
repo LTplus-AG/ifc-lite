@@ -107,8 +107,47 @@ export class CornerBuildPipeline {
   private handle: unknown = null;
   private activeCache: { pieces: readonly MeshData[]; filterKey: string; list: MeshData[] } | null = null;
   private lastPickAt = -Infinity;
+  private readonly waiters = new Map<string, Array<(grid: CornerGrid | null) => void>>();
 
   constructor(private readonly host: IdleHost = browserIdleHost()) {}
+
+  getFlatCandidates(): WeakMap<MeshData, PieceCandidates> { return this.candidates; }
+  getTemplateCandidates(): WeakMap<object, PieceCandidates> { return this.templateCandidates; }
+
+  /**
+   * Build (or coalesce onto an in-flight build of) the complete grid for `key`,
+   * resolving to `null` if superseded by a different key or cleared (#16138).
+   */
+  completeFor(ctx: BuildContext, key: string): Promise<CornerGrid | null> {
+    this.observe(ctx, key);
+    this.flushOtherWaiters(key);
+    if (this.isComplete(ctx, key)) return Promise.resolve(this.run!.grid);
+    return new Promise<CornerGrid | null>((resolve) => {
+      let list = this.waiters.get(key);
+      if (!list) { list = []; this.waiters.set(key, list); }
+      list.push(resolve);
+    });
+  }
+
+  private flushWaiters(key: string, grid: CornerGrid | null): void {
+    const list = this.waiters.get(key);
+    if (!list) return;
+    this.waiters.delete(key);
+    for (const resolve of list) resolve(grid);
+  }
+
+  private flushOtherWaiters(keepKey: string): void {
+    for (const key of Array.from(this.waiters.keys())) {
+      if (key !== keepKey) this.flushWaiters(key, null);
+    }
+  }
+
+  private flushAllWaiters(): void {
+    if (this.waiters.size === 0) return;
+    const pending = Array.from(this.waiters.values());
+    this.waiters.clear();
+    for (const list of pending) for (const resolve of list) resolve(null);
+  }
 
   /** The grid built for exactly this view, or null (the view moved, or nothing is built yet). */
   gridFor(key: string): CornerGrid | null {
@@ -150,6 +189,7 @@ export class CornerBuildPipeline {
     const held = this.run?.grid.pieces.some(moved) ?? false;
     const pieces = ctx.now() - this.lastPickAt < PICKING_WINDOW_MS ? ctx.refreshPieces?.() : undefined;
     for (const piece of pieces ?? ctx.pieces) if (moved(piece)) this.forget(piece);
+    this.flushAllWaiters();
     if (pieces) { this.ctx = { ...ctx, pieces }; this.schedule(); }
     return held;
   }
@@ -187,6 +227,7 @@ export class CornerBuildPipeline {
     this.candidatePieces = 0;
     this.candidateBytes = 0;
     this.ctx = null; this.seen = null; this.run = null; this.activeCache = null;
+    this.flushAllWaiters();
   }
 
   private activeOf(ctx: BuildContext): MeshData[] {
@@ -220,11 +261,12 @@ export class CornerBuildPipeline {
     if (!ctx) return;
     this.slices++;
     const key = this.keyOf(ctx);
+    this.flushOtherWaiters(key);
     const t0 = ctx.now();
     if (this.seen?.key !== key) this.seen = { key, at: t0 };
     const wait = ctx.settleMs - (t0 - this.seen.at);
     if (wait > 0) { this.schedule(wait); return; } // the view is moving (or just moved): nothing runs
-    if (this.isComplete(ctx, key)) return;
+    if (this.isComplete(ctx, key)) { this.flushWaiters(key, this.run!.grid); return; }
 
     // An idle slice forced by its timeout reports no time: still make progress, within a small budget.
     const budget = Math.min(ctx.maxSliceMs, idle.didTimeout ? 4 : idle.timeRemaining());
@@ -297,6 +339,7 @@ export class CornerBuildPipeline {
       if (over()) break;
     }
     if (run.cursor < order.length) this.schedule();
+    else this.flushWaiters(key, run.grid);
   }
 
   private startGrid(ctx: BuildContext, key: string): CornerGrid {

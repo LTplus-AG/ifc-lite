@@ -199,7 +199,15 @@ export class CornerGrid {
     return [{ x: w[0], y: w[1], z: w[2] }, { x: w[3], y: w[4], z: w[5] }];
   }
 
-  candidatesNear(x: number, y: number, radiusPx: number, limit: number, ray: Ray, occluded: CornerOccluded): ScreenCornerCandidate[] {
+  candidatesNear(
+    x: number,
+    y: number,
+    radiusPx: number,
+    limit: number,
+    ray: Ray,
+    occluded: CornerOccluded,
+    accept?: (piece: MeshData, position: Vec3, screen: { x: number; y: number }, cornerOrd: number) => boolean,
+  ): ScreenCornerCandidate[] {
     if (!Number.isFinite(radiusPx) || !(radiusPx > 0) || !(limit > 0)) return [];
     const g = this;
     const span = Math.ceil(radiusPx / g.cell);
@@ -219,6 +227,7 @@ export class CornerGrid {
     const shown: typeof found = [];
     for (const f of found) {
       if (shown.length >= limit) break;
+      if (accept && !accept(g.pieces[g.cornerPiece[f.i]], g.cornerAt(f.i), { x: g.cx[f.i], y: g.cy[f.i] }, g.cornerOrd[f.i])) continue;
       if (!this.cornerOccluded(f.i, occluded)) shown.push(f);
     }
     return shown.map(({ i, d }) => ({

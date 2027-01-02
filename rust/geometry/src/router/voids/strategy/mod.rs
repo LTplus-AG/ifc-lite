@@ -143,6 +143,20 @@ impl Execution {
             None => result,
         }
     }
+
+    /// Cut every opening of `ctx` in the prism stage without invoking any
+    /// downstream stage or the exact kernel, or `None` when any opening is
+    /// left for a later stage (including a guarded partial cut).
+    pub(super) fn cut_all_as_prisms(
+        &self,
+        host: &Mesh,
+        ctx: &VoidContext,
+        element_id: u32,
+    ) -> Option<Mesh> {
+        let settled = flat_contact::as_bounds(host, ctx);
+        let ctx = settled.as_ref().unwrap_or(ctx);
+        prism::try_cut_prism_only(self, host, ctx, element_id)
+    }
 }
 
 impl HostStage {

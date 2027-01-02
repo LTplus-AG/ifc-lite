@@ -26,6 +26,32 @@ use crate::Mesh;
 /// sleeves take the prism cut too). Any miss falls through with the FULL
 /// opening set unchanged.
 pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, element_id: u32) -> Option<Cut> {
+    try_cut_inner(execution, host, ctx, element_id, false)
+}
+
+/// Same as [`try_cut`], but accepts only a complete prism-only cut (`residual: None`).
+/// Stops after planning when the plan leaves an opening out, and refuses
+/// [`PrismCut::GuardedPartial`] before [`finish_guarded_partial`] can invoke
+/// downstream stages or the exact boolean kernel (#13918).
+pub(super) fn try_cut_prism_only(
+    execution: &Execution,
+    host: &Mesh,
+    ctx: &VoidContext,
+    element_id: u32,
+) -> Option<Mesh> {
+    match try_cut_inner(execution, host, ctx, element_id, true)? {
+        Cut::Whole { mesh, residual: None } => Some(mesh),
+        _ => None,
+    }
+}
+
+fn try_cut_inner(
+    execution: &Execution,
+    host: &Mesh,
+    ctx: &VoidContext,
+    element_id: u32,
+    complete_only: bool,
+) -> Option<Cut> {
     if !prism_cut::enabled() {
         return None;
     }
@@ -44,7 +70,7 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
     let floor = super::super::admission::min_opening_volume(execution.tessellation_quality);
     let cut = prism_cut::tunnel::try_cut(host, ctx, floor)
         .map(|(mesh, residual)| PrismCut::Direct(mesh, residual))
-        .or_else(|| execution.try_prism_cut_guarded(host, ctx))?;
+        .or_else(|| execution.try_prism_cut_guarded(host, ctx, complete_only))?;
     match cut {
         PrismCut::Direct(mut mesh, residual) => {
             if residual.is_none() {
@@ -66,19 +92,24 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
             }
             Some(Cut::Whole { mesh, residual })
         }
-        PrismCut::GuardedPartial { ext, base } => Some(Cut::Whole {
-            mesh: finish_guarded_partial(
-                execution,
-                host,
-                ctx,
-                element_id,
-                prism_tris_before,
-                prism_bounds,
-                ext,
-                base,
-            ),
-            residual: None,
-        }),
+        PrismCut::GuardedPartial { ext, base } => {
+            if complete_only {
+                return None;
+            }
+            Some(Cut::Whole {
+                mesh: finish_guarded_partial(
+                    execution,
+                    host,
+                    ctx,
+                    element_id,
+                    prism_tris_before,
+                    prism_bounds,
+                    ext,
+                    base,
+                ),
+                residual: None,
+            })
+        }
     }
 }
 

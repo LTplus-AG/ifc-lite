@@ -16,7 +16,9 @@
 //! Pure 2D cuts union overlapping footprints. Mixed cuts stage a stable precursor,
 //! residual cuts, and mandatory overlap corrections; only their complete union
 //! difference may be returned. This avoids changing the residual cutter's input
-//! tessellation when overlapping footprints merge (#4617).
+//! tessellation when overlapping footprints merge (#4617). Only when that
+//! precursor is refused are footprints whose outlines cross merged first, and only
+//! if the residual then needs no exact cut (#13918).
 //! Safety gates validate the 2D PREFIX before residual routing:
 //!   1. Host body = ONE `IfcExtrudedAreaSolid` swept along local ±Z (arbitrary
 //!      profile OK; mapped items unwrapped; a clipped / multi-item body defers).
@@ -42,7 +44,9 @@ use std::sync::OnceLock;
 
 use super::geom::mesh_signed_volume;
 use super::VoidContext;
-use crate::bool2d::{subtract_multiple_2d_counted, subtract_staged_2d_counted};
+use crate::bool2d::{
+    merge_crossing_footprints, subtract_multiple_2d_counted, subtract_staged_2d_counted,
+};
 use crate::extrusion::{apply_transform, extrude_profile, extrude_profile_watertight};
 use crate::math::winding::rewind_if_mirrored;
 use crate::mesh::Mesh;
@@ -108,6 +112,26 @@ impl Execution {
     /// reconciliation or the watertight self-check fails. Deterministic f64 →
     /// byte-identical native==wasm.
     pub(super) fn try_bool2d_cut(&self, mesh: &Mesh, cut: &Bool2dCut) -> Option<(Mesh, Vec<Mesh>)> {
+        self.planar_cut(mesh, cut, &cut.footprints)
+    }
+
+    /// [`Self::try_bool2d_cut`] for a mixed host whose footprints cross, with
+    /// the crossing ones merged. `None` when none do (#13918).
+    pub(super) fn try_merged_bool2d_cut(
+        &self,
+        mesh: &Mesh,
+        cut: &Bool2dCut,
+    ) -> Option<(Mesh, Vec<Mesh>)> {
+        let merged = merge_crossing_footprints(&cut.host_profile, &cut.footprints)?;
+        self.planar_cut(mesh, cut, &merged)
+    }
+
+    fn planar_cut(
+        &self,
+        mesh: &Mesh,
+        cut: &Bool2dCut,
+        footprints: &[Vec<Point2<f64>>],
+    ) -> Option<(Mesh, Vec<Mesh>)> {
         // A -Z sweep places the profile plane at the TOP; shift the [0, depth]
         // extrude down so the solid occupies [-depth, 0] in the profile frame,
         // matching the extruded-solid processor's downward-extrusion handling.
@@ -150,9 +174,10 @@ impl Execution {
         // require at least one hole to have formed (a zero-hole result would signal
         // a projection error rather than a real cut).
         let (holed, n_shapes, corrections) = if cut.residual.is_some() {
-            subtract_staged_2d_counted(&cut.host_profile, &cut.footprints).ok()?
+            subtract_staged_2d_counted(&cut.host_profile, footprints).ok()?
         } else {
-            let (profile, count) = subtract_multiple_2d_counted(&cut.host_profile, &cut.footprints).ok()?;
+            let (profile, count) =
+                subtract_multiple_2d_counted(&cut.host_profile, footprints).ok()?;
             (profile, count, Vec::new())
         };
         if n_shapes != 1 {
@@ -231,3 +256,7 @@ mod tests;
 #[cfg(test)]
 #[path = "bool2d_transaction_tests.rs"]
 mod transaction_tests;
+
+#[cfg(test)]
+#[path = "bool2d_crossing_tests.rs"]
+mod crossing_tests;

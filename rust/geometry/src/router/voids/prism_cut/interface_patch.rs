@@ -117,7 +117,7 @@ impl PrismCut {
         // Run the same guarded prism pass on the exterior. Its telemetry
         // belongs to an internal retry, not a second authored opening.
         let (retry, _telemetry) = crate::telemetry_transaction::capture(|| {
-            execution.try_prism_cut_guarded(&outer, ctx)
+            execution.try_prism_cut_guarded(&outer, ctx, false)
         });
         let Self::Direct(recut, None) = retry? else { return None };
         (result_volume_within_bounds(cut, &recut, 0.0)

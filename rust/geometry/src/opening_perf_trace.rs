@@ -31,6 +31,8 @@ pub struct Counters {
     pub staged_correction_cutters: u64,
     pub staged_disabled_correction_refusals: u64,
     pub staged_residual_calls: u64,
+    /// A retry with merged footprints left an opening for the kernel (#13918).
+    pub staged_residual_refusals: u64,
     pub staged_correction_refusals: u64,
     pub staged_topology_refusals: u64,
     pub staged_commits: u64,

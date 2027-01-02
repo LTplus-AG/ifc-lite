@@ -109,7 +109,9 @@ const TOOLS: [string, Record<string, unknown>, string[]][] = [
 
 describe('a unit that could not be written into the IFC bytes for the engine', () => {
   it.each(TOOLS)('is reported by %s %j', async (name, input, own) => {
-    expect((await call(name, input)).warnings, 'without edits').toEqual(own);
+    const clean = await call(name, input);
+    expect(clean.warnings, 'without edits').toEqual(own);
+    for (const warning of own) expect(clean.text, 'without edits').toContain(warning);
 
     const { backend } = ctx.registry.get('m')!;
     backend.mutate.setProperty({ modelId: 'm', expressId: 41 }, 'Pset_New', 'B', 'text');
@@ -117,5 +119,6 @@ describe('a unit that could not be written into the IFC bytes for the engine', (
     const { text, warnings } = await call(name, input);
     expect(warnings).toEqual([expect.stringContaining(LOST), ...own]);
     expect(text).toContain(LOST);
+    for (const warning of own) expect(text).toContain(warning);
   });
 });

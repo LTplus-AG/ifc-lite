@@ -22,7 +22,7 @@ import {
   countStepEntities,
   countUsdMeshes,
 } from '@ifc-lite/export/artifact-content';
-import { getFlag, hasFlag, fatal, writeOutput } from '../output.js';
+import { getFlag, hasFlag, fatal, writeOutput, writeWarnings } from '../output.js';
 import { logger } from '../logger.js';
 
 type ExtrasModule = typeof import('@ifc-lite/wasm/extras');
@@ -150,8 +150,9 @@ export async function exportRustFormatBytes(
       await writeOutput(out, outPath);
     } else if (format === 'step') {
       const schema = (await resolveExportSchemaFlag(args))?.normalized ?? '';
-      const out = api.exportStep(bytes, schema, isolationArg, '');
-      if (out == null) fatal('STEP export failed (geometry pipeline not initialized)');
+      const result = api.exportStepWithWarnings(bytes, schema, isolationArg, '');
+      if (result == null) fatal('STEP export failed (geometry pipeline not initialized)');
+      const out = result.content;
       const stepCount = countStepEntities(out);
       if (stepCount === 0) {
         fatal(
@@ -161,6 +162,7 @@ export async function exportRustFormatBytes(
         );
       }
       if (debugEnabled) logger.debug(`STEP entities: ${stepCount}`);
+      writeWarnings(result.warnings);
       await writeOutput(out, outPath);
     } else if (format === 'jsonld') {
       const out = api.exportJsonld(bytes, '', true, false, false, isolationArg);

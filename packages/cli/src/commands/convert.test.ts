@@ -634,6 +634,33 @@ END-ISO`));
       await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
     });
 
+    it.each([
+      ['missing ifcxparam::baked attribute', (body: IfcxFile['data'][number]) => { delete body.attributes!['ifcxparam::baked']; }, /bake marker is missing/i, false],
+      ['empty ifcxparam::baked string', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = ''; }, /bake marker is invalid/i, true],
+      ['empty ifcxparam::baked.outputDigest', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = { outputDigest: '' }; }, /bake marker is invalid/i, false],
+      ['non-string ifcxparam::baked attribute', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = 42; }, /bake marker is invalid/i, true],
+      ['non-string ifcxparam::baked.outputDigest', (body: IfcxFile['data'][number]) => { body.attributes!['ifcxparam::baked'] = { outputDigest: 42 }; }, /bake marker is invalid/i, false],
+    ] as const)('refuses a recorded shape with %s', async (_, mutate, expectedError, existing) => {
+      captureStdout();
+      captureStderr();
+      const { dir, src } = await makeInput();
+      const out = join(dir, 'converted.ifc');
+      const { document, owner, body } = await productFixture();
+      mutate(body);
+      await writeFile(src, JSON.stringify(document));
+      if (existing) await writeFile(out, 'previous export');
+      vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`exit ${code}`); });
+      await expect(convertCommand([src, '--schema', 'IFC4', '--ifcx-mode', 'products', '--json', '--out', out])).rejects.toThrow('exit 1');
+      expect(stderrBuf).toMatch(expectedError);
+      expect(stderrBuf).not.toMatch(/content path mismatch|checksum mismatch/i);
+      expect(stderrBuf).toContain(owner.path);
+      expect(stderrBuf).toContain('Body');
+      expect(stderrBuf).toMatch(/regenerate/i);
+      expect(stdoutBuf).toBe('');
+      if (existing) expect(await readFile(out, 'utf8')).toBe('previous export');
+      else await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
     it.each(['unverified', 'usable template omission'] as const)(
       'keeps a warning for %s without refusing the product export', async reason => {
         const { dir, src } = await makeInput();

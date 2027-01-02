@@ -103,19 +103,25 @@ export function addBakedMeshes(
     const child = node.children.get(name);
     const fault = faults.get(name);
     if (fault && !fault.usable) {
-      // Only a recorded output that is missing, stored at the wrong content
-      // path, or contradicts its checksum stops CLI conversion. A dangling
-      // edge may compose to a placeholder. The verifier rejects a path that
-      // does not name the digest before it hashes the mesh.
+      // Only a recorded output that is missing, lacks a valid bake marker, is
+      // stored at the wrong content path, or contradicts its checksum stops
+      // CLI conversion. A dangling edge may compose to a placeholder. The
+      // verifier rejects a missing or malformed marker, or a path that does
+      // not name the digest, before it hashes the mesh.
       const marker = paramRecord(child?.attributes.get(PARAM_BAKED))?.outputDigest;
       const expected = recorded ? recorded[name] : marker;
       let shapeError: string | undefined;
       if (fault.error.code === 'outputDigest' && typeof expected === 'string' && expected) {
-        if (!child || missingReferences.has(child)) shapeError = `Stored shape ${name} is missing`;
-        else if (typeof marker === 'string' && marker) {
-          shapeError = marker === expected && child.path !== bakedPath(expected)
-            ? `Stored shape content path mismatch for ${name}`
-            : `Stored shape checksum mismatch for ${name}`;
+        if (!child || missingReferences.has(child)) {
+          shapeError = `Stored shape ${name} is missing`;
+        } else if (typeof marker !== 'string' || !marker) {
+          shapeError = child.attributes.has(PARAM_BAKED)
+            ? `Stored shape bake marker is invalid for ${name}`
+            : `Stored shape bake marker is missing for ${name}`;
+        } else if (marker === expected && child.path !== bakedPath(expected)) {
+          shapeError = `Stored shape content path mismatch for ${name}`;
+        } else {
+          shapeError = `Stored shape checksum mismatch for ${name}`;
         }
       }
       report('geometryNotVerified', `${name} is left out: ${child ? fault.error.message : 'the file has no such node'}`, shapeError);

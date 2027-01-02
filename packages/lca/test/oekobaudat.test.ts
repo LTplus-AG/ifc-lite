@@ -144,9 +144,9 @@ describe('parseOekobaudatCsv & EN 15804 calculation rules', () => {
     expect(result.datasetVersion).toBe('OBD_TEST_1');
     expect(result.system).toBe('en15804');
     expect(result.availableIndicators).toEqual(['gwp']);
-    expect(result.indicatorTotals.gwp?.total).toBeCloseTo(410);
-    expect(result.indicatorTotals.ubp21).toBeUndefined();
-    expect(result.indicatorTotals.pe).toBeUndefined();
+    expect(result.indicatorTotals?.gwp?.total).toBeCloseTo(410);
+    expect(result.indicatorTotals?.ubp21).toBeUndefined();
+    expect(result.indicatorTotals?.pe).toBeUndefined();
     expect(Number.isNaN(result.totals.ubp21.total)).toBe(true);
     expect(result.moduleTotals?.['A1-A3']?.total).toBeCloseTo(380);
     expect(result.moduleTotals?.C3?.total).toBeCloseTo(24);

@@ -128,25 +128,8 @@ Drag to look around.
 <a id="zone-volume-results"></a>
 For zone volume reports, declared units, and writeback rules, see [Location Zones](location-zones.md#zone-volume-results).
 
-## Alignment sections
-
-Open **Section → Alignment**, select the model and its `IfcAlignment`, then
-change **Horizontal distance from start** to move the cut along that axis.
-The cut follows the evaluated 3D tangent, including grade and curvature.
-Distance is geometric horizontal metres from the physical start; it is neither
-authored chainage nor 3D arc length. Approximate supported curves are labelled.
-Unresolvable units, invalid placements and unsupported curves report an error
-instead of substituting a straight line.
-
-The plane uses the selected model's frame and workspace placement. Moving that
-model updates the cut; pending IFC edits rebuild the selected evaluator. Removing
-the owner disables its bound cut. Closing the tool releases its worker and detaches the cut into an ordinary
-custom plane. Select the alignment again to resume station control.
-
-Dragging the plane handle makes it an ordinary custom cut and detaches it from
-the alignment. Choose **Alignment** and select the axis again to resume station
-control. Flip, cut visibility, cap style, cardinal cuts, face picks and section
-boxes retain their ordinary behavior.
+<a id="alignment-sections"></a>
+For alignment cutting planes, see [Cutting Planes](section-planes.md#alignment-sections).
 
 ## Finding a panel
 

@@ -58,31 +58,31 @@ for (const system of systems) {
   if (status === 'axis order') continue;
   // The north-west sample of the North Macedonia box selects a neighbouring
   // operation. Keep all three islands for IGN72 Nuku Hiva, all are in scope.
-  const samples = all.filter(p => {
+  const validSample = (p: NonNullable<Reference['points']>[number]): boolean => {
     if (p.ball) return false;
     const steps = operations[p.op]?.operations ?? [];
     if ((code === '6204' || code === '9945') && steps.includes('9143')) return false;
     return steps.every(step => withinOperation(p.lon, p.lat, step));
-  });
+  };
+  const samples = all.filter(validSample);
   if (!samples.length) continue;
   const points: Point[] = samples.map(p => [p.x * system.unit, p.y * system.unit, p.lon, p.lat]);
   const candidates = new Set(samples.map(p => p.op));
   row.candidates = candidates.size;
   const original = entry.proj4;
   const before = worstError(entry, points);
-  const centre = samples[0];
-  const beforeCentre = candidates.size > 1 ? worstError(entry, [points[0]]) : Infinity;
+  // The true extent centre is always all[0]. Never treat a corner sample as
+  // the centre when all[0] was ballpark or out-of-area, and never replace a
+  // CRS's shift using corner-only samples or an operation that omits or degrades all[0].
+  const centre = all[0];
+  const hasCentre = validSample(centre);
+  const beforeCentre = hasCentre && candidates.size > 1 ? worstError(entry, [points[0]]) : Infinity;
   let best = before;
-  if (!original.includes('+nadgrids=@null')) {
+  if (hasCentre && !original.includes('+nadgrids=@null')) {
     for (const op of candidates) {
       const shift = operations[op];
       if (!shift?.operations.length) continue;
-      // When regional operations differ across the extent, do not install an
-      // operation outside its own area at the first valid sample (the extent
-      // centre when valid) or degrade that sample to trim a corner residual.
-      if (candidates.size > 1 && !shift.operations.every(step => withinOperation(centre.lon, centre.lat, step))) {
-        continue;
-      }
+      if (!shift.operations.every(step => withinOperation(centre.lon, centre.lat, step))) continue;
       const proj4 = replaceShift(original, shift);
       if (candidates.size > 1 && worstError({ ...entry, proj4 }, [points[0]]) > beforeCentre) continue;
       const error = worstError({ ...entry, proj4 }, points);

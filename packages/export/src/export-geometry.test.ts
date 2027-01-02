@@ -250,6 +250,57 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     expect(parseGLBToMeshData(glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
   });
 
+  it('rejects a broken unit assignment with a bare integer member instead of emitting fallback boxes', async () => {
+    const brokenWithBareInt = new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false)).replace('#2=IFCUNITASSIGNMENT((#13));', '#2=IFCUNITASSIGNMENT((#999,13));'),
+    );
+    await expect(generateLod1(brokenWithBareInt)).rejects.toThrow(/length unit/i);
+    await expect(generateLod1(brokenWithBareInt, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
+    const recoveredWithRef = new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false)).replace('#2=IFCUNITASSIGNMENT((#13));', '#2=IFCUNITASSIGNMENT((#999,#13));'),
+    );
+    const normal = await generateLod1(recoveredWithRef);
+    expect(normal.meta.status).toBe('ok');
+    checkWalls(parseGLBToMeshData(normal.glb));
+    const fallback = await generateLod1(recoveredWithRef, { __forceMeshingErrorForTest: true });
+    expect(fallback.meta.status).toBe('degraded');
+    expect(fallback.meta.fallback).toBe('boxes_from_lod0');
+    expect(parseGLBToMeshData(fallback.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+  });
+
+  it('matches geometry admission for chained zero-offset and non-zero-offset conversion length units', async () => {
+    const buildChainedOffsetUnit = (offset: string) => new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false))
+        .replace('#2=IFCUNITASSIGNMENT((#13));', '#2=IFCUNITASSIGNMENT((#10));')
+        .replace(
+          "#10=IFCCONVERSIONBASEDUNITWITHOFFSET(#11,.LENGTHUNIT.,'YARD',#12,10.);",
+          `#10=IFCCONVERSIONBASEDUNITWITHOFFSET(#11,.LENGTHUNIT.,'TRIPLE',#14,${offset});
+#14=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(3.),#15);
+#15=IFCCONVERSIONBASEDUNIT(#11,.LENGTHUNIT.,'BASE',#16);
+#16=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#13);`,
+        ),
+    );
+
+    const usableChain = buildChainedOffsetUnit('0.');
+    const normal = await generateLod1(usableChain);
+    expect(normal.meta.status).toBe('ok');
+    expect(Object.keys(normal.meta.mapping).map(Number).sort((a, b) => a - b)).toEqual(ids);
+    expect(parseGLBToMeshData(normal.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+
+    const fallback = await generateLod1(usableChain, { __forceMeshingErrorForTest: true });
+    expect(fallback.meta.status).toBe('degraded');
+    expect(fallback.meta.fallback).toBe('boxes_from_lod0');
+    expect(fallback.meta.failedElements).toEqual(ids);
+    expect(parseGLBToMeshData(fallback.glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+
+    const unusableChain = buildChainedOffsetUnit('5.');
+    await expect(generateLod1(unusableChain)).rejects.toThrow(/length unit/i);
+    await expect(generateLod1(unusableChain, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+  });
+
   it('explains why a refused file cannot be simplified', async () => {
     const session = new DemeshSession(fixture(walls, true));
     try {

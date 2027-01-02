@@ -251,7 +251,7 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       });
     }
 
-    // "*" is also refused on non-derived optional slots.
+    // "*" is also refused on non-derived optional slots and on attributes[0] even when global_id is supplied.
     const nonDerivedOptionalStar = await call('entity_create', {
       type: 'IfcCircleProfileDef',
       attributes: ['.AREA.', '*', null, 0.5],
@@ -261,6 +261,30 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       code: 'INVALID_INPUT',
       details: { type: 'IfcCircleProfileDef', attribute: 'ProfileName', index: 1 },
     });
+
+    const starWithGlobalId = await call('entity_create', {
+      type: 'IfcWall',
+      global_id: '1StarSlot0Test00000001',
+      attributes: ['*'],
+    });
+    expect(starWithGlobalId.isError).toBe(true);
+    expect(starWithGlobalId.structuredContent).toMatchObject({
+      code: 'INVALID_INPUT',
+      details: { type: 'IfcWall', attribute: 'GlobalId', index: 0 },
+    });
+
+    // "*" and unbalanced-quote BINARY literals inside IfcPixelTexture.Pixel (: LIST OF IfcBinary) are refused before staging.
+    for (const badPixel of [['*'], ['"0FF'], ['0FF"']]) {
+      const pixelBad = await call('entity_create', {
+        type: 'IfcPixelTexture',
+        attributes: [true, true, null, null, null, 1, 1, 1, badPixel],
+      });
+      expect(pixelBad.isError).toBe(true);
+      expect(pixelBad.structuredContent).toMatchObject({
+        code: 'INVALID_INPUT',
+        details: { type: 'IfcPixelTexture', attribute: 'Pixel', index: 8 },
+      });
+    }
 
     const missingBoolOp = await call('entity_create', {
       type: 'IfcBooleanResult',
@@ -315,6 +339,12 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       attributes: ['*', '.LENGTHUNIT.', null, '.METRE.'],
     });
     expect(goodUnit.isError).toBeUndefined();
+
+    const goodPixel = await call('entity_create', {
+      type: 'IfcPixelTexture',
+      attributes: [true, true, null, null, null, 1, 1, 1, ['0FF']],
+    });
+    expect(goodPixel.isError).toBeUndefined();
   });
 
   it('refuses non-positive lengths and radii (e.g. IfcCircleProfileDef radius -1 or 0)', async () => {
@@ -571,6 +601,10 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       type: 'IfcPropertySingleValue',
       attributes: ['Width', null, ['IfcLengthMeasure', 2], null],
     })).structuredContent as { expressId: number };
+    const explicitLen = (await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['Height', null, 'IFCLENGTHMEASURE(2.)', null],
+    })).structuredContent as { expressId: number };
     const bigIntStr = (await call('entity_create', {
       type: 'IfcPropertySingleValue',
       attributes: ['BigId', null, 'IFCINTEGER(9007199254740993)', null],
@@ -587,16 +621,45 @@ describe('entity_create schema validation (#16210 Repair 1)', () => {
       type: 'IfcPropertySingleValue',
       attributes: ['Mat', null, "IFCLABEL('Steel')", null],
     })).structuredContent as { expressId: number };
+    // String-backed SELECT token looking like an enum (".AREA.") exports as IFCDESCRIPTIVEMEASURE('.AREA.'), never $.
+    const textIndentDot = (await call('entity_create', {
+      type: 'IfcTextStyleTextModel',
+      attributes: ['.AREA.', null, null, null, null, null, null],
+    })).structuredContent as { expressId: number };
+    // Reserved STEP token "*" inside a STRING list exports quoted as ('*'), never bare (*).
+    const postalStar = (await call('entity_create', {
+      type: 'IfcPostalAddress',
+      attributes: [null, null, null, null, ['*'], null, null, null, null, null],
+    })).structuredContent as { expressId: number };
+    // Accepted BINARY values (bare hex or double-quoted) save as ISO 10303-21 BINARY literals ("0FF"), not quoted strings.
+    const pixelBare = (await call('entity_create', {
+      type: 'IfcPixelTexture',
+      attributes: [true, true, null, null, null, 1, 1, 1, ['0FF']],
+    })).structuredContent as { expressId: number };
+    const pixelQuoted = (await call('entity_create', {
+      type: 'IfcPixelTexture',
+      attributes: [true, true, null, null, null, 1, 1, 1, ['"0FF"']],
+    })).structuredContent as { expressId: number };
+    const binaryProp = (await call('entity_create', {
+      type: 'IfcPropertySingleValue',
+      attributes: ['Bin', null, ['IfcBinary', '0ff'], null],
+    })).structuredContent as { expressId: number };
 
     const outPath = join(tmp, 'select-roundtrip.ifc');
     const saved = await call('model_save', { file_path: outPath });
     expect(saved.isError).toBeUndefined();
     const text = await readFile(outPath, 'utf-8');
     expect(text).toMatch(new RegExp(`#${tupleLen.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Width',\\$,IFCLENGTHMEASURE\\(2\\.\\),\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${explicitLen.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Height',\\$,IFCLENGTHMEASURE\\(2\\.\\),\\$\\)`));
     expect(text).toMatch(new RegExp(`#${bigIntStr.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('BigId',\\$,IFCINTEGER\\(9007199254740993\\),\\$\\)`));
     expect(text).toMatch(new RegExp(`#${bigPosTuple.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('BigPos',\\$,IFCPOSITIVEINTEGER\\(9007199254740993\\),\\$\\)`));
     expect(text).toMatch(new RegExp(`#${explicitBool.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Flag',\\$,IFCBOOLEAN\\(\\.T\\.\\),\\$\\)`));
     expect(text).toMatch(new RegExp(`#${explicitLabel.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Mat',\\$,IFCLABEL\\('Steel'\\),\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${textIndentDot.expressId}\\s*=\\s*IFCTEXTSTYLETEXTMODEL\\(IFCDESCRIPTIVEMEASURE\\('\\.AREA\\.'\\),\\$,\\$,\\$,\\$,\\$,\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${postalStar.expressId}\\s*=\\s*IFCPOSTALADDRESS\\(\\$\\s*,\\$\\s*,\\$\\s*,\\$\\s*,\\('\\*'\\),\\$,\\$,\\$,\\$,\\$\\)`));
+    expect(text).toMatch(new RegExp(`#${pixelBare.expressId}\\s*=\\s*IFCPIXELTEXTURE\\(\\.T\\.,\\.T\\.,\\$,\\$,\\$,1,1,1,\\("0FF"\\)\\)`));
+    expect(text).toMatch(new RegExp(`#${pixelQuoted.expressId}\\s*=\\s*IFCPIXELTEXTURE\\(\\.T\\.,\\.T\\.,\\$,\\$,\\$,1,1,1,\\("0FF"\\)\\)`));
+    expect(text).toMatch(new RegExp(`#${binaryProp.expressId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Bin',\\$,IFCBINARY\\("0FF"\\),\\$\\)`));
   });
 
   it('supports same-batch staged references and preserves expressId continuity across failed steps in mutation_batch', async () => {

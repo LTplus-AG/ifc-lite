@@ -51,6 +51,13 @@ function withGlobalId(
   if (!getInheritanceChainAcrossSchemas(normalizeIfcTypeName(type)).includes('IfcRoot')) {
     throw invalid(`${type} is not an IfcRoot subtype, so it has no GlobalId; omit global_id.`, { type, globalId });
   }
+  const rawSlot0 = attrs.length > 0 ? attrs[0] : undefined;
+  if (typeof rawSlot0 === 'string' && rawSlot0.trim() === '*') {
+    throw invalid(
+      `Invalid ${type}.GlobalId (attribute 0): "*" is only valid on attributes redeclared as DERIVE in EXPRESS; ${type}.GlobalId is not derived.`,
+      { type, attribute: 'GlobalId', index: 0, globalId },
+    );
+  }
   const positional = attrs.length > 0 ? stepText(attrs[0]) : undefined;
   if (positional !== undefined && positional !== globalId) {
     throw invalid(

@@ -260,7 +260,9 @@ function validateSelect(value: unknown, selectName: string, path: string, slot: 
   }
   if (typeof value === 'string' || isLiteralMarker(value)) {
     const matches = matchingDefinedLeaves(otherMembers, ['STRING', 'BINARY'], slot.registry);
-    if (matches.length === 1) return validateTypeValue(value, matches[0], path, slot);
+    if (matches.length === 1) {
+      return toTypedMarker(matches[0], validateTypeValue(value, matches[0], path, slot), path, slot);
+    }
     if (matches.length > 1 && hasNumericLeaf) {
       throw invalidSlot(slot, `Invalid ${path}: bare string ${describeValue(value)} is ambiguous for ${selectName}. Pass a typed value such as ["IfcLabel", ${describeValue(value)}] or {"typed":{"type":"IfcLabel","value":${describeValue(value)}}}.`);
     }
@@ -316,12 +318,24 @@ function validatePrimitive(
     case 'LOGICAL':
       if (typeof value === 'boolean' || (typeof value === 'string' && /^\.[TFU]\.$/i.test(value.trim()))) return value;
       throw invalidSlot(slot, `Invalid ${path}: expected a logical value (true/false or STEP ".T."/".F."/".U.") for ${displayType}, got ${describeValue(value)}.`);
-    case 'STRING':
-      if (typeof value === 'string' || isLiteralMarker(value)) return value;
+    case 'STRING': {
+      if (isLiteralMarker(value)) return value;
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed === '*' || trimmed === '$' || /^#\d+$/.test(trimmed) || /^\.[A-Z0-9_]+\.$/i.test(trimmed)) {
+          return { literal: value };
+        }
+        return value;
+      }
       throw invalidSlot(slot, `Invalid ${path}: expected a string for ${displayType}, got ${describeValue(value)}.`);
-    case 'BINARY':
-      if (typeof value === 'string') return value;
-      throw invalidSlot(slot, `Invalid ${path}: expected a STEP binary string for ${displayType}, got ${describeValue(value)}.`);
+    }
+    case 'BINARY': {
+      if (typeof value === 'string') {
+        const match = /^\s*(?:"([0-3][0-9A-F]*)"|([0-3][0-9A-F]*))\s*$/i.exec(value);
+        if (match) return `"${(match[1] ?? match[2]).toUpperCase()}"`;
+      }
+      throw invalidSlot(slot, `Invalid ${path}: expected a STEP binary literal (e.g. "0FF") for ${displayType}, got ${describeValue(value)}.`);
+    }
     default:
       return value as IfcAttributeValue;
   }

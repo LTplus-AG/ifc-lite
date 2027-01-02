@@ -267,7 +267,7 @@ describe('entity_create over stdio (#16210 Repair 1)', () => {
       const diffBefore = await harness.callTool('mutation_diff', { model_id: 'cut' });
       expect(diffBefore.structuredContent).toMatchObject({ count: 0 });
 
-      // SELECT tuple ["IfcLengthMeasure", 2] survives save without dropping to $.
+      // SELECT tuple ["IfcLengthMeasure", 2] and explicit string "IFCLENGTHMEASURE(2.)" survive save without dropping to $.
       const prop = await harness.callTool('entity_create', {
         model_id: 'cut',
         type: 'IfcPropertySingleValue',
@@ -275,6 +275,14 @@ describe('entity_create over stdio (#16210 Repair 1)', () => {
       });
       expect(prop.isError).toBeUndefined();
       const propId = (prop.structuredContent as { expressId: number }).expressId;
+
+      const explicitProp = await harness.callTool('entity_create', {
+        model_id: 'cut',
+        type: 'IfcPropertySingleValue',
+        attributes: ['Height', null, 'IFCLENGTHMEASURE(2.)', null],
+      });
+      expect(explicitProp.isError).toBeUndefined();
+      const explicitPropId = (explicitProp.structuredContent as { expressId: number }).expressId;
 
       const savedPath = join(tmp, 'cut-proxy.ifc');
       const { boxSolid, cutSolid, boolResult } = await buildCutProxyOverStdio(harness, 'cut', savedPath);
@@ -294,6 +302,7 @@ describe('entity_create over stdio (#16210 Repair 1)', () => {
       const savedText = await readFile(savedPath, 'utf-8');
       expect(savedText).toMatch(new RegExp(`#${boolResult}\\s*=\\s*IFCBOOLEANRESULT\\(\\.DIFFERENCE\\.,\\s*#${boxSolid},\\s*#${cutSolid}\\)`));
       expect(savedText).toMatch(new RegExp(`#${propId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Thickness',\\$,IFCLENGTHMEASURE\\(2\\.\\),\\$\\)`));
+      expect(savedText).toMatch(new RegExp(`#${explicitPropId}\\s*=\\s*IFCPROPERTYSINGLEVALUE\\('Height',\\$,IFCLENGTHMEASURE\\(2\\.\\),\\$\\)`));
       expect(savedText).not.toContain("'DIFFERENCE'");
       expect(savedText).not.toContain("'AREA'");
     } finally {

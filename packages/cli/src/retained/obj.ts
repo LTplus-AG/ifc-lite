@@ -18,24 +18,81 @@ export function worldPoints(part: RetainedShapePart): number[][] {
   return points;
 }
 
-export function partVolume(part: RetainedShapePart): number {
+export function partVolume(part: RetainedShapePart): number | null {
   const points = worldPoints(part);
   if (part.layer) {
     const volume = part.cappedVolumeM3;
     if (volume === undefined || !Number.isFinite(volume) || volume <= 0) throw new Error('Missing closed band volume');
     return volume;
   }
+  if (!edgesPaired(points, part.indices)) return null;
   return Math.abs(signedVolume(points, part.indices, points[0]));
 }
 
 /** Open material parts close only as an assembly, with one shared origin. */
-export function productVolume(parts: RetainedShapePart[]): number {
-  if (!parts.some(part => part.layer)) return parts.reduce((sum, part) => sum + partVolume(part), 0);
-  const origin = parts.length ? worldPoints(parts[0])[0] : [0, 0, 0];
-  return Math.abs(parts.reduce((sum, part) => sum + signedVolume(worldPoints(part), part.indices, origin), 0));
+export function productVolume(parts: RetainedShapePart[]): number | null {
+  if (!parts.length) return 0;
+  let plainTotal = 0;
+  let hasLayer = false;
+  let invalid = false;
+  for (const part of parts) {
+    const volume = partVolume(part);
+    if (part.layer) {
+      hasLayer = true;
+    } else if (volume === null) {
+      invalid = true;
+    } else {
+      plainTotal += volume;
+    }
+  }
+  if (invalid) return null;
+  if (!hasLayer) {
+    if (!Number.isFinite(plainTotal)) throw new Error('Nonfinite retained volume');
+    return plainTotal;
+  }
+  const origin = worldPoints(parts[0])[0];
+  const assembled = parts.reduce((sum, part) => sum + signedVolume(worldPoints(part), part.indices, origin), 0);
+  if (!Number.isFinite(assembled)) throw new Error('Nonfinite retained volume');
+  return Math.abs(assembled);
 }
 
-function signedVolume(points: number[][], indices: Uint32Array, origin: number[]): number {
+/**
+ * True iff every triangle has three distinct placed coordinates and every
+ * undirected edge is used once in each direction (counted on the placed corner
+ * coordinates, matching native compare metrics.rs:79-90 `closed`).
+ */
+function edgesPaired(points: number[][], indices: Uint32Array): boolean {
+  const canonical = new Uint32Array(points.length);
+  const byCoord = new Map<string, number>();
+  let unique = 0;
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    const key = `${pt[0] + 0},${pt[1] + 0},${pt[2] + 0}`;
+    let id = byCoord.get(key);
+    if (id === undefined) { id = unique++; byCoord.set(key, id); }
+    canonical[i] = id;
+  }
+  const safeStride = unique <= 94_906_265;
+  const edgeKeyOf = (lo: number, hi: number): number | string => safeStride ? lo * unique + hi : `${lo}:${hi}`;
+  const forward = new Set<number | string>();
+  const reverse = new Set<number | string>();
+  for (let i = 0; i < indices.length; i += 3) {
+    const u = canonical[indices[i]], v = canonical[indices[i + 1]], w = canonical[indices[i + 2]];
+    if (u === v || v === w || w === u) return false;
+    for (const [a, b] of [[u, v], [v, w], [w, u]] as const) {
+      const isForward = a < b;
+      const edgeKey = isForward ? edgeKeyOf(a, b) : edgeKeyOf(b, a);
+      const dir = isForward ? forward : reverse;
+      if (dir.has(edgeKey)) return false;
+      dir.add(edgeKey);
+    }
+  }
+  if (forward.size !== reverse.size) return false;
+  for (const edgeKey of forward) if (!reverse.has(edgeKey)) return false;
+  return true;
+}
+
+export function signedVolume(points: number[][], indices: Uint32Array, origin: number[]): number {
   let volume = 0;
   for (let i = 0; i < indices.length; i += 3) {
     const [a, b, c] = Array.from(indices.subarray(i, i + 3), index => points[index].map((v, j) => v - origin[j]));

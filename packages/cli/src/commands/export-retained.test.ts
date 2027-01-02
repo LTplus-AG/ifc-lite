@@ -10,7 +10,7 @@ import { exportKernel, retainedArtifacts as artifacts, writeArtifact } from './e
 import { requireRetainedNode, validateEngine, type RetainedEngine } from '../retained/engine.js';
 import { runRetained } from '../retained/run.js';
 import { retainedReport, reportJson } from '../retained/report.js';
-import { ARTIFACT_CHUNK_CHARS } from '../retained/obj.js';
+import { ARTIFACT_CHUNK_CHARS, partVolume, productVolume, worldPoints } from '../retained/obj.js';
 import { buildHelp, buildCommandHelp } from '../help.js';
 import type { RetainedShapeProduct } from '../../../wasm/pkg-retained/ifc-lite.js';
 
@@ -274,4 +274,342 @@ it('#7955 the chunked report equals one JSON.stringify, split or not', () => {
   const { obj } = artifacts(engine, 8, large, () => null);
   expect(obj.length).toBeGreaterThan(1);
   expect(text(obj).split('\n').filter(line => line.startsWith('o ')).map(line => line.slice(line.lastIndexOf('_') + 1))).toEqual(['0', '1', '2']);
+});
+
+// #16171. Omitting or reversing a face through the origin does not change
+// the tetrahedron sum. Edge pairing (exact equal-coordinate keys, once each way)
+// matches native compare's `closed` rule.
+const tetra = [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
+const inward = [0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2];
+const IDENTITY_MATRIX = Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+const BOX_FACES = [
+  0, 2, 1, 0, 3, 2, // z = lo (-Z)
+  4, 5, 6, 4, 6, 7, // z = hi (+Z)
+  0, 1, 5, 0, 5, 4, // y = lo (-Y)
+  2, 3, 7, 2, 7, 6, // y = hi (+Y)
+  0, 4, 7, 0, 7, 3, // x = lo (-X)
+  1, 2, 6, 1, 6, 5, // x = hi (+X)
+];
+
+function shell(indices: number[], second?: number[]) {
+  const vertices = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const extra = second ? vertices.map((x, i) => i % 3 === 0 ? x + 3 : x) : [];
+  return { ...shape.parts[0], positions: Float64Array.from([...vertices, ...extra]),
+    indices: Uint32Array.from([...indices, ...(second ?? []).map(i => i + 4)]) };
+}
+
+function flipFaces(f: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < f.length; i += 3) out.push(f[i], f[i + 2], f[i + 1]);
+  return out;
+}
+
+function rotateCorners(part: RetainedShapeProduct['parts'][number]) {
+  const rotated = new Uint32Array(part.indices.length);
+  for (let i = 0; i < part.indices.length; i += 3) {
+    rotated[i] = part.indices[i + 1];
+    rotated[i + 1] = part.indices[i + 2];
+    rotated[i + 2] = part.indices[i];
+  }
+  return { ...part, indices: rotated };
+}
+
+function boxVerts(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number[] {
+  return [
+    x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0,
+    x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
+  ];
+}
+
+function combineBoxes(boxes: Array<{ v: number[]; inward?: boolean }>, m: Float64Array = IDENTITY_MATRIX) {
+  return {
+    ...shape.parts[0],
+    positions: Float64Array.from(boxes.flatMap(b => b.v)),
+    indices: Uint32Array.from(boxes.flatMap((b, k) => (b.inward ? flipFaces(BOX_FACES) : BOX_FACES).map(i => i + k * 8))),
+    worldFromObject: m,
+  };
+}
+
+function tube(n: number, lo: number, hi: number, r: number, inv: boolean, cycle = false) {
+  const p = [lo, lo, lo, hi, hi, hi], f: number[] = [];
+  const q = (x: number) => Math.round(x * 2 ** 30) / 2 ** 30;
+  for (const t of [lo, hi]) for (let i = 0; i < n; i++) {
+    const theta = 2 * Math.PI * i / n;
+    const u = q(r * Math.cos(theta) / Math.sqrt(2));
+    const v = q(r * Math.sin(theta) / Math.sqrt(6));
+    p.push(t + u + v, t - u + v, t - 2 * v);
+  }
+  for (let i = 0; i < n; i++) {
+    const a = 2 + i, b = 2 + (i + 1) % n, A = a + n, B = b + n;
+    f.push(0, b, a, 1, A, B);
+    if (cycle) f.push(a, b, B, a, B, A);
+    else f.push(B, a, b, a, B, A);
+  }
+  return { ...shape.parts[0], worldFromObject: IDENTITY_MATRIX,
+    positions: Float64Array.from(p), indices: Uint32Array.from(inv ? flipFaces(f) : f) };
+}
+
+function mainSignedVolume(points: number[][], indices: Uint32Array, origin: number[]): number {
+  let volume = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = Array.from(indices.subarray(i, i + 3), index => points[index].map((v, j) => v - origin[j]));
+    volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+  }
+  return volume;
+}
+
+function mainPartVolume(part: RetainedShapeProduct['parts'][number]): number {
+  const pts = worldPoints(part);
+  return Math.abs(mainSignedVolume(pts, part.indices, pts[0]));
+}
+
+function publishedVolume(report: ReturnType<typeof retainedReport>): number | null {
+  const product = report.products[0];
+  if (!product || !('volumeM3' in product)) throw new Error('Expected published product');
+  return product.volumeM3;
+}
+
+const nonManifoldEdge = {
+  ...shape.parts[0],
+  positions: Float64Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1),
+  indices: Uint32Array.of(...tetra, 0, 4, 1, 0, 1, 5, 0, 5, 4, 1, 4, 5),
+};
+const repeatedCornerOnClosed = { ...shell(tetra), indices: Uint32Array.of(...tetra, 0, 0, 1) };
+
+it.each([
+  ['missing face', shell(tetra.slice(3))],
+  ['one reversed face', shell([0, 1, 2, ...tetra.slice(3)])],
+  ['paired edges used twice', shell([...tetra, ...tetra])],
+  ['non-manifold edge', nonManifoldEdge],
+  ['repeated corner', repeatedCornerOnClosed],
+] as const)('#16171 retained OBJ remains available but reports null for a %s', (_, invalid) => {
+  const validPart = shell(tetra);
+  const { obj, json } = retainedArtifacts(engine, 8, [{ ...shape, parts: [validPart, invalid] }], () => null);
+  const objLines = obj.split('\n');
+  const vLines = objLines.filter(line => line.startsWith('v '));
+  const fLines = objLines.filter(line => line.startsWith('f '));
+  const validVerts = validPart.positions.length / 3;
+  const validFaces = validPart.indices.length / 3;
+  expect(vLines).toHaveLength(validVerts + invalid.positions.length / 3);
+  expect(fLines).toHaveLength(validFaces + invalid.indices.length / 3);
+  expect(fLines.slice(validFaces).every(line =>
+    line.slice(2).split(' ').every(tok => Number(tok.split('/')[0]) > validVerts)
+  )).toBe(true);
+  expect(JSON.parse(json).products[0]).toMatchObject({
+    status: 'published', volumeM3: null,
+    parts: [{ volumeM3: expect.closeTo(1 / 6, 14) }, { volumeM3: null }],
+  });
+});
+
+it('#16171 rejects open/collapsed edges and keeps main numbers for edge-paired shells regardless of orientation', () => {
+  // Single open triangle and collapsed repeated-coordinate edge return null.
+  expect(publishedVolume(retainedReport(engine, 8, [shape], () => null))).toBeNull();
+  const collapsed = {
+    ...shape.parts[0],
+    positions: Float64Array.of(0, 0, 0, 0, 0, 0, 1, 0, 0),
+    indices: Uint32Array.of(0, 1, 2, 0, 2, 1),
+  };
+  expect(partVolume(collapsed)).toBeNull();
+  expect(productVolume([shell(tetra), collapsed])).toBeNull();
+  expect(productVolume([])).toBe(0);
+  // Corrupt later part still throws even after a valid-syntax open part.
+  expect(() => productVolume([
+    shell(tetra.slice(3)),
+    { ...shell(tetra), indices: Uint32Array.of(999, 1, 2) },
+  ])).toThrow(/partial product/);
+
+  // Edge-paired shells that keep main's exact number (tested both as authored and with every triangle's corners rotated).
+  const pinchedCube = {
+    ...shape.parts[0],
+    positions: Float64Array.of(
+      0.5, 0.5, 0.5, 1, 0, 0, 1, 1, 0, 0, 1, 0,
+      0, 0, 1, 1, 0, 1, 0.5, 0.5, 0.5, 0, 1, 1,
+    ),
+    indices: Uint32Array.of(
+      0, 3, 1, 1, 3, 2, 4, 5, 7, 5, 6, 7, 0, 1, 4, 1, 5, 4,
+      2, 3, 7, 2, 7, 6, 0, 4, 3, 3, 4, 7, 1, 2, 5, 2, 6, 5,
+    ),
+    worldFromObject: IDENTITY_MATRIX,
+  };
+  const reflectedMatrix = Float64Array.of(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1);
+  const ang = (37 * Math.PI) / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+  const mapMatrix = Float64Array.of(ca, sa, 0, 0, -sa, ca, 0, 0, 0, 0, 1, 0, 1_508_050.69, 5_039_449.46, 0, 1);
+  const hollowCube = combineBoxes([
+    { v: boxVerts(0, 0, 0, 4, 4, 4) },
+    { v: boxVerts(1, 1, 1, 3, 3, 3), inward: true },
+  ]);
+  const protrudingHollow = combineBoxes([
+    { v: boxVerts(0, 0, 0, 4, 4, 4) },
+    { v: boxVerts(1, 1, 1, 5, 3, 3), inward: true },
+  ]);
+  const collinearFace = {
+    ...shape.parts[0],
+    positions: Float64Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 0, 0),
+    indices: Uint32Array.of(0, 2, 4, 2, 1, 4, 1, 0, 4, ...tetra.slice(3)),
+  };
+  const unwelded = shell(tetra);
+  const unweldedCoords = tetra.flatMap(i => Array.from(unwelded.positions.subarray(i * 3, i * 3 + 3)));
+  unweldedCoords[0] = -0;
+  const unweldedPart = {
+    ...unwelded,
+    positions: Float64Array.from(unweldedCoords),
+    indices: Uint32Array.from(tetra.keys()),
+    worldFromObject: IDENTITY_MATRIX,
+  };
+  const buildHollowTube = (cycle: boolean) => {
+    const outer = tube(720, 0, 50, 1 / 512, false, cycle);
+    const inner = tube(64, 1, 49, 1 / 1024, true, cycle);
+    return {
+      ...outer,
+      positions: Float64Array.from([...outer.positions, ...inner.positions]),
+      indices: Uint32Array.from([...outer.indices, ...inner.indices.map(i => i + outer.positions.length / 3)]),
+    };
+  };
+
+  for (const part of [
+    shell(inward),
+    shell(tetra, inward),
+    hollowCube,
+    { ...hollowCube, worldFromObject: mapMatrix },
+    protrudingHollow,
+    pinchedCube,
+    { ...shell(tetra), worldFromObject: reflectedMatrix },
+    { ...shell(inward), worldFromObject: reflectedMatrix },
+    collinearFace,
+    unweldedPart,
+    combineBoxes([{ v: boxVerts(0, 0, 0, 10, 0.2, 3) }], mapMatrix),
+    buildHollowTube(false),
+    buildHollowTube(true),
+    tube(720, 0, 50, 1 / 512, true, false),
+    tube(720, 0, 50, 1 / 512, true, true),
+  ]) {
+    for (const variant of [part, rotateCorners(part)]) {
+      const expected = mainPartVolume(variant);
+      expect(Object.is(partVolume(variant), expected)).toBe(true);
+      expect(Object.is(productVolume([variant]), expected)).toBe(true);
+      expect(Object.is(publishedVolume(retainedReport(engine, 8, [{ ...shape, parts: [variant] }], () => null)), expected)).toBe(true);
+    }
+  }
+});
+
+it('#16171 handles layered mixes around one shared origin without re-checking, and stays linear on many hollows', () => {
+  // Split-tetrahedron shared-origin isolation: separate sum gives 0.3333333333333333, shared origin gives ...33337.
+  const baseVerts = Float64Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1);
+  const bandA = {
+    ...shape.parts[0],
+    layer: { index: 0, materialId: 16 },
+    cappedVolumeM3: 1 / 12,
+    positions: baseVerts,
+    indices: Uint32Array.from(tetra.slice(0, 6)),
+    worldFromObject: IDENTITY_MATRIX,
+  };
+  const bandB = { ...bandA, layer: { index: 1, materialId: 20 }, indices: Uint32Array.from(tetra.slice(6)) };
+  const shiftedTetra = {
+    ...shape.parts[0],
+    positions: Float64Array.of(2, 0, 0, 3, 0, 0, 2, 1, 0, 2, 0, 1),
+    indices: Uint32Array.from(tetra),
+    worldFromObject: IDENTITY_MATRIX,
+  };
+  const openNonLayer = shell(tetra.slice(3));
+  expect(productVolume([bandA, bandB, openNonLayer])).toBeNull();
+  expect(retainedReport(engine, 8, [{ ...shape, parts: [bandA, bandB, openNonLayer] }], () => null).products[0]).toMatchObject({
+    volumeM3: null,
+    parts: [{ volumeM3: expect.closeTo(1 / 12, 14) }, { volumeM3: expect.closeTo(1 / 12, 14) }, { volumeM3: null }],
+  });
+  expect(() => productVolume([{ ...bandA, cappedVolumeM3: undefined }, bandB])).toThrow(/closed band volume/);
+
+  const splitMix = [bandA, bandB, shiftedTetra];
+  const origin = worldPoints(splitMix[0])[0];
+  const sharedMain = Math.abs(splitMix.reduce((s, p) => s + mainSignedVolume(worldPoints(p), p.indices, origin), 0));
+  const bandsOnly = Math.abs(
+    mainSignedVolume(worldPoints(bandA), bandA.indices, origin) +
+    mainSignedVolume(worldPoints(bandB), bandB.indices, origin),
+  );
+  expect(Object.is(sharedMain, bandsOnly + mainPartVolume(shiftedTetra))).toBe(false);
+  expect(Object.is(productVolume(splitMix), sharedMain)).toBe(true);
+
+  let plainPositionsGets = 0;
+  const rawShiftPos = shiftedTetra.positions;
+  const trackedPlain = { ...shiftedTetra, get positions() { plainPositionsGets++; return rawShiftPos; } };
+  const splitReport = retainedReport(engine, 8, [{ ...shape, parts: [bandA, bandB, trackedPlain] }], () => null);
+  expect(Object.is(publishedVolume(splitReport), sharedMain)).toBe(true);
+  expect(plainPositionsGets).toBe(3);
+
+  // Cheap-work check: 1,600 hollows read positions strictly linearly (no O(N^2) scan).
+  const hollowBoxes: Array<{ v: number[]; inward?: boolean }> = [{ v: boxVerts(0, 0, 0, 10, 10, 10) }];
+  for (let i = 0; i < 1600; i++) {
+    const x0 = 0.01 + 0.2 * (i % 40);
+    const y0 = 0.01 + 0.2 * (Math.floor(i / 40) % 40);
+    const z0 = 0.01 + 0.2 * Math.floor(i / 1600);
+    hollowBoxes.push({ v: boxVerts(x0, y0, z0, x0 + 0.1, y0 + 0.1, z0 + 0.1), inward: true });
+  }
+  const manyHollows = combineBoxes(hollowBoxes);
+  let posReads = 0;
+  const trackedPositions = new Proxy(manyHollows.positions, {
+    get(target, prop) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) posReads++;
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? Function.prototype.bind.call(value, target) : value;
+    },
+  });
+  expect(Object.is(partVolume({ ...manyHollows, positions: trackedPositions }), mainPartVolume(manyHollows))).toBe(true);
+  expect(posReads).toBeLessThan(12 * (manyHollows.indices.length / 3));
+});
+
+function nativeEdgeDefects(part: RetainedShapeProduct['parts'][number]): number {
+  const pts = worldPoints(part);
+  const edges = new Map<string, [number, number]>();
+  const key = (pt: number[]) => `${pt[0] + 0},${pt[1] + 0},${pt[2] + 0}`;
+  for (let i = 0; i < part.indices.length; i += 3) {
+    const a = key(pts[part.indices[i]]), b = key(pts[part.indices[i + 1]]), c = key(pts[part.indices[i + 2]]);
+    for (const [u, v] of [[a, b], [b, c], [c, a]] as const) {
+      const k = u <= v ? `${u}|${v}` : `${v}|${u}`;
+      const pair = edges.get(k) ?? [0, 0];
+      pair[u > v ? 1 : 0]++;
+      edges.set(k, pair);
+    }
+  }
+  let defects = 0;
+  for (const [fwd, rev] of edges.values()) if (fwd !== 1 || rev !== 1) defects++;
+  return defects;
+}
+
+it('#16171 counts edge pairs on placed world coordinates, matching native metrics.rs', () => {
+  // Two object vertices (0.3 and 0.1 + 0.2) collapse to 10.3 after translation (10, 20, 30):
+  // open in object coordinates, closed in placed coordinates -> keeps main volume.
+  const seam = {
+    ...shape.parts[0],
+    positions: Float64Array.of(0, 0, 0, 0.3, 0, 0, 0, 1, 0, 0, 0, 1, 0.1 + 0.2, 0, 0),
+    indices: Uint32Array.of(0, 2, 4, ...tetra.slice(3)),
+  };
+  const seamMain = mainPartVolume(seam);
+  expect(seamMain).toBe(0.05000000000000012);
+  expect(nativeEdgeDefects(seam)).toBe(0);
+  expect(Object.is(partVolume(seam), seamMain)).toBe(true);
+  expect(Object.is(productVolume([seam]), seamMain)).toBe(true);
+  expect(Object.is(publishedVolume(retainedReport(engine, 8, [{ ...shape, parts: [seam] }], () => null)), seamMain)).toBe(true);
+
+  // Two closed boxes separated by Number.EPSILON locally share x = 11 along y = 21 after
+  // translation (10, 20, 30): placed edge has count [2, 2] -> null, matching native unclosed.
+  const boxA = { v: boxVerts(0, 0, 0, 1, 1, 1) };
+  const near = combineBoxes(
+    [boxA, { v: boxVerts(1 + Number.EPSILON, 1, 0, 2, 2, 1) }],
+    shape.parts[0].worldFromObject,
+  );
+  expect(nativeEdgeDefects(near)).toBeGreaterThan(0);
+  expect(partVolume(near)).toBeNull();
+  expect(productVolume([near])).toBeNull();
+  expect(publishedVolume(retainedReport(engine, 8, [{ ...shape, parts: [near] }], () => null))).toBeNull();
+
+  // Two individually closed boxes touching along an exact edge in one part give null,
+  // while separate parts keep main's sum; a doubled single triangle passes and keeps 0.
+  const boxB = { v: boxVerts(1, 1, 0, 2, 2, 1) };
+  const touching = combineBoxes([boxA, boxB]);
+  const doubledTriangle = { ...shape.parts[0], indices: Uint32Array.of(0, 1, 2, 0, 2, 1) };
+  expect(Object.is(partVolume(doubledTriangle), 0)).toBe(true);
+  expect(productVolume([combineBoxes([boxA]), combineBoxes([boxB])])).toBeCloseTo(2, 14);
+
+  for (const candidate of [seam, near, touching, doubledTriangle, nonManifoldEdge, repeatedCornerOnClosed, shell(tetra.slice(3))]) {
+    expect(partVolume(candidate) !== null).toBe(nativeEdgeDefects(candidate) === 0);
+  }
 });

@@ -2587,7 +2587,20 @@ bands whose combined outer skin is closed. OBJ identifies each band with
 `# layer <index> material #<id>` before its faces. Report parts include optional
 `layer: { index, materialId }` metadata; their `volumeM3` is measured before the
 internal interface caps are removed. The product's `volumeM3` measures the published
-assembled outer skin after seam conformity. The report includes `layeredProducts` and
+assembled outer skin after seam conformity. For non-layer parts, `volumeM3` is
+reported as `null` unless every edge is used once in each direction, counted on
+the placed corner coordinates as in the native comparison (rejecting open shells,
+reversed or doubled faces, non-manifold edges, repeated-corner triangles, and
+two closed bodies in one part that touch along a whole edge); any product
+containing such a part also reports `volumeM3: null` (even where the volume sum
+would overflow) while its shape is still exported to OBJ. In mixed products,
+ordinary parts are checked one by one while wall-layer bands keep their own
+rule. Closed bodies turned completely inside out, a doubled single triangle
+(keeps `0`), an inward shell lying outside another closed shell (an inward shell
+inside a body can be a real hollow; only one outside is wrong), and geometric
+self-intersections without a repeated edge keep their computed volume (an
+intersection that also repeats an edge can lose its number). The report includes
+`layeredProducts` and
 `bands` counts. Failed cap matching or seam validation refuses the whole product
 with `layer_caps_unresolved`.
 

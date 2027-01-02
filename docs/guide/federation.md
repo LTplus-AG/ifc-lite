@@ -2,7 +2,319 @@
 
 IFClite supports loading multiple IFC files simultaneously with unified selection, visibility, and spatial hierarchy. This is essential for real-world BIM workflows where architectural, structural, and MEP models are maintained as separate files.
 
-## How It Works
+## Draw several files in one scene
+
+Use this pattern to place two or more STEP `.ifc` files into one custom Three.js
+scene with Vite. The sections under [Built-in Viewer Federation](#built-in-viewer-federation)
+describe the web viewer's own store and UI.
+
+Written for release 20.1.0 (`@ifc-lite/parser` 11.10.0, `@ifc-lite/geometry`
+12.1.4, `@ifc-lite/wasm` 20.1.0).
+
+```bash
+npm install @ifc-lite/parser @ifc-lite/geometry @ifc-lite/wasm three
+npm install -D vite typescript @types/three
+mkdir -p public
+cp node_modules/@ifc-lite/wasm/pkg/ifc-lite_bg.wasm public/ifc-lite_bg.wasm
+```
+
+Reuse `vite.config.ts` from the [Quick Start](quickstart.md#2-or-add-to-existing-project).
+
+```html
+<!-- index.html -->
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<label>Open STEP IFC files <input id="files" type="file" accept=".ifc" multiple></label>
+<p id="status" role="status"></p>
+<output id="readout"></output>
+<main id="viewport"></main>
+<script type="module" src="/scene.ts"></script>
+```
+
+```typescript
+// scene.ts
+import * as THREE from 'three';
+import { extractGeoreferenceCandidatesOnDemand, mapAxisPair, parseModel, type IfcDataStore } from '@ifc-lite/parser';
+import { GeometryProcessor, applySpatialPlacement, resolveSpatialPlacement, type CoordinateInfo, type MeshData, type ModelSpatialReference, type SpatialAffineTransform } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
+import initWasm from '@ifc-lite/wasm';
+
+const $ = <T extends Element>(s: string) => document.querySelector<T>(s)!;
+const [filesInput, statusLine, readout, host] = [$<HTMLInputElement>('#files'), $<HTMLElement>('#status'), $<HTMLElement>('#readout'), $<HTMLElement>('#viewport')];
+const wasm = new URL('/ifc-lite_bg.wasm', location.href).href;
+const omit = new Set(['IFCSPACE', 'IFCSPATIALZONE', 'IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVIRTUALELEMENT']);
+const norm = (s?: string) => (s ?? '').trim().toUpperCase();
+
+type Mapped = { kind: 'mapped'; epsg: string; vdatum: string; opt: string[]; ctxAuto: boolean; ref: ModelSpatialReference };
+type Frame = { kind: 'local' } | Mapped;
+type Loaded = { fileKey: string; store: IfcDataStore; frame: Frame; info: CoordinateInfo; meshes: MeshData[] };
+type PartMeta = { fileKey: string; expressId: number; ifcType: string; storeyLabel: string };
+let active: AbortController | undefined, renderer: THREE.WebGLRenderer | undefined, root: THREE.Group | undefined;
+
+function clear(message: string): void {
+  active?.abort(); active = undefined;
+  for (const child of root?.children ?? []) {
+    const mesh = child as THREE.Mesh; mesh.geometry?.dispose();
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m?.dispose();
+  }
+  root = undefined; renderer?.dispose(); renderer = undefined;
+  host.replaceChildren(); readout.textContent = ''; statusLine.textContent = message;
+}
+window.addEventListener('pagehide', () => clear(''));
+filesInput.onchange = () => { const picked = Array.from(filesInput.files ?? []); filesInput.value = ''; if (picked.length) void loadScene(picked); };
+
+function readFrame(fileKey: string, store: IfcDataStore): Frame {
+  if ((store.entityIndex.byType.get('IFCPROJECT') ?? []).length !== 1) throw new Error(fileKey + ': need one IfcProject');
+  const unit = store.lengthUnitScale;
+  if (store.lengthUnitUnknown || store.lengthUnitSource !== 'declared' || typeof unit !== 'number' || !Number.isFinite(unit) || unit <= 0) throw new Error(fileKey + ': declared length unit required');
+  const c = extractGeoreferenceCandidatesOnDemand(store);
+  if (!c) throw new Error(fileKey + ': could not inspect georeferencing');
+  if (!c.counts.mapConversion && !c.counts.rigidOperation && !c.counts.projectedCRS && !c.counts.geographicCRS && !c.ePSetMapConversion) return { kind: 'local' };
+  if (c.counts.mapConversion !== 1 || c.counts.rigidOperation !== 0 || c.ePSetMapConversion || c.mapConversions.length !== 1) throw new Error(fileKey + ': need one native IfcMapConversion with no competing operation');
+  const { conversion: mc, targetCRS: crs } = c.mapConversions[0];
+  const srcType = store.entityIndex.byId.get(mc.sourceCRS)?.type.toUpperCase();
+  if (!crs || crs.kind === 'geographic' || crs.id !== mc.targetCRS || (srcType !== 'IFCGEOMETRICREPRESENTATIONCONTEXT' && srcType !== 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT')) throw new Error(fileKey + ': missing TargetCRS or SourceCRS');
+  const epsg = norm(crs.name), vdatum = norm(crs.verticalDatum), mapScale = crs.mapUnitScale ?? unit;
+  if (mc.unstated?.length || mc.zeroFactors?.length || c.entities.projectLengthUnitScale === null ||
+      (mc.xAxisAbscissa === undefined) !== (mc.xAxisOrdinate === undefined) ||
+      [mc.scale, mc.factorX, mc.factorY, mc.factorZ].some(v => v !== undefined && (!Number.isFinite(v) || v <= 0)) ||
+      crs.mapUnitResolved === false || !Number.isFinite(mapScale) || mapScale <= 0 || !/^EPSG:\d+$/.test(epsg)) {
+    throw new Error(fileKey + ': invalid IfcMapConversion, EPSG code, or map unit');
+  }
+  const topCtx = store.entityIndex.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [];
+  const [ax, ay] = mapAxisPair(mc.xAxisAbscissa, mc.xAxisOrdinate), s = (mc.scale ?? 1) * mapScale / unit;
+  const ref: ModelSpatialReference = {
+    source: { horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'up', 'south'] },
+    horizontal: { id: epsg }, ...(vdatum ? { vertical: { id: vdatum } } : {}), confidence: vdatum ? 'declared' : 'assumed',
+    localToProjected: {
+      kind: 'local-projected-affine', eastings: mc.eastings * mapScale, northings: mc.northings * mapScale, orthogonalHeight: mc.orthogonalHeight * mapScale,
+      xAxisAbscissa: ax, xAxisOrdinate: ay, scaleX: s * (mc.factorX ?? 1), scaleY: s * (mc.factorY ?? 1), scaleZ: s * (mc.factorZ ?? 1),
+    },
+  };
+  return { kind: 'mapped', epsg, vdatum, opt: [norm(crs.geodeticDatum), norm(crs.mapProjection), norm(crs.mapZone), norm(crs.wellKnownText)], ctxAuto: topCtx.length === 1 && topCtx[0] === mc.sourceCRS, ref };
+}
+
+async function loadScene(files: File[]): Promise<void> {
+  clear('Reading ' + files.length + ' file(s)');
+  active = new AbortController();
+  const { signal } = active;
+  let engine: GeometryProcessor | undefined;
+  try {
+    await initWasm({ module_or_path: wasm }); signal.throwIfAborted();
+    engine = new GeometryProcessor({ enableInstancing: false });
+    await engine.init(); signal.throwIfAborted();
+
+    const loaded: Loaded[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const fileKey = (i + 1) + ':' + files[i].name;
+      const bytes = new Uint8Array(await files[i].arrayBuffer()); signal.throwIfAborted();
+      if (bytes[0] === 80 && bytes[1] === 75) throw new Error(fileKey + ': unzip the IFC first');
+      const { store, report } = await parseModel(bytes, { label: fileKey }); signal.throwIfAborted();
+      if (report.completeness !== 'complete') throw new Error(fileKey + ': incomplete or unknown scan');
+      const frame = readFrame(fileKey, store), meshes: MeshData[] = [];
+      let info: CoordinateInfo | undefined;
+      for await (const ev of engine.processAdaptive(bytes, { signal, wasmUrls: { wasm } })) {
+        signal.throwIfAborted();
+        if (ev.type === 'unitRefused') throw new Error(fileKey + ': unusable length unit');
+        if (ev.type === 'batch') {
+          for (const m of ev.meshes) if (isPlacedGeometryClass(geometryClassOf(m)) && !omit.has((m.ifcType || store.entities.getTypeName(m.expressId)).toUpperCase())) meshes.push(m);
+        } else if (ev.type === 'complete') {
+          if (ev.skippedHungElements) throw new Error(fileKey + ': skipped elements');
+          if (ev.diagnostics) console.warn(fileKey, ev.diagnostics);
+          info = ev.coordinateInfo;
+        }
+      }
+      signal.throwIfAborted();
+      if (!info || !meshes.length) throw new Error(fileKey + ': no placed building geometry');
+      loaded.push({ fileKey, store, frame, info, meshes });
+    }
+
+    const first = loaded[0].frame, baseOffset = totalYupOffset(loaded[0].info);
+    let assumeHeight = false;
+    if (loaded.some(f => f.frame.kind !== first.kind)) throw new Error('Cannot mix georeferenced and local files');
+    if (first.kind === 'local') {
+      if (loaded.length > 1 && !confirm('Confirm these files share origin, axes and height:\n' + loaded.map(f => f.fileKey).join('\n'))) throw new Error('Shared local frame not confirmed');
+    } else {
+      const mapped = loaded.map(f => {
+        if (f.frame.kind !== 'mapped' || f.frame.epsg !== first.epsg) throw new Error(f.fileKey + ': EPSG code differs');
+        return f.frame;
+      });
+      if (first.opt.some((_, i) => new Set(mapped.map(m => m.opt[i]).filter(Boolean)).size > 1)) throw new Error('CRS details contradict each other');
+      if (new Set(mapped.map(m => m.vdatum).filter(Boolean)).size > 1) throw new Error('Vertical datums contradict each other');
+      const askCtx = loaded.filter(f => f.frame.kind === 'mapped' && !f.frame.ctxAuto).map(f => f.fileKey);
+      if (askCtx.length && !confirm('Confirm the map conversion covers the displayed geometry in:\n' + askCtx.join('\n'))) throw new Error('Context coverage not confirmed');
+      if (mapped.some(m => !m.vdatum)) {
+        if (loaded.length > 1 && !confirm('Missing VerticalDatum. Confirm these files share one height reference:\n' + loaded.map(f => f.fileKey).join('\n'))) throw new Error('Shared height reference not confirmed');
+        assumeHeight = true;
+      }
+    }
+    const transforms: SpatialAffineTransform[] = loaded.map(f => {
+      const off = totalYupOffset(f.info);
+      if (first.kind === 'local') return { m00: 1, m01: 0, m02: 0, tx: off.x - baseOffset.x, m10: 0, m11: 1, m12: 0, ty: off.y - baseOffset.y, m20: 0, m21: 0, m22: 1, tz: off.z - baseOffset.z };
+      const res = resolveSpatialPlacement((f.frame as Mapped).ref, first.ref, { sourceFrameOffset: off, targetFrameOffset: baseOffset, unknownVertical: assumeHeight ? 'assume-compatible' : 'refuse' });
+      if (res.ok === false) throw new Error(f.fileKey + ': ' + res.refusal);
+      return res.placement.sourceToFederation;
+    });
+
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(800, 600); renderer.outputColorSpace = THREE.SRGBColorSpace;
+    host.append(renderer.domElement);
+    const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(0xffffff, 0.8);
+    sun.position.set(1, 2, 1); scene.add(new THREE.AmbientLight(0xffffff, 0.7), sun);
+    root = new THREE.Group(); scene.add(root);
+
+    loaded.forEach((f, fi) => {
+      const tx = transforms[fi], hier = f.store.spatialHierarchy;
+      for (const m of f.meshes) {
+        const [ox, oy, oz] = m.origin ?? [0, 0, 0], pos = new Float32Array(m.positions.length);
+        for (let j = 0; j < m.positions.length; j += 3) {
+          const [x, y, z] = applySpatialPlacement(tx, m.positions[j] + ox, m.positions[j + 1] + oy, m.positions[j + 2] + oz);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) throw new Error(f.fileKey + ': non-finite vertex');
+          pos[j] = x; pos[j + 1] = y; pos[j + 2] = z;
+        }
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geom.setIndex(new THREE.BufferAttribute(m.indices, 1)); geom.computeVertexNormals();
+        const [r, g, b, a] = m.color;
+        const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace), opacity: a, transparent: a < 1, depthWrite: a >= 1, side: THREE.DoubleSide });
+        const sid = hier?.elementToStorey.get(m.expressId), mesh = new THREE.Mesh(geom, mat);
+        mesh.userData = { fileKey: f.fileKey, expressId: m.expressId, ifcType: m.ifcType || f.store.entities.getTypeName(m.expressId),
+          storeyLabel: sid === undefined ? 'Unknown storey' : '#' + sid + ' ' + (f.store.entities.getName(sid) || '(unnamed)') } satisfies PartMeta;
+        root!.add(mesh);
+      }
+    });
+
+    const box = new THREE.Box3().setFromObject(root), center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    const dist = Math.max(size.x, size.y, size.z, 1) * 1.5;
+    const camera = new THREE.PerspectiveCamera(45, 800 / 600, Math.max(dist / 1000, 0.01), dist * 20);
+    camera.position.set(center.x + dist, center.y + dist * 0.7, center.z + dist); camera.lookAt(center);
+    renderer.render(scene, camera);
+
+    const ray = new THREE.Raycaster();
+    renderer.domElement.onclick = (e: MouseEvent) => {
+      if (!root) return;
+      const r = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+      for (const item of ray.intersectObjects(root.children, true)) {
+        if (!item.object.visible) continue;
+        const meta = (item.object as THREE.Mesh).userData as PartMeta;
+        readout.textContent = meta.fileKey + ' #' + meta.expressId + ' ' + meta.ifcType + ' · ' + meta.storeyLabel;
+        return;
+      }
+      readout.textContent = 'No hit';
+    };
+    statusLine.textContent = loaded.length === 1 && first.kind === 'local' ? '1 local file drawn. Some parts may be missing.'
+      : loaded.length + ' files placed by ' + (first.kind === 'mapped' ? 'matching EPSG declarations' : 'confirmed shared local frame') + '. Some parts may be missing.';
+  } catch (error) { if (!signal.aborted) clear('Refused scene — ' + String(error)); } finally { engine?.dispose(); }
+}
+```
+
+Run `npx vite`.
+
+### What the example checks
+
+**Alignment:** automatic mapped placement runs only when every file has one native `IfcMapConversion` (no competing operation), an existing `TargetCRS`, the same `EPSG:<digits>` code, no contradicting optional CRS fields or vertical datums, and a single top-level `IfcGeometricRepresentationContext` matching `SourceCRS`. Multiple contexts or a missing `VerticalDatum` ask once before continuing; contradicting datums refuse. Local files ignore `IfcSite` lat/lon and ask per selection.
+
+**Coordinates and cleanup:** `resolveSpatialPlacement`, `applySpatialPlacement`, and `totalYupOffset` compute placement in double precision before storing `Float32Array` positions in file 1's render frame. Parts keep `fileKey + expressId`, storeys keep their ID (not elevation), and `renderer`/`root` are assigned before allocating meshes so failures dispose staged GPU objects.
+
+**Limits:** declarations do not prove survey accuracy, some parts may still fail to mesh, and a WebGL draw call does not prove upload success. Different EPSG codes, `IfcRigidOperation`, and `ePSet_MapConversion` are refused — reproject files to one CRS first.
+
+### Optional: hide doors
+
+The three optional functions below go into `scene.ts`; merge their imports with the ones at the top and add `expandTypes` to the import from `@ifc-lite/parser`. In `loadScene`, right after `const first = …`, add the lines you need:
+
+<!-- docs-check: skip -->
+```typescript
+const doorTypes = new Map(loaded.map(f => [f.fileKey, new Set(expandTypes(['IfcDoor'], f.store.schemaVersion))]));
+const targetRef = first.kind === 'mapped' ? first.ref : null;
+let cutY: number | null = null;
+```
+
+Call `applyDoorFilter` once after loading and whenever your checkbox changes:
+
+```typescript
+import * as THREE from 'three';
+
+function applyDoorFilter(
+  renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
+  root: THREE.Group, hide: boolean, doorTypes: Map<string, Set<string>>, readout: HTMLElement,
+): void {
+  for (const child of root.children) {
+    const meta = child.userData as { fileKey: string; ifcType: string };
+    child.visible = !(hide && doorTypes.get(meta.fileKey)?.has(meta.ifcType.toUpperCase()));
+  }
+  readout.textContent = '';
+  renderer.render(scene, camera);
+}
+```
+
+### Optional: clip by elevation
+
+Call `setHorizontalClip` on input change and store the returned `cutY`. In `onclick`, skip hits where `cutY !== null && item.point.y > cutY + 1e-4`:
+
+```typescript
+import * as THREE from 'three';
+import { projectedToLocalViewer, type ModelSpatialReference, type SpatialFrameOffset } from '@ifc-lite/geometry';
+
+function setHorizontalClip(
+  renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, root: THREE.Group,
+  clipZ: number | null, targetRef: ModelSpatialReference | null, baseOffset: SpatialFrameOffset, readout: HTMLElement,
+): number | null {
+  let cutY: number | null = null;
+  if (clipZ !== null && Number.isFinite(clipZ)) {
+    cutY = targetRef?.localToProjected
+      ? (projectedToLocalViewer(targetRef, [targetRef.localToProjected.eastings, targetRef.localToProjected.northings, clipZ], baseOffset)?.[1] ?? null)
+      : clipZ - baseOffset.y;
+  }
+  renderer.localClippingEnabled = cutY !== null;
+  const planes = cutY === null ? [] : [new THREE.Plane(new THREE.Vector3(0, -1, 0), cutY)];
+  for (const child of root.children) {
+    const mat = (child as THREE.Mesh).material;
+    for (const m of Array.isArray(mat) ? mat : [mat]) m.clippingPlanes = planes;
+  }
+  readout.textContent = '';
+  renderer.render(scene, camera);
+  return cutY;
+}
+```
+
+### Optional: snap to vertices
+
+In `onclick`, after the checks for hidden and clipped parts, call `snapWorldMetres(item, cutY, targetRef, loaded[0].info)`. Always pass file 1's information, also for a hit in another file. It returns `null` if the hit has no triangle face or no vertex survives `cutY` (note: `spatialHierarchy.storeyElevations` are local metres before map conversion):
+
+```typescript
+import * as THREE from 'three';
+import { localViewerToProjected, type CoordinateInfo, type ModelSpatialReference } from '@ifc-lite/geometry';
+import { renderFrameWorldOffset, totalYupOffset, viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
+
+function snapWorldMetres(
+  hit: { object: THREE.Object3D; point: THREE.Vector3; face?: { a: number; b: number; c: number } | null },
+  cutY: number | null, targetRef: ModelSpatialReference | null, baseInfo: CoordinateInfo,
+): readonly [number, number, number] | null {
+  if (!hit.face) return null;
+  const pos = (hit.object as THREE.Mesh).geometry.getAttribute('position');
+  let best = Infinity, sx = 0, sy = 0, sz = 0;
+  for (const vi of [hit.face.a, hit.face.b, hit.face.c]) {
+    const vx = pos.getX(vi), vy = pos.getY(vi), vz = pos.getZ(vi);
+    if (cutY !== null && vy > cutY + 1e-4) continue;
+    const d = Math.hypot(vx - hit.point.x, vy - hit.point.y, vz - hit.point.z);
+    if (d < best) { best = d; sx = vx; sy = vy; sz = vz; }
+  }
+  if (!Number.isFinite(best)) return null;
+  if (targetRef) return localViewerToProjected(targetRef, [sx, sy, sz], totalYupOffset(baseInfo));
+  const ifc = viewerToIfcAxes({ x: sx, y: sy, z: sz }), off = renderFrameWorldOffset(baseInfo);
+  return [ifc.x + off.x, ifc.y + off.y, ifc.z + off.z];
+}
+```
+
+## Built-in Viewer Federation
+
+The sections below describe how the IFClite web viewer manages federated IDs, RTC frames, placement UI and IFCX stacks internally.
+
+### How It Works
 
 Each loaded model is assigned a unique **ID offset** so that entity IDs never collide across models. The `FederationRegistry` manages these offsets automatically.
 
@@ -184,30 +496,30 @@ fewer source entities.
 
 ### Programmatic Usage
 
+For a custom read-only app, `FederationRegistry` only keeps entity IDs separate
+inside `@ifc-lite/renderer` (in the viewer app, use `resolveEntityRef` so
+overlay-created IDs resolve too); it does not align coordinates. For multi-file
+placement, follow [Draw several files in one scene](#draw-several-files-in-one-scene).
+Load both files into `archBuffer` and `structBuffer`, and replace 42 with an ID
+from the structural model: the registry maps ID ranges and doesn't check that an
+entity exists.
+
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 import { highestExistingExpressId } from '@ifc-lite/mutations';
 import { federationRegistry } from '@ifc-lite/renderer';
 
-const parser = new IfcParser();
+const { store: archStore, report: archReport } = await parseModel(archBuffer);
+if (archReport.completeness !== 'complete') throw new Error('Incomplete arch scan');
+federationRegistry.registerModel('arch', highestExistingExpressId(archStore));
 
-// Load first model
-const archStore = await parser.parseColumnar(archBuffer);
-// Highest source ID, including property atoms deferred out of the main index
-const archMaxId = highestExistingExpressId(archStore);
-const archOffset = federationRegistry.registerModel('arch', archMaxId);
+const { store: structStore, report: structReport } = await parseModel(structBuffer);
+if (structReport.completeness !== 'complete') throw new Error('Incomplete struct scan');
+federationRegistry.registerModel('struct', highestExistingExpressId(structStore));
 
-// Load second model - IDs start after the first model's range and headroom
-const structStore = await parser.parseColumnar(structBuffer);
-const structMaxId = highestExistingExpressId(structStore);
-const structOffset = federationRegistry.registerModel('struct', structMaxId);
-
-// Convert IDs
 const globalId = federationRegistry.toGlobalId('struct', 42);
 const lookup = federationRegistry.fromGlobalId(globalId);
-if (lookup) {
-  console.log(`Model: ${lookup.modelId}, Express ID: ${lookup.expressId}`);
-}
+if (lookup) console.log(`Model: ${lookup.modelId}, Express ID: ${lookup.expressId}`);
 ```
 
 ## Unified Interactions

@@ -6,9 +6,12 @@ Choose the developer task you need first. The SDK and CLI can query, edit and va
 
 | I need to… | Start here |
 |------------|------------|
-| Read properties in a Node script | [Headless SDK: first useful result](developer-workflows.md#first-useful-result) |
+| Read properties in a Node script | [Headless SDK setup](developer-workflows.md#first-useful-result) |
 | Run checks in a terminal or CI | [CLI toolkit](cli.md) |
-| Edit, export and verify an IFC file | [Complete developer recipes](developer-workflows.md#reference-model-and-runnable-recipes) |
+| Edit, export and verify an IFC file | [Edit a copy](developer-workflows.md#edit-a-copy-and-verify-it) |
+| Add up slab volumes | [Slab volumes](developer-workflows.md#add-up-slab-volumes) |
+| Show a file, cancel, pick and replace it | [Browser page](#2-or-add-to-existing-project) |
+| Show several files together | [Shared scene](federation.md#draw-several-files-in-one-scene) |
 | Integrate meshes into my engine | [Geometry](geometry.md), [Three.js](../tutorials/threejs-integration.md) or [Babylon.js](../tutorials/babylonjs-integration.md) |
 | Expose model processing over HTTP | [Cancellable Node example](developer-workflows.md#a-cancellable-local-service) or [native Rust server](server.md) |
 | Start from a minimal parser project | `npx create-ifc-lite my-app --template basic` |
@@ -57,112 +60,170 @@ Open the URL Vite prints (`http://localhost:5173` by default) and drag an IFC fi
 
 ### 2. Or Add to Existing Project
 
+Written for release 20.1.0 (`@ifc-lite/parser` 11.10.0, `@ifc-lite/geometry`
+12.1.4, `@ifc-lite/renderer` 9.8.0, `@ifc-lite/wasm` 20.1.0).
+
 ```bash
-npm install @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
-npm install -D vite
+npm install @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer @ifc-lite/wasm
+npm install -D vite typescript
+mkdir -p public
+cp node_modules/@ifc-lite/wasm/pkg/ifc-lite_bg.wasm public/ifc-lite_bg.wasm
 ```
 
-The steps below use Vite. Vite 8 needs no config for this. On Vite 7 (which the `create-ifc-lite` viewer templates use), add this one, or geometry processing fails to start in the dev server and `vite build` errors:
+Use a WebGPU browser on localhost or HTTPS. This Vite configuration builds
+the bundled geometry worker as an ES module on both Vite 7 and Vite 8. Copy
+the matching binary again after each upgrade. The page below expects the site
+at the origin root.
 
 ```typescript
-// vite.config.ts (Vite 7)
+// vite.config.ts
 import { defineConfig } from 'vite';
 
 export default defineConfig({
   worker: { format: 'es' },
-  optimizeDeps: {
-    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
-  },
+  optimizeDeps: { exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'] },
 });
 ```
-
-Put an IFC file at `public/model.ifc`, create `index.html` in the project root, and run `npx vite` once `main.ts` below is in place:
 
 ```html
 <!-- index.html -->
 <!doctype html>
-<canvas id="viewer" style="width: 800px; height: 600px"></canvas>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<label>Open STEP IFC <input type="file" accept=".ifc"></label>
+<button disabled>Cancel</button>
+<p role="status"></p>
+<output></output>
+<main></main>
 <script type="module" src="/main.ts"></script>
 ```
 
 ```typescript
 // main.ts
-import { IfcParser } from '@ifc-lite/parser';
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { parseModel } from '@ifc-lite/parser';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { Renderer } from '@ifc-lite/renderer';
+import initWasm from '@ifc-lite/wasm';
 
-async function main() {
-  // Get the canvas element
-  const canvas = document.getElementById('viewer') as HTMLCanvasElement;
+const input = document.querySelector('input')!;
+const cancel = document.querySelector('button')!;
+const statusLine = document.querySelector('p')!;
+const selection = document.querySelector('output')!;
+const host = document.querySelector('main')!;
+const wasm = new URL('/ifc-lite_bg.wasm', location.href).href;
+const omit = new Set(['IFCSPACE', 'IFCSPATIALZONE', 'IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVIRTUALELEMENT']);
+let active: AbortController | undefined;
+let view: Renderer | undefined;
+let click = 0;
 
-  // Initialize the renderer
-  const renderer = new Renderer(canvas);
-  await renderer.init();
-
-  // Initialize the geometry processor (loads WASM)
-  // enableInstancing: false delivers repeated parts as ordinary meshes
-  const geometry = new GeometryProcessor({ enableInstancing: false });
-  await geometry.init();
-
-  // Load an IFC file
-  const response = await fetch('model.ifc');
-  const buffer = await response.arrayBuffer();
-
-  // Parse the IFC file (columnar mode for best performance)
-  const parser = new IfcParser();
-  const store = await parser.parseColumnar(buffer, {
-    onProgress: ({ phase, percent }) => {
-      console.log(`Parsing: ${phase} ${percent}%`);
-    }
-  });
-
-  console.log(`Parsed ${store.entityCount} entities`);
-
-  // Process geometry from the IFC buffer
-  const meshes = [];
-  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
-    if (event.type === 'batch') meshes.push(...event.meshes);
-  }
-
-  console.log(`Extracted ${meshes.length} meshes`);
-
-  // Load geometry into renderer (creates GPU buffers and batches).
-  // selectModelMeshes leaves out type geometry: shapes of IFC type objects that
-  // have no place in the building. In a file without any placed geometry (a type
-  // library) it keeps the types that no element uses.
-  // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
-  const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-  const model = selectModelMeshes(meshes) // without type geometry
-    .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
-  renderer.loadGeometry(model);
-
-  // Fit camera to model bounds
-  renderer.fitToView();
-
-  // Example: Query entities from the parsed store
-  // The store variable from parser.parseColumnar() is available here in the same scope
-  // byType is keyed by the exact STEP class name: many files write walls as IFCWALLSTANDARDCASE
-  const wallIds = ['IFCWALL', 'IFCWALLSTANDARDCASE'].flatMap((t) => store.entityIndex.byType.get(t) ?? []);
-  console.log(`Found ${wallIds.length} walls`);
-
-  // Start render loop
-  function animate() {
-    renderer.render();
-    requestAnimationFrame(animate);
-  }
-  animate();
-
-  // Add camera controls: paste setupCameraControls from step 3 into this file
-  setupCameraControls(canvas, renderer);
+function clear(message: string) {
+  active?.abort();
+  active = undefined;
+  click++;
+  host.replaceChildren();
+  view?.destroy();
+  view = undefined;
+  cancel.disabled = true;
+  selection.textContent = '';
+  statusLine.textContent = message;
 }
 
-main();
+cancel.onclick = () => clear('Cancelled');
+window.addEventListener('pagehide', () => clear(''));
+input.onchange = () => { const f = input.files?.[0]; input.value = ''; if (f) void show(f); };
+
+async function show(file: File) {
+  clear('Reading ' + file.name);
+  active = new AbortController();
+  const { signal } = active;
+  cancel.disabled = false;
+  let engine: GeometryProcessor | undefined;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    signal.throwIfAborted();
+    if (bytes[0] === 80 && bytes[1] === 75) throw new Error('Unzip the IFC first');
+    const { store, report } = await parseModel(bytes, {
+      onProgress: ({ phase, percent }) => { if (!signal.aborted) statusLine.textContent = phase + ' ' + Math.round(percent) + '%'; },
+    });
+    signal.throwIfAborted();
+    if (report.completeness !== 'complete') throw new Error('Incomplete or unknown record scan');
+    statusLine.textContent = 'Loading geometry engine';
+    await initWasm({ module_or_path: wasm });
+    signal.throwIfAborted();
+    engine = new GeometryProcessor({ enableInstancing: false });
+    await engine.init();
+    signal.throwIfAborted();
+    const parts: MeshData[] = [];
+    let finished = false;
+    for await (const event of engine.processAdaptive(bytes, { signal, wasmUrls: { wasm } })) {
+      signal.throwIfAborted();
+      if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+      if (event.type === 'batch') {
+        for (const m of event.meshes) {
+          if (isPlacedGeometryClass(geometryClassOf(m)) && !omit.has((m.ifcType || store.entities.getTypeName(m.expressId)).toUpperCase())) parts.push(m);
+        }
+        statusLine.textContent = 'Preparing ' + parts.length + ' parts';
+      }
+      if (event.type === 'complete') {
+        if (event.skippedHungElements) throw new Error('Geometry skipped some elements');
+        if (event.diagnostics) console.warn(event.diagnostics);
+        finished = true;
+      }
+    }
+    signal.throwIfAborted();
+    if (!finished || !parts.length) throw new Error('No placed parts to show. Check the contents and the length unit of the file');
+    const canvas = document.createElement('canvas');
+    canvas.width = 800; canvas.height = 600;
+    host.append(canvas);
+    const renderer = new Renderer(canvas);
+    view = renderer;
+    await renderer.init();
+    signal.throwIfAborted();
+    if (!renderer.loadGeometry(parts).ok) throw new Error('GPU upload failed');
+    renderer.fitToView();
+    renderer.render();
+    cancel.disabled = true;
+    statusLine.textContent = parts.length + ' parts shown. Some parts may be missing.';
+    canvas.onclick = async e => {
+      const ticket = ++click;
+      const rect = canvas.getBoundingClientRect();
+      try {
+        const hit = await renderer.pick(e.clientX - rect.left, e.clientY - rect.top);
+        if (signal.aborted || ticket !== click) return;
+        if (!hit) { selection.textContent = 'No hit'; return; }
+        const id = hit.expressId;
+        const floor = store.spatialHierarchy?.elementToStorey.get(id);
+        const label = (n: number) => '#' + n + ' ' + (store.entities.getName(n) || '(unnamed)');
+        selection.textContent = store.entities.getTypeName(id) + ' ' + label(id) + ' · ' + (floor === undefined ? 'Unknown storey' : label(floor));
+      } catch (error) { if (!signal.aborted && ticket === click) selection.textContent = String(error); }
+    };
+  } catch (error) {
+    if (!signal.aborted) clear('Could not show ' + file.name + ' — ' + String(error));
+  } finally { engine?.dispose(); }
+}
 ```
+
+Run `npx vite`. Select a plain `.ifc`. Click after the picture appears, or choose another file at any time.
+
+- **What it checks:** STEP envelope and complete record scan (`parseModel`), `skippedHungElements`, an unusable length unit (`unitRefused` for larger files; small ones end without placed parts), non-empty placed building geometry (`isPlacedGeometryClass`), GPU upload outcome, and latest-click ordering after upload completes. Replacing canvas and renderer avoids `loadGeometry` appending onto a prior scene or an empty upload keeping old meshes. `enableInstancing: false` delivers repeated parts in `event.meshes` (at higher memory cost); use `selectModelMeshes` only for a type-library browser. The renderer applies `mesh.origin`.
+- **Cancelling:** when you cancel or pick another file, the old view is cleared and **the result is thrown away**; a file read or synchronous step can still finish in the background, and a cancelled stream can end normally.
+- **What it does not check:** whether every product in the file produced geometry.
+
+### Check a production build
+
+Run `npx vite build` then `npx vite preview` with both a small and a large
+file. Confirm the worker loads as JavaScript and `/ifc-lite_bg.wasm` returns
+the binary with `application/wasm` (an HTML fallback with status 200 is a
+failure). For a subdirectory, set Vite's `base` and put the same prefix in the
+engine URL (`initWasm` sets the main-thread URL; `wasmUrls` sets the worker
+pool URL). On failure, show the error, clear the view, and fix the deployment
+before retrying. In a component, call `clear('')` on unmount and remove page
+listeners.
 
 ### 3. Add Camera Controls
 
-Add orbit, pan, and zoom controls to make the viewer interactive:
+Optional. Add `setupCameraControls(canvas, renderer)` after the first render in `show` and include this function in `main.ts`.
 
 ```typescript
 function setupCameraControls(canvas: HTMLCanvasElement, renderer: Renderer) {
@@ -270,136 +331,28 @@ npm install @ifc-lite/server-client @ifc-lite/renderer parquet-wasm apache-arrow
 ```
 
 `parquet-wasm` and `apache-arrow` are optional peer dependencies of the server client; `parseParquet()` throws without them.
-
-```typescript
-import { IfcServerClient } from '@ifc-lite/server-client';
-import { Renderer } from '@ifc-lite/renderer';
-
-async function main() {
-  const canvas = document.getElementById('viewer') as HTMLCanvasElement;
-  const renderer = new Renderer(canvas);
-  await renderer.init();
-
-  // Connect to server
-  const client = new IfcServerClient({
-    baseUrl: 'http://localhost:3001'
-  });
-
-  // Load file (input element or drag-drop)
-  const fileInput = document.getElementById('file-input') as HTMLInputElement;
-  const file = fileInput?.files?.[0];
-  if (!file) return;
-
-  // Parse with Parquet format (a smaller payload than JSON)
-  const result = await client.parseParquet(file);
-
-  console.log(`Parsed ${result.meshes.length} meshes`);
-  console.log(`Cache key: ${result.cache_key}`);
-
-  // On repeat loads, the server will return cached data instantly
-  // (client computes file hash and checks cache before uploading)
-}
-
-main();
-```
-
-### 3. Stream Large Files
-
-For files over 50MB, use streaming for progressive rendering:
-
-```typescript
-// Stream geometry batches
-for await (const event of client.parseStream(file)) {
-  switch (event.type) {
-    case 'start':
-      console.log(`Processing ~${event.total_estimate} entities`);
-      break;
-
-    case 'batch':
-      // event.meshes are server MeshData (snake_case fields like express_id);
-      // the Server Guide shows how to map them for the renderer and which to leave out.
-      console.log(`Batch ${event.batch_number}: ${event.meshes.length} meshes`);
-      break;
-
-    case 'complete':
-      console.log(`Done in ${event.stats.total_time_ms}ms`);
-      renderer.fitToView();
-      break;
-  }
-}
-```
+For complete client setup, Parquet downloads, streaming batches, and mapping server meshes (`snake_case`) into `@ifc-lite/renderer`, see the [Server Guide](server.md).
 
 ## Understanding the Data
 
 ### Entity Index
 
-The parser returns an `IfcDataStore` with columnar data structures:
+`store.entityIndex.byType` uses exact STEP names. An `IFCWALL` lookup
+misses `IFCWALLSTANDARDCASE` and `IFCWALLELEMENTEDCASE`. Use the
+[SDK query](developer-workflows.md#first-useful-result) to include descendants,
+and `store.entityIndex.byId.get(id)` to look up one record by EXPRESS ID.
 
-```typescript
-const store = await parser.parseColumnar(buffer);
-
-// Access entities by type (exact STEP class name, subtypes are separate keys)
-const wallIds = ['IFCWALL', 'IFCWALLSTANDARDCASE'].flatMap((t) => store.entityIndex.byType.get(t) ?? []);
-const doorIds = store.entityIndex.byType.get('IFCDOOR') ?? [];
-const windowIds = store.entityIndex.byType.get('IFCWINDOW') ?? [];
-
-// Access entity by ID
-const entityRef = store.entityIndex.byId.get(123);
-if (entityRef) {
-  console.log(`Entity #${entityRef.expressId}: ${entityRef.type}`);
-}
-
-// Get spatial hierarchy
-import { IfcTypeEnum, type SpatialNode } from '@ifc-lite/data';
-
-const hierarchy = store.spatialHierarchy;
-console.log(`Project: ${hierarchy.project.name}`);
-
-// Storeys are NOT direct children of the project: the tree is
-// Project -> Site -> Building -> Storey, so walk it rather than reading
-// `project.children` directly.
-function* storeysOf(node: SpatialNode): Generator<SpatialNode> {
-  if (node.type === IfcTypeEnum.IfcBuildingStorey) yield node;
-  for (const child of node.children ?? []) yield* storeysOf(child);
-}
-
-// List storeys (SpatialNode.type is a numeric IfcTypeEnum, keyed by expressId)
-for (const storey of storeysOf(hierarchy.project)) {
-  const elements = hierarchy.byStorey.get(storey.expressId) ?? [];
-  console.log(`${storey.name}: ${elements.length} elements`);
-}
-```
+Storeys are not direct children of `IfcProject` (the tree is
+`Project -> Site -> Building -> Storey`, with `SpatialNode.type` as a numeric
+`IfcTypeEnum` keyed by `expressId`). Use `store.spatialHierarchy?.elementToStorey`
+for parts and elements in rooms, and keep storey IDs even when two storeys
+have the same elevation.
 
 ### On-Demand Properties
 
-Properties are extracted lazily for better performance:
-
-```typescript
-import {
-  extractPropertiesOnDemand,
-  extractQuantitiesOnDemand
-} from '@ifc-lite/parser';
-
-// Get properties for a specific entity
-const wallId = wallIds[0];
-const psets = extractPropertiesOnDemand(store, wallId);
-
-for (const pset of psets) {
-  console.log(`Property Set: ${pset.name}`);
-  for (const prop of pset.properties) {
-    console.log(`  ${prop.name}: ${prop.value}`);
-  }
-}
-
-// Get quantities
-const qsets = extractQuantitiesOnDemand(store, wallId);
-for (const qset of qsets) {
-  console.log(`Quantity Set: ${qset.name}`);
-  for (const qty of qset.quantities) {
-    console.log(`  ${qty.name}: ${qty.value} (${qty.type})`);
-  }
-}
-```
+The [wall script](developer-workflows.md#edit-a-copy-and-verify-it) reads each
+property on the element and only then on its type. Use the [parser's
+on-demand readers](parsing.md) for a source-only store.
 
 ## Working with IFC5 (IFCX)
 
@@ -442,98 +395,32 @@ if (format === 'ifcx') {
 
 ### Basic Rendering
 
-```typescript
-import { Renderer } from '@ifc-lite/renderer';
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
-
-const canvas = document.getElementById('viewer') as HTMLCanvasElement;
-const renderer = new Renderer(canvas);
-await renderer.init();
-
-// Load geometry from the IFC buffer
-const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
-await geometry.init();
-const meshes = [];
-for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
-  if (event.type === 'batch') meshes.push(...event.meshes);
-}
-// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
-const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-// Without type geometry. In a file that holds only types, selectModelMeshes keeps the unused ones.
-const model = selectModelMeshes(meshes)
-  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
-renderer.loadGeometry(model);
-
-// Fit camera to model
-renderer.fitToView();
-
-// Start render loop
-function animate() {
-  renderer.render();
-  requestAnimationFrame(animate);
-}
-animate();
-```
+Use the [complete page above](#2-or-add-to-existing-project) for loading,
+rendering and picking. The [shared scene](federation.md#draw-several-files-in-one-scene)
+shows how to place meshes in another engine.
 
 ### Selection and Picking
 
-```typescript
-import { extractPropertiesOnDemand } from '@ifc-lite/parser';
-
-// Track selection state
-let selectedIds = new Set<number>();
-let hiddenIds = new Set<number>();
-let isolatedIds: Set<number> | null = null;
-
-// GPU picking
-canvas.addEventListener('click', async (e) => {
-  const rect = canvas.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
-
-  const hit = await renderer.pick(x, y);
-  if (hit) {
-    // `hit.geometryItemId` narrows this to the representation item the clicked
-    // surface came from, when the renderer has one. See the rendering guide.
-    const expressId = hit.expressId;
-    console.log(`Selected entity #${expressId}`);
-    selectedIds = new Set([expressId]);
-
-    // Get properties using on-demand extraction
-    const props = extractPropertiesOnDemand(store, expressId);
-    displayProperties(props);
-  } else {
-    selectedIds.clear();
-  }
-
-  // Re-render with updated selection
-  renderer.render({ selectedIds, hiddenIds, isolatedIds });
-});
-```
+Pass canvas-relative CSS pixels to `renderer.pick`. Keep the load and click
+checks above even for misses. A null result can also mean the scene changed.
+When present, `hit.geometryItemId` narrows the pick to the specific
+`IfcRepresentationItem` surface; see the [Rendering Guide](rendering.md).
 
 ### Visibility Control
 
-Visibility is controlled through `render()` options:
+Pass `hiddenIds`, `isolatedIds`, or `selectedIds` as sets of entity IDs to
+`renderer.render`. Retain those sets for every redraw and reset them on file
+replacement:
 
 ```typescript
-// Hide specific entities
-hiddenIds = new Set([123, 456, 789]);
-renderer.render({ hiddenIds });
-
-// Isolate (show only these)
-isolatedIds = new Set([123]);
-renderer.render({ isolatedIds });
-
-// Clear isolation (show all)
-isolatedIds = null;
-renderer.render({ isolatedIds });
-
-// Combined: hide some, isolate others, with selection
+// Hide, isolate, or highlight entities; pass isolatedIds: null to clear isolation
+renderer.render({ hiddenIds: new Set([123, 456]) });
+renderer.render({ isolatedIds: new Set([123]) });
+renderer.render({ isolatedIds: null });
 renderer.render({
   hiddenIds: new Set([100, 101]),
   isolatedIds: new Set([200, 201, 202]),
-  selectedIds: new Set([200])
+  selectedIds: new Set([200]),
 });
 ```
 
@@ -577,13 +464,12 @@ sequenceDiagram
 ## Error Handling
 
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 import { IfcServerClient, IfcServerError } from '@ifc-lite/server-client';
 
-const parser = new IfcParser();
-
 try {
-  const store = await parser.parseColumnar(buffer);
+  const { report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') throw new Error('Check record coverage');
 } catch (error) {
   if (error instanceof Error) {
     console.error('Parse error:', error.message);
@@ -613,15 +499,15 @@ try {
 
 ### Client-Side
 
-1. **Use columnar parsing** - `parseColumnar()` is faster than `parse()`
+1. Use `parseModel` for validated input. Reserve `parseColumnar` for deliberate recovery.
 2. **Use Web Workers** - Import from `@ifc-lite/parser/browser` for non-blocking parsing
-3. **Track progress** - Use `onProgress` callback with `parseColumnar()` for loading feedback
+3. **Track progress** - Use `onProgress` callback with `parseModel` and show the phase
 
 ### Server-Side
 
 1. **Enable caching** - Same file = instant response on repeat loads
 2. **Use Parquet format** - smaller payloads than JSON (see [Performance](performance.md))
-3. **Stream large files** - Two options for files >50MB:
+3. **Stream large files** - Two options for progressive loading:
     - `parseStream()` - Async iterator pattern, JSON batches
     - `parseParquetStream()` - Callback pattern, Parquet format (recommended for best compression)
 4. **Check cache first** - Client SDK automatically checks before upload

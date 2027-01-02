@@ -34,10 +34,6 @@ export interface ClashMeshes {
   store: IfcDataStore;
 }
 
-export function meshCacheKey(m: LoadedPlaygroundModel): string {
-  return `${m.id}:${m.fileSize}`;
-}
-
 function clashCapNote(result: ClashResult): string {
   if (!result.truncated) return '';
   return ` Note: the ${CLASH_MAX_CANDIDATE_PAIRS.toLocaleString()}-candidate-pair guardrail was hit`
@@ -95,7 +91,7 @@ export function createClashTools(
   clashTools: Record<string, ToolImpl>;
   invalidateClashCache: (m: LoadedPlaygroundModel) => void;
 } {
-  const lastClashResult = new Map<string, { result: ClashResult; coordinateInfo: CoordinateInfo | undefined }>();
+  const lastClashResult = new WeakMap<LoadedPlaygroundModel, { result: ClashResult; coordinateInfo: CoordinateInfo | undefined }>();
 
   async function runClashRules(
     m: LoadedPlaygroundModel,
@@ -104,6 +100,7 @@ export function createClashTools(
   ): Promise<ClashResult> {
     assertParsedEntities(m.store, 'check');
     const { meshes, coordinateInfo, store } = await meshForClash(m, signal);
+    if (store !== m.store) assertParsedEntities(store, 'check');
     const { elements, exclusions } = elementsFromStep({ store, meshes, modelId: m.id });
     const engine = createClashEngine({ backend: 'ts' });
     const rawResult = await engine.run(elements, rules, {
@@ -116,7 +113,7 @@ export function createClashTools(
       ? baseNotEvaluated
       : mergeNotEvaluated(baseNotEvaluated, getModelNotEvaluated(store));
     const result: ClashResult = notEvaluated.length > 0 ? { ...rawResult, notEvaluated } : rawResult;
-    lastClashResult.set(meshCacheKey(m), { result, coordinateInfo });
+    lastClashResult.set(m, { result, coordinateInfo });
     return result;
   }
 
@@ -198,10 +195,20 @@ export function createClashTools(
       const status = args.status as string | undefined;
       const maxTopics = args.max_topics as number | undefined;
 
-      const result = lastClashResult.get(meshCacheKey(m))?.result
+      const cached = lastClashResult.get(m);
+      const result = cached?.result
         ?? await runClashRules(m, [{ id: 'clash_check', name: 'all elements (self-clash)', a: '*', mode: 'hard' }], ctx.signal);
-      const coordinateInfo = lastClashResult.get(meshCacheKey(m))?.coordinateInfo;
+      const coordinateInfo = lastClashResult.get(m)?.coordinateInfo;
+      const incompleteNote = result.notEvaluated?.length
+        ? ` Could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`
+        : '';
       if (result.summary.total === 0) {
+        if (result.notEvaluated?.length) {
+          return {
+            text: `0 clashes found to export, but the model could not be checked completely: ${result.notEvaluated.map((e) => e.reason).join(' ')}`,
+            structured: { topics: 0, clashes: 0, notEvaluated: result.notEvaluated },
+          };
+        }
         return {
           text: 'No clashes to export — the last clash run found 0. Run clash_check first (omit a and b for every element vs every other).',
           structured: { topics: 0, clashes: 0 },
@@ -230,7 +237,7 @@ export function createClashTools(
       });
       return {
         text: `Bundled ${filename}: ${project.topics.size} BCF topic(s) from ${result.summary.total} clash(es), grouped by ${groupBy}`
-          + ` — each with a framed viewpoint + clashing components + severity/distance metadata. (Snapshots omitted: the inline viewer can't capture frames headlessly.)`,
+          + ` — each with a framed viewpoint + clashing components + severity/distance metadata. (Snapshots omitted: the inline viewer can't capture frames headlessly.)${incompleteNote}`,
         structured: {
           fileId: file.id,
           filename,
@@ -238,6 +245,7 @@ export function createClashTools(
           topics: project.topics.size,
           groupBy,
           clashes: result.summary.total,
+          ...(result.notEvaluated?.length ? { notEvaluated: result.notEvaluated } : {}),
         },
         download: { fileId: file.id, filename, mimeType: 'application/zip', size: blob.size, label: 'Get .bcf' },
       };
@@ -247,7 +255,7 @@ export function createClashTools(
   return {
     clashTools,
     invalidateClashCache: (m) => {
-      lastClashResult.delete(meshCacheKey(m));
+      lastClashResult.delete(m);
     },
   };
 }

@@ -56,7 +56,13 @@ describe('computeValidationIssues gentle unread-record handling', () => {
       { disableWorkerScan: true },
     );
     const dupIssues = computeValidationIssues(duplicateStore);
-    expect(dupIssues[0]).toMatchObject({ severity: 'error', rule: 'records-not-read', message: expect.stringMatching(/#9/) });
+    expect(dupIssues[0]).toMatchObject({
+      severity: 'error',
+      rule: 'records-not-read',
+      entityId: 9,
+      message: expect.stringMatching(/#9/),
+      notEvaluated: [{ expressId: 9, reason: expect.stringMatching(/#9/) }],
+    });
     expect(dupIssues.some(i => i.rule === 'has-storeys')).toBe(true);
     expect(dupIssues.some(i => i.rule === 'file-not-evaluated')).toBe(false);
 
@@ -74,7 +80,9 @@ describe('computeValidationIssues gentle unread-record handling', () => {
       expect(wideIssues[0]).toEqual({
         severity: 'error',
         rule: 'records-not-read',
+        entityId: 11,
         message: expect.stringMatching(/#11.*too wide/i),
+        notEvaluated: [{ expressId: 11, reason: expect.stringMatching(/#11.*too wide/i) }],
       });
       expect(wideIssues.some(i => i.rule === 'quantity-completeness')).toBe(true);
       expect(wideIssues.some(i => i.rule === 'file-not-evaluated')).toBe(false);
@@ -96,6 +104,7 @@ describe('computeValidationIssues gentle unread-record handling', () => {
       severity: 'error',
       rule: 'records-not-read',
       message: 'synthetic warning',
+      notEvaluated: [{ expressId: null, reason: 'synthetic warning' }],
     });
   });
 

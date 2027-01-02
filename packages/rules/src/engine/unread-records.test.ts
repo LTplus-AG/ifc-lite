@@ -127,8 +127,8 @@ describe('rules engine gentle notEvaluated for unread STEP records', () => {
   });
 
   it('affects all passing rules for auxiliary or unknown-class unread records while keeping definite failures unmasked', async () => {
-    const malformed = "#21=IFCDOOR('0Door00000000000000003',$,'NoSemicolon',$,$,$,$,$,$)";
-    const report = await evalRules(makeStep(malformed), [
+    const unknownMalformed = "#21=IFCA(2 #22=IFCSITE('0Site0000000000000002',$,'S',$,$,$,$,$,$,$,$,$,$,$););";
+    const report = await evalRules(makeStep(unknownMalformed), [
       makeRule('r-wall', 'Walls named', ['IfcWall'], NAME_NONEMPTY),
       makeRule('r-door-fail', 'Doors impossible', ['IfcDoor'], NAME_IMPOSSIBLE),
     ]);
@@ -308,5 +308,70 @@ describe('rules engine gentle notEvaluated for unread STEP records', () => {
     const cardReport = await evalRules(noReadableDoorsStep, [maxZeroRule]);
     expect(cardReport.specificationResults[0].error).toContain('Specification could not be checked');
     expect(cardReport.specificationResults[0].cardinalityResult).toBeUndefined();
+  });
+
+  it('matches non-exact notIn against the grouped effective class (IfcDoorStandardCase -> IfcDoor)', async () => {
+    const unreadDoorStd = "#999999999999=IFCDOORSTANDARDCASE('0Door00000000000000002',$,'Std Door',$,$,$,$,$,$);";
+    const nonExactNotInStd: InformationRule = {
+      id: 'r-notin-std',
+      name: 'Non-exact notIn IfcDoorStandardCase still matches grouped IfcDoor',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcDoorStandardCase'], op: 'notIn' }] }],
+        authoredAs: 'chips',
+      },
+      requirement: NAME_NONEMPTY,
+    };
+    const exactNotInStd: InformationRule = {
+      id: 'r-exact-notin-std',
+      name: 'Exact notIn IfcDoorStandardCase excludes IfcDoorStandardCase',
+      applicability: {
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', values: ['IfcDoorStandardCase'], op: 'notIn', exactClass: true }] }],
+        authoredAs: 'chips',
+      },
+      requirement: NAME_NONEMPTY,
+    };
+    const report = await evalRules(makeStep(unreadDoorStd), [nonExactNotInStd, exactNotInStd]);
+    expect(report.specificationResults[0].error).toContain('Specification could not be checked');
+    expect(report.specificationResults[1].status).toBe('pass');
+    expect(report.specificationResults[1].error).toBeUndefined();
+  });
+
+  it('keeps definite cardinality and count-aggregate failures unmasked when bounded unread records cannot recover them', async () => {
+    const twoDoorsPlusOneUnread = [
+      "#21=IFCDOOR('0Door00000000000000002',$,'Door B',$,$,$,$,$,$);",
+      "#999999999999=IFCDOOR('0Door00000000000000003',$,'Oversized Door',$,$,$,$,$,$);",
+    ].join('\n');
+    const countEq1 = makeRule('r-eq-1', 'Exactly 1 door', ['IfcDoor'], { kind: 'aggregate', fn: 'count', op: 'eq', value: 1 });
+    const countGte4 = makeRule('r-gte-4', 'At least 4 doors', ['IfcDoor'], { kind: 'aggregate', fn: 'count', op: 'gte', value: 4 });
+    const minFourDoors = makeRule('r-min-4', 'Min 4 doors', ['IfcDoor'], NAME_NONEMPTY, { minApplicable: 4 });
+    const countEq3 = makeRule('r-eq-3', 'Exactly 3 doors', ['IfcDoor'], { kind: 'aggregate', fn: 'count', op: 'eq', value: 3 });
+
+    const report = await evalRules(makeStep(twoDoorsPlusOneUnread), [countEq1, countGte4, minFourDoors, countEq3]);
+    // 2 readable doors > 1: count == 1 is definitely failed even with 1 unread door
+    expect(report.specificationResults[0].status).toBe('fail');
+    expect(report.specificationResults[0].error).toBeUndefined();
+    expect(report.specificationResults[0].notEvaluated).toHaveLength(1);
+    // 2 readable + 1 bounded unread = 3 < 4: count >= 4 and minApplicable 4 are definitely failed
+    expect(report.specificationResults[1].status).toBe('fail');
+    expect(report.specificationResults[1].error).toBeUndefined();
+    expect(report.specificationResults[2].status).toBe('fail');
+    expect(report.specificationResults[2].error).toBeUndefined();
+    // 2 readable + 1 bounded unread = 3 == 3: count == 3 could still recover -> notEvaluated
+    expect(report.specificationResults[3].status).toBe('fail');
+    expect(report.specificationResults[3].error).toContain('Specification could not be checked');
+  });
+
+  it('leaves clean-file rule evaluation errors untouched without synthesizing notEvaluated', async () => {
+    const bytes = new TextEncoder().encode(makeStep());
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const ruleSet: RuleSetFile = {
+      version: 1,
+      name: 'Unresolved target rules',
+      targets: { modelFingerprints: ['missing-fingerprint'] },
+      rules: [makeRule('r-wall', 'Walls named', ['IfcWall'], NAME_NONEMPTY)],
+    };
+    const report = await runRuleSet({ ruleSet, models: [{ id: 'm', store }] });
+    expect(report.specificationResults[0].error).toBe('no loaded model matches the rule set targets');
+    expect(report.specificationResults[0].notEvaluated).toBeUndefined();
   });
 });

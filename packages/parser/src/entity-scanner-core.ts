@@ -6,7 +6,7 @@ import { WASM_SOURCE_BYTE_LIMIT } from './wasm-source-limit.js';
 
 import { safeUtf8Decode, yieldForPaint } from '@ifc-lite/data';
 import { buildEntityRefsFromIndex, buildEntityColumnsFromIndex, type ScannedEntityColumns } from './entity-refs-from-index.js';
-import { buildScanReport, isScanCount, reportDamagedHeader, reportScanDiagnostics, type EntityScanReport } from './scan-report.js';
+import { buildScanReport, detectDamagedHeader, isScanCount, reportScanDiagnostics, type EntityScanReport } from './scan-report.js';
 import type { EntityScanWorkerResult } from './scan-worker-inline.js';
 import { isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import { StepTokenizer } from './tokenizer.js';
@@ -147,14 +147,12 @@ export async function scanEntitiesCore(
 
   let entityRefs: EntityRef[] = [];
   let entityColumns: ScannedEntityColumns | undefined;
-  let processed = 0;
-  let scanPath: EntityScanPath = 'tokenizer';
-  let oversizedIdCount = 0;
+  let processed = 0, scanPath: EntityScanPath = 'tokenizer';
+  let oversizedIdCount = 0, malformedRecordCount = 0;
   let oversizedRecords: readonly OversizedIdRecord[] | undefined;
-  let malformedRecordCount = 0;
-  let preScanCountUnreported = false;
-  let oversizedReported = true;
-  let malformedReported = true;
+  let malformedRecords: readonly OversizedIdRecord[] | undefined;
+  let malformedHasUnknown = false, preScanCountUnreported = false;
+  let oversizedReported = true, malformedReported = true;
 
   if (options.preScannedEntityIndex) {
     const { ids, starts, lengths, typeIndices, typeStrings } = options.preScannedEntityIndex;
@@ -192,16 +190,15 @@ export async function scanEntitiesCore(
       oversizedIdCount = scan.oversizedIdCount;
       oversizedRecords = scan.oversizedRecords;
       malformedRecordCount = scan.malformedRecordCount;
+      malformedRecords = scan.malformedRecords;
+      malformedHasUnknown = scan.malformedHasUnknown === true;
       processed = entityRefs.length;
       scanPath = 'worker';
       oversizedReported = malformedReported = true;
     } catch (error) {
       console.warn('[IfcParser] Worker scan failed, falling back to main thread:', error);
-      entityRefs = [];
-      processed = 0;
-      oversizedIdCount = 0;
-      oversizedRecords = undefined;
-      malformedRecordCount = 0;
+      entityRefs = []; processed = 0; oversizedIdCount = 0; oversizedRecords = undefined;
+      malformedRecordCount = 0; malformedRecords = undefined; malformedHasUnknown = false;
     }
   }
 
@@ -211,7 +208,7 @@ export async function scanEntitiesCore(
 
   const wasmScanFn = processed === 0 && uint8Buffer ? selectWasmScanFunction(options.wasmApi, uint8Buffer) : null;
   if (processed === 0 && wasmScanFn) {
-    oversizedRecords = undefined;
+    oversizedRecords = undefined; malformedRecords = undefined; malformedHasUnknown = false;
     try {
       const raw = wasmScanFn();
       entityRefs = normalizeWasmEntityRefs(raw);
@@ -260,11 +257,12 @@ export async function scanEntitiesCore(
     oversizedIdCount = tokenizer.oversizedIdCount;
     oversizedRecords = tokenizer.oversizedIdRecords;
     malformedRecordCount = tokenizer.malformedRecordCount;
+    ({ records: malformedRecords, hasUnknown: malformedHasUnknown } = tokenizer.malformedRecordDetails);
   }
 
   reportScanDiagnostics(scanPath, oversizedIdCount, malformedRecordCount,
     preScanCountUnreported, options.onDiagnostic);
-  const damagedHeader = !!(uint8Buffer && (scanPath === 'worker' || scanPath === 'tokenizer') && reportDamagedHeader(uint8Buffer, options.onDiagnostic));
+  const damagedHeader = detectDamagedHeader(uint8Buffer ?? (buffer as IfcSourceBytes), options.onDiagnostic);
   const report = buildScanReport(scanPath, processed,
     oversizedReported ? oversizedIdCount : null, malformedReported ? malformedRecordCount : null);
   let unreportedMessage: string | undefined;
@@ -279,7 +277,7 @@ export async function scanEntitiesCore(
     }
   }
   const unreadRecords = buildScanUnreadRecords({
-    oversizedIdCount, oversizedRecords, malformedRecordCount,
+    oversizedIdCount, oversizedRecords, malformedRecordCount, malformedRecords, malformedHasUnknown,
     preScanCountUnreported, scanPath, damagedHeader, unreportedMessage,
   });
   options.onScanReport?.(report);

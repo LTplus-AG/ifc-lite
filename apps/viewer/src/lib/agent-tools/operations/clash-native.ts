@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
+import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { boundedMappedPage, pageInput, type PageInput } from './result-limit';
 import { stateRevision } from './state-revision';
 import type { Clash } from '@ifc-lite/clash';
@@ -64,6 +65,7 @@ export function clashViewSettingsSignature() {
  * A rerun whose recorded preset disappeared is unavailable.
  */
 function clashRefusal(error: string, kind: ClashErrorKind | null, namedTarget: boolean) {
+  if (kind === 'parse-failed') return new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: error });
   if (kind === 'unknown-target') return namedTarget ? invalidInput('unknown-target', error) : unavailable(error);
   if (kind === 'refused') return invalidInput('refused', error);
   if (kind === 'unavailable') return unavailable(error);
@@ -103,6 +105,7 @@ export const nativeClashOperations = [
               count: s.clashResult.clashes.length,
               rules: s.clashResult.rulesRun,
               coverage: s.clashResult.ruleCoverage,
+              ...(s.clashResult.notEvaluated?.length ? { notEvaluated: s.clashResult.notEvaluated } : {}),
             }
           : null,
         solid: { status: s.clashSolidStatus, volumeM3: s.clashSolidVolumeM3, reason: s.clashSolidReason },
@@ -198,6 +201,7 @@ export const nativeClashOperations = [
           run_seq: end.clashRunSeq,
           count: end.clashResult?.clashes.length ?? 0,
           summary: end.clashResult?.summary,
+          ...(end.clashResult?.notEvaluated?.length ? { notEvaluated: end.clashResult.notEvaluated } : {}),
         });
       } finally {
         c.signal?.removeEventListener('abort', cancel);

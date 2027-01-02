@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { withValidationMemo } from '../runtime/access.js';
-import { OPEN_FILE_REASONS, type Ambiguity } from '@ifc-lite/encoding';
-import { modelAmbiguities, type Model } from '../runtime/model.js';
+import { modelInputIssues, type Model } from '../runtime/model.js';
 import type { FindingCategory, ValidationFinding, ValidationReport } from './findings.js';
 import { checkHeader } from './header.js';
 import { checkInstance, type InstanceCheckCounters } from './instance-checks.js';
@@ -22,18 +21,23 @@ export interface ValidateOptions {
 const now = (): number => Date.now();
 
 /** The answer for a file that stays open as a whole: no finding, and not valid. */
-export function openReport(schema: string, ambiguity: Ambiguity): ValidationReport {
+export function openReport(schema: string, reason: string): ValidationReport {
   return {
     schema, valid: false, findings: [],
-    notEvaluated: [{ scope: 'schema', owner: 'file', label: 'content', reason: OPEN_FILE_REASONS[ambiguity] }],
+    notEvaluated: [{ scope: 'schema', owner: 'file', label: 'content', reason }],
     stats: { instances: 0, entityRuleEvaluations: 0, typeRuleEvaluations: 0, milliseconds: 0 },
   };
 }
 
 export function validateModel(m: Model, options: ValidateOptions = {}): ValidationReport {
-  const ambiguity = modelAmbiguities.get(m);
-  if (ambiguity) return openReport(m.schema.name, ambiguity);
-  return withValidationMemo(m, () => evaluateModel(m, options));
+  const issue = modelInputIssues.get(m);
+  if (issue?.kind === 'open') return openReport(m.schema.name, issue.reason);
+  const report = withValidationMemo(m, () => evaluateModel(m, options));
+  if (issue?.kind === 'truncated') {
+    report.valid = false;
+    report.notEvaluated = [{ scope: 'schema', owner: 'file', label: 'content', reason: issue.reason }, ...report.notEvaluated];
+  }
+  return report;
 }
 
 function evaluateModel(m: Model, options: ValidateOptions): ValidationReport {

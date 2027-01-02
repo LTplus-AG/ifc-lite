@@ -68,6 +68,7 @@ describe('clash runners on a shape-only model (#12605)', () => {
     useViewerStore.setState({ models: new Map([['m', { ifcDataStore: badStore }]]) as never });
     await rerunClashRequest({ kind: 'all' }, newRunner());
     assert.match(useViewerStore.getState().clashError ?? '', /Model not evaluated/);
+    assert.equal(useViewerStore.getState().clashErrorKind, 'parse-failed');
 
     const unreadBytes = new TextEncoder().encode("ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n#1=IFCWALL('0Wall0000000000000000a',$,'W',$,$,$,$,$,$);\n#999999999999=IFCDOOR('0Door0000000000000000a',$,'D',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;");
     const unreadStore = await new IfcParser().parseColumnar(unreadBytes.buffer as ArrayBuffer, { disableWorkerScan: true });

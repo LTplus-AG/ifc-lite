@@ -75,11 +75,21 @@ export async function loadForValidation(
     const entry = bytes && await unwrapIfcZipView(bytes).catch(() => /* swallow-ok: keep the original load error below */ undefined);
     const entryBytes = entry && new Uint8Array(entry);
     const ambiguity = entryBytes && looksLikeStepStart(entryBytes) ? ambiguityOf(entryBytes) : undefined;
-    if (ambiguity) {
-      const message = OPEN_FILE_REASONS[ambiguity], rule = 'file-not-evaluated';
+    const emitNotEvaluated = (message: string) => {
+      const rule = 'file-not-evaluated';
       if (json) printJson({ file: filePath, ...(options.stepBytes ? { status: 'not-evaluated' } : {}), schema: null, entityCount: null, valid: false, errors: 1, warnings: 0, info: 0, issues: [{ severity: 'error', rule, message }] });
       else process.stdout.write(`\n  NOT EVALUATED: ${filePath}\n  Schema: unknown\n  Entities: unknown\n\n  [ERR] ${rule}: ${message}\n\n  1 error(s), 0 warning(s), 0 info\n\n`);
       process.exitCode = 2;
+    };
+    if (ambiguity) {
+      emitNotEvaluated(OPEN_FILE_REASONS[ambiguity]);
+      return undefined;
+    }
+    const inputCause = error instanceof IfcInputError
+      ? error
+      : (error instanceof Error && error.cause instanceof IfcInputError ? error.cause : undefined);
+    if (!options.incompleteExit && (inputCause?.code === 'TRUNCATED_STEP' || inputCause?.code === 'MISSING_DATA')) {
+      emitNotEvaluated(inputCause.message.replace(/^NOT EVALUATED: /, ''));
       return undefined;
     }
     // Only a refused file is answered here. A file that cannot be opened fails as in every other command.

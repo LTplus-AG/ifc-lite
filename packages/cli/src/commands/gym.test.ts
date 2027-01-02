@@ -37,17 +37,23 @@ interface SchemaChannel {
   warnings: number;
   info: number;
   issues: { severity: string; rule: string; message: string }[];
+  incomplete?: boolean;
+  notEvaluated?: unknown[];
 }
 
 interface ClashChannel {
-  score: number;
+  score: number | null;
   totalClashes: number;
+  incomplete?: boolean;
+  notEvaluated?: unknown[];
 }
 
 interface IdsChannel {
   score: number | null;
   totalEntitiesPassed: number;
   totalEntitiesFailed: number;
+  incomplete?: boolean;
+  notEvaluated?: unknown[];
 }
 
 interface Channels {
@@ -588,6 +594,72 @@ ENDSEC;
 END-ISO-10303-21;`);
     await expect(runGym(['--model', path, '--checks', 'schema'], [{ type: 'close' }])).rejects.toThrow(/NOT EVALUATED/);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('propagates notEvaluated across schema, clash, and ids channels and preserves it across mutation steps', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gym-unread-'));
+  try {
+    const modelPath = join(dir, 'partial.ifc');
+    const idsPath = join(dir, 'doors.ids');
+    await writeFile(modelPath, `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('p.ifc','2027-01-01T00:00:00',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCSITE('0Site00000000000000001',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('0Bldg00000000000000001',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('0Storey000000000000001',$,'Storey',$,$,$,$,$,.ELEMENT.,0.);
+#6=IFCRELAGGREGATES('0RelAgg000000000000001',$,$,$,#1,(#2));
+#7=IFCRELAGGREGATES('0RelAgg000000000000002',$,$,$,#2,(#3));
+#8=IFCRELAGGREGATES('0RelAgg000000000000003',$,$,$,#3,(#4));
+#10=IFCDOOR('0Door00000000000000001',$,'Door 1',$,$,$,$,$,$);
+#999999999999=IFCDOOR('0Door00000000000000002',$,'Oversized Door',$,$,$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;`);
+    await writeFile(idsPath, `<?xml version="1.0" encoding="UTF-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Door check</title></info>
+  <specifications>
+    <specification name="Doors named" ifcVersion="IFC4">
+      <applicability minOccurs="1" maxOccurs="unbounded"><entity><name><simpleValue>IFCDOOR</simpleValue></name></entity></applicability>
+      <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>
+  </specifications>
+</ids>`);
+
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue({ meshes: [] } as never);
+    vi.spyOn(GeometryProcessor.prototype, 'dispose').mockReturnValue(undefined);
+
+    const lines = await runGym(
+      ['--model', modelPath, '--checks', 'schema,clash,ids', '--ids', idsPath],
+      [
+        { type: 'step', ops: [{ op: 'setAttribute', expressId: 10, attrName: 'Description', value: 'Updated' }] },
+        { type: 'close' },
+      ],
+    );
+    const reset = expectReset(lines[0]);
+    const reward = expectReward(lines.find(isReward));
+    for (const channels of [reset.channels, reward.channels]) {
+      expect(channels.schema!.score).toBe(0);
+      expect(channels.schema!.incomplete).toBe(true);
+      expect(channels.schema!.notEvaluated).toEqual([
+        expect.objectContaining({ expressId: 999999999999 }),
+      ]);
+      expect(channels.clash!.score).toBeNull();
+      expect(channels.clash!.incomplete).toBe(true);
+      expect(channels.clash!.notEvaluated).toEqual([
+        expect.objectContaining({ expressId: 999999999999 }),
+      ]);
+      expect(channels.ids!.score).toBeNull();
+      expect(channels.ids!.incomplete).toBe(true);
+      expect(channels.ids!.notEvaluated).toEqual([
+        expect.objectContaining({ expressId: 999999999999 }),
+      ]);
+    }
+  } finally {
+    vi.restoreAllMocks();
     await rm(dir, { recursive: true, force: true });
   }
 });

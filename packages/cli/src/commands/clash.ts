@@ -20,7 +20,7 @@ import { createHeadlessContext } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, routeConsoleDiagnosticsToStderr, positionals } from '../output.js';
 import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
 import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
-import { assertParsedEntities, getModelNotEvaluated, IfcInputError, type IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, getModelNotEvaluated, IfcInputError, type IfcDataStore, type NotEvaluatedEntry } from '@ifc-lite/parser';
 import {
   createClashEngine,
   groupClashes,
@@ -304,9 +304,15 @@ export async function clashCommand(args: string[]): Promise<void> {
         }
       },
     });
-    const notEvaluated = getModelNotEvaluated(store);
+    const seenNotEval = new Set<string>();
+    const notEvaluated: NotEvaluatedEntry[] = [];
+    for (const entry of [...getModelNotEvaluated(store), ...(rawResult.notEvaluated ?? [])]) {
+      const key = `${entry.expressId ?? 'null'}\0${entry.reason}`;
+      if (!seenNotEval.has(key)) { seenNotEval.add(key); notEvaluated.push(entry); }
+    }
     const result: ClashResult = notEvaluated.length > 0 ? { ...rawResult, notEvaluated } : rawResult;
     if (!jsonOutput) process.stderr.write('\n');
+    if (notEvaluated.length > 0) process.exitCode = 2;
 
     if (bcfPath) {
       const groups = groupClashes(result, { by: bcfGroupBy });
@@ -360,12 +366,10 @@ export async function clashCommand(args: string[]): Promise<void> {
         clashes,
         ...(notEvaluated.length > 0 ? { notEvaluated } : {}),
       });
-      if (notEvaluated.length > 0) process.exitCode = result.summary.total > 0 ? 1 : 2;
       return;
     }
 
     printHumanSummary(result, isMatrix);
-    if (notEvaluated.length > 0) process.exitCode = result.summary.total > 0 ? 1 : 2;
   } finally {
     // Reset BEFORE disposing, and never let a cleanup failure escape.
     //

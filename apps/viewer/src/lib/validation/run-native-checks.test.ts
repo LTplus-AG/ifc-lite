@@ -213,4 +213,20 @@ it('refuses unreadable STEP files with validation.modelInput and handles unread 
   const ruleOut = await runInformationCheck({ ruleSet, models: [{ id: 'M', store: unreadStore, mutationView }], reportModels: models });
   assert.equal(ruleOut.report.summary.notEvaluatedSpecifications, 1);
   assert.ok(ruleOut.report.specificationResults[0].notEvaluated?.length);
+
+  // Mixed representation: scanWarnings-only original store + pending mutation preserves the warning-only evidence
+  const warningOnlyStore = {
+    ...(await fixture()).dataStore,
+    unreadRecords: undefined,
+    scanWarnings: ['scan: original scan warning from base store'],
+  };
+  const mixedOut = await runInformationCheck({
+    ruleSet,
+    models: [{ id: 'M', store: warningOnlyStore, mutationView }],
+    reportModels: models,
+  });
+  assert.equal(mixedOut.report.summary.notEvaluatedSpecifications, 1);
+  assert.ok(
+    mixedOut.report.specificationResults[0].notEvaluated?.some((e) => e.reason.includes('original scan warning from base store')),
+  );
 });

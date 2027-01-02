@@ -74,4 +74,72 @@ describe('clashCommand unread/unreadable handling', () => {
     expect(parsed.summary.total).toBe(0);
     expect(parsed.notEvaluated).toEqual([expect.objectContaining({ expressId: 999999999999 })]);
   });
+
+  it('exits 0 on fully read models (even with clashes) and exits 2 on partial models (even with clashes)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-clash-exit-'));
+    dirs.push(dir);
+    const cleanFile = join(dir, 'clean.ifc');
+    const partialFile = join(dir, 'partial.ifc');
+    const twoWalls = BASE_STEP.replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      "#11=IFCWALL('0Wall0000000000000000b',$,'Wall B',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;",
+    );
+    writeFileSync(cleanFile, twoWalls);
+    writeFileSync(partialFile, twoWalls.replace('DATA;', "DATA;\n#999999999999=IFCDOOR('0Door0000000000000000a',$,'D',$,$,$,$,$,$);"));
+
+    const overlappingMeshes = [
+      {
+        expressId: 10,
+        ifcType: 'IfcWall',
+        positions: new Float32Array([
+          0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0,
+          0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
+        ]),
+        normals: new Float32Array(24),
+        indices: new Uint32Array([
+          0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
+          0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6,
+          1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7,
+        ]),
+        color: [1, 1, 1, 1],
+      },
+      {
+        expressId: 11,
+        ifcType: 'IfcWall',
+        positions: new Float32Array([
+          0.2, 0.2, 0.2, 1.2, 0.2, 0.2, 1.2, 1.2, 0.2, 0.2, 1.2, 0.2,
+          0.2, 0.2, 1.2, 1.2, 0.2, 1.2, 1.2, 1.2, 1.2, 0.2, 1.2, 1.2,
+        ]),
+        normals: new Float32Array(24),
+        indices: new Uint32Array([
+          0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
+          0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6,
+          1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7,
+        ]),
+        color: [1, 1, 1, 1],
+      },
+    ];
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue({
+      meshes: overlappingMeshes,
+    } as unknown as GeometryResult);
+    vi.spyOn(GeometryProcessor.prototype, 'dispose').mockReturnValue(undefined);
+
+    const cleanChunks: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((c) => { cleanChunks.push(String(c)); return true; });
+    await clashCommand([cleanFile, '--json']);
+    expect(process.exitCode).toBeUndefined();
+    const cleanOut = JSON.parse(cleanChunks.join(''));
+    expect(cleanOut.summary.total).toBeGreaterThan(0);
+    expect(cleanOut.notEvaluated).toBeUndefined();
+
+    process.exitCode = undefined;
+    const partialChunks: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((c) => { partialChunks.push(String(c)); return true; });
+    await clashCommand([partialFile, '--json']);
+    expect(process.exitCode).toBe(2);
+    const partialOut = JSON.parse(partialChunks.join(''));
+    expect(partialOut.summary.total).toBeGreaterThan(0);
+    expect(partialOut.notEvaluated).toEqual([expect.objectContaining({ expressId: 999999999999 })]);
+  });
 });

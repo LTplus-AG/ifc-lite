@@ -26,7 +26,7 @@ export const refusedShapeOnly = (state: ViewerState): boolean => {
     return false;
   } catch (error) {
     if (!(error instanceof IfcInputError)) throw error;
-    state.setClashError(shownRefusal(captureValidationRefusal('validation.modelInput')), 'unavailable');
+    state.setClashError(shownRefusal(captureValidationRefusal('validation.modelInput')), 'parse-failed');
     return true;
   }
 };

@@ -11,7 +11,7 @@
  * domain tool families to sibling `playground-dispatch-*.ts` modules.
  */
 
-import { IfcInputError, IfcParser } from '@ifc-lite/parser';
+import { assertParsedEntities, IfcInputError, IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
 import { HeadlessLikeBackend, ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { GeometryProcessor } from '@ifc-lite/geometry';
@@ -32,7 +32,7 @@ import type {
   ToolDispatchResult,
   ToolImpl,
 } from './playground-dispatch-types';
-import { createClashTools, meshCacheKey, topClashRows, type ClashMeshes } from './playground-dispatch-clash';
+import { createClashTools, topClashRows, type ClashMeshes } from './playground-dispatch-clash';
 import { bcfTools } from './playground-dispatch-bcf';
 import { createEditAndExportTools } from './playground-dispatch-edit-export';
 import { viewerTools } from './playground-dispatch-viewer';
@@ -57,19 +57,19 @@ export async function parsePlaygroundModel(
 }
 
 const CLASH_MESH_CACHE_MAX = 3;
-const clashMeshCache = new Map<string, ClashMeshes>();
+const clashMeshCache = new Map<LoadedPlaygroundModel, ClashMeshes>();
 
-function getCachedMeshes(key: string): ClashMeshes | undefined {
-  const hit = clashMeshCache.get(key);
+function getCachedMeshes(model: LoadedPlaygroundModel): ClashMeshes | undefined {
+  const hit = clashMeshCache.get(model);
   if (hit) {
-    clashMeshCache.delete(key);
-    clashMeshCache.set(key, hit);
+    clashMeshCache.delete(model);
+    clashMeshCache.set(model, hit);
   }
   return hit;
 }
 
-function setCachedMeshes(key: string, meshed: ClashMeshes): void {
-  clashMeshCache.set(key, meshed);
+function setCachedMeshes(model: LoadedPlaygroundModel, meshed: ClashMeshes): void {
+  clashMeshCache.set(model, meshed);
   while (clashMeshCache.size > CLASH_MESH_CACHE_MAX) {
     const oldest = clashMeshCache.keys().next().value;
     if (oldest === undefined) break;
@@ -78,9 +78,8 @@ function setCachedMeshes(key: string, meshed: ClashMeshes): void {
 }
 
 async function meshForClash(m: LoadedPlaygroundModel, signal?: AbortSignal): Promise<ClashMeshes> {
-  const key = meshCacheKey(m);
   const pending = m.backend.getMutationView()?.hasPendingChanges() ?? false;
-  const cached = pending ? undefined : getCachedMeshes(key);
+  const cached = pending ? undefined : getCachedMeshes(m);
   if (cached) return cached;
 
   const processor = new GeometryProcessor({ preferNative: false });
@@ -89,6 +88,7 @@ async function meshForClash(m: LoadedPlaygroundModel, signal?: AbortSignal): Pro
     assertDispatchActive(signal);
     const source = await playgroundGeometrySource(m);
     assertDispatchActive(signal);
+    assertParsedEntities(source.store, 'check');
     const result = await processor.process(source.bytes);
     assertDispatchActive(signal);
     const meshes = result.meshes ?? [];
@@ -100,7 +100,7 @@ async function meshForClash(m: LoadedPlaygroundModel, signal?: AbortSignal): Pro
       });
     }
     const meshed = { meshes, coordinateInfo: result.coordinateInfo, store: source.store };
-    if (!source.materialized) setCachedMeshes(key, meshed);
+    if (!source.materialized) setCachedMeshes(m, meshed);
     return meshed;
   } finally {
     processor.dispose();
@@ -175,6 +175,7 @@ export async function dispatch(
     assertDispatchActive(ctx.signal);
     const out = await impl(model, args, ctx);
     if (MODEL_MUTATION_TOOLS.has(toolName)) {
+      clashMeshCache.delete(model);
       invalidateClashCache(model);
       ctx.onModelChanged?.();
     }

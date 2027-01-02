@@ -101,22 +101,33 @@ describe('IDS gentle notEvaluated for unread STEP records', () => {
     expect(report.summary.failedSpecifications).toBe(3);
   });
 
-  it('treats missed minOccurs with affecting unread records as notEvaluated, while exceeded maxOccurs stays definite fail', async () => {
+  it('treats missed minOccurs with affecting unread records as notEvaluated only when bounded unread count can reach minOccurs', async () => {
     const unreadDoor = "#999999999999=IFCDOOR('0Door00000000000000002',$,'Oversized Door',$,$,$,$,$,$);";
     const minTwoDoors = `<specification name="Need 2 doors" ifcVersion="IFC4">
       <applicability minOccurs="2" maxOccurs="unbounded"><entity><name><simpleValue>IFCDOOR</simpleValue></name></entity></applicability>
+      <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>`;
+    const minThreeDoors = `<specification name="Need 3 doors" ifcVersion="IFC4">
+      <applicability minOccurs="3" maxOccurs="unbounded"><entity><name><simpleValue>IFCDOOR</simpleValue></name></entity></applicability>
       <requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
     </specification>`;
     const maxZeroDoors = `<specification name="No doors" ifcVersion="IFC4">
       <applicability minOccurs="0" maxOccurs="0"><entity><name><simpleValue>IFCDOOR</simpleValue></name></entity></applicability>
       <requirements/>
     </specification>`;
-    const report = await runIds(makeStep(unreadDoor), minTwoDoors + maxZeroDoors);
-    const [minSpec, maxSpec] = report.specificationResults;
+    const report = await runIds(makeStep(unreadDoor), minTwoDoors + minThreeDoors + maxZeroDoors);
+    const [minTwoSpec, minThreeSpec, maxSpec] = report.specificationResults;
 
-    expect(minSpec.status).toBe('fail');
-    expect(minSpec.error).toContain('Specification could not be checked');
-    expect(minSpec.notEvaluated).toHaveLength(1);
+    // 1 readable door + 1 bounded unread door = 2 >= minOccurs 2 -> notEvaluated
+    expect(minTwoSpec.status).toBe('fail');
+    expect(minTwoSpec.error).toContain('Specification could not be checked');
+    expect(minTwoSpec.notEvaluated).toHaveLength(1);
+
+    // 1 readable door + 1 bounded unread door = 2 < minOccurs 3 -> definite FAIL
+    expect(minThreeSpec.status).toBe('fail');
+    expect(minThreeSpec.error).toBeUndefined();
+    expect(minThreeSpec.cardinalityResult?.passed).toBe(false);
+    expect(minThreeSpec.notEvaluated).toHaveLength(1);
 
     expect(maxSpec.status).toBe('fail');
     expect(maxSpec.error).toBeUndefined();
@@ -124,14 +135,26 @@ describe('IDS gentle notEvaluated for unread STEP records', () => {
     expect(report.summary.notEvaluatedSpecifications).toBe(1);
   });
 
-  it('treats auxiliary unread classes and unknown/unreadable classes conservatively across all passing rules while keeping definite failures unmasked', async () => {
+  it('scopes recovered malformed records by class while treating auxiliary and unknown/aborted malformed records conservatively', async () => {
     const unreadAux = "#999999999999=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('F90'),$);";
     const auxReport = await runIds(makeStep(unreadAux), WALL_PASS + DOOR_DEFINITE_FAIL);
     expect(auxReport.specificationResults[0].error).toContain('Specification could not be checked');
     expect(auxReport.specificationResults[1].error).toBeUndefined();
 
-    const malformed = "#21=IFCDOOR('0Door00000000000000003',$,'NoSemicolon',$,$,$,$,$,$)";
-    const unknownReport = await runIds(makeStep(malformed), WALL_PASS + DOOR_DEFINITE_FAIL);
+    // Recovered malformed IFCDOOR with readable id + balanced close is class-scoped (walls keep passing)
+    const recoveredMalformedDoor = "#21=IFCDOOR('0Door00000000000000003',$,'NoSemicolon',$,$,$,$,$,$)";
+    const recoveredReport = await runIds(makeStep(recoveredMalformedDoor), WALL_PASS + DOOR_PASS + DOOR_DEFINITE_FAIL);
+    expect(recoveredReport.specificationResults[0].status).toBe('pass');
+    expect(recoveredReport.specificationResults[0].error).toBeUndefined();
+    expect(recoveredReport.specificationResults[1].error).toContain('Specification could not be checked');
+    expect(recoveredReport.specificationResults[1].notEvaluated).toEqual([
+      expect.objectContaining({ expressId: 21 }),
+    ]);
+    expect(recoveredReport.specificationResults[2].error).toBeUndefined();
+
+    // Genuinely unknown/unbounded malformed record (unbalanced paren hitting next '=') invalidates unrelated specs too
+    const unknownMalformed = "#21=IFCA(2 #22=IFCSITE('0Site0000000000000002',$,'S',$,$,$,$,$,$,$,$,$,$,$););";
+    const unknownReport = await runIds(makeStep(unknownMalformed), WALL_PASS + DOOR_DEFINITE_FAIL);
     expect(unknownReport.specificationResults[0].status).toBe('fail');
     expect(unknownReport.specificationResults[0].error).toContain('Specification could not be checked');
     expect(unknownReport.specificationResults[0].notEvaluated).toEqual([
@@ -158,6 +181,13 @@ describe('IDS gentle notEvaluated for unread STEP records', () => {
     expect(aliasReport.specificationResults[0].status).toBe('pass');
     expect(aliasReport.specificationResults[0].error).toBeUndefined();
     expect(aliasReport.specificationResults[1].error).toContain('Specification could not be checked');
+
+    // 1b. In IFC4, IFC2X3 occurrence aliases do NOT apply (an unread IfcSanitaryTerminal must NOT affect IfcAirTerminal)
+    const airTerminalIfc4Spec = airTerminalSpec.replace('ifcVersion="IFC2X3"', 'ifcVersion="IFC4"');
+    const ifc4Sanitary = makeStep("#999999999999=IFCSANITARYTERMINAL('0San00000000000000001',$,'Sink',$,$,$,$,$);");
+    const ifc4Report = await runIds(ifc4Sanitary, airTerminalIfc4Spec);
+    expect(ifc4Report.specificationResults[0].error).toBeUndefined();
+    expect(ifc4Report.specificationResults[0].notEvaluated).toBeUndefined();
 
     // 2. IfcReinforcingBar inherits from IfcBuildingElement in IFC2X3
     const rebarStep = makeStep("#999999999999=IFCREINFORCINGBAR('0Rebar000000000000001',$,'Bar',$,$,$,$,$,$);");

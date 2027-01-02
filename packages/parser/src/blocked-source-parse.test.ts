@@ -614,7 +614,10 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       );
       await parser.parseColumnar(damagedValidSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
       damagedValidWatch.assertBounded(true);
-      expect(warn).not.toHaveBeenCalled();
+      expect(warn.mock.calls.length).toBeGreaterThan(0);
+      for (const call of warn.mock.calls) {
+        expect(String(call)).toMatch(/file header is damaged/i);
+      }
 
       // 8. Valid >1.15 MiB quoted HEADER string followed by valid empty DATA; ENDSEC; emits no false truncation warning.
       warn.mockClear();
@@ -661,7 +664,10 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       );
       await parser.parseColumnar(unclosedDamagedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
       unclosedDamagedWatch.assertBounded(true);
-      expect(warn).not.toHaveBeenCalled();
+      expect(warn.mock.calls.length).toBeGreaterThan(0);
+      for (const call of warn.mock.calls) {
+        expect(String(call)).toMatch(/file header is damaged/i);
+      }
 
       // 11. Damaged header recovery: cleanly closed second parameter containing `;/* separator */ENDSEC;DATA;`
       // must NOT commit to recovery early (matches `step-header-quotes.ts:100-145`), whereas a truly unclosed
@@ -685,7 +691,10 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       );
       await parser.parseColumnar(closedSecondParamValidSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
       closedSecondParamValidWatch.assertBounded(true);
-      expect(warn).not.toHaveBeenCalled();
+      expect(warn.mock.calls.length).toBeGreaterThan(0);
+      for (const call of warn.mock.calls) {
+        expect(String(call)).toMatch(/file header is damaged/i);
+      }
 
       warn.mockClear();
       const closedSecondParamTruncatedText = `${closedSecondParamHeader}/* truncated before footer */\nENDSEC;\n`;
@@ -694,9 +703,13 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
         'blocked-damaged-closed-second-param-truncated',
         { data: true, footer: false, dataContent: false },
       );
+      warn.mockClear();
       await parser.parseColumnar(closedSecondParamTruncatedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
       closedSecondParamTruncatedWatch.assertBounded(true);
-      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/truncated/i)]);
+      expect(warn.mock.calls.map(String)).toEqual([
+        expect.stringMatching(/file header is damaged/i),
+        expect.stringMatching(/truncated/i),
+      ]);
 
       // Truly unclosed damaged header string with `;/* separator */ENDSEC;DATA;` straddling byte 65536.
       warn.mockClear();
@@ -716,7 +729,10 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       );
       await parser.parseColumnar(commentBeforeEndsecSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
       commentBeforeEndsecWatch.assertBounded(true);
-      expect(warn).not.toHaveBeenCalled();
+      expect(warn.mock.calls.length).toBeGreaterThan(0);
+      for (const call of warn.mock.calls) {
+        expect(String(call)).toMatch(/file header is damaged/i);
+      }
 
       // Parity across >64 KiB blocked sources with critical markers straddling the 64 KiB boundary:
       // unclosed header strings (with and without stray quotes), `;/* ... */ENDSEC;DATA;`, comments with `;`,
@@ -791,9 +807,13 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
         'blocked-headerless-damaged-large',
         { data: false, footer: true, dataContent: false },
       );
+      warn.mockClear();
       await parser.parseColumnar(headerlessDamagedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
       headerlessDamagedWatch.assertBounded(true);
-      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/has no DATA section/i)]);
+      expect(warn.mock.calls.map(String)).toEqual([
+        expect.stringMatching(/file header is damaged/i),
+        expect.stringMatching(/has no DATA section/i),
+      ]);
 
       warn.mockClear();
       const headerlessPlainText = `ISO-10303-21;\n${' '.repeat(70_000)}\nENDSEC;DATA;ENDSEC;END-ISO-10303-21;\n`;

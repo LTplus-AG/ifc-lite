@@ -95,7 +95,7 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { loadIfcFile, loadIfcBytes } from '../loader.js';
 import { getFlag, fatal, routeConsoleDiagnosticsToStderr } from '../output.js';
-import { assertParsedEntities, type IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, getUnreadRecords, type IfcDataStore, type UnreadRecord } from '@ifc-lite/parser';
 import { createSourceMutationView } from './mutation-base.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
@@ -259,7 +259,18 @@ export async function gymCommand(args: string[], io: GymIO = {}): Promise<void> 
     const schema = (originalStore.schemaVersion ?? 'IFC4') as 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
     const exporter = new StepExporter(originalStore, mutationView);
     const result = exporter.export({ schema, applyMutations: true });
-    return loadIfcBytes(result.content, modelId);
+    const store = await loadIfcBytes(result.content, modelId);
+    const originalUnread = getUnreadRecords(originalStore);
+    if (originalUnread.length > 0) {
+      const merged: UnreadRecord[] = [...originalUnread];
+      const seen = new Set(merged.map((r) => `${r.expressId ?? 'null'}\0${r.entityType ?? ''}\0${r.reason}`));
+      for (const r of getUnreadRecords(store)) {
+        const key = `${r.expressId ?? 'null'}\0${r.entityType ?? ''}\0${r.reason}`;
+        if (!seen.has(key)) { seen.add(key); merged.push(r); }
+      }
+      store.unreadRecords = merged;
+    }
+    return store;
   }
 
   async function computeChannels(store: IfcDataStore): Promise<Record<string, unknown>> {

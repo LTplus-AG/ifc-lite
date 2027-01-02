@@ -351,11 +351,11 @@ export async function buildColumnarStore(
         scanWarnings.push(message);
         finalStore.scanWarnings = [...scanWarnings];
         const details = reportedUnreadRecords(reported);
-        const seenTypes = new Set(unreadRecords.map(r => r.entityType ?? ''));
+        const overflowByType = new Map<string, UnreadRecord>();
         if (details.size > 0) {
-            for (const rec of details.values()) pushUnreadRecord(unreadRecords, seenTypes, rec);
+            for (const rec of details.values()) pushUnreadRecord(unreadRecords, overflowByType, rec);
         } else {
-            pushUnreadRecord(unreadRecords, seenTypes, { expressId: null, entityType: null, reason: stripScanPrefix(message) });
+            pushUnreadRecord(unreadRecords, overflowByType, { expressId: null, entityType: null, count: reported.size, reason: stripScanPrefix(message) });
         }
         finalStore.unreadRecords = [...unreadRecords];
         emitDiagnostic(message);

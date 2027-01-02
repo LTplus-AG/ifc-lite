@@ -203,27 +203,28 @@ export function collectRepeatedExpressIdUnreadRecords(
     return raw ? raw.toUpperCase() : null;
   };
   const out: UnreadRecord[] = [];
-  const seenTypes = new Set<string>();
-  const seenPairs = new Set<string>();
+  const overflowByType = new Map<string, UnreadRecord>();
+  const seenPairs = new Map<string, UnreadRecord>();
+  const recordDup = (id: number, entityType: string | null, reason: string) => {
+    const pairKey = `${id}:${entityType ?? ''}`;
+    const prev = seenPairs.get(pairKey);
+    if (prev) {
+      prev.count = (prev.count ?? 1) + 1;
+      return;
+    }
+    const entry: UnreadRecord = { expressId: id, entityType, reason };
+    seenPairs.set(pairKey, entry);
+    pushUnreadRecord(out, overflowByType, entry);
+  };
   for (const row of scan.replacedRows) {
     const id = idAt(row);
     const entityType = typeAt(row);
     const reason = `Entity #${id} appears more than once in the source; only its last record was kept, and every earlier record with that id was dropped.`;
-    const pairKey = `${id}:${entityType ?? ''}`;
-    if (!seenPairs.has(pairKey)) {
-      seenPairs.add(pairKey);
-      pushUnreadRecord(out, seenTypes, { expressId: id, entityType, reason });
-    }
+    recordDup(id, entityType, reason);
     const winnerRow = scan.winnerRowById.get(id);
     if (winnerRow !== undefined) {
       const winnerType = typeAt(winnerRow);
-      if (winnerType !== entityType) {
-        const winnerKey = `${id}:${winnerType ?? ''}`;
-        if (!seenPairs.has(winnerKey)) {
-          seenPairs.add(winnerKey);
-          pushUnreadRecord(out, seenTypes, { expressId: id, entityType: winnerType, reason });
-        }
-      }
+      if (winnerType !== entityType) recordDup(id, winnerType, reason);
     }
   }
   return out;

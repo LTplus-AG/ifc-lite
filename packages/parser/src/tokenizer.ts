@@ -28,6 +28,8 @@ export class StepTokenizer {
   private oversizedIds: number = 0;
   private oversizedRecords: OversizedIdRecord[] = [];
   private malformedRecords: number = 0;
+  private malformedList: OversizedIdRecord[] = [];
+  private malformedUnknown: boolean = false;
 
   constructor(buffer: Uint8Array) { this.buffer = buffer; }
 
@@ -49,6 +51,8 @@ export class StepTokenizer {
    *  never looks at the ';' at all, so the same input gives [1, 2, 3] and a
    *  count of 0. Reset at the start of every scan; the caller reports it. */
   get malformedRecordCount(): number { return this.malformedRecords; }
+  /** Recovered malformed records with known id+type, plus whether any unknown/unbounded stop occurred. */
+  get malformedRecordDetails(): { records: readonly OversizedIdRecord[]; hasUnknown: boolean } { return { records: this.malformedList, hasUnknown: this.malformedUnknown }; }
 
   /**
    * Scan for all entity declarations (#EXPRESS_ID = TYPE(...))
@@ -61,19 +65,20 @@ export class StepTokenizer {
    */
   *scanEntities(): Generator<ScannedEntityRef> {
     const scan = new BalancedEntityScan(this.buffer);
-    this.oversizedIds = 0; this.oversizedRecords = []; this.malformedRecords = 0;
+    this.oversizedIds = 0; this.oversizedRecords = []; this.malformedRecords = 0; this.malformedList = []; this.malformedUnknown = false;
     try {
       yield* scan.run();
     } finally {
       this.oversizedIds = scan.oversizedIdCount;
       this.oversizedRecords = [...scan.oversizedIdRecords];
       this.malformedRecords = scan.malformedRecordCount;
+      this.malformedUnknown = scan.malformedRecordCount > 0;
     }
   }
 
   /** FAST scan - skips to semicolon instead of matching parentheses (~5-10x faster). */
   *scanEntitiesFast(): Generator<ScannedEntityRef> {
-    this.oversizedIds = 0; this.oversizedRecords = []; this.malformedRecords = 0;
+    this.oversizedIds = 0; this.oversizedRecords = []; this.malformedRecords = 0; this.malformedList = []; this.malformedUnknown = false;
 
     // Pre-compute common byte codes
     const HASH = 0x23;      // '#'
@@ -157,7 +162,7 @@ export class StepTokenizer {
           const t = skipTrivia(buf, pos, len);
           line += t.lines;
           pos = t.next;
-          if (t.stop) { stopped = true; break; }
+          if (t.stop) { stopped = true; this.malformedUnknown = true; break; }
         }
 
         // Check for '='. A byte that is not '=' with buffer left to scan is
@@ -198,7 +203,7 @@ export class StepTokenizer {
           const t = skipTrivia(buf, pos, len);
           line += t.lines;
           pos = t.next;
-          if (t.stop) { stopped = true; break; }
+          if (t.stop) { stopped = true; this.malformedUnknown = true; break; }
         }
 
         // Read type name (inline). Must start with a letter of either case
@@ -267,7 +272,7 @@ export class StepTokenizer {
           const t = skipTrivia(buf, pos, len);
           line += t.lines;
           pos = t.next;
-          if (t.stop) { stopped = true; break; }
+          if (t.stop) { stopped = true; this.malformedUnknown = true; break; }
         }
 
         // Check for '('. Same EOF-vs-mismatch split as '=' and the type name.
@@ -345,26 +350,23 @@ export class StepTokenizer {
         if (!foundTerminator) {
           stopped = true;
           if (quoteEnd === QUOTE_STRAY) {
+            this.malformedUnknown = true;
             const r = resyncAtRecordStart(buf, pos + 1, len);
             line += r.lines;
             pos = r.next;
             continue;
           }
-          if (recordClose === NOT_COMPUTED) {
-            recordClose = recordCloseOffset(buf, parenPos, startOffset);
-          }
+          if (recordClose === NOT_COMPUTED) recordClose = recordCloseOffset(buf, parenPos, startOffset);
           if (recordClose > 0) {
+            this.malformedList.push({ expressId, entityType: type });
             pos = recordClose;
             line = startLine + countNewlines(buf, startOffset, pos);
           } else if (recordClose === UNBALANCED_RECORD) {
-            // No balancing ')' before the next '=' (or EOF), but the bytes
-            // after are readable: re-hunt from past this record's '#' so the
-            // NEXT declaration is still found.
+            this.malformedUnknown = true;
             pos = startOffset + 1;
             line = startLine;
           } else {
-            // UNREADABLE_RECORD: a literal or comment swallowed the rest of
-            // the input, so there is nothing to resume from (#3695).
+            this.malformedUnknown = true;
             pos = len;
           }
         }
@@ -379,7 +381,7 @@ export class StepTokenizer {
         const skip = skipOutsideRecord(buf, pos, len, header);
         line += skip.lines;
         pos = skip.next;
-        if (skip.stop) { stopped = true; break; }
+        if (skip.stop) { stopped = true; this.malformedUnknown = true; break; }
       } else {
         pos++;
       }
@@ -390,6 +392,7 @@ export class StepTokenizer {
     // (`stopped`), or the last `#id=TYPE(` header was cut short before its
     // '(' was found (`declOpen`). Always 0 or 1 -- the scan stops at the
     // first one, so there is nothing further to accumulate.
+    if (declOpen) this.malformedUnknown = true;
     if (stopped || declOpen) this.malformedRecords = 1;
   }
 }

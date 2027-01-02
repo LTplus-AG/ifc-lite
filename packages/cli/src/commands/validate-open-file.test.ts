@@ -208,6 +208,31 @@ describe('validate: a file with characters that the checks do not support yet', 
       expect(JSON.parse(out)).toMatchObject({ valid: false, entityCount: null, issues: [{ message: OPEN_FILE_REASONS.slashes }] });
     }
   });
+
+  it('returns file-level NOT EVALUATED with exit 2 on truncated, missing-DATA, or unreadable-DATA STEP in default structural validate', async () => {
+    const truncated = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n" + PROJECT;
+    const missingData = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nEND-ISO-10303-21;\n";
+    const garbageData = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=garbage;\nENDSEC;\nEND-ISO-10303-21;\n";
+
+    for (const [sample, pattern] of [
+      [truncated, /truncated/i],
+      [missingData, /no DATA section/i],
+      [garbageData, /no record the parser can read/i],
+    ] as const) {
+      const text = await run(sample);
+      expect(text.code).toBe(2);
+      expect(text.out.trimStart()).toMatch(/^NOT EVALUATED: /);
+      expect(text.out).toMatch(pattern);
+
+      const json = await run(sample, '--json');
+      expect(json.code).toBe(2);
+      const parsed = JSON.parse(json.out);
+      expect(parsed).toMatchObject({ valid: false, entityCount: null, errors: 1 });
+      expect(parsed.issues).toEqual([
+        expect.objectContaining({ severity: 'error', rule: 'file-not-evaluated', message: expect.stringMatching(pattern) }),
+      ]);
+    }
+  });
 });
 
 describe('validate: a web address with a star between two slashes', () => {

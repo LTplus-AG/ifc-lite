@@ -17,11 +17,12 @@ import {
   getUnreadRecords,
   type UnreadRecord,
 } from '@ifc-lite/parser';
+import { IfcTypeEnumFromString, IfcTypeEnumToString } from '@ifc-lite/data';
 import { isStandaloneElementClass, unreadTypeLineage, type SpecificationResult } from '@ifc-lite/ids';
 import type { EvaluatorModel } from '../filter/filter-evaluate.js';
 import type { IfcTypeRule } from '../filter/filter-rules.js';
-import { setOpMatches } from '../filter/filter-ops.js';
-import type { InformationRule, RuleBlock } from '../rule-set/rule-set.js';
+import { numericOpMatches, setOpMatches } from '../filter/filter-ops.js';
+import type { AggregateRequirement, InformationRule, RuleBlock } from '../rule-set/rule-set.js';
 import type { ValidationOpts } from './rule-engine-requirements.js';
 
 /** Refuse any targeted model whose source cannot be reliably read. */
@@ -42,23 +43,42 @@ export function collectModelUnreadRecords(models: readonly EvaluatorModel[]): Un
   return out;
 }
 
+/** Mirrors `EntityTable.getTypeName`: grouped enum name when known, else declared class. */
+function groupedTypeName(upper: string, exactName: string): string {
+  const enumName = IfcTypeEnumToString(IfcTypeEnumFromString(upper));
+  return enumName !== 'Unknown' ? enumName : exactName;
+}
+
 function typeRuleAllowsClass(
   rule: IfcTypeRule,
   exactName: string,
+  groupedName: string,
   chain: readonly string[],
   opts: ValidationOpts,
   respectExactClass = true,
 ): boolean {
   const fold = { ...opts, caseSensitive: false };
-  if ((respectExactClass && rule.exactClass) || rule.op === 'notIn') {
-    return setOpMatches(rule.op, exactName, rule.values, fold);
+  if (rule.op === 'notIn') {
+    // `filter-evaluate-entity.ts` evaluates non-exact `ifcType` against the
+    // grouped class (`EntityTable.getTypeName`), with `exactClass` applied as a
+    // post-filter (and ignored inside `groupBy.universe`).
+    if (!setOpMatches('notIn', groupedName, rule.values, fold)) return false;
+    if (respectExactClass && rule.exactClass) {
+      return setOpMatches('notIn', exactName, rule.values, opts);
+    }
+    return true;
   }
-  return chain.some((cls) => setOpMatches(rule.op, cls, rule.values, fold));
+  if (respectExactClass && rule.exactClass) {
+    return setOpMatches('in', exactName, rule.values, fold);
+  }
+  return setOpMatches('in', groupedName, rule.values, fold)
+    || chain.some((cls) => setOpMatches('in', cls, rule.values, fold));
 }
 
 function groupsCouldMatchClass(
   groups: RuleBlock['groups'],
   exactName: string,
+  groupedName: string,
   chain: readonly string[],
   opts: ValidationOpts,
   respectExactClass = true,
@@ -70,9 +90,9 @@ function groupsCouldMatchClass(
     if (typeRules.length === 0) return true;
     if (group.combinator === 'OR') {
       if (typeRules.length < group.rules.length) return true;
-      return typeRules.some((r) => typeRuleAllowsClass(r, exactName, chain, opts, respectExactClass));
+      return typeRules.some((r) => typeRuleAllowsClass(r, exactName, groupedName, chain, opts, respectExactClass));
     }
-    return typeRules.every((r) => typeRuleAllowsClass(r, exactName, chain, opts, respectExactClass));
+    return typeRules.every((r) => typeRuleAllowsClass(r, exactName, groupedName, chain, opts, respectExactClass));
   });
 }
 
@@ -94,6 +114,52 @@ function ruleUsesParent(rule: InformationRule): boolean {
   return false;
 }
 
+function unreadRecordBound(record: UnreadRecord): number {
+  if (record.unbounded) return Infinity;
+  if (typeof record.count === 'number' && Number.isFinite(record.count) && record.count >= 0) return record.count;
+  if (record.entityType === null && record.expressId === null) return Infinity;
+  return 1;
+}
+
+/** True when adding `0 <= k <= maxAdditional` matching elements could turn a failed `count` aggregate into a pass. */
+function countAggregateCanRecover(
+  currentCount: number,
+  req: AggregateRequirement,
+  maxAdditional: number,
+  opts: ValidationOpts,
+): boolean {
+  if (maxAdditional <= 0) return false;
+  const target = req.value;
+  switch (req.op) {
+    case 'lt':
+    case 'lte':
+      // Adding entities only increases count; an already-violated upper bound can never recover.
+      return false;
+    case 'gt':
+    case 'gte':
+      return !Number.isFinite(maxAdditional) || numericOpMatches(req.op, currentCount + maxAdditional, target, opts);
+    case 'eq': {
+      // If count already exceeds target (and failed eq), adding more entities moves further away.
+      if (currentCount > target) return false;
+      if (!Number.isFinite(maxAdditional)) {
+        const nearest = Math.max(currentCount + 1, Math.round(target));
+        return numericOpMatches('eq', nearest, target, opts)
+          || numericOpMatches('eq', Math.max(currentCount + 1, Math.floor(target)), target, opts)
+          || numericOpMatches('eq', Math.max(currentCount + 1, Math.ceil(target)), target, opts);
+      }
+      const hi = currentCount + maxAdditional;
+      for (const candidate of [Math.floor(target), Math.round(target), Math.ceil(target), hi]) {
+        if (candidate >= currentCount && candidate <= hi && numericOpMatches('eq', candidate, target, opts)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case 'ne':
+      return !Number.isFinite(maxAdditional) || numericOpMatches('ne', currentCount + maxAdditional, target, opts);
+  }
+}
+
 /** True when `record` could change the verdict of `rule`. */
 export function unreadRecordAffectsRule(
   record: UnreadRecord,
@@ -107,11 +173,12 @@ export function unreadRecordAffectsRule(
   const lineage = [...unreadTypeLineage(upper)];
   if (lineage.length === 0) return true;
   const exactName = chain[0] ?? upper;
-  if (groupsCouldMatchClass(rule.applicability.groups, exactName, lineage, opts)) return true;
+  const groupedName = groupedTypeName(upper, exactName);
+  if (groupsCouldMatchClass(rule.applicability.groups, exactName, groupedName, lineage, opts)) return true;
   if (
     rule.requirement.kind === 'aggregate' &&
     rule.requirement.groupBy?.universe &&
-    groupsCouldMatchClass(rule.requirement.groupBy.universe.groups, exactName, lineage, opts, false)
+    groupsCouldMatchClass(rule.requirement.groupBy.universe.groups, exactName, groupedName, lineage, opts, false)
   ) {
     return true;
   }
@@ -125,19 +192,20 @@ export function applyUnreadRecordsToRuleResult(
   rule: InformationRule,
   opts: ValidationOpts,
 ): SpecificationResult {
-  if (result.error !== undefined) {
-    return result.notEvaluated?.length
-      ? result
-      : { ...result, notEvaluated: [{ expressId: null, reason: result.error }] };
-  }
+  // Clean files must remain 100% identical to `main`, even when `result.error` is set.
   if (unread.length === 0) return result;
 
   const byId = new Map<number | null, Set<string>>();
+  const usesParent = ruleUsesParent(rule);
+  let maxAdditional = 0;
   for (const record of unread) {
     if (!unreadRecordAffectsRule(record, rule, opts)) continue;
     let reasons = byId.get(record.expressId);
     if (!reasons) byId.set(record.expressId, reasons = new Set());
     reasons.add(record.reason);
+    maxAdditional += (!record.entityType || !isStandaloneElementClass(record.entityType) || usesParent)
+      ? Infinity
+      : unreadRecordBound(record);
   }
   if (byId.size === 0) return result;
 
@@ -145,17 +213,30 @@ export function applyUnreadRecordsToRuleResult(
     expressId,
     reason: [...reasons].join(' '),
   }));
+  if (result.error !== undefined) {
+    return result.notEvaluated?.length ? result : { ...result, notEvaluated };
+  }
+
   const cardinality = result.cardinalityResult;
   const exceededMax = cardinality?.passed === false &&
     cardinality.maxExpected !== undefined &&
     cardinality.maxExpected !== 'unbounded' &&
     result.applicableCount > cardinality.maxExpected;
-  const setsFail = (result.setResults ?? []).some((s) => !s.passed);
+  const missedMin = cardinality?.passed === false &&
+    cardinality.minExpected !== undefined &&
+    result.applicableCount < cardinality.minExpected;
+  const definiteCardinality = exceededMax || (
+    missedMin && result.applicableCount + maxAdditional < (cardinality.minExpected ?? 0)
+  );
+  const failedSets = (result.setResults ?? []).filter((s) => !s.passed);
+  const definiteAggregateSetFailure = rule.requirement.kind === 'aggregate' && failedSets.some((s) => {
+    if (s.failureReason === 'mismatch') return true;
+    if (rule.requirement.kind !== 'aggregate' || rule.requirement.fn !== 'count') return false;
+    return !countAggregateCanRecover(s.members.length, rule.requirement, maxAdditional, opts);
+  });
   const definiteFailure = rule.requirement.kind === 'aggregate'
-    ? result.entityResults.some((e) => !e.passed)
-      || exceededMax
-      || (setsFail && rule.requirement.fn === 'count' && (rule.requirement.op === 'lt' || rule.requirement.op === 'lte'))
-    : result.failedCount > 0 || setsFail || exceededMax;
+    ? result.entityResults.some((e) => !e.passed) || definiteCardinality || definiteAggregateSetFailure
+    : result.failedCount > 0 || failedSets.length > 0 || definiteCardinality;
 
   if (definiteFailure) return { ...result, notEvaluated };
   return {

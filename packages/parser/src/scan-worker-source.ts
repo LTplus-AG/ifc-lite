@@ -55,6 +55,8 @@ ${WORKER_LEXING}
   var oversizedRecords = [];
   // 0 or 1, never a count: see malformedRecordCount in tokenizer.ts.
   var malformedRecords = 0;
+  var malformedRecordList = [];
+  var malformedHasUnknown = false;
   // Read by the post-loop check. Argued in tokenizer.ts's scanEntitiesFast.
   var stopped = false;
   var declOpen = false;
@@ -120,7 +122,7 @@ ${WORKER_LEXING}
         else if (c2 === 0x0A) { line++; pos++; }
         else break;
       }
-      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; break; } }
+      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; malformedHasUnknown = true; break; } }
 
       // Check for '='. A mismatch with buffer left is not a truncation, so it
       // clears declOpen; tokenizer.ts says why.
@@ -161,7 +163,7 @@ ${WORKER_LEXING}
         else if (c3 === 0x0A) { line++; pos++; }
         else break;
       }
-      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; break; } }
+      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; malformedHasUnknown = true; break; } }
 
       // Read type name. Must start with a letter of either case (#4713); a
       // bad start byte with buffer left clears declOpen for the same reason
@@ -212,7 +214,7 @@ ${WORKER_LEXING}
         else if (c5 === 0x0A) { line++; pos++; }
         else break;
       }
-      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; break; } }
+      if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; malformedHasUnknown = true; break; } }
 
       // Check for '('. Same EOF-vs-mismatch split as '=' and the type name.
       if (pos >= len) continue;
@@ -293,7 +295,7 @@ ${WORKER_LEXING}
       // tokenizer.ts's scanEntitiesFast, which says where the scan resumes.
       if (!foundTerminator) {
         stopped = true;
-        if (quoteEnd === 0) { pos = resyncAtRecordStartAt(pos + 1); continue; }
+        if (quoteEnd === 0) { malformedHasUnknown = true; pos = resyncAtRecordStartAt(pos + 1); continue; }
         if (recordClose === -3) {
           var savedRecLine = line;
           recordClose = findEntityLengthAt(parenPos, startOffset);
@@ -301,15 +303,16 @@ ${WORKER_LEXING}
           if (recordClose > 0) recordClose += startOffset;
         }
         if (recordClose > 0) {
+          malformedRecordList.push({ expressId: expressId, entityType: typeName });
           pos = recordClose;
           line = startLine;
           for (var q = startOffset; q < pos; q++) if (buf[q] === 0x0A) line++;
         } else if (recordClose === -1) {
-          // No ')' before the next '=' (or EOF), bytes after readable:
-          // re-hunt from past this record's '#'.
+          malformedHasUnknown = true;
           pos = startOffset + 1;
           line = startLine;
         } else {
+          malformedHasUnknown = true;
           pos = len; // Nothing to resume from (#3695).
         }
       }
@@ -320,7 +323,7 @@ ${WORKER_LEXING}
       // A HEADER string; step-header-quotes.ts says how it is read. One that
       // never closes ran to EOF.
       pos = skipHeaderQuoteAt(pos);
-      if (pos < 0) { stopped = true; break; }
+      if (pos < 0) { stopped = true; malformedHasUnknown = true; break; }
     } else if (opensCommentAt(pos)) {
       // Skip a comment BETWEEN records: a commented-out record passes every check above.
       var cp = skipCommentAt(pos);
@@ -328,6 +331,7 @@ ${WORKER_LEXING}
         // Unterminated: everything to EOF is commented out.
         pos = len;
         stopped = true;
+        malformedHasUnknown = true;
         break;
       }
       pos = cp;
@@ -337,6 +341,7 @@ ${WORKER_LEXING}
   }
 
   // ONE post-loop check, as in tokenizer.ts's scanEntitiesFast.
+  if (declOpen) { malformedHasUnknown = true; }
   if (stopped || declOpen) { malformedRecords = 1; }
 
   // Trim arrays once, reuse for both message and transfer list
@@ -355,6 +360,8 @@ ${WORKER_LEXING}
     oversizedIds: oversizedIds,
     oversizedRecords: oversizedRecords,
     malformedRecords: malformedRecords,
+    malformedRecordList: malformedRecordList,
+    malformedHasUnknown: malformedHasUnknown,
   }, [
     trimmedIds.buffer,
     trimmedOffsets.buffer,

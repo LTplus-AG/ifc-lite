@@ -33,13 +33,20 @@ export function createGeorefBackendMethods(deps: GeorefBackendDeps): Georeferenc
     writeSite: (input, m) => { assert(m); return session.writeSite(input); },
     async check(options, m) {
       assert(m);
-      assertParsedEntities(deps.store, 'check');
+      // `checkGeoreferencing` already validates `store` via `assertParsedEntities`.
       if (!deps.hasPendingChanges()) return checkGeoreferencing(deps.store, options);
+      assertParsedEntities(deps.store, 'check');
       const { store } = await parseModel(new TextEncoder().encode(deps.exportIfc()), { disableWorkerScan: true });
       const report = await checkGeoreferencing(store, options, true);
       const baseNotEvaluated = getModelNotEvaluated(deps.store);
       if (baseNotEvaluated.length === 0) return report;
-      const merged = [...baseNotEvaluated, ...(report.notEvaluated ?? [])];
+      const seen = new Set<string>();
+      const merged = [...baseNotEvaluated, ...(report.notEvaluated ?? [])].filter((entry) => {
+        const key = `${entry.expressId ?? 'null'}\0${entry.reason}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
       return { ...report, notEvaluated: merged };
     },
     fix: (plan, m) => {

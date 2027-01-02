@@ -7,7 +7,14 @@ import type { IDSFacet, IDSSpecification, IFCDataAccessor, IDSSpecificationResul
 import { formatConstraint } from '../constraints/index.js';
 import { unverifiableBounds } from '../facets/unverifiable-bounds.js';
 import { facetPasses } from '../facets/index.js';
-import { unreadRecordAffectsIdsSpec } from './unread-relevance.js';
+import { isStandaloneElementClass, unreadRecordAffectsIdsSpec } from './unread-relevance.js';
+
+function unreadRecordBound(record: UnreadRecord): number {
+  if (record.unbounded) return Infinity;
+  if (typeof record.count === 'number' && Number.isFinite(record.count) && record.count >= 0) return record.count;
+  if (record.entityType === null && record.expressId === null) return Infinity;
+  return 1;
+}
 
 type Gap = NonNullable<IDSSpecificationResult['notEvaluated']>[number];
 
@@ -44,6 +51,7 @@ export class EvaluationGaps {
   private readonly source?: SourceEvidence;
   private uncertainCandidates = 0;
   private hasUnreadGap = false;
+  private unreadCandidateBound = 0;
   definiteFailure = false;
 
   constructor(private readonly accessor: IFCDataAccessor) {
@@ -87,10 +95,18 @@ export class EvaluationGaps {
   applyUnreadRecords(spec: IDSSpecification): void {
     const unread = this.source?.unreadRecords;
     if (!unread?.length) return;
+    const schemaVersion = this.accessor.getSchemaVersion?.();
+    const hasPartOfApplicability = spec.applicability.facets.some((facet) => facet.type === 'partOf');
     for (const rec of unread) {
-      if (unreadRecordAffectsIdsSpec(rec, spec)) {
+      if (unreadRecordAffectsIdsSpec(rec, spec, schemaVersion)) {
         this.record({ expressId: rec.expressId, reason: rec.reason });
         this.hasUnreadGap = true;
+        // Auxiliary/unknown records or transitive partOf links can make an
+        // arbitrary number of existing entities match applicability.
+        const bound = !rec.entityType || !isStandaloneElementClass(rec.entityType) || hasPartOfApplicability
+          ? Infinity
+          : unreadRecordBound(rec);
+        this.unreadCandidateBound += bound;
       }
     }
   }
@@ -114,9 +130,10 @@ export class EvaluationGaps {
       for (const reason of reasons) notEvaluated.push({ expressId, reason });
     }
     const cardinality = result.cardinalityResult;
-    // A lower bound may still be satisfied by unknown candidates or unread
-    // records. An exceeded upper bound is already proven because unread
-    // records can only increase counts.
+    // A lower bound may still be satisfied only if unknown candidates plus the
+    // bounded/unbounded unread candidates can reach `minExpected`. An exceeded
+    // upper bound is always proven because unread records can only add matches.
+    const maxAdditional = this.uncertainCandidates + this.unreadCandidateBound;
     const exceededMax = cardinality?.passed === false &&
       cardinality.maxExpected !== undefined &&
       cardinality.maxExpected !== 'unbounded' &&
@@ -125,7 +142,7 @@ export class EvaluationGaps {
       result.applicableCount < (cardinality.minExpected ?? 0);
     const definiteCardinality = cardinality?.passed === false && (
       exceededMax ||
-      (!this.hasUnreadGap && missedMin && result.applicableCount + this.uncertainCandidates < (cardinality.minExpected ?? 0)) ||
+      (missedMin && result.applicableCount + maxAdditional < (cardinality.minExpected ?? 0)) ||
       (!exceededMax && !missedMin)
     );
     const failed = this.definiteFailure || definiteCardinality;

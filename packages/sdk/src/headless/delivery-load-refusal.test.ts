@@ -41,6 +41,9 @@ describe('loadModelForDelivery refuses an unreadable DATA section', () => {
     expect(await load(png)).toEqual({ path: 'm.ifc', error: 'is not a valid IFC/STEP file' });
     const pdf = new TextEncoder().encode('%PDF-1.7\n%\x00\x00\n');
     expect(await load(pdf)).toEqual({ path: 'm.ifc', error: 'is not a valid IFC/STEP file' });
+    // Binary metadata containing `ISO-10303-21` + NUL byte must still be rejected as non-STEP (anchored start)
+    const pngWithStepTag = new TextEncoder().encode('\x89PNG\r\n\x1a\ntEXtISO-10303-21;\x00\x00');
+    expect(await load(pngWithStepTag)).toEqual({ path: 'm.ifc', error: 'is not a valid IFC/STEP file' });
     const ambiguousStep = withData("#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n/*\0*/\n");
     expect(await load(ambiguousStep)).toMatchObject({ path: 'm.ifc', error: expect.stringMatching(/could not be checked.*(?:zero byte|NUL)/i) });
   });

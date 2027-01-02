@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EntityNode } from '@ifc-lite/query';
-import { assertParsedEntities, expandTypes, getInheritanceChainAcrossSchemas, getModelNotEvaluated, IfcInputError, structuralConsistencyReport, type IfcDataStore, type StructuralLine, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
+import { assertParsedEntities, expandTypes, getInheritanceChainAcrossSchemas, getModelNotEvaluated, IfcInputError, structuralConsistencyReport, type IfcDataStore, type NotEvaluatedEntry, type StructuralLine, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
 import { resolvedTypeName } from '@ifc-lite/data';
 import { collectDanglingReferences } from './validate-references.js';
 
@@ -21,6 +21,8 @@ export interface ValidationIssue {
   target?: number;
   /** GlobalId of `target`, when it exists. */
   targetGlobalId?: string;
+  /** Structured Q412 `notEvaluated` entry(ies) preserved on `records-not-read` issues. */
+  notEvaluated?: ReadonlyArray<NotEvaluatedEntry>;
 }
 
 /**
@@ -126,7 +128,13 @@ export function validationIssuesWith(
 
   const issues: ValidationIssue[] = [];
   for (const entry of getModelNotEvaluated(store)) {
-    issues.push({ severity: 'error', rule: 'records-not-read', message: entry.reason });
+    issues.push({
+      severity: 'error',
+      rule: 'records-not-read',
+      message: entry.reason,
+      ...(entry.expressId !== null ? { entityId: entry.expressId } : {}),
+      notEvaluated: [entry],
+    });
   }
 
   // 1. Check required spatial entities

@@ -158,14 +158,17 @@ function partOfFacetTargetsLineage(facet: IDSFacet, lineage: ReadonlySet<string>
 export function unreadRecordAffectsIdsSpec(
   record: UnreadRecord,
   spec: IDSSpecification,
+  schemaVersion?: string,
 ): boolean {
   if (!record.entityType) return true;
   if (!isStandaloneElementClass(record.entityType)) return true;
 
   const baseLineage = unreadTypeLineage(record.entityType);
   const lineage = new Set<string>(baseLineage);
-  for (const cls of baseLineage) {
-    for (const row of rowsForOccurrence(cls)) {
+  // Mirror `entity-facet.ts`: IFC2X3 occurrence-type aliases apply ONLY to
+  // IFC2X3 models and ONLY to the record's actual occurrence class, not ancestors.
+  if ((schemaVersion ?? '').toUpperCase() === 'IFC2X3') {
+    for (const row of rowsForOccurrence(record.entityType.toUpperCase())) {
       lineage.add(row.alias);
     }
   }

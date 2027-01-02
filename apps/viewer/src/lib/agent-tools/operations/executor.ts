@@ -4,6 +4,7 @@
 
 import { IfcInputError } from '@ifc-lite/parser';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
+import { RefusalError } from '@/lib/refusal';
 import { isAbortError } from '@/lib/runs/abort';
 import { useViewerStore } from '@/store';
 import { ResultDelivery } from '../delivery';
@@ -79,7 +80,7 @@ function withoutReason(details: Record<string, unknown> | undefined) {
 }
 function operationFailure(error: unknown, operationId: string): ToolExecutionError {
   if (isAbortError(error)) return cancelledDispatch();
-  if (error instanceof IfcInputError) {
+  if (error instanceof IfcInputError || (error instanceof RefusalError && error.refusal.message?.labelKey === 'captureValidationRefusal.validation.modelInput')) {
     return new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: error.message });
   }
   if (error instanceof ToolExecutionError) {

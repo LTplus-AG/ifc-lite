@@ -222,19 +222,25 @@ export function inspectStepEnvelopeSource(source: Uint8Array | StepEnvelopeSourc
   if (source instanceof Uint8Array) return inspectStepEnvelope(source);
   const size = source.byteLength;
   if (source.isResident === true && typeof source.slice === 'function' && typeof size === 'number' && size > 0) {
-    return inspectStepEnvelope(source.slice(0, size));
+    const raw = source.slice(0, size);
+    if (raw.byteLength < size) return { data: false, footer: false, dataContent: false };
+    return inspectStepEnvelope(raw);
   }
   if (typeof source.slice !== 'function' && typeof source.decodeUtf8 !== 'function') return undefined;
   const total = size ?? Infinity;
   if (total <= 0) return undefined;
 
   const encoder = new TextEncoder();
+  let shortRead = false;
   const readBlocks = function* (): Generator<Uint8Array> {
     for (let start = 0; start < total;) {
       const end = Math.min(start + STREAM_BLOCK_BYTES, total);
       if (end <= start) return;
       const bytes = source.slice ? source.slice(start, end) : encoder.encode(source.decodeUtf8!(start, end));
-      if (!bytes.length) return;
+      if (!bytes.length) {
+        if (Number.isFinite(total)) shortRead = true;
+        return;
+      }
       yield bytes;
       start += source.slice ? bytes.length : end - start;
     }
@@ -246,6 +252,7 @@ export function inspectStepEnvelopeSource(source: Uint8Array | StepEnvelopeSourc
   let reachedEof = false;
   let nextCheckAt = STREAM_BLOCK_BYTES;
   let headerState: 'clean' | 'damaged' | 'open' = 'open';
+  let dataOffset = -1;
   let headBuf: Uint8Array | undefined;
 
   while (headBytes < HEADER_WINDOW_BYTES) {
@@ -258,27 +265,33 @@ export function inspectStepEnvelopeSource(source: Uint8Array | StepEnvelopeSourc
     headBytes += step.value.length;
     if (headBytes >= nextCheckAt || headBytes >= HEADER_WINDOW_BYTES) {
       headBuf = concatChunks(headChunks, headBytes);
-      headerState = readHeader(headBuf);
-      if (headerState !== 'open') break;
+      if (headerState !== 'damaged') headerState = readHeader(headBuf);
+      if (headerState === 'clean') break;
+      if (headerState === 'damaged') {
+        dataOffset = findDamagedHeaderDataOffset(headBuf);
+        if (dataOffset >= 0) break;
+      }
       nextCheckAt += STREAM_BLOCK_BYTES;
     }
   }
 
+  if (shortRead) return { data: false, footer: false, dataContent: false };
   if (headBytes === 0) return undefined;
-  if (!headBuf) {
+  if (!headBuf || headBuf.length !== headBytes) {
     headBuf = concatChunks(headChunks, headBytes);
-    headerState = readHeader(headBuf);
+    if (headerState !== 'damaged') headerState = readHeader(headBuf);
   }
 
   if (headerState === 'damaged') {
     if (reachedEof) return inspectStepEnvelope(headBuf);
-    const dataOffset = findDamagedHeaderDataOffset(headBuf);
+    if (dataOffset < 0) dataOffset = findDamagedHeaderDataOffset(headBuf);
     if (dataOffset >= 0) {
       const tail = function* () {
         if (dataOffset < headBuf.length) yield headBuf.subarray(dataOffset);
         yield* iter;
       };
-      return inspectStepEnvelopeChunks(tail(), { headerEnded: true, data: true, inData: true });
+      const env = inspectStepEnvelopeChunks(tail(), { headerEnded: true, data: true, inData: true });
+      return shortRead ? { ...env, footer: false } : env;
     }
   }
 
@@ -286,5 +299,6 @@ export function inspectStepEnvelopeSource(source: Uint8Array | StepEnvelopeSourc
     for (const chunk of headChunks) yield chunk;
     if (!reachedEof) yield* iter;
   };
-  return inspectStepEnvelopeChunks(all());
+  const env = inspectStepEnvelopeChunks(all());
+  return shortRead ? { ...env, footer: false } : env;
 }

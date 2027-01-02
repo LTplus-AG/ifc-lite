@@ -178,6 +178,7 @@ export const idsNodes: FlowNodeDef[] = [
         throw error;
       }
       const rows = failureRows(report);
+      // Report failing element count when per-entity failures exist; otherwise fall back to failed specification count (e.g. cardinality or notEvaluated specifications with 0 failing entity rows).
       const failed = rows.length > 0 ? rows.length : report.summary.failedSpecifications;
       ctx.log('info', `${report.summary.failedSpecifications}/${report.summary.totalSpecifications} specification(s) failed, ${rows.length} failing element(s)`);
       return { failures: { columns: FAILURE_COLUMNS, rows, key: 'globalId' } satisfies Table, report, failed };

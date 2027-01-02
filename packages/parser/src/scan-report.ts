@@ -4,6 +4,7 @@
 
 import { MAX_EXPRESS_ID } from './express-id.js';
 import type { EntityScanPath } from './entity-scanner.js';
+import type { IfcSourceBytes } from './source-bytes-contract.js';
 import { readHeader } from './step-header-quotes.js';
 
 export type ScanCompleteness = 'complete' | 'incomplete' | 'unknown';
@@ -88,9 +89,42 @@ export function reportScanDiagnostics(scanPath: EntityScanPath, oversizedIdCount
 
 }
 
-/** Say that a TypeScript scan read a damaged header by its lenient rule (step-header-quotes.ts). */
+/** Say that a scan read a damaged header by its lenient rule (step-header-quotes.ts). */
 export function reportDamagedHeader(bytes: Uint8Array, onDiagnostic?: (message: string) => void): boolean {
   if (readHeader(bytes) !== 'damaged') return false;
+  const message = 'scan: the file header is damaged (an apostrophe that is not doubled, or a closing quote or ' +
+    'parenthesis missing); where it ends was estimated, so entities may be missing';
+  console.warn(`[IfcParser] ${message}`);
+  onDiagnostic?.(message);
+  return true;
+}
+
+const DAMAGED_HEADER_CHUNK = 64 * 1024;
+const DAMAGED_HEADER_LIMIT = 1 << 20;
+
+/** Detect and report a damaged STEP header on both resident buffers and compressed/blocked sources. */
+export function detectDamagedHeader(
+  source: Uint8Array | IfcSourceBytes,
+  onDiagnostic?: (message: string) => void,
+): boolean {
+  if (source instanceof Uint8Array) return reportDamagedHeader(source, onDiagnostic);
+  const maxBytes = Math.min(source.byteLength, DAMAGED_HEADER_LIMIT);
+  if (maxBytes <= 0) return false;
+  let read = Math.min(maxBytes, DAMAGED_HEADER_CHUNK);
+  let buf = source.slice(0, read);
+  let status = readHeader(buf, read < source.byteLength);
+  while (status === 'open' && read < maxBytes) {
+    const nextEnd = Math.min(maxBytes, read + DAMAGED_HEADER_CHUNK);
+    const chunk = source.slice(read, nextEnd);
+    if (chunk.length === 0) break;
+    const grown = new Uint8Array(buf.length + chunk.length);
+    grown.set(buf, 0);
+    grown.set(chunk, buf.length);
+    buf = grown;
+    read = buf.length;
+    status = readHeader(buf, read < source.byteLength);
+  }
+  if (status !== 'damaged') return false;
   const message = 'scan: the file header is damaged (an apostrophe that is not doubled, or a closing quote or ' +
     'parenthesis missing); where it ends was estimated, so entities may be missing';
   console.warn(`[IfcParser] ${message}`);

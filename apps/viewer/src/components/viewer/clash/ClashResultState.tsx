@@ -50,6 +50,9 @@ export function ClashResultState({
       />
     );
   }
+  const unreadDetails = notEvaluated && notEvaluated.length > 0
+    ? [t('idsPanel.status.couldNotCheck') + ': ' + notEvaluated.map((entry) => entry.reason).join(' ')]
+    : [];
   if (coverage === 'no-match') {
     return multiRule ? (
       <ResultState
@@ -58,13 +61,17 @@ export function ClashResultState({
         details={[
           t('clashPanel.matrixNoMatch.description', { count: ruleCount }),
           t('clashPanel.matrixNoMatch.emptyRules', { names: emptyRuleNames.join(', ') }),
+          ...unreadDetails,
         ]}
       />
     ) : (
       <ResultState
         kind="no-population"
         title={t('clashPanel.selectorNoMatch.title')}
-        details={[t('clashPanel.selectorNoMatch.description', { reasons: emptySelectorDescriptions.join(', ') })]}
+        details={[
+          t('clashPanel.selectorNoMatch.description', { reasons: emptySelectorDescriptions.join(', ') }),
+          ...unreadDetails,
+        ]}
       />
     );
   }

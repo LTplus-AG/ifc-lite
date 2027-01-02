@@ -7,6 +7,7 @@ import {
   assertParsedEntities,
   compressSource,
   compressSourceInPlace,
+  contiguousSourceBytes,
   EMPTY_SOURCE_BYTES,
   IfcInputError,
   IfcParser,
@@ -21,7 +22,8 @@ it('hard-refuses whole-file ambiguity and preserves structured unread records ge
     ['text', '/*\0*/', true, []],
     ['repeated-id', wall, false, [{ expressId: 1, entityType: 'IFCWALL' }]],
     ['oversized-id', '#999999999999=IFCDOOR(\'0000000000000000000002\',$,\'Door\',$,$,$,$,$,$);', false, [{ expressId: 999999999999, entityType: 'IFCDOOR' }]],
-    ['malformed', "#2=IFCDOOR('0000000000000000000002',$,'Door',$,$,$,$,$,$)\n", false, [{ expressId: null, entityType: null }]],
+    ['malformed-recovered', "#2=IFCDOOR('0000000000000000000002',$,'Door',$,$,$,$,$,$)\n", false, [{ expressId: 2, entityType: 'IFCDOOR' }]],
+    ['malformed-unbalanced', "#2=IFCA(2 #3=IFCSITE('0Site0000000000000002',$,'S',$,$,$,$,$,$,$,$,$,$,$););\n", false, [{ expressId: null, entityType: null }]],
   ] as const;
 
   for (const [, extra, hardRefuse, expectedUnread] of cases) {
@@ -252,4 +254,55 @@ it('inspects compressed and chunked STEP sources without whole-file materializat
     `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('it's broken'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${damagedPayload}`,
   );
   expect(() => assertParsedEntities({ entityCount: 1, source: chunkedSource(damagedTruncated, 4096), sourceKind: 'step' }, 'check')).toThrow(/NOT EVALUATED.*truncated/);
+
+  // Damaged header with unescaped apostrophe followed by >256 KiB header comment before DATA; must still recover across blocks.
+  const longHeaderComment = `/* ${'x'.repeat(270 * 1024)} */\n`;
+  const longDamagedHeader = new TextEncoder().encode(
+    `ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's.ifc','2027-01-01T00:00:00',(''),(''),'','','');\n${longHeaderComment}FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${wall}\nENDSEC;\nEND-ISO-10303-21;\n`,
+  );
+  const longDamagedStore = await new IfcParser().parseColumnar(longDamagedHeader.buffer as ArrayBuffer, { disableWorkerScan: true });
+  compressSourceInPlace(longDamagedStore.source, compressSource(longDamagedHeader, 16 * 1024));
+  expect(longDamagedStore.source.isResident).toBe(false);
+  expect(() => assertParsedEntities(longDamagedStore, 'check')).not.toThrow();
+
+  // Zero-progress short read before declared byteLength must fail closed as truncated instead of returning undefined.
+  const shortReadSource = {
+    byteLength: bytes.byteLength,
+    isResident: false,
+    slice: () => new Uint8Array(0),
+  };
+  expect(() => assertParsedEntities({ entityCount: 1, source: shortReadSource, sourceKind: 'step' }, 'check')).toThrow(/NOT EVALUATED.*truncated/);
+
+  // Damaged header detection runs consistently across WASM and compressed pre-scanned paths too.
+  const damagedMini = new TextEncoder().encode(
+    `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('it's broken'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${wall}\nENDSEC;\nEND-ISO-10303-21;\n`,
+  );
+  const wallOffset = damagedMini.indexOf(0x23);
+  const wasmRefs = Object.assign(
+    [{ expressId: 1, type: 'IFCWALL', byteOffset: wallOffset, byteLength: wall.length, lineNumber: 6 }],
+    { oversizedIdCount: 0, malformedRecordCount: 0 },
+  );
+  const wasmDamagedStore = await new IfcParser().parseColumnar(damagedMini.buffer as ArrayBuffer, {
+    disableWorkerScan: true,
+    wasmApi: { scanEntitiesFastBytes: () => wasmRefs },
+  });
+  expect(wasmDamagedStore.unreadRecords).toEqual([
+    expect.objectContaining({ expressId: null, entityType: null, reason: expect.stringMatching(/header is damaged/i) }),
+  ]);
+  const preScannedCompressed = contiguousSourceBytes(damagedMini);
+  compressSourceInPlace(preScannedCompressed, compressSource(damagedMini, 64));
+  expect(preScannedCompressed.isResident).toBe(false);
+  const preScanDamagedStore = await new IfcParser().parseColumnar(preScannedCompressed, {
+    disableWorkerScan: true,
+    preScannedEntityIndex: {
+      ids: new Uint32Array([1]),
+      starts: new Uint32Array([wallOffset]),
+      lengths: new Uint32Array([wall.length]),
+      oversizedIdCount: 0,
+      malformedRecordCount: 0,
+    },
+  });
+  expect(preScanDamagedStore.unreadRecords).toEqual([
+    expect.objectContaining({ expressId: null, entityType: null, reason: expect.stringMatching(/header is damaged/i) }),
+  ]);
 });

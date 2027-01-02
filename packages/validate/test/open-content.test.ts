@@ -88,4 +88,58 @@ describe('a file with characters that the checks do not support yet', () => {
     expect(report.schema).toBe('unsupported');
     expect(report.notEvaluated).toEqual([]);
   });
+
+  it('applies the full Q411 gate across validateDataStore and Model.fromDataStore while keeping scanWarnings gentle', async () => {
+    const schema = await loadSchema('IFC4');
+    const clean = file('');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(clean).buffer as ArrayBuffer, { disableWorkerScan: true });
+
+    // 1. Dropped retained STEP source bytes on a non-empty store
+    const droppedSourceStore = {
+      ...store,
+      source: { byteLength: 0, decodeUtf8: () => '' },
+    };
+    for (const report of [await validateDataStore(droppedSourceStore), validateModel(Model.fromDataStore(droppedSourceStore, schema), { categories: [] })]) {
+      expect(report.valid).toBe(false);
+      expect(report.findings).toEqual([]);
+      expect(report.notEvaluated).toEqual([
+        expect.objectContaining({ scope: 'schema', owner: 'file', label: 'content', reason: expect.stringMatching(/no retained STEP source/i) }),
+      ]);
+    }
+
+    // 2. Missing DATA section
+    const noDataText = "ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('x.ifc','2026-01-01T00:00:00',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;END-ISO-10303-21;\n";
+    const noDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(noDataText).buffer as ArrayBuffer, { disableWorkerScan: true });
+    for (const report of [await validateDataStore(noDataStore), validateModel(Model.fromDataStore(noDataStore, schema), { categories: [] })]) {
+      expect(report.valid).toBe(false);
+      expect(report.findings).toEqual([]);
+      expect(report.notEvaluated).toEqual([
+        expect.objectContaining({ scope: 'schema', owner: 'file', label: 'content', reason: expect.stringMatching(/no DATA section/i) }),
+      ]);
+    }
+
+    // 3. Truncated STEP envelope (missing END-ISO-10303-21;) — even with categories: []
+    const truncatedText = clean.replace('END-ISO-10303-21;', '');
+    const truncatedStore = await new IfcParser().parseColumnar(new TextEncoder().encode(truncatedText).buffer as ArrayBuffer, { disableWorkerScan: true });
+    for (const report of [
+      await validateDataStore(truncatedStore, { categories: [] }),
+      validateModel(Model.fromDataStore(truncatedStore, schema), { categories: [] }),
+    ]) {
+      expect(report.valid).toBe(false);
+      expect(report.notEvaluated).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ scope: 'schema', owner: 'file', label: 'content', reason: expect.stringMatching(/truncated/i) }),
+        ]),
+      );
+    }
+
+    // 4. Partial-read scanWarnings (e.g. oversized expressId) stay gentle and still evaluate the readable model
+    const partialStore = await new IfcParser().parseColumnar(
+      new TextEncoder().encode(file('#999999999999=IFCDIRECTION((1.,0.,0.));')).buffer as ArrayBuffer,
+      { disableWorkerScan: true },
+    );
+    const partialReport = await validateDataStore(partialStore);
+    expect(partialReport.stats.instances).toBeGreaterThan(0);
+    expect(partialReport.notEvaluated.some(n => n.owner === 'file' && n.label === 'content')).toBe(false);
+  });
 });

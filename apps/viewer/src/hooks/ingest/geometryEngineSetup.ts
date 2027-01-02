@@ -40,14 +40,14 @@ export interface GeometryEngineContext {
 /** `null` when the load went stale during engine init. */
 export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
   const {
-    targetKind, fileSizeMB, loadedBufferByteLength, trace, isStale, isCurrent, geometryKernel, streamingFileOoc, loadTessellationTier, skipSmallCutsAtLoad, mergeLayersAtLoad,
+    targetKind, loadedBufferByteLength, trace, isStale, isCurrent, geometryKernel, streamingFileOoc, loadTessellationTier, skipSmallCutsAtLoad, mergeLayersAtLoad,
     compactSizeForLoad, onDisposer, setStage,
   } = ctx;
   // Initialize geometry processor first (WASM init is fast if already loaded)
   // Reuses the merge-layers snapshot taken above for the cache key so the
   // key and the WASM tessellation always agree (issues #540, #1107).
   let globalPlanArmed = false; // the pool armed the global instance plan for this load (exact kernel)
-  const geometryProcessor = new GeometryProcessor({
+  const processorOptions = {
     // Auto-low vertex density for heavy models (or `?geomTier=` override);
     // `undefined` keeps the engine default (medium, full-density curves).
     // Must match the tier folded into `cacheKey` above so the cached bytes
@@ -72,15 +72,17 @@ export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
     // go.
     enableInstancing: true, deferMainThreadInit: true,
     gpuParametricClassMask: getGlobalRenderer()?.isGpuTessellationEnabled() === false ? undefined : getGpuTessellationAdmission() || undefined,
-  }); configureGlobalInstancing(geometryProcessor, { recordArm: targetKind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
+  };
+  const geometryProcessor = new GeometryProcessor(processorOptions);
+  configureGlobalInstancing(geometryProcessor, { recordArm: targetKind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
   // Armed BEFORE init() so an engine-init failure still frees whatever the
   // partially-initialised bridge allocated (dispose() is a no-op when it
   // allocated nothing).
   const geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); onDisposer(geometryHandle); configureOutOfCore(geometryProcessor, { primary: targetKind === 'primary', isCurrent }); // out-of-core, for this load's pool only
   if (streamingFileOoc) { geometryProcessor.outOfCore = true; geometryProcessor.globalInstancing = false; } // a streamed load read no whole file: keep the arm it streamed under
   setStage('engine-init');
-  // Preserve the File-based prewarm threshold. Charge private copies for the unwrapped source.
-  const willUseWorkerPool = geometryKernel.kind === 'exact' && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024)
+  // Match processAdaptive: an IFCZIP archive and its unwrapped STEP can cross the threshold in either direction.
+  const willUseWorkerPool = geometryKernel.kind === 'exact' && loadedBufferByteLength >= ADAPTIVE_SYNC_THRESHOLD_BYTES
     && canRunWorkerPool(loadedBufferByteLength);
   // Fetch load-only parser code beside the engine. A failed chunk load
   // still leaves the main-thread parser available for this request.

@@ -5,6 +5,7 @@
 import { collectTransferableBuffers, postWorkerMessage } from './worker-post.js';
 import { publishPrepassFingerprint, runPrepassWithFingerprint } from './prepass-source-fingerprint.js';
 import { canReuseWorkerSource, type BytePrepassApi, type SourcePrepassApi, type FinalizeStyleArgs } from './worker-prepass-source.js';
+import { checkEmptyGeometryInput } from './empty-geometry-input.js';
 import { largeFilePrepassError } from './huge-file-error.js';
 import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { isColumnLengthRefusal } from './wasm-column-refusal.js';
@@ -109,6 +110,8 @@ export class WorkerPrepass {
     let emitted = false;
     const onEvent = (event: unknown) => {
       emitted = true;
+      const result = event as { type?: string; totalJobs?: number };
+      if (result.type === 'complete' && result.totalJobs === 0) checkEmptyGeometryInput(viewSharedBytes(sharedBuffer));
       annotatePrepassComplete(ifcApi, event);
       publishPrepassFingerprint(sourceFingerprint, sharedBuffer.byteLength, event);
       postPrepassEvent(event);

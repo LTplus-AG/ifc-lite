@@ -236,6 +236,7 @@ export const miscPanelsBEn = {
   },
   "loadReportPanel.unreadableLength": "The length unit in \"{name}\" cannot be read. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
   "loadReportPanel.invalidLengthFactor": "The length conversion factor in \"{name}\" is invalid. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
+  "loadReportPanel.partialLength": "One or more projects in \"{name}\" have an unusable length unit. Any shapes in those projects are omitted. Other projects can still be displayed.",
   "loadReportPanel.refusedLength": "\"{name}\" has an unusable length unit. The unit cannot be read or its conversion factor is invalid. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
   "loadReportPanel.unreadableProjectLength": "The length unit for project #{id} in \"{name}\" cannot be read. Check dimensions before using this model.",
   // #14566: {units} lists each unit once, {drawn} is the one the 3D view uses. An unreadable first unit names none.

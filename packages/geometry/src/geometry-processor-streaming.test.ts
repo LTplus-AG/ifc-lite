@@ -9,6 +9,8 @@ const wasmMocks = vi.hoisted(() => {
   const processGeometryBatch = vi.fn();
 
   class MockIfcAPI {
+    free = vi.fn();
+    setMergeLayers = vi.fn();
     buildPrePassOnce(data: Uint8Array) {
       return buildPrePassOnce(data);
     }
@@ -211,10 +213,30 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
 
   // #7678: the pre-pass wire sends `unitRefused: true` (unitScale NaN) for an
   // unusable length unit. The stream must say so, not complete empty and silent.
+  it('keeps the zero-job refusal on the stream but not the small adaptive path (#7678, #16104)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array(), totalJobs: 0, unitScale: NaN, unitRefused: true,
+      rtcOffset: new Float64Array(3), needsShift: false,
+    });
+    const processor = new GeometryProcessor();
+    const input = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCPROJECT();ENDSEC;END-ISO-10303-21;');
+    try {
+      const streamed = [];
+      for await (const event of processor.processStreaming(input)) streamed.push(event.type);
+      expect(streamed).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
+
+      const adaptive = [];
+      for await (const event of processor.processAdaptive(input)) adaptive.push(event.type);
+      expect(adaptive).toEqual(['start', 'model-open', 'batch', 'complete']);
+    } finally {
+      processor.dispose();
+    }
+  });
+
   it('announces a refused length unit instead of completing empty and silent', async () => {
     wasmMocks.buildPrePassOnce.mockReturnValue({
-      jobs: new Uint32Array(),
-      totalJobs: 0,
+      jobs: Uint32Array.of(1, 0, 1),
+      totalJobs: 1,
       unitScale: Number.NaN,
       unitRefused: true,
       rtcOffset: new Float64Array(3),
@@ -225,6 +247,7 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
       styleIds: new Uint32Array(),
       styleColors: new Uint8Array(),
     });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const events: Array<{ type: string }> = [];
     for await (const event of new GeometryProcessor().processStreaming(new Uint8Array([65]))) {
       events.push(event as { type: string });
@@ -232,6 +255,101 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     expect(events.map((event) => event.type)).toEqual([
       'start', 'model-open', 'rtcOffset', 'unitRefused', 'complete',
     ]);
+    expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*no geometry/i)]);
+    warn.mockRestore();
+  });
+
+  it('reports a total refusal identically above and below the adaptive threshold (#16104)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: Uint32Array.of(1, 0, 1), totalJobs: 1, unitScale: NaN, unitRefused: true, buildingRotation: 0.75,
+      rtcOffset: new Float64Array(3), needsShift: false,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const processor = new GeometryProcessor();
+    const input = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCPROJECT();ENDSEC;END-ISO-10303-21;');
+    try {
+      const frames = [];
+      for (const sizeThreshold of [1024, 0]) {
+        const events = [];
+        for await (const event of processor.processAdaptive(input, { sizeThreshold })) {
+          events.push(event.type);
+          if (event.type === 'unitRefused') expect(event.partial).toBeUndefined();
+          if (event.type === 'complete') frames.push(event.coordinateInfo);
+        }
+        expect(events).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
+      }
+      expect(frames[0]).toMatchObject({ buildingRotation: 0.75 });
+      expect(frames[1]).toEqual(frames[0]);
+      expect((await processor.process(input)).meshes).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(3);
+    } finally {
+      processor.dispose();
+      warn.mockRestore();
+    }
+  });
+
+  it('preserves buildingRotation across adaptive thresholds when a partial refusal leaves zero meshes (#16104)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: Uint32Array.of(20, 0, 1), totalJobs: 1, unitScale: 1, unitRefused: false, buildingRotation: 0.75,
+      projectUnits: {
+        jobIds: Uint32Array.of(20),
+        jobClasses: Uint32Array.of(1),
+        lengthScales: Float64Array.of(1.0, Number.NaN),
+        planeAngles: Float64Array.of(1.0, 1.0),
+      },
+      rtcOffset: new Float64Array(3), needsShift: false,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const processor = new GeometryProcessor();
+    const input = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCPROJECT();ENDSEC;END-ISO-10303-21;');
+    try {
+      const frames = [];
+      for (const sizeThreshold of [1024, 0]) {
+        const events = [];
+        for await (const event of processor.processAdaptive(input, { sizeThreshold })) {
+          events.push(event.type);
+          if (event.type === 'unitRefused') expect(event.partial).toBe(true);
+          if (event.type === 'complete') frames.push(event.coordinateInfo);
+        }
+        expect(events).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
+      }
+      expect(wasmMocks.processGeometryBatch).not.toHaveBeenCalled();
+      expect(frames[0]).toMatchObject({ buildingRotation: 0.75 });
+      expect(frames[1]).toEqual(frames[0]);
+    } finally {
+      processor.dispose();
+      warn.mockRestore();
+    }
+  });
+
+  it('warns once per large main-thread load and stays quiet for Node and small files (#16104)', async () => {
+    const input = new Uint8Array(2 * 1024 ** 2);
+    input.set(new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;'));
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array(), totalJobs: 0, unitScale: 1, rtcOffset: new Float64Array(3), needsShift: false,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const processor = new GeometryProcessor();
+    const drain = async (events: AsyncIterable<unknown>) => {
+      for await (const _ of events) { /* include completion */ }
+    };
+    try {
+      vi.stubGlobal('Worker', undefined);
+      await drain(processor.processAdaptive(input));
+      vi.stubGlobal('document', {});
+      await drain(processor.processAdaptive(input.subarray(0, 100)));
+      const messages = () => warn.mock.calls.map(String).filter(line => line.includes('ifclite.dev'));
+      expect(messages()).toEqual([]);
+      await drain(processor.processAdaptive(input));
+      await drain(processor.processStreaming(input));
+      await processor.process(input);
+      expect(messages()).toEqual(Array(3).fill(
+        expect.stringMatching(/main thread.*workers.*https:\/\/ifclite\.dev\/docs\/guide\/geometry/i)));
+    } finally {
+      processor.dispose();
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('rejects overlapping WASM streaming runs before re-entering the processor', async () => {

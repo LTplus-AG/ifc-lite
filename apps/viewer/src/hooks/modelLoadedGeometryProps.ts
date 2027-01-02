@@ -178,16 +178,17 @@ export function reportOmittedTypeRecords(
 }
 
 /**
- * The WASM event supplies only a boolean. A server can also identify the
+ * The WASM event distinguishes a partial refusal. A server can identify the
  * unreadable project or the record holding an unusable conversion factor.
  */
 export function reportRefusedLengthUnit(
   fileName: string,
   notify: (message: string) => void,
-  cause?: 'project' | 'factor',
+  cause?: 'project' | 'factor' | 'partial',
 ): void {
   const params = { name: fileName };
-  const message = cause === 'project' ? resolve('loadReportPanel.unreadableLength', params)
+  const message = cause === 'partial' ? resolve('loadReportPanel.partialLength', params)
+    : cause === 'project' ? resolve('loadReportPanel.unreadableLength', params)
     : cause === 'factor' ? resolve('loadReportPanel.invalidLengthFactor', params)
     : resolve('loadReportPanel.refusedLength', params);
   console.warn('[useIfc]', message);

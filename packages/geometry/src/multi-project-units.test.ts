@@ -196,6 +196,7 @@ describe('multi-project unit batching (#14634)', () => {
       retireTrappedApi: () => false,
     };
 
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const eventTypes: string[] = [];
     const emitted: number[] = [];
     for await (const ev of processStreamingBytes(
@@ -206,15 +207,34 @@ describe('multi-project unit batching (#14634)', () => {
       50,
     )) {
       eventTypes.push(ev.type);
+      if (ev.type === 'unitRefused') expect(ev.partial).toBe(true);
       if (ev.type === 'batch') emitted.push(...ev.meshes.map((m) => m.expressId));
     }
 
-    expect(eventTypes).toContain('unitRefused');
+    expect(eventTypes.filter(type => type === 'unitRefused')).toHaveLength(1);
     expect(calls).toEqual([
       { ids: [10], unitScale: 1.0, angle: 1.0 },
       { ids: [30], unitScale: 0.001, angle: Math.PI / 180 },
     ]);
     expect(emitted).toEqual([10, 30]);
+    expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*1 product.*#20/i)]);
+    warn.mockRestore();
+  });
+
+  it('warns on a synchronous result when every length unit is unusable (#16104)', () => {
+    const api = {
+      buildPrePassOnce: () => ({
+        ...makeMultiProjectPrePass(Float64Array.of(NaN, NaN, NaN), Float64Array.of(1, 1, 1)),
+        unitRefused: true,
+      }),
+      clearPrePassCache: vi.fn(),
+    };
+    const bridge = { getApi: () => api, retireTrappedApi: () => false };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(collectMeshesViaPrePass(bridge as never, new CoordinateHandler(), Uint8Array.of(1)).meshes).toEqual([]);
+    expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*no geometry/i)]);
+    warn.mockRestore();
+    expect(api.clearPrePassCache).toHaveBeenCalledOnce();
   });
 
   it('remeshOnApi splits target jobs by project unit class', () => {

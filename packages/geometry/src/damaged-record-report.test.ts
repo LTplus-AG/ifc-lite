@@ -22,6 +22,7 @@ import { CoordinateHandler } from './coordinate-handler.js';
 import { processParallel } from './geometry-parallel.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 import type { GeometryWorkerRequest } from './geometry-worker-protocol.js';
+import { collectMeshesViaPrePass } from './geometry-wasm-streaming.js';
 import { WorkerPrepass } from './worker-prepass.js';
 
 const WASM = fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
@@ -64,8 +65,8 @@ function model(size: number, extra = '', place = 0): SharedArrayBuffer {
 }
 
 let api: IfcAPI;
-/** The worker whose code runs now; its messages go to the host. */
-let running: RealScanWorker | undefined;
+/* Route replies to the worker currently running the scan. */
+let reply: ((data: unknown) => void) | undefined;
 /** The kinds of scan that the host has asked for. */
 let asked: string[];
 
@@ -85,12 +86,12 @@ class RealScanWorker {
     asked.push(message.type);
     queueMicrotask(() => {
       if (this.ended) return;
-      running = this;
+      reply = data => this.onmessage?.({ data });
       try {
         if (message.type === 'scan-shard') this.prepass.scan(api, message);
         else this.prepass.stream(api, message);
       } finally {
-        running = undefined;
+        reply = undefined;
       }
     });
   }
@@ -148,11 +149,46 @@ describe.skipIf(!built)('a damaged record in the report of a parser that is hand
     asked = [];
     for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {});
     vi.stubGlobal('Worker', RealScanWorker);
-    vi.stubGlobal('self', { postMessage: (data: unknown) => running?.onmessage?.({ data }) });
+    vi.stubGlobal('self', { postMessage: (data: unknown) => reply?.(data) });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it.each([false, true])('zero length conversion with a scheduled, unshaped wall = %s (#16104)', wall => {
+    const bytes = new TextEncoder().encode(HEADER + `
+#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#8=IFCUNITASSIGNMENT((#800));
+#9=IFCPROJECT('0000000000000000000009',$,'Project',$,$,$,$,$,#8);
+#800=IFCCONVERSIONBASEDUNIT(#803,.LENGTHUNIT.,'CUSTOM',#801);
+#801=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#7);
+#803=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+${wall ? "#100=IFCWALL('0000000000000000000100',$,'No shape',$,$,$,$,$,.NOTDEFINED.);" : ''}
+ENDSEC;
+END-ISO-10303-21;`);
+    const bridge = { getApi: () => api, retireTrappedApi: () => false };
+    const result = collectMeshesViaPrePass(bridge as never, new CoordinateHandler(), bytes);
+    expect(result.meshes).toEqual([]);
+    // WASM schedules IfcWall even without a shape. A bare project has no jobs.
+    expect(vi.mocked(console.warn).mock.calls.map(String)).toEqual(wall
+      ? [expect.stringMatching(/length unit.*no geometry/i)] : []);
+  });
+
+  it.each([
+    ['', /empty/i],
+    ['<html>not a model</html>', /IFC.*STEP/],
+    ['PK\x03\x04', /IFCZIP.*unwrap/i],
+  ] as const)('warns once after an empty scan of a wrong container in the real worker pre-pass (#16104) %s', (text, reason) => {
+    const sharedBuffer = new TextEncoder().encode(text).buffer;
+    new WorkerPrepass().stream(api, { type: 'prepass-streaming', sharedBuffer });
+    expect(vi.mocked(console.warn).mock.calls.map(String)).toEqual([expect.stringMatching(reason)]);
+  });
+
+  it.each([250, 300])('keeps empty STEP quiet after %i leading spaces (#16104)', spaces => {
+    const sharedBuffer = new TextEncoder().encode(' '.repeat(spaces) + HEADER + 'ENDSEC;\nEND-ISO-10303-21;').buffer;
+    new WorkerPrepass().stream(api, { type: 'prepass-streaming', sharedBuffer });
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   describe('a file read whole', () => {

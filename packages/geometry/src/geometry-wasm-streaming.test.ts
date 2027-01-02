@@ -166,13 +166,36 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
     }
   });
 
+  it.each([
+    [new Uint8Array(), /empty/i],
+    [new TextEncoder().encode('<html>not a model</html>'), /IFC.*STEP/],
+    [Uint8Array.of(80, 75, 3, 4), /IFCZIP.*unwrap/i],
+  ] as const)('warns once about a wrong container after an empty scan on every local route (#16104) %s', async (bytes, reason) => {
+    wasmMocks.buildPrePassOnce.mockImplementation(() => makePrePass(0));
+    const processor = new GeometryProcessor({ preferNative: false });
+    const drain = async (events: AsyncIterable<unknown>) => {
+      for await (const _ of events) { /* consume through completion */ }
+    };
+    await processor.init();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect((await processor.process(bytes)).meshes).toEqual([]);
+      await drain(processor.processStreaming(bytes));
+      for (const sizeThreshold of [1024, 0]) await drain(processor.processAdaptive(bytes, { sizeThreshold }));
+      expect(warn.mock.calls.map(String)).toEqual(Array(4).fill(expect.stringMatching(reason)));
+    } finally {
+      warn.mockRestore();
+      processor.dispose();
+    }
+  });
+
   it('clears the pre-pass cache on processStreaming() early return and abandonment', async () => {
     wasmMocks.buildPrePassOnce.mockImplementation(() => makePrePass(0));
 
     const processor = new GeometryProcessor({ preferNative: false });
     try {
       const zeroEvents: string[] = [];
-      for await (const event of processor.processStreaming(new Uint8Array([65, 66]))) {
+      for await (const event of processor.processStreaming(new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;'))) {
         zeroEvents.push(event.type);
       }
       expect(zeroEvents).toEqual(['start', 'model-open', 'rtcOffset', 'complete']);
@@ -341,7 +364,7 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
       const corners: number[][] = [], placed: number[][] = [];
       for await (const event of processor.processStreaming(new Uint8Array([65, 66]))) {
         if (event.type !== 'batch') continue;
-        for (const { positions } of event.meshes) corners.push([...positions.slice(0, 3)]);
+        for (const { positions } of event.meshes) corners.push(Array.from(positions.subarray(0, 3)));
         for (const view of (event.gpuParametricBlobs ?? []).map((blob) => new DataView(blob))) for (const item of [12, 12 + 124]) {
           const [x, y, z] = [3, 7, 11].map((k) => view.getFloat64(item + 24 + k * 8, true));
           placed.push([x, z, 0 - y]);

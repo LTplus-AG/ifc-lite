@@ -17,12 +17,13 @@ import {
   withBuildingRotation,
 } from './geometry-coordinate.js';
 import { resolveRtcFrame, type RtcFrame } from './rtc-frame.js';
-import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result.js';
+import type { ByteStreamingPrePassResult, UnitRefusedEvent } from './byte-streaming-prepass-result.js';
 import {
   buildProjectUnitLookup,
-  hasRefusedProjectUnitClass,
   splitJobsByProjectUnits,
 } from './project-unit-batches.js';
+import { checkEmptyGeometryInput } from './empty-geometry-input.js';
+import { reportUnitRefusal } from './unit-refusal.js';
 import { buildPrePassWithFinishes, forgetAppliedFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
@@ -57,19 +58,41 @@ export function applyPrePassMetadata(
   return frame;
 }
 
+interface CollectedMeshes {
+  meshes: MeshData[];
+  buildingRotation?: number;
+  omittedTypeRecords?: number;
+  refusal?: { frame: RtcFrame; event: UnitRefusedEvent };
+}
+
+/** Match the full stream's frame and refusal order on the one-batch path. */
+export function* adaptiveRefusalEvents(result: CollectedMeshes, coordinates: CoordinateHandler): Generator<StreamingGeometryEvent, boolean> {
+  if (!result.refusal) return false;
+  const { frame: { x, y, z, needsShift }, event } = result.refusal;
+  yield { type: 'rtcOffset', rtcOffset: { x, y, z }, hasRtc: needsShift };
+  yield event;
+  if (result.meshes.length) return false;
+  const coordinateInfo = withBuildingRotation(coordinates.getFinalCoordinateInfo(), result.buildingRotation);
+  yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(result.omittedTypeRecords) };
+  return true;
+}
+
 function collectMeshesFromPrePass(
   api: ReturnType<IfcLiteBridge['getApi']>,
   coordinateHandler: CoordinateHandler,
   buffer: Uint8Array,
   prePass: ByteStreamingPrePassResult,
   sharedRtcOffset?: { x: number; y: number; z: number },
-): { meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number } {
+): CollectedMeshes {
+  // The small adaptive path has always emitted an empty batch for zero jobs.
+  const refused = prePass.totalJobs ? reportUnitRefusal(prePass) : undefined;
   const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
   const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
   const meshes: MeshData[] = [];
   const totalJobs = prePass.totalJobs ?? 0;
+  if (!totalJobs) checkEmptyGeometryInput(buffer);
 
-  if (prePass.jobs && totalJobs > 0) {
+  if (prePass.jobs && totalJobs > 0 && (!refused || refused.partial)) {
     for (const unitBatch of splitJobsByProjectUnits(
       prePass.jobs,
       prePass.unitScale,
@@ -102,7 +125,7 @@ function collectMeshesFromPrePass(
     }
   }
 
-  return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords };
+  return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords, ...(refused ? { refusal: { frame: rtc, event: refused } } : {}) };
 }
 
 /**
@@ -114,7 +137,7 @@ export function collectMeshesViaPrePass(
   coordinateHandler: CoordinateHandler,
   buffer: Uint8Array,
   sharedRtcOffset?: { x: number; y: number; z: number },
-): { meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number } {
+): CollectedMeshes {
   if (!bridge) {
     throw new Error('WASM bridge not initialized');
   }
@@ -148,7 +171,7 @@ export async function collectMeshesViaPrePassAsync(
   coordinateHandler: CoordinateHandler,
   buffer: Uint8Array,
   sharedRtcOffset?: { x: number; y: number; z: number },
-): Promise<{ meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number }> {
+): Promise<CollectedMeshes> {
   if (!bridge) {
     throw new Error('WASM bridge not initialized');
   }
@@ -212,10 +235,12 @@ export async function* processStreamingBytes(
 
     // Always publish the selected frame, including authoritative false/zero.
     yield { type: 'rtcOffset', rtcOffset: { x: rtc.x, y: rtc.y, z: rtc.z }, hasRtc: rtc.needsShift };
-    if (prePass.unitRefused || hasRefusedProjectUnitClass(prePass.projectUnits)) yield { type: 'unitRefused' };
+    const refusal = reportUnitRefusal(prePass);
+    if (refusal) yield refusal;
+    else if (prePass.totalJobs === 0) checkEmptyGeometryInput(buffer);
 
     const buildingRotation = prePass.buildingRotation ?? undefined;
-    if (!prePass.jobs || prePass.totalJobs === 0) {
+    if (!prePass.jobs || prePass.totalJobs === 0 || (refusal && !refusal.partial)) {
       const coordinateInfo = withBuildingRotation(
         coordinateHandler.getFinalCoordinateInfo(),
         buildingRotation,

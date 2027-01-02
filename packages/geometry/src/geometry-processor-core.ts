@@ -9,6 +9,7 @@
  */
 
 import { createLifetime } from '@ifc-lite/wasm-lifecycle';
+import { warnGeometryRoute } from './geometry-route-warning.js';
 import { BufferBuilder } from './buffer-builder.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import { DEFAULT_GEOM_HASH_TOLERANCE } from './geometry-processor-events.js';
@@ -60,6 +61,7 @@ export abstract class GeometryProcessorCore {
   globalInstancing?: boolean;
   onGlobalInstancingDecision?: (applies: boolean) => void;
   gpuParametric?: boolean;
+  protected readonly warnRoute: (bytes: number, route: 'main' | 'pool') => void;
   protected readonly workerOptions: GeometryWorkerOptions;
   protected readonly gpuParametricClassMask?: number;
 
@@ -73,6 +75,7 @@ export abstract class GeometryProcessorCore {
     this.skipVoids = options.skipVoids === true;
     this.gpuParametric = options.gpuParametric ?? Boolean(options.gpuParametricClassMask);
     this.gpuParametricClassMask = options.gpuParametricClassMask;
+    this.warnRoute = (bytes, route) => warnGeometryRoute(bytes, route, !!this.workerOptions.workerFactory);
     this.workerOptions = { workerFactory: options.workerFactory, workerWasm: options.workerWasm };
     this.deferMainThreadInit = options.deferMainThreadInit ?? (options.workerWasm !== undefined);
     if (this.isNative && this.skipVoids) {
@@ -144,6 +147,7 @@ export abstract class GeometryProcessorCore {
       if (!this.bridge?.isInitialized()) {
         await this.init();
       }
+      this.warnRoute(buffer.length, 'main');
       const mainThreadResult = await this.collectMeshesMainThread(buffer, coordinates);
       meshes = mainThreadResult.meshes;
       // Merge building rotation from WASM into coordinate info
@@ -227,7 +231,7 @@ export abstract class GeometryProcessorCore {
     buffer: Uint8Array,
     coordinates: CoordinateHandler,
     sharedRtcOffset?: { x: number; y: number; z: number },
-  ): Promise<{ meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number }> {
+  ): ReturnType<typeof collectMeshesViaPrePassAsync> {
     if (this.collectMeshesViaPrePass !== GeometryProcessorCore.prototype.collectMeshesViaPrePass) {
       return this.collectMeshesViaPrePass(buffer, coordinates, sharedRtcOffset);
     }

@@ -8,6 +8,15 @@ A lightweight SDK for embedding the ifc-lite 3D viewer in any web page. `IFCLite
 npm install @ifc-lite/embed-sdk
 ```
 
+## Which viewer package?
+
+| Package | Job |
+|---|---|
+| [`@ifc-lite/embed-sdk`](https://www.npmjs.com/package/@ifc-lite/embed-sdk) | Drop a small read-only 3D view into a web page via iframe |
+| [`@ifc-lite/host-protocol`](https://www.npmjs.com/package/@ifc-lite/host-protocol) | Integrate the full viewer with a host window or panel |
+| [`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer) | Build your own WebGPU 3D viewer canvas |
+| [`@ifc-lite/viewer-core`](https://www.npmjs.com/package/@ifc-lite/viewer-core) | Open a local interactive viewer from the command line (`ifc-lite view`) or a Node script |
+
 ## Load an IFC file and inspect a selection
 
 Give the iframe a container with a height. Add these elements before your

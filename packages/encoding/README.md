@@ -1,6 +1,6 @@
 # @ifc-lite/encoding
 
-IFC string encoding and decoding, GlobalId (GUID) utilities, and property value parsing. Small, dependency-free helpers for the text-level details of IFC STEP files: the `\X2\...\X0\` escape sequences used for non-ASCII characters, the 22-character base64-like IFC GUID format, and typed STEP property values like `IFCBOOLEAN(.T.)`.
+IFC string encoding and decoding, GlobalId (GUID) utilities, and property value parsing. You normally don't install this yourself: [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) handles STEP string decoding. Install this package for standalone STEP text, property-value, GUID or UUID helpers. Small, dependency-free helpers for the text-level details of IFC STEP files: the `\X2\...\X0\` escape sequences used for non-ASCII characters, the 22-character base64-like IFC GUID format, and typed STEP property values like `IFCBOOLEAN(.T.)`.
 
 ## Install
 

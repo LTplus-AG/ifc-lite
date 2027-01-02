@@ -1,5 +1,7 @@
 # @ifc-lite/server-client
 
+Install this package to call an IFClite server from TypeScript. Run the server locally with `npx @ifc-lite/server-bin`, or deploy with Docker in production (scaffold via `npx create-ifc-lite my-server --template server`). Without a server, parse in the browser with [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) and [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry).
+
 TypeScript SDK for the IFClite server. Handles content-addressable caching (skip the upload if the server already has it), streaming via SSE, and Parquet/Arrow response decoding.
 
 ## Installation
@@ -16,8 +18,7 @@ npm install @ifc-lite/geometry @ifc-lite/renderer
 dynamic import the first time a Parquet response is decoded.
 `client.isParquetSupported()` only checks that `parquet-wasm` loads and
 initialises; `apache-arrow` is imported later, when the first decoded table is
-converted, so install both. `parse` (JSON) and
-`parseStream` (SSE) work without them.
+converted, so install both. The Parquet calls (`parseParquet`, `parseParquetStream`, `parseParquetOptimized`) need both. `parse` (JSON) and `parseStream` (SSE) work without them.
 
 ## Parse with caching (one-shot)
 
@@ -27,6 +28,9 @@ import { IfcServerClient } from '@ifc-lite/server-client';
 const client = new IfcServerClient({ baseUrl: 'https://your-server.com' });
 
 const result = await client.parseParquet(file);
+if (result.metadata.length_unit_refused !== undefined) {
+  throw new Error(`Geometry refused: unusable length unit (#${result.metadata.length_unit_refused})`);
+}
 
 // Hashes the file client-side first, sends only the hash. If the server
 // has it cached, the upload is skipped entirely — second loads are instant.
@@ -41,7 +45,7 @@ parse and cache routes reject unauthenticated calls.
 ## Stream a large file
 
 `client` is the one from above, and `renderer` a `Renderer` from
-`@ifc-lite/renderer` after `init()`.
+[`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer) after `init()`.
 
 ```typescript
 import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
@@ -75,25 +79,15 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 const isBuilt = (m: ServerMeshData) =>
   isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
 
-for await (const event of client.parseStream(file)) {
-  switch (event.type) {
-    case 'progress':
-      console.log(`${event.processed}/${event.total}`);
-      break;
-    case 'batch':
-      renderer.addMeshes(
-        event.meshes.filter(isBuilt).map(convertServerMesh),
-        true, // streaming: throttle batch rebuilds
-      );
-      break;
-    case 'complete':
-      console.log(`Done: ${event.stats.total_meshes} meshes`);
-      break;
-    case 'error':
-      console.error(event.message);
-      break;
-  }
-}
+// `file` is a File from the picker. This page names the Parquet peers, so the loop uses parseParquetStream.
+const streamed = await client.parseParquetStream(file, (batch) => {
+  const upload = renderer.addMeshes(
+    batch.meshes.filter(isBuilt).map(convertServerMesh),
+    true, // streaming: throttle batch rebuilds
+  );
+  if (upload.ok === false) throw new Error(upload.reason);
+});
+console.log(`Done: ${streamed.stats.total_meshes} meshes`);
 ```
 
 ## Open a stored result without the file
@@ -217,4 +211,4 @@ See the [Server Guide](https://ifclite.dev/docs/guide/server/) and [API Referenc
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

@@ -3,7 +3,9 @@
 Headless model-diff engine for IFC-Lite. Classifies entities across two
 revisions as **added / modified / deleted / unchanged**, with separable
 **data vs geometry** scope — the engine behind the viewer's "compare two
-versions" mode.
+versions" mode. On the command line use `ifc-lite diff`. Read
+[stable-identity.md](https://ifclite.dev/docs/guide/stable-identity/) first,
+then [model-diff.md](https://ifclite.dev/docs/guide/model-diff/).
 
 The public comparison API consumes adapter fingerprints without invoking a
 parser or renderer. The operations run in the independent

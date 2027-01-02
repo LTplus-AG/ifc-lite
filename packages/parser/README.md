@@ -8,6 +8,15 @@ Columnar IFC parser for your own viewer or pipeline. Tokenizes STEP files, build
 npm install @ifc-lite/parser
 ```
 
+## Which package for reading and querying?
+
+| Package | Entry point | Job |
+|---|---|---|
+| [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk) | `openModel` (`@ifc-lite/sdk/headless`) + `bim.query()` | Open a file in a script, read values, change it, check or export in one session |
+| [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) | `parseModel` | Open STEP or IFCZIP in your own pipeline. Check `report.completeness` before using the store. |
+| [`@ifc-lite/query`](https://www.npmjs.com/package/@ifc-lite/query) | `new IfcQuery(store)` | Run fluent or browser SQL queries when you already have an `IfcDataStore` |
+| [`@ifc-lite/ifcx`](https://www.npmjs.com/package/@ifc-lite/ifcx) | `parseIfcx` for one file, `parseFederatedIfcx` for several | Read one IFCX file or compose an ordered layer stack. |
+
 ## Parse a file
 
 ```typescript
@@ -178,6 +187,31 @@ withhold the total instead of returning a partial result. IFC2X3 cost metadata a
 relationships remain inspectable, with an explicit partial-read diagnostic;
 IFC2X3 evaluation is intentionally unsupported.
 
+## Metadata and structural extraction
+
+`effectiveMetadataRecord(store, expressId, mutationView?)` is the shared native
+metadata read primitive used by classification, document and viewer structural
+consumers. It returns the current EXPRESS class/attributes, applies native edit
+markers and named/positional precedence, and invalidates cached source fields
+when the model's source transport changes. It never reads retained source-byte
+closures when the current store has no source bytes.
+
+Structural extraction retains its existing `StructuralExtractionView.readEntity`
+callback. Applied loads and supports now use that same current record callback;
+the native configuration walk keeps its depth, path-cycle and work bounds and
+reports dropped slots and truncation. Existing normalized structural DTO casing
+is unchanged. IFC2X3-only divergences remain the native reader's documented
+best-effort boundary.
+
+`extractStructuralOnDemand(store, view?)` also exposes model-local EXPRESS
+references as `analysisModels[].OrientationOf2DPlane` and `SharedPlacement`,
+`activities[].CausedBy` and `VaryingAppliedLoadLocation`, and
+`members[].VaryingThicknessLocation`. IFC2X3 varying actions retain ordered
+load reference ids in `SubsequentAppliedLoads`; varying surface members retain
+numeric stations in `SubsequentThickness`. Attributes absent from the file's
+schema are `undefined`. Resolve these ids within the same model; load-reference
+arrays preserve station order and repeated references.
+
 ## Subpath exports
 
 - `@ifc-lite/parser/browser` exports `WorkerParser`, which runs `parseColumnar()`
@@ -204,26 +238,3 @@ See the [Parsing Guide](https://ifclite.dev/docs/guide/parsing/) and [API Refere
 ## License
 
 [MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)
-
-`effectiveMetadataRecord(store, expressId, mutationView?)` is the shared native
-metadata read primitive used by classification, document and viewer structural
-consumers. It returns the current EXPRESS class/attributes, applies native edit
-markers and named/positional precedence, and invalidates cached source fields
-when the model's source transport changes. It never reads retained source-byte
-closures when the current store has no source bytes.
-
-Structural extraction retains its existing `StructuralExtractionView.readEntity`
-callback. Applied loads and supports now use that same current record callback;
-the native configuration walk keeps its depth, path-cycle and work bounds and
-reports dropped slots and truncation. Existing normalized structural DTO casing
-is unchanged. IFC2X3-only divergences remain the native reader's documented
-best-effort boundary.
-
-`extractStructuralOnDemand(store, view?)` also exposes model-local EXPRESS
-references as `analysisModels[].OrientationOf2DPlane` and `SharedPlacement`,
-`activities[].CausedBy` and `VaryingAppliedLoadLocation`, and
-`members[].VaryingThicknessLocation`. IFC2X3 varying actions retain ordered
-load reference ids in `SubsequentAppliedLoads`; varying surface members retain
-numeric stations in `SubsequentThickness`. Attributes absent from the file's
-schema are `undefined`. Resolve these ids within the same model; load-reference
-arrays preserve station order and repeated references.

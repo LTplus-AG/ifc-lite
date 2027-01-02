@@ -1,8 +1,6 @@
 # @ifc-lite/flow
 
-Keyed-data graph runtime for BIM workflows: the engine behind ifc-lite's
-node graphs. Pure TypeScript, no DOM, no SDK dependency — the same graph
-evaluates in the browser viewer and in the headless CLI.
+Install this package to evaluate BIM node graphs in the viewer or the headless CLI. For the standard nodes, also install [`@ifc-lite/flow-nodes`](https://www.npmjs.com/package/@ifc-lite/flow-nodes). Keyed-data graph runtime for BIM workflows: the engine behind ifc-lite's node graphs. Pure TypeScript, no DOM, no SDK dependency — the same graph evaluates in the browser viewer and in the headless CLI.
 
 ## What it does
 
@@ -102,10 +100,6 @@ declaring `review: 'required'`: `createCheckpoint`, `claimCheckpoint`,
 `approveCheckpoint` / `rejectCheckpoint`, `resumeOutputs` and the rest of the
 checkpoint lifecycle. A host that only runs graphs does not load it.
 
-## License
-
-MPL-2.0
-
 ## File checkpoint store
 
 The Node-only `@ifc-lite/flow/checkpoint-file` entry exports `FileCheckpointStore`
@@ -160,3 +154,7 @@ together, and verify none remains active before manually removing an old lock.
 An unrecognized lock-directory entry (for example a future owner format or
 `.DS_Store`) is preserved. Inspect the directory and its writer version; do not
 treat it as an ownerless legacy lock file or follow file-removal instructions.
+
+## License
+
+MPL-2.0

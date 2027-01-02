@@ -22,6 +22,7 @@ import { generateFloorPlan, exportToSVG, PAPER_SIZES, COMMON_SCALES, type Storey
 // frame, or stop with an error: an entry in spatialHierarchy.storeyElevations
 // does not establish that frame, since its placement fallback reads only the
 // storey's own location.
+// Start from `meshes` and `coordinateInfo` returned by the geometry README example after a complete parse (here grouped as `geometryResult`).
 const storeyElevation = 0.5;
 // The parsed store does not carry the building placement. ASSUMPTION: the
 // building sits at its site's origin, so its local Z is 0 m. For a building
@@ -215,7 +216,9 @@ Import an existing DXF drawing (site plan, survey, coordination set) as a refere
 ```typescript
 import { importDxf, exportToSVG } from '@ifc-lite/drawing-2d';
 
-const dxfFileText = await fetch('site-plan.dxf').then((r) => r.text());
+const dxfResponse = await fetch('site-plan.dxf');
+if (!dxfResponse.ok) throw new Error(dxfResponse.statusText);
+const dxfFileText = await dxfResponse.text();
 const underlay = importDxf(dxfFileText, 'site-plan.dxf');
 // underlay.layers[n].paths / .fills / .texts, underlay.bounds, underlay.warnings
 
@@ -260,4 +263,4 @@ See the [2D Drawings Guide](https://ifclite.dev/docs/guide/drawing-2d/) and [API
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

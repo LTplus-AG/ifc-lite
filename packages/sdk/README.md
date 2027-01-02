@@ -1,12 +1,21 @@
 # @ifc-lite/sdk
 
-The scripting SDK for ifc-lite: a single `bim.*` API for BIM automation. One context object exposes querying, properties, mutations, viewer control, exports (CSV, JSON, IFC/STEP, HBJSON, DFJSON), IDS validation, BCF collaboration, clash detection, 2D drawings, schedules, lists, lenses, and element creation. The same API runs embedded in the viewer, connected across tabs, in Node scripts via the CLI (`ifc-lite eval` / `ifc-lite run`), and inside the QuickJS sandbox.
+Install this package to open a file in a script, read values and change it with `openModel` from `@ifc-lite/sdk/headless`. The scripting SDK for ifc-lite: a single `bim.*` API for BIM automation. One context object exposes querying, properties, mutations, viewer control, exports (CSV, JSON, IFC/STEP, HBJSON, DFJSON), IDS validation, BCF collaboration, clash detection, 2D drawings, schedules, lists, lenses, and element creation. The same API runs embedded in the viewer, connected across tabs, in Node scripts via the CLI (`ifc-lite eval` / `ifc-lite run`), and inside the QuickJS sandbox.
 
 ## Install
 
 ```bash
 npm install @ifc-lite/sdk
 ```
+
+## Which package for reading and querying?
+
+| Package | Entry point | Job |
+|---|---|---|
+| [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk) | `openModel` (`@ifc-lite/sdk/headless`) + `bim.query()` | Open a file in a script, read values, change it, check or export in one session |
+| [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) | `parseModel` | Open STEP or IFCZIP in your own pipeline. Check `report.completeness` before using the store. |
+| [`@ifc-lite/query`](https://www.npmjs.com/package/@ifc-lite/query) | `new IfcQuery(store)` | Run fluent or browser SQL queries when you already have an `IfcDataStore` |
+| [`@ifc-lite/ifcx`](https://www.npmjs.com/package/@ifc-lite/ifcx) | `parseIfcx` for one file, `parseFederatedIfcx` for several | Read one IFCX file or compose an ordered layer stack. |
 
 ## Usage
 
@@ -38,7 +47,7 @@ For embedded or remote contexts, continue using `createBimContext({ backend })` 
 ## Namespaces
 
 - `bim.query()` - fluent entity queries by type, property, quantity (`bim.query.byType()` is sandbox-only; use `bim.query().byType(...)` in scripts and apps)
-- `bim.model` / `bim.mutate` / `bim.store` - model info, edits, raw store access. Use `bim.model.activeId()` and handle `null` when no model is active (never hardcode `'default'`).
+- `bim.model` / `bim.mutate` / `bim.store` - model info, edits, raw store access. Use `bim.model.activeId()` and handle `null` when no model is active (never hardcode `'default'`). Direct SDK property writes can supply an optional IFC datatype: `bim.mutate.setProperty(ref, "Pset_WallCommon", "ThermalTransmittance", 1, "IfcThermalTransmittanceMeasure")`. Declarations are schema-validated and retained through STEP export; omitted datatypes retain existing inference. See the [SDK guide](https://ifclite.dev/docs/guide/scripting-sdk/).
 - `bim.store.setPositionalAttribute` / `bim.mutate.setAttribute` - renaming a
   property set (`Name`, index 2) throws `SetRenameConflictError` from
   `@ifc-lite/mutations` when a pending edit or deletion of one of its members
@@ -92,9 +101,10 @@ show elements, also those for another model, can throw
 event, and do not start from the first time a model is listed. A model without
 IFC data, such as a GLB, a terrain or a point cloud, is announced as well.
 
-Cost reads describe the loaded IFC source snapshot. Every STEP reference is an
-`EntityRef` (`{ modelId, expressId }`); pending generic mutation overlays are
-not silently folded into the graph.
+Cost reads include pending edits in the session's mutation overlay by default
+so `bim.cost.*` matches `bim.export.ifc()`. Pass `{ includeMutations: false }`
+to read the cost graph as the file on disk states it. Every STEP reference is
+an `EntityRef` (`{ modelId, expressId }`).
 
 Cost authoring hosts can call `resolveLiveOwnerHistoryId(store, editor, view)`
 with the editor's `MutablePropertyView` to choose from the effective entity set,
@@ -108,6 +118,8 @@ Also exported: `BimHost` (viewer side), `RemoteBackend`, `MessagePortTransport`,
 Host adapters can import `createQueryAdapter` and `overlayFromView` from `@ifc-lite/sdk/headless`. Supply the parsed store, model ID and getters for the current overlay and mutation view; reads then include pending edits, creations, deletions and relationship changes. CLI and MCP consume this shared implementation. This low-level adapter performs no file I/O and does not initialize geometry.
 
 Raw hosts can compose `HeadlessBackend` with explicit model-ID aliases for compatibility. `openModel` sessions use one model ID. `createQueryAdapter` accepts optional pagination-error and type-property normalization policies so host adapters share the live-read implementation while retaining their existing scalar/error contracts.
+
+Hosts constructing their own `MutablePropertyView` can call `configureSourceMutationView(store, view)` from `@ifc-lite/sdk/headless` to configure source-backed property and quantity extraction. It includes a type definition's own `HasPropertySets`, including IFC2X3 style classes, and preserves occurrence extraction for other entities. Call it before edits so exports retain untouched siblings. `HeadlessBackend` configures this automatically. Stores without source bytes retain their existing view configuration.
 
 ## Native Review facts
 
@@ -126,17 +138,6 @@ See the [SDK guide](https://ifclite.dev/docs/guide/scripting-sdk/#native-review-
 identity. `savedValidationFacts` projects saved IDS failure rows; callers supply
 actual re-examination outcomes. Imported rows remain historical and incomplete,
 and discipline candidates remain hints rather than verified responsibilities.
-
-## Links
-
-- Docs: https://ifclite.dev/docs/
-- Source: https://github.com/LTplus-AG/ifc-lite
-
-## License
-
-MPL-2.0
-
-Direct SDK property writes can supply an optional IFC datatype: `bim.mutate.setProperty(ref, "Pset_WallCommon", "ThermalTransmittance", 1, "IfcThermalTransmittanceMeasure")`. Declarations are schema-validated and retained through STEP export; omitted datatypes retain existing inference. See the [SDK guide](https://ifclite.dev/docs/guide/scripting-sdk/).
 
 The Review leaf also provides `NativeReviewCaptures` and `readNativeReview` for
 real native host producers. Capture starts before evaluation, binds full source
@@ -191,4 +192,11 @@ states distinguish unavailable evidence from an available empty collection.
 Portable `bounds` describe the supplied finding inventory, while cards and totals describe only the visible rows. A zero row limit retains the original records and reports hidden findings. Saved omissions, source gaps, truncated clash/IDS evaluation, or missing failed detail keep complete inventory and omission counts unknown and `presentationComplete` false; imported evidence never establishes complete native coverage.
 Non-IDS saved report kinds retain their original records but expose `unsupported-kind` binding and no projected findings; a matching model source alone does not certify manual element identity or evaluation.
 
-Hosts constructing their own `MutablePropertyView` can call `configureSourceMutationView(store, view)` from `@ifc-lite/sdk/headless` to configure source-backed property and quantity extraction. It includes a type definition's own `HasPropertySets`, including IFC2X3 style classes, and preserves occurrence extraction for other entities. Call it before edits so exports retain untouched siblings. `HeadlessBackend` configures this automatically. Stores without source bytes retain their existing view configuration.
+## Links
+
+- Docs: https://ifclite.dev/docs/
+- Source: https://github.com/LTplus-AG/ifc-lite
+
+## License
+
+MPL-2.0

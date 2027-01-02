@@ -1,6 +1,6 @@
 # @ifc-lite/lists
 
-Configurable property tables and schedules from IFC data. Define a list once (entity types, Rules filter groups, columns, grouping) and execute it against model data to get typed rows, group summaries, and CSV output. The viewer evaluates Rules filters before the provider-only Lists engine builds rows.
+Install this package to build a list definition in your own UI. For a list people read use `ifc-lite schedule`; for raw rows use `ifc-lite export --format csv`. Define a list once (entity types, Rules filter groups, columns, grouping) and execute it against model data to get typed rows, group summaries, and CSV output. The viewer evaluates Rules filters before the provider-only Lists engine builds rows.
 
 ## Install
 
@@ -16,6 +16,7 @@ import type { ListDataProvider } from '@ifc-lite/lists';
 
 // Bridge your data source (IfcDataStore, a server API, IndexedDB, ...)
 // to the engine by implementing ListDataProvider.
+// The host supplies `provider`. For a STEP store, start from parseModel after report.completeness === 'complete'.
 declare const provider: ListDataProvider;
 
 // LIST_PRESETS includes ready-made schedules (for example a Wall Schedule)

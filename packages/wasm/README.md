@@ -1,8 +1,8 @@
 # @ifc-lite/wasm
 
-Pre-built WebAssembly bindings for the IFClite Rust core, covering STEP parsing and geometry tessellation (including the pure-Rust exact CSG kernel).
+> **You normally don't install this yourself:** use [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser), [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry), or [`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer) instead. Reach for `@ifc-lite/wasm` directly only when you want raw access to the Rust core without the higher-level wrappers.
 
-> **You probably don't need to use this package directly.** It's the WASM binary plus generated JS/TypeScript bindings that `@ifc-lite/parser`, `@ifc-lite/geometry`, and `@ifc-lite/renderer` consume internally. Reach for it when you want raw access to the Rust core without the higher-level wrappers.
+Pre-built WebAssembly bindings for the IFClite Rust core, covering STEP parsing and geometry tessellation (including the pure-Rust exact CSG kernel).
 
 ## Installation
 
@@ -37,6 +37,8 @@ Dynamic imports remain lazy and are outside this static dependency check.
 
 ## Direct WASM use
 
+For a normal open use `parseModel` and check `report.completeness`. The scanner below does not validate the file.
+
 The text-based entity scanner (`scanEntitiesFast`) takes the raw IFC text
 (a `string`) — decode the buffer first; `scanEntitiesFastBytes` takes the raw
 `Uint8Array` bytes directly. The geometry methods (`buildPrePassOnce`,
@@ -49,7 +51,9 @@ await init();                         // load and instantiate the WASM module
 
 const api = new IfcAPI();
 try {
-  const buffer = await fetch('model.ifc').then(r => r.arrayBuffer());
+  const response = await fetch('model.ifc');
+  if (!response.ok) throw new Error(response.statusText);
+  const buffer = await response.arrayBuffer();
   const content = new TextDecoder().decode(buffer);
 
   // Fast entity scan — returns an array of entity references
@@ -129,7 +133,7 @@ plus unit scale, RTC offset, void/style indices) followed by
 **bytes** (`Uint8Array`) to these methods:
 
 ```typescript
-import init, { IfcAPI } from '@ifc-lite/wasm';
+import init, { IfcAPI, initExtras } from '@ifc-lite/wasm';
 
 // Your renderer, and your own adapter from a wasm mesh to its mesh type.
 declare const scene: { add(m: unknown): void };
@@ -138,10 +142,17 @@ declare function toThreeMesh(mesh: unknown): unknown;
 await init();
 const api = new IfcAPI();
 try {
-  const modelBuffer = await fetch('model.ifc').then(r => r.arrayBuffer());
+  const response = await fetch('model.ifc');
+  if (!response.ok) throw new Error(`Model request failed (HTTP ${response.status})`);
+  const modelBuffer = await response.arrayBuffer();
   const bytes = new Uint8Array(modelBuffer);
 
+  // Rooms, zones, openings and virtual elements arrive as meshes too and can cover walls and doors.
+  const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
   const pre = api.buildPrePassOnce(bytes);
+  if (pre.unitRefused) throw new Error('Unsupported length unit');
+  if (pre.hasBlobTexture) await initExtras(); // PNG/JPEG decoder for IfcBlobTexture
   // Large-coordinate models: pre.needsShift / pre.rtcOffset give the RTC origin.
   for (let start = 0; start < pre.totalJobs; start += 100) {
     const end = Math.min(start + 100, pre.totalJobs);
@@ -156,8 +167,13 @@ try {
     try {
       for (let i = 0; i < collection.length; i++) {
         const mesh = collection.get(i);
+        if (!mesh) continue;
         try {
-          scene.add(toThreeMesh(mesh)); // mesh.expressId, .ifcType, .positions, .normals, .indices, .color
+          // mesh.geometryClass: 0 = occurrence, 3 = layer slice (placed); 1 = orphan type, 2 = instanced type.
+          const isPlaced = mesh.geometryClass === 0 || mesh.geometryClass === 3;
+          if (isPlaced && !notBuilt.includes(mesh.ifcType)) {
+            scene.add(toThreeMesh(mesh)); // mesh.expressId, .ifcType, .positions, .normals, .indices, .color
+          }
         } finally {
           mesh.free();
         }
@@ -419,7 +435,9 @@ metadata. The caller owns the handle and must call `free()` in `finally`.
 import init, { AlignmentAxisJs } from '@ifc-lite/wasm';
 
 await init();
-const content = await (await fetch('alignment.ifc')).text();
+const alignmentResponse = await fetch('alignment.ifc');
+if (!alignmentResponse.ok) throw new Error(alignmentResponse.statusText);
+const content = await alignmentResponse.text();
 const axis = new AlignmentAxisJs(content, 39);
 try {
   const sample = axis.evaluate(10);

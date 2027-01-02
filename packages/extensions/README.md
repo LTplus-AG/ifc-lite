@@ -1,12 +1,15 @@
 # @ifc-lite/extensions
 
 Extension manifest, capability grammar, and slot registry for IFClite's
-user-customization system.
+user-customization system. You normally don't install this yourself: extension
+authors write `manifest.json` and package it in an `.iflx` bundle, and script
+authors use [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk).
+Install this package to validate manifests, pack bundles or implement a host.
 
 This package implements the **non-UI** half of the design described in
 [docs/architecture/ai-customization/](https://github.com/LTplus-AG/ifc-lite/tree/main/docs/architecture/ai-customization).
-It is host-agnostic — the same code is consumed by the browser viewer,
-the CLI, and the headless server.
+It is host-agnostic — the same code is consumed by the browser viewer
+and the CLI.
 
 ## Installation
 
@@ -78,7 +81,9 @@ import {
 import { loadBundleFromDirectory } from '@ifc-lite/extensions/node';
 
 // Validate a manifest
-const manifestJson: unknown = await fetch('/my-extension/manifest.json').then((r) => r.json());
+const manifestResponse = await fetch('/my-extension/manifest.json');
+if (!manifestResponse.ok) throw new Error(manifestResponse.statusText);
+const manifestJson: unknown = await manifestResponse.json();
 const result = validateManifest(manifestJson);
 if (result.ok === true) {
   console.log(result.value.id);

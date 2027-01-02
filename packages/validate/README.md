@@ -1,6 +1,19 @@
 # @ifc-lite/validate
 
+Install this package to run EXPRESS schema checks or Zod authoring validation in JS/TS; on the command line, use `ifc-lite validate`.
+
 IFC validation generated from the official buildingSMART EXPRESS schemas by `@ifc-lite/codegen`. Every WHERE rule, DERIVE expression, FUNCTION and global RULE of IFC2X3 TC1, IFC4 ADD2 TC1 and IFC4X3 is compiled to TypeScript, so a model can be checked anywhere JavaScript runs: Node, browsers and Cloudflare Workers (no Node built-ins at runtime).
+
+## IFC format, IDS or custom rules?
+
+| Package | CLI | Job |
+|---|---|---|
+| [`@ifc-lite/validate`](https://www.npmjs.com/package/@ifc-lite/validate) | `ifc-lite validate model.ifc --express` | Run structural checks and compiled EXPRESS checks, including WHERE, UNIQUE, INVERSE and global rules. Omit `--express` for structural checks alone. |
+| [`@ifc-lite/ids`](https://www.npmjs.com/package/@ifc-lite/ids) | `ifc-lite ids model.ifc rules.ids` or `ifc-lite ids audit rules.ids` | Check a model against IDS or audit the IDS XML itself. |
+| [`@ifc-lite/rules`](https://www.npmjs.com/package/@ifc-lite/rules) | `ifc-lite check model.ifc --rules checks.rules.json` | Run custom rules. The library also filters elements. |
+| [`@ifc-lite/ids-authoring`](https://www.npmjs.com/package/@ifc-lite/ids-authoring) | `ifc-lite ids lint rules.ids` | Lint the specification. The library also edits, compares and merges IDS documents. |
+
+For specialist checks, use [`@ifc-lite/georef-check`](https://www.npmjs.com/package/@ifc-lite/georef-check) for georeferencing or [`@ifc-lite/flood-check`](https://www.npmjs.com/package/@ifc-lite/flood-check) for surface-runoff screening.
 
 ## What it checks
 
@@ -37,13 +50,14 @@ if (!report.valid) {
 A model parsed by `@ifc-lite/parser` validates without re-reading the file:
 
 ```ts
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 import { validateDataStore } from '@ifc-lite/validate';
 
 const response = await fetch('/models/model.ifc');
 if (!response.ok) throw new Error(`Model request failed (HTTP ${response.status})`);
 const buffer = await response.arrayBuffer();
-const store = await new IfcParser().parseColumnar(buffer);
+const { store, report: scan } = await parseModel(buffer);
+if (scan.completeness !== 'complete') throw new Error(`Incomplete record scan: ${scan.completeness}`);
 const report = await validateDataStore(store);
 ```
 

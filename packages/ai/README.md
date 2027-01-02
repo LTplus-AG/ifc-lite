@@ -1,6 +1,6 @@
 # @ifc-lite/ai
 
-Provider-independent core for AI requests in ifc-lite: the web viewer, Flow AI nodes and headless hosts (CLI) share it, so a budget or an outcome means the same thing everywhere.
+Provider-independent core for AI requests in ifc-lite: the web viewer, Flow AI nodes and headless hosts (CLI) share it, so a budget or an outcome means the same thing everywhere. You normally don't install this yourself: use [`@ifc-lite/flow-nodes`](https://www.npmjs.com/package/@ifc-lite/flow-nodes) (`@ifc-lite/flow-nodes/ai`) for Flow nodes and [`@ifc-lite/ids-agent`](https://www.npmjs.com/package/@ifc-lite/ids-agent) for IDS authoring. Install `@ifc-lite/ai` directly for request budgets, receipts, portable change artifacts or the chat-completions transport.
 
 It holds no provider client, no credentials and no UI state. A host brings its own transport (a browser SSE client, a BYOK provider client, a headless HTTP call) and this package does the rest:
 
@@ -70,10 +70,6 @@ A transport must not retry on its own: a retry is a new request that spends the 
 
 `chatCompletionsUsage(chunk)`, `responsesUsage(event)` and `anthropicUsage(usage)` read the provider-reported token counts from an OpenAI Chat Completions (or OpenRouter) chunk, an OpenAI Responses event and an Anthropic Messages `usage` object. Each returns a `TokenUsage`, or `null` when the provider reported none; call `onTokenUsage` only with a non-null result. A tool-turn transport returns the usage on its `ToolTurn` instead.
 
-## License
-
-MPL-2.0
-
 ## Portable native change artifacts
 
 `@ifc-lite/ai/artifacts` is a separate entry exposing `parseModelChangeBatch`,
@@ -82,7 +78,7 @@ guidance. It is the canonical parser consumed by viewer correction previews
 and Flow `ai.propose`. Parsing validates the native data contract; hosts must
 resolve targets and recheck current values, permissions and reviewer selection
 before applying any changes. Importing the request core alone does not load
-the artifact validator. See the [Flow guide](../../docs/guide/flow.md).
+the artifact validator. See the [Flow guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/flow.md).
 
 `@ifc-lite/ai/chat-completions` exposes the shared opt-in `flowAiConfig` and
 `chatCompletionsTransport` consumed by CLI and MCP Flow hosts. Both hosts route
@@ -94,3 +90,7 @@ compatible upstream. `flowAiConfig` reads `IFC_LITE_AI_STRUCTURED_OUTPUT=true`
 or `false`; the exact official OpenAI endpoint defaults to enabled, while
 arbitrary compatible endpoints, including the default OpenRouter endpoint,
 default to parser-only. Configure support for the actual upstream model.
+
+## License
+
+MPL-2.0

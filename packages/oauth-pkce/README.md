@@ -1,7 +1,10 @@
 # @ifc-lite/oauth-pkce
 
 Browser OAuth 2.0 Authorization Code flow with PKCE (RFC 7636), for a public
-client — no client secret, ever. This package is the shared auth primitive
+client — no client secret, ever. You normally don't install this yourself: use
+an existing `@ifc-lite/source-*` package to connect a supported provider.
+Install `@ifc-lite/oauth-pkce` for a browser client that handles its own
+authorization code flow with PKCE. This package is the shared auth primitive
 for ifc-lite file-source providers whose CDE uses OAuth (Google Drive,
 Dropbox, SharePoint/OneDrive, ...); it does not implement any provider.
 

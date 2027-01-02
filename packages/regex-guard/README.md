@@ -1,7 +1,12 @@
 # @ifc-lite/regex-guard
 
 Dependency-free validation for regular-expression patterns supplied by users or
-model files. Shared by IFC pattern-validation and editing tools.
+model files. You normally don't install this yourself:
+[`@ifc-lite/lists`](https://www.npmjs.com/package/@ifc-lite/lists),
+[`@ifc-lite/rules`](https://www.npmjs.com/package/@ifc-lite/rules), and
+[`@ifc-lite/ids-authoring`](https://www.npmjs.com/package/@ifc-lite/ids-authoring)
+use it internally. Install it directly only when guarding untrusted regular
+expressions in your own host.
 
 ## Installation
 

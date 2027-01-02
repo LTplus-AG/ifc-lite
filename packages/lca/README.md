@@ -1,5 +1,7 @@
 # @ifc-lite/lca
 
+Install this package to compute KBOB life cycle assessments in your own pipeline; on the command line, use `ifc-lite lca`.
+
 Life cycle assessment for building models: material quantities matched to
 KBOB factors, with what-if overrides. Headless and IFC-free at its core; the
 caller supplies material shares (one row per element and material layer).
@@ -7,6 +9,12 @@ The optional `fractionSource` on a share and its result row records how the
 volume was divided. The value `equal` flags an assumed split between two or
 more different materials with no usable proportions. Conflicting material assignments
 produce one uncalculated row with the reason `unresolved`.
+
+## Install
+
+```bash
+npm install @ifc-lite/lca
+```
 
 The package ships no KBOB data. Load an edition from
 [lcadata.ch](https://www.lcadata.ch) with `lcadataSource`, or from a

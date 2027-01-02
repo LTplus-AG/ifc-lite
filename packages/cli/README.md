@@ -19,9 +19,11 @@ ifc-lite query model.ifc --type IfcWall --limit 1 --props --json
 ifc-lite export model.ifc --format csv --type IfcWall --columns Name,Type,GlobalId
 ifc-lite create wall --height 3 --thickness 0.2 --start 0,0,0 --end 5,0,0 --out wall.ifc
 ifc-lite eval model.ifc "bim.query().byType('IfcWall').count()"
-ifc-lite eval tests/models/cost/buildingsmart-cost-composition.ifc "bim.cost.evaluateItem({modelId:'default',expressId:42})" --json
+ifc-lite eval tests/models/cost/buildingsmart-cost-composition.ifc "bim.cost.evaluateItem({modelId:bim.model.activeId(),expressId:42})" --json
 ifc-lite view model.ifc
 ```
+
+`--out` replaces an existing file. Choose a new path.
 
 The cost command above uses the canonical fixture at the shown path (fetch it
 with `pnpm fixtures`); express ID 42 is its `External wall total` cost item.
@@ -194,9 +196,20 @@ Reports the CLI runtime, resolved versions of its declared first-party dependenc
 
 Global flags: `--json`, `--verbose`, `--quiet`, `--debug`, `--log-level <level>`.
 
+### Semantic datasets
+
+Semantic datasets use the same shared profile and provider engine as the viewer. Run `ifc-lite semantic --help` for `validate`, `query`, `assets`, and authenticated HTTPS `serve`; see the [headless semantic guide](https://ifclite.dev/docs/guide/semantic-headless/).
+
+### Structural analysis
+
+`ifc-lite structural model.ifc` reports structural collection counts. Add
+`--json` for analysis models, members, connections, loads with applied values,
+load groups/cases, reactions, result groups and physical links. This is read-only.
+See the [structural guide](https://ifclite.dev/docs/guide/structural-analysis/).
+
 ## gym
 
-`ifc-lite gym` is a prototype reset/step/reward environment API over the existing headless checks: the skeleton of an RLVR environment for buildings (see [`tools/world-gym/README.md`](../../tools/world-gym/README.md) M2 and [`tools/world-gym/benchmark/BENCHMARK.md`](../../tools/world-gym/benchmark/BENCHMARK.md) B0.4). It wraps a model - either a fixed file (`--model`) or a procedurally generated World Gym episode (`--seed`) - and lets an agent apply data-mutation ops, scoring each step against the same schema/clash/ids checks the `validate`, `clash`, and `ids` commands already run.
+`ifc-lite gym` is a prototype reset/step/reward environment API over the existing headless checks: the skeleton of an RLVR environment for buildings (see the [World Gym README](https://github.com/LTplus-AG/ifc-lite/blob/main/tools/world-gym/README.md) and [section 6 of the benchmark specification](https://github.com/LTplus-AG/ifc-lite/blob/main/tools/world-gym/benchmark/BENCHMARK.md#6-episode-access-for-rl-style-consumers)). It wraps a model - either a fixed file (`--model`) or a procedurally generated World Gym episode (`--seed`) - and lets an agent apply data-mutation ops, scoring each step against the same schema/clash/ids checks the `validate`, `clash`, and `ids` commands already run.
 
 ```bash
 ifc-lite gym --model model.ifc --checks schema,clash
@@ -257,12 +270,3 @@ checks do not permit release. Token presence is not proof of visibility: `--conf
 ## License
 
 MPL-2.0
-
-Semantic datasets use the same shared profile and provider engine as the viewer. Run `ifc-lite semantic --help` for `validate`, `query`, `assets`, and authenticated HTTPS `serve`; see the [headless semantic guide](https://ifclite.dev/docs/guide/semantic-headless/).
-
-### Structural analysis
-
-`ifc-lite structural model.ifc` reports structural collection counts. Add
-`--json` for analysis models, members, connections, loads with applied values,
-load groups/cases, reactions, result groups and physical links. This is read-only.
-See the [structural guide](https://ifclite.dev/docs/guide/structural-analysis/).

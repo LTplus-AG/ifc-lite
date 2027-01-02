@@ -71,7 +71,7 @@ dataset from its host; it does not own or embed the viewer's saved-history
 schema. In the viewer, a missing history dependency remains explicitly
 unavailable rather than using the latest live result. Unbound existing
 comparison charts retain their previous behavior. See the
-[saved comparison chart guide](../../docs/guide/charts.md#saved-comparison-charts)
+[saved comparison chart guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/charts.md#saved-comparison-charts)
 for recorded row semantics, local-history dependencies and 3D limitations.
 
 `ChartSpec.clashReportId?: string` optionally binds a `clash` chart to a saved
@@ -81,6 +81,6 @@ another source, and an element filter (`selector` or `groups`) beside it,
 because saved rows carry no element ids; `filter.clashRule` stays valid. As
 with `comparisonId`, the host resolves the dataset and this package does not
 own the saved report's schema. See the
-[saved clash report chart guide](../../docs/guide/charts.md#saved-clash-report-charts).
+[saved clash report chart guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/charts.md#saved-clash-report-charts).
 
 Part of the [ifc-lite](https://github.com/LTplus-AG/ifc-lite) monorepo. Licensed under MPL-2.0.

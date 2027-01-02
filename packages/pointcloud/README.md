@@ -1,5 +1,7 @@
 # @ifc-lite/pointcloud
 
+Install this package to decode point clouds or COPC octrees into `DecodedPointChunk` arrays for [`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer) or headless processing.
+
 Renderer-agnostic point cloud decoders for ifc-lite. It reads LAS, LAZ, PLY,
 PCD, E57, PTS and XYZ files (see
 [Streaming decode worker](#streaming-decode-worker-zero-vite-config)), COPC
@@ -210,15 +212,6 @@ if (tree.root) {
 }
 ```
 
-## API
-
-See the [docs site](https://ifclite.dev/docs/) for guides and the full API reference.
-
-## License
-
-[MPL-2.0](../../LICENSE)
-
-
 ## Local origins for large-coordinate scans
 
 `streamPointCloud({ ..., autoOrigin: true })` chooses a nearby origin before
@@ -242,3 +235,11 @@ Other classification declarations (including float, list and duplicate fields)
 remain ignored so optional metadata does not prevent loading legacy geometry.
 Malformed ASCII byte-class values become class 0 (unclassified) rather than
 rejecting geometry or wrapping into another class. Valid byte classes are unchanged.
+
+## API
+
+See the [docs site](https://ifclite.dev/docs/) for guides and the full API reference.
+
+## License
+
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

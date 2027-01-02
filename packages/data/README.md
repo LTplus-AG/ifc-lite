@@ -1,5 +1,7 @@
 # @ifc-lite/data
 
+You normally don't install this yourself: [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) (`parseModel`) produces these columnar tables automatically. Install it directly for custom data sources, tools that read the columnar tables outside the parser, or offline EPSG lookups.
+
 Columnar data structures for IFClite. TypedArray-backed storage for entities, properties, quantities, and relationships — the compact layout `@ifc-lite/parser` stores a model in and `@ifc-lite/query` filters by scanning typed columns. See the [performance guide](https://ifclite.dev/docs/guide/performance/) for measured numbers.
 
 ## Installation
@@ -10,7 +12,7 @@ npm install @ifc-lite/data
 
 ## When to use this directly
 
-Most users get these structures for free as the output of `@ifc-lite/parser`'s `parseColumnar()`. Use this package directly when you're:
+Most users get these structures for free as the output of [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser)'s `parseModel()` (or `new IfcParser().parseColumnar()` when reading a damaged file on purpose). Use this package directly when you're:
 
 - Building a custom data source (e.g. server-side parquet → IFClite tables)
 - Writing a tool that consumes the columnar format outside the parser pipeline
@@ -134,4 +136,4 @@ See the [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-litedata).
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

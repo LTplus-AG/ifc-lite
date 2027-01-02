@@ -465,7 +465,7 @@ explicit alternative source when nothing is drawable.
 current published service terms prohibit the persistent source storage used by
 the canonical viewer path, and emitted tile heights are unverified. The internal
 regional catalogs keep unavailable layers and unversioned releases explicit.
-See the [worldwide context architecture](../../docs/architecture/worldwide-context.md)
+See the [worldwide context architecture](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/architecture/worldwide-context.md)
 for primary sources, codec/CORS findings and unresolved engineering controls.
 
 ### Frozen offline rendered snapshots
@@ -513,7 +513,7 @@ The server enables it with `IFC_LITE_ELEVATION_RELAY=1`; the current browser
 adapter requires a deployment without service bearer authentication. Service
 URLs require HTTPS (local development allows localhost HTTP). No credentials
 or custom request headers are forwarded. See the
-[worldwide context architecture](../../docs/architecture/worldwide-context.md).
+[worldwide context architecture](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/architecture/worldwide-context.md).
 
 
 City-model admission currently recognizes `Building` and `BuildingPart` as the
@@ -621,7 +621,7 @@ Both sources use ETRS89 / UTM zone 33N (EPSG:25833) and DHHN2016 normal heights
 (EPSG:7837). The Berlin CityGML compound declaration is verified before mesh
 admission. Supply a compatible IFC height before overlaying; a projected
 horizontal CRS alone does not establish the IFC's vertical reference. See
-[Berlin provider evidence](../../docs/guide/berlin-context.md).
+[Berlin provider evidence](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/berlin-context.md).
 
 ### Montréal official buildings and terrain
 

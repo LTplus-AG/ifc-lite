@@ -23,6 +23,7 @@ npm install @ifc-lite/clash
 import { createClashEngine, CLASH_RULE_PRESETS } from '@ifc-lite/clash';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 
+// Start from a store returned by parseModel after report.completeness === 'complete', and meshes from the geometry README example.
 const { elements, exclusions } = elementsFromStep({ store, meshes, modelId: 'm1' });
 const engine = createClashEngine({ backend: 'auto' });
 const result = await engine.run(elements, [

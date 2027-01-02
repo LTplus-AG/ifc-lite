@@ -125,19 +125,6 @@ These were measured on release `20260520` with `scripts/live-smoke.mjs`.
 - Each tile has two primitives: a beige wall material and a red roof material. Both are `doubleSided`, and triangle winding is not consistent.
 - Data: © swisstopo. Free use with mandatory source reference; excessive use may be restricted.
 
-## Live smoke test
-
-The live smoke test is opt-in and never runs in CI. It makes about 110 requests,
-mostly for large subtree JSON, and stores the responses on disk, so a re-run is free.
-
-```bash
-pnpm --filter @ifc-lite/tiles3d smoke:live
-```
-
-## License
-
-MPL-2.0
-
 ## Explicit-tree structural metadata
 
 The reader supports embedded-schema `EXT_structural_metadata` property tables
@@ -229,3 +216,16 @@ query, and disposal prevents stale adoption. `stats` reports network, cache,
 resident geometry and identity accounting. See the CLI `site-context --camera-trace`
 for a finite replay consumer. This API does not imply progressive per-child viewer
 streaming or globally stable IDs across source releases.
+
+## Live smoke test
+
+The live smoke test is opt-in and never runs in CI. It makes about 110 requests,
+mostly for large subtree JSON, and stores the responses on disk, so a re-run is free.
+
+```bash
+pnpm --filter @ifc-lite/tiles3d smoke:live
+```
+
+## License
+
+MPL-2.0

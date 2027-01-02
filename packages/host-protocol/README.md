@@ -11,6 +11,15 @@ replay. It has no dependencies.
 npm install @ifc-lite/host-protocol
 ```
 
+## Which viewer package?
+
+| Package | Job |
+|---|---|
+| [`@ifc-lite/embed-sdk`](https://www.npmjs.com/package/@ifc-lite/embed-sdk) | Drop a small read-only 3D view into a web page via iframe |
+| [`@ifc-lite/host-protocol`](https://www.npmjs.com/package/@ifc-lite/host-protocol) | Integrate the full viewer with a host window or panel |
+| [`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer) | Build your own WebGPU 3D viewer canvas |
+| [`@ifc-lite/viewer-core`](https://www.npmjs.com/package/@ifc-lite/viewer-core) | Open a local interactive viewer from the command line (`ifc-lite view`) or a Node script |
+
 The viewer only talks to a host its runtime configuration names with
 `host.origin` (see the deployment configuration guide). Nothing in the
 protocol carries credentials: a panel that needs to call its own API

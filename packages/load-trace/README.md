@@ -1,6 +1,10 @@
 # @ifc-lite/load-trace
 
-Dependency-free load tracing for the ifc-lite viewer. A load gets one span
+Dependency-free load tracing for the ifc-lite viewer. You normally don't
+install this yourself: for model access use
+[`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk) or
+[`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser). Install
+this package to instrument loads. A load gets one span
 tree that spans the main thread and its workers, every finished span is
 mirrored into the browser's User Timing buffer as an `ifc:<name>` measure, and
 the whole tree exports as Chrome-trace JSON (DevTools, Perfetto,
@@ -18,7 +22,11 @@ import { createLoadTracer } from '@ifc-lite/load-trace';
 const tracer = createLoadTracer({ enabled: true });
 const trace = tracer.startLoad('model-1', { journey: 'J1', modelKind: 'primary' });
 
-const bytes = await trace.span('file.read', () => fetch('/model.ifc').then((r) => r.arrayBuffer()));
+const bytes = await trace.span('file.read', async () => {
+  const response = await fetch('/model.ifc');
+  if (!response.ok) throw new Error(response.statusText);
+  return response.arrayBuffer();
+});
 const firstPaintMs = trace.milestone('geometry.firstVisible'); // span from load start
 trace.finish({ loadPath: 'wasm' });
 

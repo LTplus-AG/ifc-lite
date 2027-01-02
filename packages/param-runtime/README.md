@@ -1,7 +1,15 @@
 # @ifc-lite/param-runtime
 
+Install this package only if you read parametric `.ifcx` files with `parseIfcx` from [`@ifc-lite/ifcx`](https://www.npmjs.com/package/@ifc-lite/ifcx) in a browser and want stale definitions re-evaluated in a worker. To read `.ifcx` files, `@ifc-lite/ifcx` alone is enough.
+
 Evaluate stale IFCX parametric geometry in a browser module worker. The
 `@ifc-lite/wasm/ifcx-param` payload is loaded on the first evaluation request.
+
+## Install
+
+```bash
+npm install @ifc-lite/param-runtime
+```
 
 ```ts
 import { parseIfcx } from '@ifc-lite/ifcx';

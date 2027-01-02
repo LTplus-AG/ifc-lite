@@ -1,6 +1,6 @@
 # @ifc-lite/a2ui
 
-A2UI v1.0 catalog, entity references and result-surface builders for IFC models.
+A2UI v1.0 catalog, entity references and result-surface builders for IFC models. You normally don't install this yourself: script authors use `bim.ui.*` in [`@ifc-lite/sandbox`](https://www.npmjs.com/package/@ifc-lite/sandbox) and MCP clients use `present_*` tools in [`@ifc-lite/mcp`](https://www.npmjs.com/package/@ifc-lite/mcp). Install this package directly when building a custom A2UI host or renderer, or building result surfaces directly.
 
 ```bash
 npm install @ifc-lite/a2ui

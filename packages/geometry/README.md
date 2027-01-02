@@ -1,5 +1,7 @@
 # @ifc-lite/geometry
 
+Install this package to turn IFC bytes into renderable meshes in your own viewer or pipeline. To draw the meshes yourself, use [`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer); for a finished viewer in your page, use [`@ifc-lite/embed-sdk`](https://www.npmjs.com/package/@ifc-lite/embed-sdk). To read or change values in a script, use `openModel` from [`@ifc-lite/sdk/headless`](https://www.npmjs.com/package/@ifc-lite/sdk).
+
 Streaming geometry processor for IFClite. Converts IFC bytes to renderable mesh batches via Rust + WASM (or Tauri native), with progressive streaming so the first triangles render before the whole model is meshed. See the [performance guide](https://ifclite.dev/docs/guide/performance/) for measured numbers.
 
 ## Installation
@@ -8,53 +10,60 @@ Streaming geometry processor for IFClite. Converts IFC bytes to renderable mesh 
 npm install @ifc-lite/geometry
 ```
 
-## Process geometry from IFC bytes
+## Load placed geometry
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
-
-const processor = new GeometryProcessor();
-await processor.init();
-
-const buffer = new Uint8Array(await file.arrayBuffer());
-const result = await processor.process(buffer);
-
-console.log(`${result.meshes.length} meshes, ${result.totalTriangles} triangles`);
-// Each mesh: { expressId, origin, positions: Float32Array, normals, indices: Uint32Array, color, ifcType }
-// Positions are relative to `origin`: world position = (origin ?? [0, 0, 0]) + position (Y up, metres)
-```
-
-## Stream geometry (recommended for large models)
-
-```typescript
+import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
-// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
-const buffer = new Uint8Array(await file.arrayBuffer());
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(`Model request failed (HTTP ${response.status})`);
+const buffer = new Uint8Array(await response.arrayBuffer());
 
-for await (const event of processor.processStreaming(buffer)) {
-  if (event.type === 'batch') {
-    // Without type geometry, rooms and openings (see below)
-    const placed = event.meshes.filter(
-      (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
-    );
-    renderer.addMeshes(placed, true);
-    console.log(`Loaded ${event.totalSoFar} meshes so far`);
-  } else if (event.type === 'complete') {
-    console.log(`Done: ${event.totalMeshes} meshes`);
+const processor = new GeometryProcessor({ enableInstancing: false });
+const meshes: MeshData[] = [];
+let coordinateInfo: CoordinateInfo | undefined;
+
+try {
+  await processor.init();
+  for await (const event of processor.processAdaptive(buffer)) {
+    if (event.type === 'unitRefused') throw new Error('Unsupported length unit');
+    if (event.type === 'batch') {
+      for (const mesh of event.meshes) {
+        if (isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '')) {
+          meshes.push(mesh);
+        }
+      }
+    } else if (event.type === 'complete') {
+      if (event.skippedHungElements) throw new Error('Geometry incomplete');
+      coordinateInfo = event.coordinateInfo;
+    }
   }
+} finally {
+  processor.dispose();
 }
+
+if (!meshes.length) throw new Error('No placed parts');
+console.log(`${meshes.length} placed meshes`, coordinateInfo);
+// Each mesh: { expressId, origin, positions: Float32Array, normals, indices: Uint32Array, color, ifcType }
+// Positions are relative to `origin`: render-frame position = (origin ?? [0, 0, 0]) + position (Y up, metres)
 ```
 
-`processStreaming()` returns an async generator; meshing starts when you consume it. In the browser (WASM) it meshes the file in batches of geometry jobs (25 jobs by default; pass a number or a `DynamicBatchConfig` as the third argument, and the batch grows so a file takes at most about 30 batches), so the renderer can paint progressively. Under a Tauri host the native bridge streams its own batches.
+`processAdaptive()` meshes files under 2 MB (`sizeThreshold`) in one batch. Larger files go to the worker pool when workers can run here, and otherwise stream on the main thread. With `{ enableInstancing: false }`, every part arrives as an ordinary flat mesh in `event.meshes`. Models with many repeats can then need more memory and draw calls.
 
-IFC type objects such as door or window types can carry a shape of their own that has no place in the building. The filter above leaves these shapes out. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
+Listen for `unitRefused` throughout the stream: if a project has an unusable length unit, affected geometry cannot be placed (`event.partial === true` when other projects in the file still have usable units). Throwing on `unitRefused`, as above, refuses any incomplete load.
 
-Rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the filter leaves them out by `ifcType`.
+IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `isPlacedGeometryClass(geometryClassOf(m))` keeps placed occurrences and material-layer slices (an absent `geometryClass` counts as an occurrence) and drops type-library shapes. Rooms, zones, openings and virtual elements can arrive as meshes too, so the filter leaves them out by `ifcType`.
 
-`processAdaptive()` and `processParallel()` can use a worker pool that packs opaque parts that repeat often into `event.instancedShards`; they are then missing from `event.meshes`. If you read only `event.meshes`, construct the processor with `new GeometryProcessor({ enableInstancing: false })`. Every part then arrives as an ordinary mesh. Models with many repeats can then need more memory and draw calls.
+### Other ways
+
+- **Type-only library files:** if a file has no placed geometry, collect all meshes first and call `selectModelMeshes()` from `@ifc-lite/geometry/geometry-class` once on the full list. It keeps unused type shapes only when there are no placed parts, and always drops instanced type duplicates.
+- **Packed repeated parts:** omit `enableInstancing: false` only when your renderer uploads `event.instancedShards` directly (see the [geometry guide](https://ifclite.dev/docs/guide/geometry/)). Repeated opaque parts then move out of `event.meshes` into `event.instancedShards`.
+- **Main-thread streaming (`processStreaming`):** streams batches of geometry jobs on the main thread without spawning workers (25 jobs by default; pass a number or a `DynamicBatchConfig` as the third argument, and the batch grows so a file takes at most about 30 batches). Under a Tauri host the native bridge streams its own batches.
+- **Whole-model call (`process`):** awaits every mesh in one `GeometryResult` when you want one awaited result instead of an async generator. Still filter placed parts and call `processor.dispose()` in `finally`.
 
 ## Tessellation quality
 
@@ -71,15 +80,23 @@ Unset / `'medium'` reproduces the engine's historical densities byte-for-byte. L
 
 ## Coordinate handling
 
-```typescript
-const buffer = new Uint8Array(await file.arrayBuffer());
-const result = await processor.process(buffer);
+Meshes are produced in a Y-up, RTC-shifted render frame to keep `Float32Array` precision on large-coordinate models. To convert a render-frame position back into IFC Z-up world metres, combine `viewerToIfcAxes` with `renderFrameWorldOffset` from `@ifc-lite/geometry/world-frame` (never read `originShift` alone, which misses `wasmRtcOffset`):
 
-// Models with large world coordinates (geo-referenced) get auto-shifted
-// to keep float precision inside the renderer.
-if (result.coordinateInfo?.hasLargeCoordinates) {
-  const { x, y, z } = result.coordinateInfo.originShift;
-  console.log(`Origin shifted by [${x}, ${y}, ${z}] for renderer precision`);
+```typescript
+import { renderFrameWorldOffset, viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
+
+function renderPointToIfcWorld(
+  point: { x: number; y: number; z: number },
+  coordinateInfo: CoordinateInfo,
+) {
+  const localIfc = viewerToIfcAxes(point);
+  const offset = renderFrameWorldOffset(coordinateInfo);
+  return {
+    x: localIfc.x + offset.x,
+    y: localIfc.y + offset.y,
+    z: localIfc.z + offset.z,
+  };
 }
 ```
 
@@ -89,16 +106,31 @@ same loaded model so grids, alignments, and symbolic geometry use the mesh
 origin exactly:
 
 ```typescript
-const bytes = new Uint8Array(await file.arrayBuffer());
-const loaded = await processor.process(bytes);
-const frame = loaded.coordinateInfo.wasmRtcFrame;
-const gridLines = processor.parseGridLines(bytes, frame);
-const alignmentLines = processor.parseAlignmentLines(bytes, frame);
-const symbols = processor.parseSymbolicRepresentations(bytes, frame);
+import { GeometryProcessor, type CoordinateInfo } from '@ifc-lite/geometry';
+
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(`Model request failed (HTTP ${response.status})`);
+const bytes = new Uint8Array(await response.arrayBuffer());
+
+const processor = new GeometryProcessor({ enableInstancing: false });
 try {
-  console.log(gridLines?.length, alignmentLines?.length, symbols?.totalCount);
+  await processor.init();
+  let coordinateInfo: CoordinateInfo | undefined;
+  for await (const event of processor.processAdaptive(bytes)) {
+    if (event.type === 'unitRefused') throw new Error('Unsupported length unit');
+    if (event.type === 'complete') coordinateInfo = event.coordinateInfo;
+  }
+  const frame = coordinateInfo?.wasmRtcFrame;
+  const gridLines = processor.parseGridLines(bytes, frame);
+  const alignmentLines = processor.parseAlignmentLines(bytes, frame);
+  const symbols = processor.parseSymbolicRepresentations(bytes, frame);
+  try {
+    console.log(gridLines?.length, alignmentLines?.length, symbols?.totalCount);
+  } finally {
+    symbols?.free(); // WASM-owned collection; typed arrays need no cleanup
+  }
 } finally {
-  symbols?.free(); // WASM-owned collection; typed arrays need no cleanup
+  processor.dispose();
 }
 ```
 
@@ -245,7 +277,7 @@ arena cannot serve).
 - `@ifc-lite/geometry/scan-segmentation`: `segmentScan` detects planes and cylinders in a point cloud (Rust via wasm)
 - `@ifc-lite/geometry/scan-proposals`: `proposeScanElements` turns a segmentation report into wall, slab, column and pipe proposals
 
-`GeometryProcessor` also carries the Rust exporters: `exportGlb`, `exportGlbFromMeshes`, `exportObj`, `exportUsd`, `exportIfcx`, `exportStep`, `exportMerged`, `exportCsv`, `exportJson`, `exportJsonld`, `exportHbjson`, `exportDfjson`, `exportKmzFromMeshes` and `exportLandXmlTerrain`. In a browser, call `await processor.ensureExtras()` once to load the lazy `@ifc-lite/wasm/extras` binary before calling them. Each returns `null` until the processor is initialized. See the [`@ifc-lite/export` README](../export/README.md).
+`GeometryProcessor` also carries the Rust exporters: `exportGlb`, `exportGlbFromMeshes`, `exportObj`, `exportUsd`, `exportIfcx`, `exportStep`, `exportStepWithWarnings` (like `exportStep`, and also returns `{ content, warnings }`, e.g. a fraction rounded for a whole-number property), `exportMerged`, `exportCsv`, `exportJson`, `exportJsonld`, `exportHbjson`, `exportDfjson`, `exportKmzFromMeshes` and `exportLandXmlTerrain`. In a browser, call `await processor.ensureExtras()` once to load the lazy `@ifc-lite/wasm/extras` binary before calling them. Each returns `null` until the processor is initialized. See [`@ifc-lite/export`](https://www.npmjs.com/package/@ifc-lite/export).
 
 ## API
 
@@ -255,8 +287,7 @@ See the [Geometry Guide](https://ifclite.dev/docs/guide/geometry/) and [API Refe
 entity-patch plan for opt-in STEP coordinate compatibility export. Initialize
 the processor first and dispose it in `finally`. Canonical Rust validates units,
 placements and representation ownership; unsupported coordinate consumers return
-warnings with no patches. `StepExporter.exportAsync({ normalizeMapGeometry:
-true })` applies this plan after edits using its existing modification ledger.
+warnings with no patches. `StepExporter.exportAsync({ schema: store.schemaVersion, normalizeMapGeometry: true })` applies this plan after edits using its existing modification ledger.
 See the [exporting guide](https://ifclite.dev/docs/guide/exporting/) for the
 supported subset and warning handling. Third-party platform bridges may expose
 the optional planner capability; the bundled native bridge explicitly refuses it.
@@ -317,4 +348,4 @@ try {
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

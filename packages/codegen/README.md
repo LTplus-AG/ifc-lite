@@ -1,6 +1,6 @@
 # @ifc-lite/codegen
 
-TypeScript code generator for IFC EXPRESS schemas. Parses official `.exp` schema files from buildingSMART and emits typed TypeScript: one interface per entity (776 for IFC4, 876 for IFC4X3) with full inheritance, schema metadata for runtime introspection, and exhaustive enum unions.
+TypeScript code generator for IFC EXPRESS schemas. You normally don't install this yourself: [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) and [`@ifc-lite/validate`](https://www.npmjs.com/package/@ifc-lite/validate) already include what they need. Install this package to generate types or validators from EXPRESS, or to import the bundled `ifc2x3`, `ifc4`, `ifc4x3` or `schema-hierarchy` subpaths. Parses official `.exp` schema files from buildingSMART and emits typed TypeScript: one interface per entity (776 for IFC4, 876 for IFC4X3) with full inheritance, schema metadata for runtime introspection, and exhaustive enum unions.
 
 The generator itself is a build-time tool. The package also ships pre-generated bundles as subpath exports: `@ifc-lite/codegen/ifc2x3`, `@ifc-lite/codegen/ifc4` and `@ifc-lite/codegen/ifc4x3` (entity interfaces, enums, schema registry, type ids, serializers), plus `@ifc-lite/codegen/schema-hierarchy` (`isSubtypeOf`, `isSubtypeOfAny`, `isProperSubtypeOf`, `isProperSubtypeOfAny`). `@ifc-lite/export` and `@ifc-lite/ids` import `schema-hierarchy` at runtime; `@ifc-lite/parser` ships its own generated copy.
 
@@ -162,4 +162,4 @@ See the [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-litecodegen
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

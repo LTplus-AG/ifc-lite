@@ -194,9 +194,9 @@ For STEP exports in scripts, use `bim.export.ifc` with `onWarnings` and create
 new files exclusively (`{ flag: 'wx' }`). For slab volume totals, use the
 [slab volume script](https://ifclite.dev/docs/guide/developer-workflows/#add-up-slab-volumes)
 (see [What the total covers](https://ifclite.dev/docs/guide/developer-workflows/#what-the-total-covers)).
-For other formats — GLB (`GeometryProcessor.exportGlbFromMeshes`), CSV
-(`exportCsv`), JSON-LD (`exportJsonld`), Parquet (`ParquetExporter`), and
-IFC5/IFCX (`Ifc5Exporter`) — see the
+For other formats on the command line use `ifc-lite export model.ifc --format …`.
+In scripts use `bim.export.*`. `@ifc-lite/export` and `GeometryProcessor`
+exporters are for your own pipeline; see the
 [Exporting Guide](https://ifclite.dev/docs/guide/exporting/).
 
 ## Work from the terminal
@@ -208,7 +208,7 @@ ifc-lite info model.ifc                                  # schema, entities, sto
 ifc-lite query model.ifc --type IfcWall --json           # entities with properties
 ifc-lite schedule model.ifc --preset door                # door schedule, csv/json/md/html
 ifc-lite ids model.ifc requirements.ids                  # IDS validation
-ifc-lite clash model.ifc --matrix --bcf clashes.bcfzip   # clash detection to BCF
+ifc-lite clash model.ifc --matrix --bcf clashes.bcf      # clash detection to BCF
 ifc-lite diff model-v1.ifc model-v2.ifc                  # model comparison
 ifc-lite merge arch.ifc struct.ifc mep.ifc --out fed.ifc # federation
 ifc-lite convert model.ifc --schema IFC4 --out out.ifc   # schema conversion
@@ -216,7 +216,7 @@ ifc-lite view model.ifc                                  # 3D viewer + REST API
 ifc-lite eval model.ifc "bim.query().byType('IfcWall').count()"
 ```
 
-Building AI tooling? `ifc-lite mcp model.ifc` starts a [Model Context Protocol](https://ifclite.dev/docs/guide/cli/) server (stdio or HTTP) so agents can query and edit BIM data directly, and `ifc-lite ask model.ifc "how many walls?"` answers natural-language questions.
+Building AI tooling? `ifc-lite mcp model.ifc` starts a [Model Context Protocol](https://ifclite.dev/docs/guide/mcp/) server (stdio or HTTP) so agents can query and edit BIM data directly, and `ifc-lite ask model.ifc "how many walls?"` answers natural-language questions.
 
 ## Choose your setup
 
@@ -235,15 +235,16 @@ Not sure? Start with the browser setup. You can add a server or switch engines l
 
 | I want to... | Packages |
 |--------------|----------|
-| Parse an IFC file | `@ifc-lite/parser` |
+| Parse / query / edit in a script | `@ifc-lite/sdk` (`openModel`) |
+| Open STEP in your own pipeline | `@ifc-lite/parser` (`parseModel`) |
 | View a 3D model (WebGPU) | + `@ifc-lite/geometry` + `@ifc-lite/renderer` |
 | Use Three.js or Babylon.js | + `@ifc-lite/geometry` (you handle the rendering) |
-| Query properties and types | + `@ifc-lite/query` |
+| Query a store you already parsed | `@ifc-lite/query` |
 | Edit properties (with undo) | + `@ifc-lite/mutations` |
 | Validate against IDS rules | + `@ifc-lite/ids` |
 | Generate 2D drawings | + `@ifc-lite/drawing-2d` |
 | Create IFC files from scratch | `@ifc-lite/create` |
-| Export to glTF / IFC / Parquet | + `@ifc-lite/export` |
+| Export from your own pipeline | + `@ifc-lite/export` |
 | Detect clashes | + `@ifc-lite/clash` |
 | Diff two model versions | + `@ifc-lite/diff` |
 | BCF topic tracking | + `@ifc-lite/bcf` |

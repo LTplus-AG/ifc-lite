@@ -6,6 +6,25 @@ IDS only through the typed, invertible operations defined here. Every
 operation passes a grounding gate first, which checks names against the IFC
 schema tables of `@ifc-lite/data`.
 
+## Install
+
+```bash
+npm install @ifc-lite/ids-authoring
+```
+
+## IFC format, IDS or custom rules?
+
+| Package | CLI | Job |
+|---|---|---|
+| [`@ifc-lite/validate`](https://www.npmjs.com/package/@ifc-lite/validate) | `ifc-lite validate model.ifc --express` | Run structural checks and compiled EXPRESS checks, including WHERE, UNIQUE, INVERSE and global rules. Omit `--express` for structural checks alone. |
+| [`@ifc-lite/ids`](https://www.npmjs.com/package/@ifc-lite/ids) | `ifc-lite ids model.ifc rules.ids` or `ifc-lite ids audit rules.ids` | Check a model against IDS or audit the IDS XML itself. |
+| [`@ifc-lite/rules`](https://www.npmjs.com/package/@ifc-lite/rules) | `ifc-lite check model.ifc --rules checks.rules.json` | Run custom rules. The library also filters elements. |
+| [`@ifc-lite/ids-authoring`](https://www.npmjs.com/package/@ifc-lite/ids-authoring) | `ifc-lite ids lint rules.ids` | Lint the specification. The library also edits, compares and merges IDS documents. |
+
+For specialist checks, use [`@ifc-lite/georef-check`](https://www.npmjs.com/package/@ifc-lite/georef-check) for georeferencing or [`@ifc-lite/flood-check`](https://www.npmjs.com/package/@ifc-lite/flood-check) for surface-runoff screening.
+
+## Authoring model
+
 - **`StudioDocument`**: the `@ifc-lite/ids` `IDSDocument`, plus a stable UUID
   for every node (specification, applicability facet, requirement and
   constraint) and the Studio sidecar (`meta`).

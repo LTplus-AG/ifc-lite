@@ -27,7 +27,8 @@ console.log(`Schema: ${result.schemaVersion}`); // 'IFC5'
 // hierarchy, and decoded point clouds (result.pointClouds)
 
 // `renderer` is an initialized Renderer from @ifc-lite/renderer
-renderer.loadGeometry(result.meshes);
+const upload = renderer.loadGeometry(result.meshes);
+if (upload.ok === false) throw new Error(upload.reason);
 ```
 
 Geometry extraction uses a Rust-owned imported-geometry program. The synchronous
@@ -153,13 +154,7 @@ and applies the result. See the [draft guide](https://github.com/LTplus-AG/ifc-l
 - `createProvenanceManifest`, `setProvenance` and `validateProvenance` build, write and check a layer's provenance manifest. `readProvenance` reads it back as a `StoredProvenance`: the fields the v1 schema declares, as far as the stored manifest carries them, with an unreadable author as `undefined` kind and principal, `created` and `intent` optional, and `undefined` when the layer has no manifest. Keys the schema does not declare are not returned. `getProvenance` is deprecated: it returns the stored value unchecked, undeclared keys included.
 - Lower-level steps (`composeIfcx`, `extractEntities`, `extractProperties`, `extractGeometry`, `extractPointClouds`, `buildHierarchy`, `LayerStack`, `PathIndex`, `composeFederated`) are exported for callers that build their own pipeline.
 
-## API
-
-See the [Parsing Guide](https://ifclite.dev/docs/guide/parsing/) and [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-liteifcx).
-
-## License
-
-[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)
+## Extensions
 
 Textured IFCX mesh roundtrips use the declared `ifclite::appearance::v1` /
 `ifclite::image::v1` extension. Standard USD geometry and IFC owner paths remain
@@ -170,3 +165,11 @@ The shared wire exports are consumed by `@ifc-lite/export`; see
 for interoperability, allocation limits, and the native structural-only boundary.
 
 IFCX files may carry `ifclite::georeference::v1` on one model node, and `georeferencePaths` names the nodes that do. A writer can ask `checkIfcxGeoreference` whether the parser accepts a value, and declare the attribute with `IFCX_GEOREFERENCE_SCHEMAS`. The parse result's optional `georeferencing` field preserves canonical `IfcProjectedCRS` (`Name`, metre `MapUnit`) and `IfcMapConversion` (`Eastings`, `Northings`, `OrthogonalHeight`, `XAxisAbscissa`, `XAxisOrdinate`, `Scale`) attributes. The viewer maps this into its existing federation alignment and map placement path. Invalid or conflicting placement records fail parsing. If an overlay fails composition or extraction, `addIfcxOverlay` removes the rejected layer so the previous stage remains usable.
+
+## API
+
+See the [Parsing Guide](https://ifclite.dev/docs/guide/parsing/) and [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-liteifcx).
+
+## License
+
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

@@ -1,12 +1,23 @@
 # @ifc-lite/rules
 
-The filter-rule vocabulary, the Path-B rule evaluator, and the `.rules.json` information-validation engine for IFC-Lite. This is the shared core behind the viewer's Advanced Filter / Data Validation panel and the `ifc-lite check` CLI command (#5138) — one evaluator, one `.rules.json` format, run identically in the browser and on the command line.
+Install this package to run custom IFC rules in your own host. On the command line, use `ifc-lite check`. The filter-rule vocabulary, the Path-B rule evaluator, and the `.rules.json` information-validation engine for IFC-Lite. This is the shared core behind the viewer's Advanced Filter / Data Validation panel and the `ifc-lite check` CLI command (#5138) — one evaluator, one `.rules.json` format, run identically in the browser and on the command line.
 
 ## Install
 
 ```bash
 npm install @ifc-lite/rules
 ```
+
+## IFC format, IDS or custom rules?
+
+| Package | CLI | Job |
+|---|---|---|
+| [`@ifc-lite/validate`](https://www.npmjs.com/package/@ifc-lite/validate) | `ifc-lite validate model.ifc --express` | Run structural checks and compiled EXPRESS checks, including WHERE, UNIQUE, INVERSE and global rules. Omit `--express` for structural checks alone. |
+| [`@ifc-lite/ids`](https://www.npmjs.com/package/@ifc-lite/ids) | `ifc-lite ids model.ifc rules.ids` or `ifc-lite ids audit rules.ids` | Check a model against IDS or audit the IDS XML itself. |
+| [`@ifc-lite/rules`](https://www.npmjs.com/package/@ifc-lite/rules) | `ifc-lite check model.ifc --rules checks.rules.json` | Run custom rules. The library also filters elements. |
+| [`@ifc-lite/ids-authoring`](https://www.npmjs.com/package/@ifc-lite/ids-authoring) | `ifc-lite ids lint rules.ids` | Lint the specification. The library also edits, compares and merges IDS documents. |
+
+For specialist checks, use [`@ifc-lite/georef-check`](https://www.npmjs.com/package/@ifc-lite/georef-check) for georeferencing or [`@ifc-lite/flood-check`](https://www.npmjs.com/package/@ifc-lite/flood-check) for surface-runoff screening.
 
 ## Usage
 

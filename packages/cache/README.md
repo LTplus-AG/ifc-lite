@@ -1,8 +1,10 @@
 # @ifc-lite/cache
 
+Install `@ifc-lite/cache` to build a binary cache. To open a model in a script use `openModel` from [`@ifc-lite/sdk/headless`](https://www.npmjs.com/package/@ifc-lite/sdk). For a STEP pipeline use `parseModel` from [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) and check `report.completeness`.
+
 Binary cache format for IFClite. Caches the parsed data store and geometry in a compact binary format so a previously-loaded IFC reopens without re-running the full parse + tessellation pipeline (see [Performance](https://ifclite.dev/docs/guide/performance/)). Content-addressable (xxHash64 of the source IFC), so cache invalidation is automatic when the source bytes change. Include format version and geometry options in your cache key.
 
-**Properties and quantities are not part of that speedup.** `BinaryCacheWriter.write` serializes whatever the data store's property/quantity tables already hold. A STEP-parsed store resolves properties lazily on demand and never populates those tables, so a cache written straight from a STEP parse round-trips with EMPTY property/quantity tables — a cache-restored model queries properties exactly as slow as a fresh parse (see `docs/guide/querying.md`). If your application needs fast repeat property queries too, retain the source buffer alongside the cache entry and re-attach on-demand extraction on read, the way the viewer's cache hook does.
+**Properties and quantities are not part of that speedup.** `BinaryCacheWriter.write` serializes whatever the data store's property/quantity tables already hold. A STEP-parsed store resolves properties lazily on demand and never populates those tables, so a cache written straight from a STEP parse round-trips with EMPTY property/quantity tables — a cache-restored model queries properties exactly as slow as a fresh parse (see [Querying](https://ifclite.dev/docs/guide/querying/)). If your application needs fast repeat property queries too, retain the source buffer alongside the cache entry and re-attach on-demand extraction on read, the way the viewer's cache hook does.
 
 Geometry cache format v24 also preserves `CoordinateInfo.boundsRecoveryFallbackCount`
 and `CoordinateInfo.lengthUnitScale`, including defined zero values. An absent
@@ -211,27 +213,19 @@ Such an entry stores `sourceHash = 0n` and sets `HeaderFlags.SourceHashUnset`. R
 
 This is backward compatible: entries written before the flag existed have it unset-as-in-absent, so their `sourceHash` remains a real hash and continues to validate normally.
 
-## API
-
-See the [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-litecache).
-
-## License
-
-[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)
-
-
-### Compact entity-index input
+## Compact entity-index input
 
 `CacheEntityIndex.byId` continues to accept an iterable of entity references. Column-aware producers may additionally implement `getColumns()`, returning `expressIds`, `byteOffsets`, `byteLengths`, `typeIndices` and `typeStrings` with the same rows as iteration. The parser's `CompactEntityIndex` supplies this method; the cache package does not require a parser runtime dependency.
 
 Serialization borrows valid sorted columns synchronously, preserving stable duplicate order, normalized type names and first-row type-table order. It never mutates or detaches input backing. Unsupported column shapes use the iterable representation. Producers must keep borrowed columns stable during serialization and must not expose unrelated columns through this method. The existing binary format and generic iterable behavior are unchanged.
+
 ## Browser compression worker
 
 `BinaryCacheWriter.write` accepts `compressGeometryChunksInWorker: true` to run geometry chunk compression in one lazily created browser module worker. The viewer enables it to keep codec work off the UI thread. The default is `false`, preserving workerless SDK and Node use. The existing compression size floor and four-chunk concurrency limit remain in effect; disabling `compressGeometryChunks` creates no worker. Cache format, chunk order, compressed-versus-raw selection and readers are unchanged.
 
 The browser application must bundle the package worker asset and permit module workers. Worker startup, codec and transport failures reject the cache write; there is no silent main-thread retry. Only newly serialized chunk buffers cross the worker boundary, and the worker terminates after geometry serialization succeeds or fails. Source/model data stay with the caller. This moves compression CPU rather than eliminating it; include cache completion when measuring cold loads.
 
-### Textured GLB capture import
+## Textured GLB capture import
 
 `parseGLBToMeshData` and `loadGLBToMeshData` preserve base-colour `TEXCOORD_0`
 coordinates (including normalized integer UVs and `KHR_texture_transform`),
@@ -249,3 +243,11 @@ mirrored repeat, sparse accessors, compression, skinning/morphs, vertex colours,
 additional material maps, and textured MASK/BLEND produce explicit errors.
 The viewer also refuses transparent image pixels, retains original bytes with
 the model, and releases images on removal. It does not claim full PBR fidelity.
+
+## API
+
+See the [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-litecache).
+
+## License
+
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

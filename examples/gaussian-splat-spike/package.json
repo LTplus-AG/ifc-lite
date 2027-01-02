@@ -11,9 +11,9 @@
   },
   "dependencies": {
     "playcanvas": "2.25.0",
-    "@luma.gl/core": "10.0.6",
+    "@luma.gl/core": "10.0.7",
     "@luma.gl/engine": "10.0.6",
-    "@luma.gl/shaders": "10.0.6",
+    "@luma.gl/shaders": "10.0.7",
     "@playcanvas/splat-transform": "3.13.1"
   },
   "devDependencies": {

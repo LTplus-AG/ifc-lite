@@ -62,9 +62,9 @@
     "@ifc-lite/geometry": "workspace:^",
     "@ifc-lite/load-trace": "workspace:^",
     "@ifc-lite/spatial": "workspace:^",
-    "@luma.gl/core": "10.0.6",
+    "@luma.gl/core": "10.0.7",
     "@luma.gl/engine": "10.0.6",
-    "@luma.gl/shaders": "10.0.6",
+    "@luma.gl/shaders": "10.0.7",
     "@webgpu/types": "^0.1.44"
   },
   "devDependencies": {

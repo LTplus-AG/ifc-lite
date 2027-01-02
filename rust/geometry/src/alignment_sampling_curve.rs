@@ -16,18 +16,18 @@ pub(super) fn validate_composite_with_budget(
     curve: &DecodedEntity, decoder: &mut EntityDecoder, max_work: usize,
 ) -> Result<()> {
     let _budget = crate::curve_segment::budget::scope();
-    let mut stack = vec![(curve.id, false)];
+    let mut stack = vec![(curve.id, false, false)];
     let mut visited = FxHashSet::default();
     let mut work = 1usize;
     charge_references(&mut work, 0, max_work)?;
-    while let Some((id, segment_required)) = stack.pop() {
-        // Validation is pure by ID; geometry accumulation remains canonical.
+    while let Some((id, segment_required, vertical)) = stack.pop() {
+        // Validation depends on the segment plane as well as its ID; geometry accumulation remains canonical.
         let item = decoder.decode_by_id(id)?;
         if segment_required && !matches!(item.ifc_type,
             IfcType::IfcCurveSegment | IfcType::IfcCompositeCurveSegment) {
             return Err(Error::geometry_fmt(format_args!("Unsupported composite segment {}", item.ifc_type)));
         }
-        if !visited.insert(id) { continue; }
+        if !visited.insert((id, vertical)) { continue; }
         match item.ifc_type {
             IfcType::IfcGradientCurve | IfcType::IfcCompositeCurve => {
                 // Keep all members for validation. A typed reference list
@@ -39,14 +39,15 @@ pub(super) fn validate_composite_with_budget(
                 // Charge before enqueue, including repeated references. This
                 // bounds both validation work and the pending stack's breadth.
                 charge_references(&mut work, refs.len(), max_work)?;
+                let gradient = item.ifc_type == IfcType::IfcGradientCurve;
                 for attr in refs {
                     stack.push((attr.as_entity_ref()
-                        .ok_or_else(|| Error::geometry("Curve segment must be a reference"))?, true));
+                        .ok_or_else(|| Error::geometry("Curve segment must be a reference"))?, true, gradient));
                 }
-                if item.ifc_type == IfcType::IfcGradientCurve {
+                if gradient {
                     charge_references(&mut work, 1, max_work)?;
                     stack.push((item.ref_at(slot::IfcGradientCurve::BASE_CURVE)
-                        .ok_or_else(|| Error::geometry("GradientCurve missing BaseCurve"))?, false));
+                        .ok_or_else(|| Error::geometry("GradientCurve missing BaseCurve"))?, false, false));
                 }
             }
             IfcType::IfcCurveSegment => {
@@ -58,7 +59,7 @@ pub(super) fn validate_composite_with_budget(
                 {
                     return Err(Error::geometry_fmt(format_args!("CurveSegment #{} missing finite start/length", id)));
                 }
-                let points = crate::curve_segment::try_sample_curve_segment(&item, decoder)
+                let points = crate::curve_segment::sample_in_plane(&item, decoder, vertical)
                     .transpose()?
                     .ok_or_else(|| Error::geometry_fmt(format_args!("CurveSegment #{} is unsupported or incomplete; sparse fallback refused", id)))?;
                 if points.len() < 2 || points.iter().any(|p| !p.iter().all(|v| v.is_finite())) {
@@ -73,7 +74,7 @@ pub(super) fn validate_composite_with_budget(
                     slot::IfcCompositeCurveSegment::PARENT_CURVE
                 };
                 stack.push((item.ref_at(parent)
-                    .ok_or_else(|| Error::geometry("Curve segment missing parent/basis curve"))?, false));
+                    .ok_or_else(|| Error::geometry("Curve segment missing parent/basis curve"))?, false, false));
             }
             IfcType::IfcPolyline => { crate::AlignmentCurve::parse_for_sampling(&item, decoder)?; }
             _ => {}

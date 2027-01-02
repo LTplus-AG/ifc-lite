@@ -73,11 +73,50 @@ pub(crate) fn admit_station(station: f64, domain_length: f64) -> Result<f64> {
 pub(crate) struct StationCurve {
     pub(crate) curve: AlignmentCurve,
     pub(super) authored: AuthoredLengths,
+    pub(crate) joins: crate::profiles::PlanJoins,
 }
 
 impl From<AlignmentCurve> for StationCurve {
     fn from(curve: AlignmentCurve) -> Self {
-        Self { curve, authored: AuthoredLengths::default() }
+        Self { curve, authored: AuthoredLengths::default(), joins: Default::default() }
+    }
+}
+
+impl StationCurve {
+    /// Rounded placements can create a short, even backwards, chord at a
+    /// join. Keep every point and grade, but take the next usable heading
+    /// (previous at the tail). Dense arcs can have genuine sub-5 cm chords.
+    pub(crate) fn section_frames(
+        &self,
+        stations: Vec<f64>,
+        scale: f64,
+    ) -> impl Iterator<Item = (f64, AlignmentFrame)> + '_ {
+        let length = move |i: usize| self.curve.horizontal.get(i).map_or(0.0, h_length);
+        let mut joins = self.joins.edges.iter().copied().peekable();
+        let mut chords = self.curve.horizontal_chords().enumerate().filter_map(move |(i, chord)| {
+            if joins.next_if_eq(&i).is_some() {
+                let longer = length(i.wrapping_sub(1)).max(length(i + 1));
+                if chord.1 * scale < 0.05 && 2.0 * chord.1 < longer {
+                    return None;
+                }
+            }
+            Some(chord)
+        }).peekable();
+        let correct = self.joins.transition && !self.joins.edges.is_empty();
+        let mut chord = if correct { chords.next() } else { None };
+        stations.into_iter().map(move |s| {
+            let mut frame = self.curve.evaluate(s);
+            while chord.is_some_and(|(a, len)| s > a + len) && chords.peek().is_some() {
+                chord = chords.next();
+            }
+            if let Some((a, len)) = chord.filter(|&(a, len)| s <= a || s > a + len) {
+                frame.right = self.curve.evaluate(a + len * 0.5).right;
+                let norm = frame.tangent.x.hypot(frame.tangent.y);
+                frame.tangent.x = -frame.right.y * norm;
+                frame.tangent.y = frame.right.x * norm;
+            }
+            (s, frame)
+        })
     }
 }
 

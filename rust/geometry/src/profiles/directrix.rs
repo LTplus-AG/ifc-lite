@@ -224,7 +224,7 @@ impl ProfileProcessor {
                 continue;
             }
 
-            let mut seg_points = self.get_curve_points_with_depth(&parent_curve, decoder, 1)?;
+            let mut seg_points = self.get_curve_points_with_depth(&parent_curve, decoder, 1, None)?;
             if !same_sense {
                 seg_points.reverse();
             }

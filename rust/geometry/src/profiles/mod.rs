@@ -23,6 +23,8 @@ pub(crate) mod directrix;
 pub(crate) mod indexed_3d;
 mod outline;
 mod placement;
+mod plan_joins;
+pub(crate) use plan_joins::PlanJoins;
 mod regions;
 pub(crate) use regions::{check_sweep_vertices, is_walk_refusal, region_points, sweeps_new_rings};
 mod shapes;
@@ -323,7 +325,7 @@ impl ProfileProcessor {
     ) -> Result<Vec<Point3<f64>>> {
         self.set_tessellation_quality(quality);
         let _budget = crate::curve_segment::budget::scope();
-        self.get_curve_points_with_depth(curve, decoder, 0)
+        self.get_curve_points_with_depth(curve, decoder, 0, None)
     }
 }
 

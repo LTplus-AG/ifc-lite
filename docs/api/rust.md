@@ -638,15 +638,21 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 Geometry processing and mesh generation. CSG (void cutting, boolean clipping) runs on the in-tree pure-Rust exact mesh-arrangement kernel (`src/kernel/`) on every target, native and wasm32 alike.
 
-`ifc_lite_geometry::sample_alignment_axes` reports an invalid axis when a
-clothoid exceeds the integration limit for one segment or the file. It never
-substitutes a chord for that segment. When reading multiple axes manually,
+Horizontal alignment segments follow their parent curve: lines, circles,
+clothoids, the polynomial, cosine and sine spirals, and `IfcPolynomialCurve`
+in the plan. `ifc_lite_geometry::sample_alignment_axes` reports an invalid axis
+when a transition curve cannot be read or exceeds the integration limit for one
+segment or the file. It never substitutes a chord for that segment. When reading multiple axes manually,
 wrap the synchronous loop in `ifc_lite_geometry::with_alignment_sampling_budget(|| ...)`
 to share the file allowance. Nested calls on the same thread share that
 allowance. Independent calls start fresh.
 
-The sampler keeps the same stations in file units. It computes Simpson
-subdivisions at a target spacing of 0.25 metres in the declared length unit.
+The sampler keeps the same stations in file units for circles and clothoids.
+For other transitions it checks the quarter points and midpoint against each
+chord, refining the station grid until those deviations are at most 0.5 mm.
+A segment that still exceeds this tolerance at 4,096 chords is refused.
+Both spiral integration and polynomial arc-length conversion target steps of
+0.25 metres or less in the declared length unit.
 A segment can use up to 4,194,304 subdivisions and a scan up to 33,554,432,
 including validation, initial offsets and repeated segments. In non-metre
 files the last digits of the integrated coordinates can change.

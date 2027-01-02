@@ -6,8 +6,9 @@
 //! product path, a local anchor first, so a georeferenced alignment keeps its
 //! ribbon width at national-grid magnitudes.
 use super::{MAX_SAMPLES, RIBBON_HALF_WIDTH_FILE_UNITS, SAMPLE_STEP_FILE_UNITS};
-use crate::{alignment::AlignmentCurve, Mesh, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use crate::alignment::station::StationCurve;
+use crate::{Mesh, Result};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Point3, Vector3};
 
 #[derive(Debug, Clone)]
@@ -26,7 +27,7 @@ pub(super) fn lower(entity: &DecodedEntity, decoder: &mut EntityDecoder,
     // The Axis curve attribute index depends on the IFC version. Try
     // the IFC4X1 layout (attribute 7) first, then a small fallback
     // window — any IfcRef that resolves to a curve we can parse via
-    // AlignmentCurve::parse wins.
+    // StationCurve::parse wins. Keep reports in the enclosing item capture.
     let curve = crate::alignment_axis::locate_axis_curve(entity, decoder).ok_or_else(|| {
         crate::Error::geometry(
             "IfcAlignment missing recognisable Axis curve (expected IfcAlignmentCurve or IfcPolyline)"
@@ -34,12 +35,12 @@ pub(super) fn lower(entity: &DecodedEntity, decoder: &mut EntityDecoder,
         )
     })?;
 
-    let alignment = match AlignmentCurve::parse(&curve, decoder)? {
+    let alignment = match StationCurve::parse(&curve, decoder)? {
         Some(a) => a,
         None => return Ok(AlignmentPlan::Empty),
     };
 
-    let length = alignment.horizontal_length();
+    let length = alignment.curve.horizontal_length();
     if !(length.is_finite() && length > 0.0) {
         return Ok(AlignmentPlan::Empty);
     }
@@ -53,12 +54,21 @@ pub(super) fn lower(entity: &DecodedEntity, decoder: &mut EntityDecoder,
     } else {
         (SAMPLE_STEP_FILE_UNITS, raw_count + 1)
     };
-    let mut left_pts: Vec<Point3<f64>> = Vec::with_capacity(sample_count);
-    let mut right_pts: Vec<Point3<f64>> = Vec::with_capacity(sample_count);
+    let grid = (0..sample_count).map(|i| (i as f64 * sample_step).min(length));
+    let refine = alignment.joins.transition;
+    let scale = if refine { decoder.length_unit_scale() } else { 1.0 };
+    let stations = if refine {
+        refined_grid(&alignment.curve, grid.clone(), scale).unwrap_or_else(|| {
+            crate::processors::note_face_refused(&IfcType::IfcAlignment);
+            grid.collect()
+        })
+    } else {
+        grid.collect()
+    };
+    let mut left_pts = Vec::with_capacity(stations.len());
+    let mut right_pts = Vec::with_capacity(stations.len());
 
-    for i in 0..sample_count {
-        let station = (i as f64 * sample_step).min(length);
-        let frame = alignment.evaluate(station);
+    for (station, frame) in alignment.section_frames(stations, scale) {
         let offset = frame.right * RIBBON_HALF_WIDTH_FILE_UNITS;
         let (left, right) = (frame.origin - offset, frame.origin + offset);
         // A segment the evaluator cannot place (a NaN or infinite radius,
@@ -74,6 +84,42 @@ pub(super) fn lower(entity: &DecodedEntity, decoder: &mut EntityDecoder,
     }
 
     Ok(AlignmentPlan::Ribbon { left_pts, right_pts, rtc })
+}
+
+/// Keep the grid for grades and straight sections. Between grid stations the
+/// largest deviation of a piecewise linear plan occurs at a knot. Interior
+/// knots have a separate allowance, so they cannot crowd out the grid.
+fn refined_grid(
+    alignment: &crate::AlignmentCurve,
+    grid: impl Iterator<Item = f64>,
+    scale: f64,
+) -> Option<Vec<f64>> {
+    let mut stations = Vec::new();
+    let mut knots = alignment.horizontal_chords().map(|(s, _)| s).peekable();
+    let mut remaining = MAX_SAMPLES;
+    let mut a = 0.0;
+    for b in grid {
+        let first = stations.len();
+        let start = alignment.evaluate(a).origin;
+        let end = alignment.evaluate(b).origin;
+        let mut misses = false;
+        while let Some(s) = knots.next_if(|s| *s < b) {
+            if s <= a { continue; }
+            let offset = start.lerp(&end, (s - a) / (b - a)) - alignment.evaluate(s).origin;
+            misses |= offset.x.hypot(offset.y) * scale > crate::math::tol::CHORD_TOL_M;
+            if stations.len() - first <= remaining {
+                stations.push(s);
+            }
+        }
+        if misses {
+            remaining = remaining.checked_sub(stations.len() - first)?;
+        } else {
+            stations.truncate(first);
+        }
+        stations.push(b);
+        a = b;
+    }
+    Some(stations)
 }
 
 fn finite(p: &Point3<f64>) -> bool {

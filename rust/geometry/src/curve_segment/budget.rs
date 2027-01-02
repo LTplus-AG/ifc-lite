@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Charge complete clothoids before integrating them (#15107).
+//! Charge complete transition curves before integrating them (#15107).
 use super::interval_steps;
 use crate::{Error, Result};
+use ifc_lite_core::IfcType;
 use std::cell::Cell;
 
 // At four subdivisions per metre, allow roughly 1,000 km per segment.
@@ -14,7 +15,7 @@ thread_local! {
     static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-/// Share a single clothoid allowance across a synchronous file scan on this
+/// Share a single transition-curve allowance across a synchronous file scan on this
 /// thread. Nested validation, profile walks and repeated axes all spend it.
 pub fn with_alignment_sampling_budget<T>(sample: impl FnOnce() -> T) -> T {
     let _budget = scope();
@@ -50,11 +51,13 @@ pub(crate) fn has_full_allowance() -> bool {
 }
 
 pub(super) fn reserve(
+    kind: &IfcType,
     id: u32,
     start: f64,
     length: f64,
     step: f64,
     stations: impl Iterator<Item = f64>,
+    spent: &mut usize,
 ) -> Result<()> {
     // Refuse absurd lengths before even walking the stations. Include the
     // initial integral and the zero-width first interval in the exact count.
@@ -65,7 +68,7 @@ pub(super) fn reserve(
         || length.abs() > SEGMENT_STEPS as f64 * step
     {
         return Err(Error::geometry(format!(
-            "Clothoid segment #{id} outside the integration limit ({SEGMENT_STEPS} steps)"
+            "{kind} segment #{id} outside the integration limit ({SEGMENT_STEPS} steps)"
         )));
     }
     let mut steps = interval_steps(0.0, start, step);
@@ -74,15 +77,16 @@ pub(super) fn reserve(
         steps += interval_steps(previous, station, step);
         previous = station;
     }
-    if steps > SEGMENT_STEPS {
+    *spent += steps;
+    if *spent > SEGMENT_STEPS {
         return Err(Error::geometry(format!(
-            "Clothoid segment #{id} needs {steps} integration steps (limit {SEGMENT_STEPS})"
+            "{kind} segment #{id} needs {spent} integration steps (limit {SEGMENT_STEPS})"
         )));
     }
     if let Some(left) = LEFT.get() {
         let remaining = left.checked_sub(steps).ok_or_else(|| {
             Error::geometry(format!(
-                "Clothoid scan budget exceeded at segment #{id} ({steps} steps needed, {left} left)"
+                "{kind} scan budget exceeded at segment #{id} ({steps} steps needed, {left} left)"
             ))
         })?;
         LEFT.set(Some(remaining));

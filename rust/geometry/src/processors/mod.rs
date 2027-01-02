@@ -56,7 +56,8 @@ pub use advanced::{AdvancedBrepProcessor, BSplineSurfaceProcessor};
 // Drained by the router once per representation item to report a capped
 // B-spline curve edge (#4901); see `advanced_face::bspline_budget`.
 pub(crate) use advanced_face::{
-    restore_reports, sample_bspline_profile_curve, take_curve_capped, take_face_refused,
+    note_face_refused, restore_reports, sample_bspline_profile_curve, take_curve_capped,
+    take_face_refused,
 };
 #[cfg(test)]
 pub(crate) use advanced_face::take_untrimmed_bspline_faces;

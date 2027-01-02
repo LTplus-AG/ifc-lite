@@ -5,6 +5,7 @@
 //! Exact arranged-triangle boundary centroid incidence (#7292).
 
 use super::super::{cross3, drop_axis_of, e, orient2d_any, sub_f64, Sign, Tri};
+use crate::kernel::broadphase::{Aabb, Bvh};
 use crate::kernel::predicates::orient3d_explicit;
 use crate::kernel::{budget, ImplicitPoint};
 
@@ -66,8 +67,34 @@ impl<'a> BoundaryCentroid<'a> {
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(in super::super) fn on_surface(&self, others: &[Tri]) -> bool {
+        self.on_any(others, None)
+    }
+
+    /// [`Self::on_surface`] over the triangles that `tree` finds near the centroid. Each
+    /// leaf of `tree` is the box of its triangle in `others`, or a larger one.
+    ///
+    /// The answer and the charged units are those of the scan by construction:
+    /// - a triangle that is left out has its box apart from [`search_box`], so
+    ///   `centroid_outside_bounds` rejects it, before anything is charged;
+    /// - the others come in the order of the scan, so the same one is the first hit, and
+    ///   a limit ends the search at the same unit.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(in super::super) fn on_surface_in(&self, others: &[Tri], tree: &Bvh) -> bool {
+        let near = self.interval.as_ref().filter(|_| others.len() > super::super::ray_bvh::FEW_FACES)
+            .and_then(|c| search_box(c, tree));
+        let Some(near) = near else { return self.on_surface(others) };
+        let mut hits = Vec::new();
+        tree.query(&near, &mut hits);
+        hits.sort_unstable();
+        self.on_any(others, Some(&hits))
+    }
+
+    /// Whether one of `others` has the centroid, or one of those that are `picked` from them.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn on_any(&self, others: &[Tri], picked: Option<&[u32]>) -> bool {
         use crate::kernel::rational::{orient2d_exact_pt, orient3d_exact_pt};
-        for t in others {
+        for n in 0..picked.map_or(others.len(), <[u32]>::len) {
+            let t = &others[picked.map_or(n, |p| p[n] as usize)];
             if budget::tripped() { return false; }
             if self.interval.as_ref().is_some_and(|c| {
                 centroid_outside_bounds(c, t)
@@ -225,6 +252,33 @@ fn centroid_outside_aabb(c: &crate::kernel::interval::IvLam, aabb: &([f64; 3], [
     false
 }
 
+/// A box such that `centroid_outside_bounds` rejects every triangle of `tree` apart
+/// from it. `None` if that is not certain.
+///
+/// With the centroid at `lambda / d`, the rejection of a triangle that ends at `v`
+/// needs the sign of `lambda - d * v` from intervals. `v` is at least `MARGIN / 2`
+/// times `m` away from every quotient of their ends, where `m` is at least `reach`
+/// and so at least `|v|`. So for both ends of `d` the difference is at least
+/// `2^-41 * |d| * m`, and rounding takes at most `2^-51 * |d| * m` of it. The two
+/// conditions keep each step from overflowing, which would decline the sign, and the
+/// difference from being so small that underflow matters.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn search_box((lambda, d): &crate::kernel::interval::IvLam, tree: &Bvh) -> Option<Aabb> {
+    const MARGIN: f64 = 1.0 / 1_099_511_627_776.0; // 2^-40
+    let (lo, hi) = tree.root_aabb()?;
+    let reach = lo.iter().chain(&hi).fold(0.0f64, |m, v| m.max(v.abs()));
+    let (d_min, d_max) = (d.lo.abs().min(d.hi.abs()), d.lo.abs().max(d.hi.abs()));
+    let largest = lambda.iter().fold(reach * d_max, |m, l| m.max(l.lo.abs()).max(l.hi.abs()));
+    if !((4.0 * largest).is_finite() && reach * MARGIN * d_min >= f64::MIN_POSITIVE) { return None; }
+    let mut near = ([0.0; 3], [0.0; 3]);
+    for (k, lambda) in lambda.iter().enumerate() {
+        let (a, b) = crate::kernel::arrangement::mixed::coordinate(*lambda, *d)?;
+        let margin = MARGIN * reach.max(a.abs()).max(b.abs());
+        (near.0[k], near.1[k]) = (a - margin, b + margin);
+    }
+    Some(near)
+}
+
 /// A strict homogeneous coordinate comparison can reject remote coplanar
 /// triangles too. Uncertainty retains the candidate; there is no division,
 /// rounded centroid, padding, or geometric tolerance in this AABB query.
@@ -271,3 +325,7 @@ fn centroid_edge_sign(
     if !(16.0 * m * m * m).is_finite() { return None; }
     crate::kernel::interval::indirect_orient2d(&c.0, c.1, b, d, axis)
 }
+
+#[cfg(test)]
+#[path = "classify_search_box_tests.rs"]
+mod search_box_tests;

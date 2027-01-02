@@ -157,10 +157,6 @@ pub(super) fn boolean_vids_components(
     // coincident/near-surface probe below (the dominant O(|tris_b|·|a|) scans on
     // boolean-heavy meshes). `a_band` (hoisted) feeds the near-surface band.
     let bvh_a = super::super::broadphase::Bvh::build(a);
-    // Reuse the box the BVH build already computed, rather than rescanning `a` per
-    // coplanar-parent B triangle. `unwrap_or` matters only for an empty `a`, where
-    // the box is never read.
-    let a_aabb = bvh_a.root_aabb().unwrap_or(([0.0; 3], [0.0; 3]));
     let mut scratch: Vec<u32> = Vec::new();
     let dedup = matches!(op, BoolOp::Union | BoolOp::Intersection);
     let mut a_kept: HashSet<[Vid; 3]> = HashSet::new();
@@ -246,7 +242,7 @@ pub(super) fn boolean_vids_components(
         ) {
             let use_volume = opposed_difference_uses_volume(op, n_own, n_other,
                 || only_opposed && *a_closed.get_or_init(|| strict_closed(a)) && bc.all_closed(), ||
-                BoundaryCentroid::new(arr, tri).is_some_and(|centroid| centroid.on_surface(a)));
+                BoundaryCentroid::new(arr, tri).is_some_and(|centroid| centroid.on_surface_in(a, &bvh_a)));
             if super::super::budget::tripped() { return (Vec::new(), true); }
             if !use_volume {
                 continue; // actual shared B-copy: the A-copy owns this boundary
@@ -254,7 +250,7 @@ pub(super) fn boolean_vids_components(
             true
         } else { false };
         if cop_parent && !use_volume {
-            if let Some(keep) = on_interface_keep(arr, tri, (c, n_own), a, ext_a, a_aabb, op) {
+            if let Some(keep) = on_interface_keep(arr, tri, (c, n_own), a, ext_a, &bvh_a, op) {
                 // regime 2 for B (coplanar-overlap parent only).
                 if keep {
                     let flip = matches!(op, BoolOp::Difference);
@@ -295,3 +291,7 @@ mod classify_bvh_tests;
 #[cfg(test)]
 #[path = "issue_3353_vid_census_tests.rs"]
 mod issue_3353_vid_census_tests;
+
+#[cfg(test)]
+#[path = "classify_boundary_tests.rs"]
+mod classify_boundary_tests;

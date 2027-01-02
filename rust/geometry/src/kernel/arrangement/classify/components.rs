@@ -202,7 +202,13 @@ impl<'a> BComponents<'a> {
         for (k, comp) in self.comps.iter().enumerate() {
             if budget::tripped() { return false; }
             if centroid.outside_aabb(&self.aabbs[k]) { continue; }
-            if centroid.on_surface(comp) { return true; }
+            // A short component needs no tree, so none is built for it.
+            let hit = if comp.len() > super::ray_bvh::FEW_FACES {
+                centroid.on_surface_in(comp, &self.tree(k, comp).0)
+            } else {
+                centroid.on_surface(comp)
+            };
+            if hit { return true; }
         }
         false
     }

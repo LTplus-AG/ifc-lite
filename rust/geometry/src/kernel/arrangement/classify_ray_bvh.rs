@@ -65,7 +65,7 @@ impl BComponents<'_> {
     /// A leaf is its triangle's box. A sliver whose computed normal is mostly
     /// rounding gets the component's box instead, so that it is a candidate
     /// everywhere (see [`Self::faces_near`]).
-    fn tree(&self, k: usize, comp: &[Tri]) -> &(Bvh, f64) {
+    pub(super) fn tree(&self, k: usize, comp: &[Tri]) -> &(Bvh, f64) {
         const PAD_REL: f64 = 1.0 / 1_073_741_824.0; // 2^-30
         self.ray_bvhs[k].get_or_init(|| {
             let (lo, hi) = self.aabbs[k];
@@ -115,7 +115,7 @@ impl BComponents<'_> {
 }
 
 /// Up to here a scan costs no more than the tree. A box has 12 triangles.
-const FEW_FACES: usize = 32;
+pub(super) const FEW_FACES: usize = 32;
 
 /// Whether rounding may turn the computed normal of `t` so far that a point
 /// accepted as near its plane is out of reach of [`BComponents::faces_near`].

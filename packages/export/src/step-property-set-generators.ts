@@ -233,14 +233,15 @@ export function generatePropertySetEntities(
       const metadata = units?.[unitOccurrence];
       const list = typeof metadata === 'object' ? metadata : undefined;
       let labels = false;
-      const uncertainUnit = list?.listType === '' || (list?.unit != null && !canReferenceSourceMember(list.unit) && !prop.unit);
+      const sourceUnit = typeof metadata === 'number' ? metadata : list?.unit;
+      const uncertainUnit = list?.listType === '' || (sourceUnit != null && !canReferenceSourceMember(sourceUnit) && !prop.unit);
       const valueStr = prop.type === PropertyValueType.List
         ? serializeNominalValue(prop.value, prop.type, uncertainUnit ? '!' : (explicitDataType ?? prop.dataType ?? list?.listType), target, () => { labels = true; })
         : wholeCountMeasure(serializeNominalValueWithOverride(prop.value, prop.type, prop.dataType, explicitDataType), target);
       const changed = changedIntegerProperty(ctx.dataStore, entityId, propId, pset.name, prop, valueStr);
       if (changed !== null) changedValues.push(changed);
       if (labels) noteLabels?.(propId, `${pset.name}.${prop.name}`);
-      const sourceUnitId = labels ? undefined : typeof metadata === 'number' ? metadata : list?.unit ?? undefined;
+      const sourceUnitId = labels ? undefined : sourceUnit ?? undefined;
       const unitId = sourceUnitId !== undefined && canReferenceSourceMember(sourceUnitId)
         ? sourceUnitId
         : prop.unit ? unitReference(ctx, prop.unit, effective, {

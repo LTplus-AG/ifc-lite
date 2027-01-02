@@ -447,6 +447,20 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
       ?.properties.find((p) => p.name === 'Layers')).toMatchObject({ dataType: 'IFCLENGTHMEASURE', values: ['10', '20'] });
   });
 
+  it.each([undefined, 'IFCLENGTHMEASURE'])('does not read millimetres as metres when the list unit is deleted, with edit type %s', async (type) => {
+    const store = await parse(SHARED_PSET_IFC
+      .replace('#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+        '#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);')
+      .replace("(IFCLABEL('p'),IFCLABEL('q')),$", '(IFCLENGTHMEASURE(10.),IFCLENGTHMEASURE(20.)),#11'));
+    const view = liveView(store);
+    view.deleteEntity(11);
+    view.setProperty(WALL_A, 'Custom_B', 'Layers', [3, 4.5], PropertyValueType.List, undefined, false, type);
+    const result = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const text = new TextDecoder().decode(result.content);
+    expect(text).toContain("IFCPROPERTYLISTVALUE('Layers',$,(IFCLABEL('3'),IFCLABEL('4.5')),$)");
+    expect(result.stats.warnings).toContainEqual(expect.stringContaining('Custom_B.Layers'));
+  });
+
   it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('uses the IfcValue members of %s and keeps mixed lists writable', async (schema) => {
     const store = await parse(SHARED_PSET_IFC.replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema}'))`));
     const view = liveView(store);

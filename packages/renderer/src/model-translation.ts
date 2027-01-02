@@ -245,6 +245,14 @@ export class ModelTranslations {
     return [...this.releasedEntities].filter(([, groups]) => groups.has(modelIndex)).map(([id]) => id);
   }
 
+  hasReleasedEntity(id: number): boolean {
+    return this.releasedEntities.has(id);
+  }
+
+  hasReleasedPieceBoxes(): boolean {
+    return (this.releasedPieceBoxes.get(this.releasedEntities)?.size ?? 0) > 0;
+  }
+
   releasedEntityBounds(id: number, hiddenModels?: ReadonlySet<number>): BoundingBox | undefined {
     return placedReleasedUnion(this.releasedEntities, id, (m) => this.get(m), hiddenModels);
   }

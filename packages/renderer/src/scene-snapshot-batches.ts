@@ -11,15 +11,14 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { compactRow } from '@ifc-lite/geometry/compact';
 import type { BatchedMesh } from './types.js';
-import type { BoundingBox } from './scene-raycaster.js';
-import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
-import { instanceWorldBox } from './scene-instance-bounds.js';
 import type { RenderPipeline } from './pipeline.js';
 import { entityIdAnchor, pinBatchEntityIdAnchor } from './entity-color-table.js';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot, SceneSnapshotBatch, SceneSnapshotCompactPage } from './scene-snapshot.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { meshUniformArena, type MeshUniformSlot } from './mesh-uniform-arena.js';
-import { destroyGpuResources, worldAabbFromPieces } from './scene-geometry.js';
+import { destroyGpuResources } from './scene-geometry.js';
+
+export { filterVisibleSelectionBoxes, filterVisibleSelectionBoxEntries } from './scene-selection-boxes.js';
 
 export interface MergedBatchBytes {
   vertexData: ArrayBuffer | Float32Array;
@@ -278,97 +277,4 @@ export function reorderSnapshotPieces(snapshot: SceneSnapshot, sources: readonly
   const remap = new Uint32Array(sources.length);
   for (let i = 0; i < sources.length; i++) remap[i] = moved.get(sources[i])! + (i - firstOrdinal.get(sources[i])!);
   return { ...snapshot, batches: snapshot.batches.map((batch) => ({ ...batch, ordinals: batch.ordinals.map((o) => remap[o]) })) };
-}
-
-/** Filter CPU selection bounding boxes to exclude occurrences belonging to hidden direct-snapshot models (before and after release). */
-export function filterVisibleSelectionBoxes(
-  boxes: Map<number, BoundingBox>,
-  hiddenModels: ReadonlySet<number>,
-  meshDataMap: ReadonlyMap<number, MeshData[]>,
-  instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>,
-  templates: readonly (InstancedTemplateGPU | undefined)[],
-  cpuTemplates: readonly (InstancedTemplateCpu | undefined)[],
-  releasedFlat?: (id: number) => BoundingBox | undefined,
-): Map<number, BoundingBox> {
-  const out = new Map<number, BoundingBox>();
-  for (const [eid, box] of boxes) {
-    const occ = instancedEntityMap.get(eid);
-    const warmPieces = meshDataMap.get(eid);
-    const hasHiddenOcc = occ?.some((o) => hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) ?? false;
-    const hasHiddenWarm = warmPieces?.some((p) => hiddenModels.has(p.modelIndex ?? 0)) ?? false;
-    if (!hasHiddenOcc && !hasHiddenWarm) { out.set(eid, box); continue; }
-    const warmBox = warmPieces ? worldAabbFromPieces(warmPieces.filter((p) => !hiddenModels.has(p.modelIndex ?? 0)), eid) : null;
-    const releasedBox = releasedFlat?.(eid);
-    const flatBox = warmBox && releasedBox
-      ? {
-        min: { x: Math.min(warmBox.min.x, releasedBox.min.x), y: Math.min(warmBox.min.y, releasedBox.min.y), z: Math.min(warmBox.min.z, releasedBox.min.z) },
-        max: { x: Math.max(warmBox.max.x, releasedBox.max.x), y: Math.max(warmBox.max.y, releasedBox.max.y), z: Math.max(warmBox.max.z, releasedBox.max.z) },
-      }
-      : (warmBox ?? releasedBox);
-    if (flatBox) out.set(eid, flatBox);
-    if (occ) {
-      for (const o of occ) {
-        if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
-        const cpu = cpuTemplates[o.templateIndex];
-        if (!cpu) continue;
-        instanceWorldBox(cpu, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, out, eid);
-      }
-    }
-  }
-  return out;
-}
-
-/**
- * Yield visible `[expressId, box]` entries for CPU raycast/rect selection when a
- * direct-snapshot model is hidden, keeping each surviving flat piece and visible
- * instanced occurrence as its own box so disjoint models or pieces sharing an
- * expressId do not form a single void-spanning AABB.
- */
-export function* filterVisibleSelectionBoxEntries(
-  boxes: Map<number, BoundingBox>,
-  hiddenModels: ReadonlySet<number>,
-  meshDataMap: ReadonlyMap<number, MeshData[]>,
-  instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>,
-  templates: readonly (InstancedTemplateGPU | undefined)[],
-  cpuTemplates: readonly (InstancedTemplateCpu | undefined)[],
-  retainedFlatBoxes?: (id: number) => readonly BoundingBox[] | undefined,
-): IterableIterator<readonly [number, BoundingBox]> {
-  const scratch = new Map<number, BoundingBox>();
-  for (const [eid, box] of boxes) {
-    const warmPieces = meshDataMap.get(eid);
-    const retainedFlat = retainedFlatBoxes?.(eid);
-    const occ = instancedEntityMap.get(eid);
-    const warmCount = warmPieces?.length ?? 0;
-    const occCount = occ?.length ?? 0;
-    if (warmCount === 0 && retainedFlat === undefined && occCount === 0) { yield [eid, box]; continue; }
-    if (warmPieces && warmPieces.length === 1 && retainedFlat === undefined && occCount === 0 && !hiddenModels.has(warmPieces[0].modelIndex ?? 0)) {
-      yield [eid, box];
-      continue;
-    }
-    if (warmCount === 0 && retainedFlat === undefined && occ && occ.length === 1 && !hiddenModels.has(templates[occ[0].templateIndex]?.modelIndex ?? -1)) {
-      yield [eid, box];
-      continue;
-    }
-    if (warmPieces) {
-      for (const piece of warmPieces) {
-        if (hiddenModels.has(piece.modelIndex ?? 0)) continue;
-        const pieceBox = worldAabbFromPieces([piece], eid);
-        if (pieceBox) yield [eid, pieceBox];
-      }
-    }
-    if (retainedFlat) {
-      for (const flatBox of retainedFlat) yield [eid, flatBox];
-    }
-    if (occ) {
-      for (const o of occ) {
-        if (hiddenModels.has(templates[o.templateIndex]?.modelIndex ?? -1)) continue;
-        const cpu = cpuTemplates[o.templateIndex];
-        if (!cpu) continue;
-        scratch.clear();
-        instanceWorldBox(cpu, new DataView(cpu.instanceData), o.byteOffset, cpu.canonicalAnchors, scratch, eid);
-        const occBox = scratch.get(eid);
-        if (occBox) yield [eid, occBox];
-      }
-    }
-  }
 }

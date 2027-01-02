@@ -15,9 +15,11 @@ import {
   rayIntersectsBox,
 } from './scene-raycaster.js';
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
+import { coldFlatBoxEntries } from './scene-selection-boxes.js';
 
 type SelectionScene = Pick<Scene,
   | 'geometryReleased' | 'snapshots' | 'boundingBoxes' | 'meshDataMap'
+  | 'buckets' | 'coldBuckets' | 'modelTranslations'
   | 'instancedEntityMap' | 'instancedTemplates' | 'instancedTemplateCpu'
   | 'getEntityBoundingBox' | 'getInstancedEntityBounds'
   | 'getInstancedMeshDataPieces' | 'getAllMeshDataExpressIds'
@@ -93,7 +95,14 @@ export function raycastScene(
   }
 
   // Preserve the flat hit on equal depth, including its model and item identity.
-  const cpuHit = instancedHit && (!flatHit || instancedHit.distance < flatHit.distance) ? instancedHit : flatHit;
+  let cpuHit = instancedHit && (!flatHit || instancedHit.distance < flatHit.distance) ? instancedHit : flatHit;
+  if (scene.coldBuckets.size > 0) {
+    const coldBoxes = coldFlatBoxEntries(
+      scene.buckets, scene.coldBuckets, (m) => scene.modelTranslations.get(m), hiddenModels ?? undefined,
+    );
+    const coldHit = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, coldBoxes, hiddenIds, isolatedIds, clip);
+    if (coldHit && (!cpuHit || coldHit.distance < cpuHit.distance)) cpuHit = coldHit;
+  }
   return batches ? batches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpuHit;
 }
 

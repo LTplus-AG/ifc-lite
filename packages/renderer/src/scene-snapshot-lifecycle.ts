@@ -22,8 +22,8 @@ import type { BoundingBox } from './scene-raycaster.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { ModelTranslations } from './model-translation.js';
-import { assignSnapshotPieces, filterVisibleSelectionBoxes, filterVisibleSelectionBoxEntries, FinishedBatchCapture, stageSnapshotBatches, stageSnapshotCompactPages, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
-import { retainedFlatBoxesOf } from './released-entity-bounds.js';
+import { assignSnapshotPieces, FinishedBatchCapture, stageSnapshotBatches, stageSnapshotCompactPages, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
+import { resolveVisibleSelectionBoxes, resolveVisibleSelectionBoxEntries } from './scene-selection-boxes.js';
 import { requantizedFromBatchId } from './quantized-requantize.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import { sceneSnapshotPolicy, sceneSnapshotPolicyCompatible, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
@@ -122,13 +122,10 @@ export class SceneSnapshotLifecycle {
     return hidden ? templates.filter((t) => !hidden.has(t.modelIndex)) : templates;
   }
   visibleSelectionBoxes(boxes: Map<number, BoundingBox>, meshDataMap: ReadonlyMap<number, MeshData[]>, instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>, templates: readonly (InstancedTemplateGPU | undefined)[], cpuTemplates: readonly (InstancedTemplateCpu | undefined)[]): Map<number, BoundingBox> {
-    const hidden = this.directHiddenModelIndices();
-    return hidden ? filterVisibleSelectionBoxes(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates,
-      id => this.scene.modelTranslations.releasedEntityBounds(id, hidden)) : boxes;
+    return resolveVisibleSelectionBoxes(this.scene, this.directHiddenModelIndices(), boxes, meshDataMap, instancedEntityMap, templates, cpuTemplates);
   }
   visibleSelectionBoxEntries(boxes: Map<number, BoundingBox>, meshDataMap: ReadonlyMap<number, MeshData[]>, instancedEntityMap: ReadonlyMap<number, readonly InstancedOccurrence[]>, templates: readonly (InstancedTemplateGPU | undefined)[], cpuTemplates: readonly (InstancedTemplateCpu | undefined)[]): Iterable<readonly [number, BoundingBox]> {
-    const hidden = this.directHiddenModelIndices();
-    return hidden ? filterVisibleSelectionBoxEntries(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates, id => retainedFlatBoxesOf(this.scene.modelTranslations, this.scene.buckets, this.scene.coldBuckets, id, hidden)) : boxes;
+    return resolveVisibleSelectionBoxEntries(this.scene, this.directHiddenModelIndices(), boxes, meshDataMap, instancedEntityMap, templates, cpuTemplates);
   }
 
   /** Destroy a committed direct snapshot's GPU batches, compact pages, and (unless `keepInstanced`) instanced templates. */

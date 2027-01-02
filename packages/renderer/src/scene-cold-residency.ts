@@ -155,12 +155,17 @@ export class ColdPieceMembership {
   }
 
   /** Placed world AABB of `id`'s cold pieces in this bucket at current model offsets. */
-  worldBoundsOf(id: number, offsetOf: (modelIndex: number) => readonly [number, number, number]): BoundingBox | null {
+  worldBoundsOf(
+    id: number,
+    offsetOf: (modelIndex: number) => readonly [number, number, number],
+    hiddenModels?: ReadonlySet<number>,
+  ): BoundingBox | null {
     const byModel = this.sourceBounds.get(id);
     if (!byModel) return null;
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (const [modelIndex, box] of byModel) {
+      if (hiddenModels?.has(modelIndex)) continue;
       const [dx, dy, dz] = offsetOf(modelIndex);
       if (box.min.x + dx < minX) minX = box.min.x + dx;
       if (box.min.y + dy < minY) minY = box.min.y + dy;

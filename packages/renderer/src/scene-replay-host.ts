@@ -20,6 +20,7 @@
 
 import type { Scene } from './scene.js';
 import type { BoundingBox } from './scene-raycaster.js';
+import type { ReleasedPieceMapRegistry } from './released-entity-bounds.js';
 import { readProperty as read } from './scene-replay-epoch.js';
 
 export { sceneReplayEpoch } from './scene-replay-epoch.js';
@@ -32,7 +33,11 @@ export interface SceneReplayHost {
   streamingFragments: unknown;
   batchedMeshes: unknown;
   boundingBoxes: unknown;
-  readonly modelTranslations: { releasedEntities: unknown; offset(modelIndex: number): readonly [number, number, number] | undefined };
+  readonly modelTranslations: {
+    releasedEntities: unknown;
+    readonly releasedPieceBoxes: unknown;
+    offset(modelIndex: number): readonly [number, number, number] | undefined;
+  };
 }
 
 /** An object or a function: what a method call needs (a Proxy over a function is callable). */
@@ -49,6 +54,7 @@ class TranslationsView {
   constructor(private readonly target: unknown) {}
   get releasedEntities(): unknown { return read(this.target, 'releasedEntities'); }
   set releasedEntities(value: unknown) { write(this.target, 'releasedEntities', value); }
+  get releasedPieceBoxes(): unknown { return read(this.target, 'releasedPieceBoxes'); }
   offset(modelIndex: number): readonly [number, number, number] | undefined {
     const fn = read(this.target, 'get');
     if (typeof fn !== 'function') return undefined;
@@ -115,6 +121,18 @@ export function boundsMap(value: unknown): Map<number, BoundingBox> {
 export function entityBoundsMap(value: unknown): EntityBounds {
   if (isEntityBounds(value)) return value;
   throw new TypeError("replayReleasedGeometry: the scene's 'releasedEntities' cannot be used as a map");
+}
+
+function isPieceMapRegistry(value: unknown): value is ReleasedPieceMapRegistry {
+  return isObject(value)
+    && typeof read(value, 'get') === 'function'
+    && typeof read(value, 'set') === 'function'
+    && typeof read(value, 'delete') === 'function';
+}
+
+/** A held `releasedPieceBoxes` WeakMap when the host provides one (absent on custom/partial adapters). */
+export function releasedPieceRegistry(value: unknown): ReleasedPieceMapRegistry | undefined {
+  return isPieceMapRegistry(value) ? value : undefined;
 }
 
 const EPHEMERAL_CONSOLIDATE_SCOPE = Symbol.for('ifc-lite.renderer.ephemeralConsolidateScope');

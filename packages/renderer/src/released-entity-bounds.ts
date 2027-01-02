@@ -94,6 +94,11 @@ export function shiftBoundingBox(box: BoundingBox, delta: readonly [number, numb
 
 export type ReleasedEntityBoundsMap = Map<number, Map<number, BoundingBox>>;
 export type ReleasedEntityPiecesMap = Map<number, Map<number, BoundingBox[]>>;
+export interface ReleasedPieceMapRegistry {
+  get(key: ReleasedEntityBoundsMap): ReleasedEntityPiecesMap | undefined;
+  set(key: ReleasedEntityBoundsMap, value: ReleasedEntityPiecesMap): unknown;
+  delete(key: ReleasedEntityBoundsMap): boolean;
+}
 
 /** Record one source flat piece box in both the per-model union map and (when multi-piece) the per-piece map. */
 export function recordReleasedSourceBox(
@@ -115,6 +120,33 @@ export function recordReleasedSourceBox(
   const pieces = byModel.get(index);
   if (pieces) pieces.push(box);
   else byModel.set(index, [prior, box]);
+}
+
+/** Copy or merge staged per-piece boxes for `(id, index)` into the live map's WeakMap entry on replay commit. */
+export function mergeReleasedPieceBoxes(
+  liveEntities: ReleasedEntityBoundsMap,
+  pieceMapRegistry: ReleasedPieceMapRegistry,
+  stagedEntities: ReleasedEntityBoundsMap,
+  id: number,
+  index: number,
+  prior: BoundingBox | undefined,
+  box: BoundingBox,
+): void {
+  const stagedPieces = pieceMapRegistry.get(stagedEntities)?.get(id)?.get(index);
+  if (!prior && !stagedPieces) return;
+  let liveMap = pieceMapRegistry.get(liveEntities);
+  if (!liveMap) pieceMapRegistry.set(liveEntities, liveMap = new Map());
+  let byModel = liveMap.get(id);
+  if (!byModel) liveMap.set(id, byModel = new Map());
+  const existing = byModel.get(index);
+  if (existing) {
+    if (stagedPieces) existing.push(...stagedPieces);
+    else existing.push(box);
+  } else if (prior) {
+    byModel.set(index, stagedPieces ? [prior, ...stagedPieces] : [prior, box]);
+  } else if (stagedPieces) {
+    byModel.set(index, [...stagedPieces]);
+  }
 }
 
 /** Aggregate union AABB across surviving released models for `id`, placed at current model offsets. */
@@ -163,7 +195,11 @@ export function placedReleasedBoxes(
 export interface ColdBoundsBucket {
   readonly coldMembers?: {
     readonly ids: ReadonlySet<number>;
-    worldBoundsOf(id: number, offsetOf: (modelIndex: number) => readonly [number, number, number]): BoundingBox | null;
+    worldBoundsOf(
+      id: number,
+      offsetOf: (modelIndex: number) => readonly [number, number, number],
+      hiddenModels?: ReadonlySet<number>,
+    ): BoundingBox | null;
     worldBoxesOf?(
       id: number,
       offsetOf: (modelIndex: number) => readonly [number, number, number],
@@ -187,12 +223,32 @@ export function coldFlatBoundsOf(
   coldBuckets: ReadonlySet<string>,
   id: number,
   offsetOf: (modelIndex: number) => readonly [number, number, number],
+  hiddenModels?: ReadonlySet<number>,
 ): BoundingBox | null {
   if (coldBuckets.size === 0) return null;
   let merged: BoundingBox | null = null;
   for (const key of coldBuckets) {
-    const box = buckets.get(key)?.coldMembers?.worldBoundsOf(id, offsetOf);
+    const box = buckets.get(key)?.coldMembers?.worldBoundsOf(id, offsetOf, hiddenModels);
     if (box) merged = merged ? unionBox(merged, box) : box;
+  }
+  return merged;
+}
+
+/** Union world AABB across every cold bucket at current model offsets, or `null` when no cold buckets hold bounds. */
+export function coldFlatSceneBounds(
+  buckets: ReadonlyMap<string, ColdBoundsBucket>,
+  coldBuckets: ReadonlySet<string>,
+  offsetOf: (modelIndex: number) => readonly [number, number, number],
+): BoundingBox | null {
+  if (coldBuckets.size === 0) return null;
+  let merged: BoundingBox | null = null;
+  for (const key of coldBuckets) {
+    const members = buckets.get(key)?.coldMembers;
+    if (!members) continue;
+    for (const eid of members.ids) {
+      const box = members.worldBoundsOf(eid, offsetOf);
+      if (box) merged = merged ? unionBox(merged, box) : box;
+    }
   }
   return merged;
 }

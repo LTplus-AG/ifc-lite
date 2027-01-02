@@ -28,11 +28,11 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import {
-  boundsMap, entityBoundsMap, fragments, fragmentSet, fragmentsInclude, fragmentsWithout, sceneReplayEpoch, sceneReplayHost,
-  setEphemeralConsolidateScope,
+  boundsMap, entityBoundsMap, fragments, fragmentSet, fragmentsInclude, fragmentsWithout, releasedPieceRegistry,
+  sceneReplayEpoch, sceneReplayHost, setEphemeralConsolidateScope,
   type BatchedFragment, type SceneReplayHost,
 } from './scene-replay-host.js';
-import { unionBox } from './released-entity-bounds.js';
+import { mergeReleasedPieceBoxes, unionBox } from './released-entity-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
 
 /** Per scene, the tail of its replay passes: the next one opens only after this settles. */
@@ -86,14 +86,19 @@ class ReplayTransaction {
     const { host } = this;
     if (this.currentEpoch() === this.epoch) {
       const placed = new Map<number, BoundingBox>();
+      let lastPieceRegistry: ReturnType<typeof releasedPieceRegistry>;
       for (const [id, staged] of this.groups) {
         const translations = host.modelTranslations;
-        const current = entityBoundsMap(translations.releasedEntities).get(id) ?? new Map<number, BoundingBox>();
+        const liveEntities = entityBoundsMap(translations.releasedEntities);
+        const pieceRegistry = releasedPieceRegistry(translations.releasedPieceBoxes);
+        if (pieceRegistry) lastPieceRegistry = pieceRegistry;
+        const current = liveEntities.get(id) ?? new Map<number, BoundingBox>();
         let moved: BoundingBox | undefined;
         let allMoved = true;
         for (const [index, box] of staged) {
           const prior = current.get(index);
           current.set(index, prior ? unionBox(prior, box) : box);
+          if (pieceRegistry) mergeReleasedPieceBoxes(liveEntities, pieceRegistry, this.groups, id, index, prior, box);
           const delta = translations.offset(index);
           if (!delta) { allMoved = false; continue; }
           const shifted: BoundingBox = {
@@ -105,6 +110,7 @@ class ReplayTransaction {
         if (allMoved && moved) placed.set(id, moved);
         entityBoundsMap(host.modelTranslations.releasedEntities).set(id, current);
       }
+      lastPieceRegistry?.delete(this.groups);
       for (const [id, rawBox] of this.boxes) {
         const box = placed.get(id) ?? rawBox;
         const prior = boundsMap(host.boundingBoxes).get(id);

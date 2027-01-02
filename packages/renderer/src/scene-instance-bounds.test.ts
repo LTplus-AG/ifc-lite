@@ -4,11 +4,12 @@
 
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import type { DecodedInstancedShard } from '@ifc-lite/geometry';
+import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { RenderPipeline } from './pipeline.js';
+import { replayReleasedGeometry } from './released-geometry-replay-lazy.js';
 import { Scene } from './scene.js';
 
-Object.assign(globalThis, { GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64 } });
+Object.assign(globalThis, { GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 } });
 const limits: Partial<GPUSupportedLimits> = { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 };
 const queue: Partial<GPUQueue> = {
   label: 'bounds',
@@ -234,13 +235,12 @@ it('keeps surviving released flat pieces separate across models and within one m
   assert.equal(pickSame(19, -.2)?.expressId, 7);
 });
 
-it('keeps surviving cold flat pieces separate before and after CPU release for hidden snapshots (#16115)', async (t) => {
+it('keeps unprimed cold flat pieces visible in bounds and separate in picking before and after CPU release (#16115)', async (t) => {
   const scene = new Scene();
   const near = { ...flatPiece(record(7, 0, 0, 2)), modelIndex: 4 };
   const hidden = { ...flatPiece(record(7, 0, 0, -20)), modelIndex: 2, color: [0, 0, 1, 1] as [number, number, number, number] };
   const far = { ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3, color: [0, 1, 0, 1] as [number, number, number, number] };
   scene.appendToBatches([near, hidden, far], device, pipeline);
-  assert.ok(scene.getEntityBoundingBox(7));
 
   scene.setColdGeometryProvider({ loadMeshesInBounds: async () => [near, hidden, far] });
   await scene.drainColdTier();
@@ -249,9 +249,32 @@ it('keeps surviving cold flat pieces separate before and after CPU release for h
   for (let i = 0; i < 1000; i++) scene.beginResidencyFrame();
   for (let i = 0; i < 240; i++) scene.enforceGpuBudget();
   assert.equal(scene.getMeshDataPieces(7), undefined);
+  assert.equal(scene.boundingBoxes.has(7), false);
   assert.ok(scene.coldBuckets.size >= 3);
 
+  const preReleaseBounds = scene.getBounds();
+  assert.ok(preReleaseBounds);
+  assert.equal(preReleaseBounds.min.x, -20);
+  assert.equal(preReleaseBounds.max.x, 10);
+
+  const unhiddenBoxes = scene.snapshots.visibleSelectionBoxes(
+    scene.boundingBoxes, scene.meshDataMap, scene.instancedEntityMap, scene.instancedTemplates, scene.instancedTemplateCpu,
+  );
+  assert.equal(unhiddenBoxes.get(7)?.min.x, -20);
+  assert.equal(unhiddenBoxes.get(7)?.max.x, 10);
+
   t.mock.method(scene.snapshots, 'directHiddenModelIndices', () => new Set([2]));
+  const hiddenFilteredBoxes = scene.snapshots.visibleSelectionBoxes(
+    scene.boundingBoxes, scene.meshDataMap, scene.instancedEntityMap, scene.instancedTemplates, scene.instancedTemplateCpu,
+  );
+  assert.equal(hiddenFilteredBoxes.get(7)?.min.x, 2);
+  assert.equal(hiddenFilteredBoxes.get(7)?.max.x, 10);
+
+  const pick = (x: number, z: number) => scene.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pick(-19, -.2), null);
+  assert.equal(pick(5, -.2), null);
+  assert.equal(pick(3, -.2)?.expressId, 7);
+  assert.equal(pick(9, -.2)?.expressId, 7);
   assert.equal(scene.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
   assert.equal(scene.selectRect(2, 101, 8, 104, 200, 200, wideView).size, 0);
   assert.deepEqual([...scene.selectRect(112, 101, 118, 104, 200, 200, wideView)], [7]);
@@ -259,11 +282,68 @@ it('keeps surviving cold flat pieces separate before and after CPU release for h
   assert.deepEqual([...scene.selectRect(109, 99, 151, 106, 200, 200, wideView)], [7]);
 
   scene.releaseGeometryData();
-  const pick = (x: number, z: number) => scene.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  const postReleaseBounds = scene.getBounds();
+  assert.ok(postReleaseBounds);
+  assert.equal(postReleaseBounds.min.x, -20);
+  assert.equal(postReleaseBounds.max.x, 10);
   assert.equal(pick(-19, -.2), null);
   assert.equal(pick(5, -.2), null);
   assert.equal(pick(3, -.2)?.expressId, 7);
   assert.equal(pick(9, -.2)?.expressId, 7);
+  assert.equal(scene.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
+  assert.equal(scene.selectRect(2, 101, 8, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...scene.selectRect(112, 101, 118, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...scene.selectRect(142, 101, 148, 104, 200, 200, wideView)], [7]);
+});
+
+it('preserves per-piece flat bounds across replayReleasedGeometry commit and keeps live pieces clean on rollback (#16115)', async () => {
+  const scene = new Scene();
+  scene.appendToBatches([flatPiece(record(1, 0, 0, 0))], device, pipeline, false);
+  scene.releaseGeometryData();
+  scene.resetReleasedForRebuild();
+
+  const replayHost = {
+    getScene: () => scene,
+    getGPUDevice: () => device,
+    getPipeline: () => pipeline,
+    requestRender: () => undefined,
+  };
+  async function* sameModelPieces(): AsyncIterable<readonly MeshData[]> {
+    yield [{ ...flatPiece(record(7, 0, 0, 2)), modelIndex: 3 }];
+    yield [{ ...flatPiece(record(7, 0, 0, 8)), modelIndex: 3 }];
+  }
+  const completed = await replayReleasedGeometry(replayHost, sameModelPieces());
+  assert.deepEqual(completed, { status: 'complete', batches: 2, meshes: 2 });
+  assert.equal(scene.isGeometryDataReleased(), true);
+
+  const pick = (x: number, z: number) => scene.raycast({ x, y: 2, z }, { x: 0, y: -1, z: 0 });
+  assert.equal(pick(5, -.2), null);
+  assert.equal(pick(2, -.2)?.expressId, 7);
+  assert.equal(pick(3, -.2)?.expressId, 7);
+  assert.equal(pick(8, -.2)?.expressId, 7);
+  assert.equal(pick(9, -.2)?.expressId, 7);
+  assert.equal(scene.selectRect(124, 101, 126, 104, 200, 200, wideView).size, 0);
+  assert.deepEqual([...scene.selectRect(112, 101, 118, 104, 200, 200, wideView)], [7]);
+  assert.deepEqual([...scene.selectRect(142, 101, 148, 104, 200, 200, wideView)], [7]);
+
+  // A cancelled follow-up replay must roll back without polluting the committed per-piece bounds.
+  const controller = new AbortController();
+  async function* abortedGapReplay(): AsyncIterable<readonly MeshData[]> {
+    yield [{ ...flatPiece(record(7, 0, 0, 5)), modelIndex: 3 }];
+    controller.abort();
+    yield [{ ...flatPiece(record(7, 0, 0, 6)), modelIndex: 3 }];
+  }
+  const cancelled = await replayReleasedGeometry(replayHost, abortedGapReplay(), { signal: controller.signal });
+  assert.deepEqual(cancelled, { status: 'cancelled', batches: 1, meshes: 1 });
+  assert.equal(pick(5, -.2), null);
+  assert.equal(pick(2, -.2)?.expressId, 7);
+  assert.equal(pick(8, -.2)?.expressId, 7);
+
+  // Live model translation still shifts both replayed pieces independently.
+  assert.equal(scene.setModelTranslation(3, [10, 0, 0]), true);
+  assert.equal(pick(15, -.2), null);
+  assert.equal(pick(12, -.2)?.expressId, 7);
+  assert.equal(pick(18, -.2)?.expressId, 7);
 });
 
 it('resolves a cold released union through scene iteration and extends it on a late append (#16115)', () => {

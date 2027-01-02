@@ -139,6 +139,8 @@ export interface SpecificationResult {
   cardinalityResult?: IDSCardinalityResult;
   /** Set when unevaluable (e.g. a ReDoS-rejected pattern) — `status` is `'fail'` */
   error?: string;
+  /** Unreadable inputs, also retained alongside a definite failure. Null identifies a file-wide concern. */
+  notEvaluated?: ReadonlyArray<{ expressId: number | null; reason: string }>;
   /** Set-level (uniqueness/aggregate) check results (PR 3 onward; never set by IDS) */
   setResults?: SetResult[];
   /** True when `setResults` was capped before every set was evaluated */

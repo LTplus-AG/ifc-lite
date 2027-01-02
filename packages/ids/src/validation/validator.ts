@@ -17,7 +17,7 @@ import type {
   ValidatorOptions,
   ValidationProgress,
 } from '../types.js';
-import { facetPasses } from '../facets/index.js';
+import { EvaluationGaps } from './evaluation-gaps.js';
 import { selectBroadphaseCandidates } from './applicability-broadphase.js';
 import { ApplicabilityPropertyIndex } from './property-index.js';
 import { guardHostProgress, isAbortError, unevaluableSpecificationResult } from './unevaluable-specification.js';
@@ -177,7 +177,8 @@ async function validateSpecification(
   const modelId = modelInfo.modelId;
 
   // Phase 1: Find applicable entities
-  const applicableIds = await findApplicableEntities(spec, accessor, maybeYield, propertyIndex, onProgress);
+  const gaps = new EvaluationGaps(accessor);
+  const applicableIds = await findApplicableEntities(spec, accessor, maybeYield, propertyIndex, gaps, onProgress);
 
   // Apply max entities limit if specified
   const idsToCheck = maxEntities
@@ -207,6 +208,7 @@ async function validateSpecification(
       modelId,
       accessor,
       descriptionCache,
+      gaps,
       translator
     );
 
@@ -272,7 +274,7 @@ async function validateSpecification(
     passRate = 0;
   }
 
-  return {
+  return gaps.finish({
     specification: spec,
     status,
     applicableCount: applicableIds.length,
@@ -281,7 +283,7 @@ async function validateSpecification(
     passRate,
     entityResults,
     cardinalityResult,
-  };
+  });
 }
 
 /**
@@ -292,6 +294,7 @@ async function findApplicableEntities(
   accessor: IFCDataAccessor,
   maybeYield: MaybeYield,
   propertyIndex: ApplicabilityPropertyIndex,
+  gaps: EvaluationGaps,
   onProgress?: (progress: Omit<ValidationProgress, 'specificationIndex' | 'totalSpecifications' | 'percentage'>) => void
 ): Promise<number[]> {
   const applicabilityFacets = spec.applicability.facets;
@@ -309,7 +312,7 @@ async function findApplicableEntities(
   // is a candidate SUPERSET — the confirmation loop below remains the
   // source of truth, so index conservatism can never change verdicts.
   for (const facet of applicabilityFacets) {
-    if (facet.type !== 'property') continue;
+    if (facet.type !== 'property' || gaps.restriction(facet)) continue;
     // Building the index over a spec's candidates is the slowest phase of
     // a large run (cold property extraction) — surface its progress so
     // the host UI advances during it instead of sitting frozen.
@@ -345,22 +348,7 @@ async function findApplicableEntities(
     }
     if ((i & 255) === 0) await maybeYield();
 
-    let matches = true;
-
-    for (const facet of applicabilityFacets) {
-      // Boolean-only check: this loop runs per candidate entity per
-      // specification and only ever needs the verdict — the failure
-      // diagnostics the full checker builds for every miss used to
-      // dominate whole-run CPU.
-      if (!facetPasses(facet, expressId, accessor)) {
-        matches = false;
-        break;
-      }
-    }
-
-    if (matches) {
-      applicableIds.push(expressId);
-    }
+    if (gaps.matches(expressId, applicabilityFacets)) applicableIds.push(expressId);
   }
 
   return applicableIds;

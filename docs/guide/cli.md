@@ -812,7 +812,12 @@ ifc-lite ids model.ifc requirements.ids --json
 ifc-lite ids model.ifc requirements.ids --locale de
 ```
 
-Returns pass/fail summary with exit code 0 (pass) or 1 (fail).
+Exit codes:
+- `0` — all specifications passed (or were not applicable) and every check could be evaluated.
+- `1` — at least one specification had a definite failure (or the IDS file declared zero specifications, or an input file could not be read).
+- `2` — no specification had a definite failure, and at least one could not be evaluated (for example a dangling STEP reference, unresolved `UnitsInContext`, refused search pattern, or unverifiable restriction bound).
+
+With `--json`, the output includes `summary.notEvaluatedSpecifications`, per-specification `notEvaluated` entries, and `warnings` when an IDS rule names an unknown IFC entity class or standard property.
 
 **Flags:**
 
@@ -2443,7 +2448,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `diagnose-geometry` | CSG / opening diagnostics (failures, classification) |
 | `extract-entities` | Isolate entities into a small, viewable standalone IFC |
 | `anonymize` | Export selected objects + context as an anonymized IFC |
-| `ids` | Validate a model against IDS rules; audit, lint, format, diff and explain IDS files |
+| `ids` | Validate a model against IDS rules (exit 0 pass / 1 fail / 2 not evaluated); audit, lint, format, diff and explain IDS files |
 | `bcf` | Work with BCF collaboration files |
 | `clash` | Detect geometric clashes between elements |
 | `create` | Create IFC elements (29 types) |

@@ -337,3 +337,52 @@ describe('ids source resolution', () => {
     })).rejects.toThrow(/not found in IDS document/);
   });
 });
+
+describe('ids_validate incomplete checks (#15686)', () => {
+  it('distinguishes unreadable values in text and structured output', async () => {
+    const xml = IDS_MATCHING_WALLS.replace('</attribute>', '<value><xs:restriction base="xs:integer"><xs:minInclusive value="bad"/></xs:restriction></value></attribute>');
+    const out = await run('warning-only.ifc', 'ids_validate', { ids_xml: xml });
+    expect(out.content[0]).toMatchObject({ text: expect.stringContaining('0/1 specs passed, 1 not evaluated') });
+    expect(out.structuredContent).toMatchObject({
+      summary: { notEvaluatedSpecifications: 1, failedSpecifications: 1 },
+      report: { specificationResults: [{ notEvaluated: [{ expressId: 72, reason: expect.stringContaining('bad') }] }] },
+    });
+  });
+
+  it('warns about unknown classes while keeping the optional zero-match pass', async () => {
+    const out = await run('warning-only.ifc', 'ids_validate', {
+      ids_xml: IDS_OPTIONAL_MATCHING_NOTHING.replace('IFCFURNITURE', 'IFCWALLL'),
+    });
+    expect(out.content[0]).toMatchObject({ text: expect.stringMatching(/warning.*IFCWALLL/i) });
+    expect(out.structuredContent).toMatchObject({ summary: { passedSpecifications: 1 } });
+  });
+
+  it('warns about misspelled properties and unknown reserved sets as the CLI does', async () => {
+    const xml = IDS_MATCHING_WALLS.replace(/<attribute>.*<\/attribute>/, `
+      <property><propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet>
+        <baseName><simpleValue>IsExternall</simpleValue></baseName></property>
+      <property><propertySet><simpleValue>Pset_NotPublishedByBSI</simpleValue></propertySet>
+        <baseName><simpleValue>SomeProperty</simpleValue></baseName></property>`);
+    const out = await run('warning-only.ifc', 'ids_validate', { ids_xml: xml });
+    expect(out.structuredContent).toMatchObject({ warnings: expect.arrayContaining([
+      expect.stringContaining('IsExternall'), expect.stringContaining('Pset_NotPublishedByBSI'),
+    ]) });
+  });
+
+  it('stops at the next progress boundary when the caller cancels', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const registry = new InMemoryModelRegistry();
+    registry.add(await loadIfcModel(join(tmp, 'warning-only.ifc'), { modelId: 'm' }));
+    try {
+      await expect(tool('ids_validate').handler({ ids_xml: IDS_MATCHING_WALLS }, {
+        registry, scope: fullScope(), signal: controller.signal, log: SILENT_LOGGER,
+        config: { ...DEFAULT_CONFIG, allowedPaths: [tmp] },
+        progress: { report() { calls++; controller.abort(); } },
+      })).rejects.toMatchObject({ name: 'AbortError' });
+      expect(calls).toBe(1);
+    } finally {
+      registry.remove('m');
+    }
+  });
+});

@@ -14,6 +14,7 @@ export const pack25It = {
   'idsPanel.status.passed': 'Superato',
   'idsPanel.status.failed': 'Non superato',
   'idsPanel.status.notApplicable': 'Non applicabile',
+  'idsPanel.status.couldNotCheck': 'Impossibile verificare',
   'idsPanel.entities': { one: '{countDisplay} entità', many: '{countDisplay} entità', other: '{countDisplay} entità' },
   'idsPanel.passedCount': { one: '{countDisplay} superato', many: '{countDisplay} superati', other: '{countDisplay} superati' },
   'idsPanel.failedCount': { one: '{countDisplay} non superato', many: '{countDisplay} non superati', other: '{countDisplay} non superati' },

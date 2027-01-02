@@ -86,7 +86,7 @@ export interface RendererGeometryUploadHost<TPipeline = RenderPipeline, TDevice 
         updateFromMeshes(meshes: MeshData[], getTranslation: (modelIndex: number) => readonly [number, number, number]): void;
     };
     readonly getModelBounds: () => ModelBoundsBox | null;
-    readonly camera: { setSceneBounds(bounds: ModelBoundsBox | null): void };
+    readonly camera: { setSceneBounds(bounds: ModelBoundsBox | null, options?: { preservePerspectivePick?: boolean }): void };
     readonly reportUploadLoss: (error: unknown) => void;
 }
 
@@ -317,7 +317,7 @@ export function loadRendererGeometry<TPipeline, TDevice>(
         host.scene.appendToBatches(meshes, device, pipeline, false);
         host.modelBoundsTracker.updateFromMeshes(meshes, (index) => host.scene.getModelTranslation(index));
         console.log(`[Renderer] Loaded ${meshes.length} meshes`);
-        host.camera.setSceneBounds(host.getModelBounds());
+        host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });
     }, host.reportUploadLoss);
 }
 
@@ -336,7 +336,7 @@ export function addRendererMeshes<TPipeline, TDevice>(
         const device = host.device.getDevice();
         host.scene.appendToBatches(meshes, device, pipeline, isStreaming);
         host.modelBoundsTracker.updateFromMeshes(meshes, (index) => host.scene.getModelTranslation(index));
-        host.camera.setSceneBounds(host.getModelBounds());
+        host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });
     }, host.reportUploadLoss);
 }
 

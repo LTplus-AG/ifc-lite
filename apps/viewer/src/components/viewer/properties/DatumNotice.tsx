@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useSyncExternalStore } from 'react';
-import { resolveCrs, type CrsDatumShift } from '@ifc-lite/geo';
+import { resolveCrs, type CrsDatumShift, type CrsTransformer } from '@ifc-lite/geo';
 import { extractWktHorizontalCrs, extractWktSpatialMetadata } from '@ifc-lite/geo/wkt';
 import type { ProjectedCRS } from '@ifc-lite/parser';
 import { formatLocaleNumber, useTranslation } from '@/i18n';
@@ -53,6 +53,29 @@ export function refusedDatumCode(crs: { name?: string; wellKnownText?: string })
   return isRefusedDatumCode(code) ? code : undefined;
 }
 
+function computeDatumNoticeSnapshot(
+  transform: CrsTransformer | null,
+  name: string | undefined,
+  wkt: string | undefined,
+): DatumNoticeSnapshot | undefined {
+  if (transform) {
+    if (transform.datumShift === 'as-defined') return undefined;
+    const code = transform.epsg ?? Number(name?.match(/EPSG[:\s]*(\d+)/i)?.[1]);
+    return { code, shift: transform.datumShift };
+  }
+  const refused = refusedDatumCode({ name, wellKnownText: wkt });
+  return refused !== undefined ? { code: refused, shift: undefined } : undefined;
+}
+
+function applyDatumNoticeSnapshot(
+  entry: DatumNoticeEntry,
+  next: DatumNoticeSnapshot | undefined,
+): void {
+  if (Object.is(entry.snapshot?.code, next?.code) && Object.is(entry.snapshot?.shift, next?.shift)) return;
+  entry.snapshot = next;
+  for (const listener of entry.listeners) listener();
+}
+
 function checkDatumNotice(
   key: string,
   entry: DatumNoticeEntry,
@@ -62,30 +85,21 @@ function checkDatumNotice(
   const run = ++entry.run;
   void resolveCrs({ name, wkt }).then(transform => {
     if (datumNoticeEntries.get(key) !== entry || entry.run !== run) return;
-    let next: DatumNoticeSnapshot | undefined;
-    if (transform) {
-      if (transform.datumShift !== 'as-defined') {
-        const code = transform.epsg ?? Number(name?.match(/EPSG[:\s]*(\d+)/i)?.[1]);
-        next = { code, shift: transform.datumShift };
-      }
-    } else {
-      const refused = refusedDatumCode({ name, wellKnownText: wkt });
-      if (refused !== undefined) next = { code: refused, shift: undefined };
-    }
-    if (Object.is(entry.snapshot?.code, next?.code) && Object.is(entry.snapshot?.shift, next?.shift)) return;
-    entry.snapshot = next;
-    for (const listener of entry.listeners) listener();
+    applyDatumNoticeSnapshot(entry, computeDatumNoticeSnapshot(transform, name, wkt));
   }).catch(error => console.warn('[georeference] Could not check the datum shift', error));
 }
 
-/** Re-check an active datum notice after a later projection may have loaded a precision grid. */
-export function refreshDatumNotice(
+/** Sync an active datum notice with the exact transformer a projection just resolved. */
+export function syncDatumNotice(
   crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> | undefined,
+  transform: CrsTransformer | null,
 ): void {
   if (!crs) return;
   const key = datumNoticeKey(crs.name, crs.wellKnownText);
   const entry = datumNoticeEntries.get(key);
-  if (entry) checkDatumNotice(key, entry, crs.name, crs.wellKnownText);
+  if (!entry) return;
+  entry.run += 1;
+  applyDatumNoticeSnapshot(entry, computeDatumNoticeSnapshot(transform, crs.name, crs.wellKnownText));
 }
 
 function subscribeDatumNotice(

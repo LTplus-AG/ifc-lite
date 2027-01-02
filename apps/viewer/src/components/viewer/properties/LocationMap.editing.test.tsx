@@ -330,24 +330,24 @@ describe('a picked position before writing the map conversion', () => {
     });
   }
 
-  it('re-checks the datum notice after a later pin projection loads a precision grid without restarting CRS network', async () => {
+  it('keeps the datum notice tied to the exact resolution that produced the picked coordinates', async () => {
     markMapWebglUnsupported('probe_no_context');
     const zeroGrid = new Uint8Array(1032);
     zeroGrid.set(Buffer.from(
       'TU0AKgAAAAgAEAEAAAMAAAABAAIAAAEBAAMAAAABAAIAAAECAAMAAAACACAAIAEDAAMAAAABAAEAAAEGAAMAAAABAAEAAAERAAQAAAABAAAD6AEVAAMAAAABAAIAAAEWAAQAAAABAAAAAgEXAAQAAAABAAAAIAEcAAMAAAABAAEAAAExAAIAAAALAAAAzgFSAAMAAAAAAAAAAAFTAAMAAAACAAMAA4MOAAwAAAADAAAA2oSCAAwAAAAGAAAA8oevAAMAAAAIAAABIgAAAABnZW90aWZmLmpzAABAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAEAAAAAAAAEBLAAAAAAAAAAAAAAAAAAAAAQABAAAAAQgAAAAAARDm',
       'base64',
     ));
-    let available = false;
     let gridRequests = 0;
+    let firstSuccessAt = Number.POSITIVE_INFINITY;
     const previousLoaders = configureCrsLoaders({
       gridFile: async () => {
         gridRequests += 1;
-        return available ? zeroGrid.buffer.slice(0) : null;
+        return gridRequests >= firstSuccessAt ? zeroGrid.buffer.slice(0) : null;
       },
     });
     try {
       const firstPlace = { lat: 52.155, lon: 5.387, displayName: 'Amersfoort' };
-      const secondPlace = { lat: 52.091, lon: 5.121, displayName: 'Utrecht' };
+      const secondPlace = { lat: 52.155, lon: 5.387, displayName: 'Amersfoort exact' };
       let currentPlace = firstPlace;
       restoreTiles = stubTerrainTiles(null, {
         other: (url) => {
@@ -361,37 +361,60 @@ describe('a picked position before writing the map conversion', () => {
         },
       }).restore;
 
+      const applied: PickedPosition[] = [];
+      const rdNewCrs: ProjectedCRS = { ...EPSG_32632, name: 'EPSG:28992' };
       const ui = render(
         <LocationMap
           mapConversion={CONVERSION}
-          projectedCRS={{ ...EPSG_32632, name: 'EPSG:28992' }}
+          projectedCRS={rdNewCrs}
           editable
           startPicking
-          onApplyPosition={() => {}}
+          onApplyPosition={(pos) => applied.push(pos)}
         />,
       );
       const warning = 'This position can be about 1 m off. Check it before saving.';
       await waitFor(() => ui.textContent?.includes(warning) === true, 'initial grid miss shows RD New datum warning');
 
+      // Allow the grid to become available on the request AFTER the first pin
+      // projection so a second resolveCrs call would prematurely clear the warning
+      // while Apply still holds the approximate coordinates from the failed fetch.
       const requestsBeforeFirstPin = gridRequests;
+      firstSuccessAt = requestsBeforeFirstPin + 2;
       await searchAndSelect(ui, firstPlace.displayName, firstPlace);
       const applyLabel = resolve('properties.locationMap.applyToEastingsNorthings');
       await waitFor(
         () => findButtonByText(applyLabel)?.disabled === false && gridRequests > requestsBeforeFirstPin,
         'first pin projection finishes while grid is still unavailable',
       );
-      assert.equal(ui.textContent?.includes(warning), true, 'warning stays while grid remains unavailable');
+      await act(async () => {
+        await new Promise((resolveTimer) => setTimeout(resolveTimer, 25));
+      });
+      assert.equal(
+        gridRequests,
+        requestsBeforeFirstPin + 1,
+        'first pin projection resolves the CRS once without triggering a second grid fetch',
+      );
+      assert.equal(ui.textContent?.includes(warning), true, 'warning stays visible while picked coordinates are approximate');
+      click(findButtonByText(applyLabel)!);
+      assert.equal(applied.length, 1);
 
-      const removeBtn = ui.querySelector<HTMLButtonElement>(`button[aria-label="${resolve('properties.locationMap.removePinTooltip')}"]`);
-      assert.ok(removeBtn, 'renders remove pin button');
-      click(removeBtn);
-
-      available = true;
       currentPlace = secondPlace;
       await searchAndSelect(ui, secondPlace.displayName, secondPlace);
       await waitFor(
-        () => ui.querySelector('[role="alert"]') === null,
-        'datum warning clears once later pin projection loads the precision grid',
+        () => findButtonByText(applyLabel)?.disabled === false && ui.querySelector('[role="alert"]') === null,
+        'datum warning clears once the next pin projection loads the precision grid',
+      );
+      assert.equal(gridRequests, requestsBeforeFirstPin + 2, 'second pin loads the grid on its single CRS resolution');
+      click(findButtonByText(applyLabel)!);
+      assert.equal(applied.length, 2);
+
+      const expectedExact = await reprojectFromLatLon({ lat: secondPlace.lat, lon: secondPlace.lon }, rdNewCrs, 1);
+      assert.ok(expectedExact, 'reprojects with the now-loaded grid');
+      assert.equal(applied[1].easting, Math.round(expectedExact.easting * 1000) / 1000);
+      assert.equal(applied[1].northing, Math.round(expectedExact.northing * 1000) / 1000);
+      assert.ok(
+        applied[1].easting !== applied[0].easting || applied[1].northing !== applied[0].northing,
+        'second pin updates projected coordinates from approximate Helmert to the loaded grid',
       );
     } finally {
       configureCrsLoaders(previousLoaders);

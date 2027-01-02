@@ -18,7 +18,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { SCORE, prepareSearchQuery, resolveModelMatches, rowTokenHits, substringMatch, type RowMatch, type SearchQuery, type SearchRowText } from './search-match.js';
+import { SCORE, orderSearchResults, prepareSearchQuery, resolveModelMatches, rowTokenHits, substringMatch, type RowMatch, type SearchQuery, type SearchRowText } from './search-match.js';
 
 /** A federated model carries its IFC store + an offset into the global ID space. */
 export interface ScanModel {
@@ -45,6 +45,8 @@ export interface SearchResult {
 export interface ScanOptions {
   /** Maximum results returned (sorted by descending score). Default 50. */
   limit?: number;
+  /** Rows that do not count: what was edited in this session is matched elsewhere (session-edits.ts). */
+  skip?: (modelId: string, expressId: number) => boolean;
   /** If set, abort after this many entities scanned per model (perf safety). */
   maxScanPerModel?: number;
 }
@@ -89,7 +91,7 @@ export function runTier0Scan(
     // this particular GUID).
     if (looksLikeGuid) {
       const exactExpressId = table.getExpressIdByGlobalId(trimmed);
-      if (exactExpressId > 0) {
+      if (exactExpressId > 0 && !options.skip?.(model.id, exactExpressId)) {
         collected.push({
           modelId: model.id,
           expressId: exactExpressId,
@@ -104,35 +106,18 @@ export function runTier0Scan(
       }
     }
 
-    scanModel(model.id, store, prepared, options.maxScanPerModel, collected);
+    scanModel(model.id, store, prepared, options, collected);
   }
 
-  // Stable sort: score desc, then modelId asc, then expressId asc.
-  collected.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.modelId !== b.modelId) return a.modelId < b.modelId ? -1 : 1;
-    return a.expressId - b.expressId;
-  });
-
-  // Dedupe — the GUID fast path may have added a row that the linear pass
-  // also matched. Keep the highest-scoring instance per (modelId, expressId).
-  const seen = new Set<string>();
-  const out: SearchResult[] = [];
-  for (const r of collected) {
-    const key = `${r.modelId}:${r.expressId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(r);
-    if (out.length >= limit) break;
-  }
-  return out;
+  // The GUID fast path may have added a row the linear pass also matched; ordering drops the repeat.
+  return orderSearchResults(collected, limit);
 }
 
 function scanModel(
   modelId: string,
   store: IfcDataStore,
   query: SearchQuery,
-  maxScan: number | undefined,
+  { maxScanPerModel: maxScan, skip }: ScanOptions,
   out: SearchResult[],
 ): void {
   const table = store.entities;
@@ -162,11 +147,12 @@ function scanModel(
   for (let i = 0; i < cap; i++) {
     // The rows tier-1 indexes: those with any searchable string slot.
     if (nameIdx[i] === 0 && globalIdIdx[i] === 0 && descriptionIdx[i] === 0 && objectTypeIdx[i] === 0) continue;
+    if (skip?.(modelId, expressId[i])) continue;
     const row = text(i);
-    const hits = query.tokens.length > 0 ? rowTokenHits(row, query.tokens) : 0;
+    const hits = query.tokens.length > 0 ? rowTokenHits(row, query) : 0;
     if (hits > 0) candidates.set(i, hits);
     else if (query.sweep && candidates.size === 0) {
-      const match = substringMatch(row, query.needle);
+      const match = substringMatch(row, query);
       if (match) swept.push([i, match]);
     }
   }

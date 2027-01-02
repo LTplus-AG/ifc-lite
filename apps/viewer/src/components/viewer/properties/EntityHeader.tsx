@@ -20,7 +20,6 @@ import { useTranslation } from '@/i18n';
 import { ACTION_NAME_KEYS } from '@/lib/commands/action-names';
 import { EntityHeaderActions } from './EntityHeaderActions';
 import { SelectionBackButton } from './SelectionBackButton';
-import { UnitDisplayControl } from './UnitDisplayControl';
 import { EXPRESS_GLOBAL_ID_ATTRIBUTE } from './express-labels';
 import { InspectorRow } from './inspector-ui';
 
@@ -72,14 +71,8 @@ export function EntityHeader({ name, entityType, typeLine, layersMerged }: Entit
           )}
         </div>
       </div>
-      <div role="toolbar" aria-label={t('properties.panel.entityActionsLabel')} className="flex items-center gap-0.5 px-1.5 py-1">
+      <div role="toolbar" aria-label={t('properties.panel.entityActionsLabel')} className="flex items-center px-1 py-1">
         <EntityHeaderActions />
-        {/* Display-unit converter (issue #1573 proposal 2): covers both the
-            Properties and Quantities tabs below, so it lives in the shared
-            header rather than inside either TabsContent. */}
-        <div className="ml-auto">
-          <UnitDisplayControl />
-        </div>
       </div>
     </div>
   );

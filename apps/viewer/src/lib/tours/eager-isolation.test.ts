@@ -53,7 +53,7 @@ const EAGER_TOUR_AND_SECTION_SURFACES = [
   'components/viewer/ribbon/RibbonSwitchNotice.tsx',
   'components/viewer/WelcomeFooterChips.tsx',
   'components/tours/TourInvite.tsx',
-  'components/tours/PanelTourButton.tsx',
+  'components/viewer/sidebar/PanelWindowMenu.tsx',
   'components/viewer/sidebar/ActivityBar.tsx',
   'components/ui/panel-header.tsx',
   'components/viewer/ViewportWelcomeCard.tsx',

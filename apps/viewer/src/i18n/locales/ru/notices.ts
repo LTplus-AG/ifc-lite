@@ -5,6 +5,8 @@
 import type { Catalogue } from '../../registry';
 
 export const noticesRu = {
+  'lcaPanel.assumedEqualShares': 'При отсутствии пропорций объём разделён поровну. Число рассчитанных таким образом долей — {count}.',
+  'lcaPanel.gap.unresolved': 'Назначения материалов противоречат друг другу или не читаются',
   // Cloud sources
   'notices.sources.synced': 'Файл {file} синхронизирован из {provider}',
   'notices.sources.syncedModels': { one: 'Синхронизирована {count} модель из {provider}', few: 'Синхронизировано {count} модели из {provider}', many: 'Синхронизировано {count} моделей из {provider}', other: 'Синхронизировано {count} модели из {provider}' },
@@ -218,16 +220,16 @@ export const noticesRu = {
   },
   'notices.tags.noModel': 'Сначала откройте модель — метки назначаются загруженным моделям.',
   // BCF
-  'notices.bcf.noModel': 'BCF импортирован. Загрузите модель, к которой он относится, чтобы увидеть точки обзора его тем в 3D.',
-  'notices.bcf.itemsSkipped': { one: 'Импорт BCF завершён, но пропущена {count} запись — некоторые темы или точки обзора не удалось прочитать. Подробности в консоли браузера.', few: 'Импорт BCF завершён, но пропущено {count} записи — некоторые темы или точки обзора не удалось прочитать. Подробности в консоли браузера.', many: 'Импорт BCF завершён, но пропущено {count} записей — некоторые темы или точки обзора не удалось прочитать. Подробности в консоли браузера.', other: 'Импорт BCF завершён, но пропущено {count} записи — некоторые темы или точки обзора не удалось прочитать. Подробности в консоли браузера.' },
+  'notices.bcf.noModel': 'BCF импортирован. Загрузите модель, к которой он относится, чтобы увидеть точки обзора его проблем в 3D.',
+  'notices.bcf.itemsSkipped': { one: 'Импорт BCF завершён, но пропущена {count} запись — некоторые проблемы или точки обзора не удалось прочитать. Подробности в консоли браузера.', few: 'Импорт BCF завершён, но пропущено {count} записи — некоторые проблемы или точки обзора не удалось прочитать. Подробности в консоли браузера.', many: 'Импорт BCF завершён, но пропущено {count} записей — некоторые проблемы или точки обзора не удалось прочитать. Подробности в консоли браузера.', other: 'Импорт BCF завершён, но пропущено {count} записи — некоторые проблемы или точки обзора не удалось прочитать. Подробности в консоли браузера.' },
   'notices.bcf.versionWarning': '{warning}. Некоторые данные могут отсутствовать.',
-  'notices.bcf.clashTopicFailed': 'Не удалось создать тему BCF для этой коллизии.',
-  'notices.bcf.clashGroupTopicFailed': 'Не удалось создать тему BCF для этой группы коллизий.',
+  'notices.bcf.clashTopicFailed': 'Не удалось создать проблему для этой коллизии.',
+  'notices.bcf.clashGroupTopicFailed': 'Не удалось создать проблему для этой группы коллизий.',
   'notices.bcf.tooManyCuts': 'Секущих плоскостей в этой точке обзора: {total}; показаны первые {shown}.',
   'notices.bcf.visibilityNotApplied': 'Видимость точки обзора не применена: ни одного её элемента нет в загруженной модели.',
   'notices.bcf.openSectionFirst': 'Перед захватом откройте созданное 2D-сечение.',
   'notices.bcf.sectionViewpointFailed': 'Не удалось создать точку обзора для 2D-сечения.',
-  'notices.bcf.sectionAdded': '2D-сечение добавлено в тему.',
+  'notices.bcf.sectionAdded': '2D-сечение добавлено в проблему.',
   'notices.bcf.sectionFailed': 'Не удалось захватить 2D-сечение.',
   'notices.clash.alreadyGrouped': 'Перед перегруппировкой удалите уже сгруппированные коллизии из текущей группы.',
   // Charts, chat and extensions
@@ -236,7 +238,7 @@ export const noticesRu = {
   'notices.charts.reportExported': 'Отчёт экспортирован. Страниц: {pages}, диаграмм: {charts}.',
   'notices.charts.reportExportedPartly': 'Отчёт экспортирован. Страниц: {pages}, диаграмм: {charts}, недоступных снимков: {missing}.',
   'notices.charts.reportFailed': 'Экспорт отчёта не удался: {reason}',
-  'notices.lens.failed': 'Не удалось применить эту линзу.',
+  'notices.lens.failed': 'Не удалось применить эту раскраску.',
   'notices.chat.keyRemoved': 'Ключ {provider} удалён',
   'notices.chat.keyAndWorkspaceRemoved': 'Ключ {provider} и идентификатор рабочей области удалены',
   'notices.chat.keySaved': 'Ключ {provider} сохранён',
@@ -338,7 +340,7 @@ export const noticesRu = {
   'notices.save.tooManyExclusions': 'Слишком много исключений коллизий (не более {max}).',
   'notices.save.ruleIncomplete': 'Нужны название и оба селектора.',
   'notices.save.scriptsFull': 'Хранилище браузера заполнено. Удалите ненужные скрипты, чтобы освободить место.',
-  'notices.save.what.lenses': 'изменения схем отображения',
+  'notices.save.what.lenses': 'изменения раскрасок',
   'notices.save.what.lists': 'списки',
   'notices.save.what.clashRules': 'правила коллизий',
   'notices.save.what.clashSettings': 'настройки коллизий',

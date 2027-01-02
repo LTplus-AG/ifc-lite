@@ -14,6 +14,7 @@ import {
   DropdownMenuGroup, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { RibbonGroup, RibbonContentLargeButton } from './primitives';
+import { PanelIcon } from '../PanelIcon';
 
 export function PanelGroupBrowser() {
   const { t } = useTranslation();
@@ -62,7 +63,7 @@ export function PanelGroupBrowser() {
                     checked={isOpen(panel.id)}
                     onCheckedChange={() => activate(panel.id, panel.region)}
                   >
-                    <panel.Icon className="mr-2 h-4 w-4" />
+                    <PanelIcon id={panel.id} className="mr-2 h-4 w-4" />
                     {t(panel.titleKey)}
                   </DropdownMenuCheckboxItem>
                 ))}

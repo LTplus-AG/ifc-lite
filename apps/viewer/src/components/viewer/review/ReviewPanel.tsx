@@ -26,6 +26,7 @@ import { ResultState } from '../result/ResultState';
 import { ReviewActions, useCardActions } from './ReviewActions';
 import { ReviewCard } from './ReviewCard';
 import { ReviewFilters } from './ReviewFilters';
+import { ReviewStart } from './ReviewStart';
 import { gapText } from './review-labels';
 import { useReviewSnapshot } from './useReviewSnapshot';
 
@@ -72,7 +73,8 @@ export function ReviewPanel({ onClose }: { onClose?: () => void }) {
             onSelectAll={() => setSelected(new Set(shown.map(card => card.key)))} onClearSelection={() => setSelected(new Set())} /> : undefined}
           rows={empty
             ? <ResultState kind="no-population" title={t('reviewWorkspace.empty.title')}
-              details={[t(models.size === 0 ? 'reviewWorkspace.empty.noModels' : 'reviewWorkspace.empty.noResults')]} />
+              details={[t(models.size === 0 ? 'reviewWorkspace.empty.noModels' : 'reviewWorkspace.empty.noResults')]}
+              action={models.size > 0 ? <ReviewStart /> : undefined} />
             : shown.length === 0
               ? <ResultState kind="filtered" details={[t('reviewWorkspace.filtered.detail')]} />
               : <section aria-label={t('reviewWorkspace.cards')}>

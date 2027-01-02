@@ -127,6 +127,7 @@ export const pack23Fr = {
   'lists.resultsTable.exportAriaLabel': 'Exporter',
   'lists.resultsTable.exportEllipsis': 'Exporter…',
   'lists.resultsTable.exportFailed': 'Échec de l’export : {message}',
+  'lists.resultsTable.saved': 'Enregistré : {file}',
   'lists.resultsTable.groupedAriaLabel': 'groupé',
   'lists.resultsTable.groupingLevelAriaLabel': 'niveau de regroupement {level}',
   'lists.resultsTable.expandGroupAriaLabel': 'Développer {name}',

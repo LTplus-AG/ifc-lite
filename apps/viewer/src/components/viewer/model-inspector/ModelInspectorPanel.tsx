@@ -15,10 +15,10 @@
 
 import { Suspense, useId, useMemo, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
-import { ChevronRight, X } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { EditElement } from '@/icons';
 import { Button } from '@/components/ui/button';
-import { IconButton } from '@/components/ui/icon-button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -96,15 +96,7 @@ function ModelInspectorBody({ onClose, forceDefaults = false }: { onClose?: () =
 
   return (
     <div data-model-inspector data-inspector-mode={mode ?? undefined} className="flex h-full min-h-0 flex-col" aria-label={t('modelInspector.panel.title')}>
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-        <EditElement aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <h2 data-inspector-title className="flex-1 truncate text-xs font-medium">{title}</h2>
-        {onClose && (
-          <IconButton label={t('modelInspector.close')} className="h-6 w-6" onClick={onClose}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-      </div>
+      <PanelHeader icon={<EditElement />} title={title} showHostedTitle onClose={onClose} />
       {!hasModel || !target.inSession || !mode ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           {!hasModel ? (

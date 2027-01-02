@@ -8,7 +8,8 @@ import { openModelPlan } from './model/open-model-plan';
 import { openRetainedReport } from './retained-report-destination';
 import { registerEnglish } from '@/i18n';
 import { retainedGeometryEn } from '@/i18n/catalogues/retained-geometry.en';
-import { Bug, Ruler, Scissors, Settings, Search, Crosshair } from 'lucide-react';
+import { Bug, Settings, Search, Crosshair } from 'lucide-react';
+import { Measure, Section } from '@/icons';
 import { useViewerStore } from '@/store';
 import { openSettings, SETTINGS_SECTIONS } from '@/lib/settings/open-settings';
 import { openMeasurementDestination } from '@/lib/panels/measurement-destination';
@@ -29,7 +30,7 @@ export const DESTINATION_SURFACE_COMMANDS = [
   ...MEASURE_MODE_LABELS.map(([mode, labelKey]) => ({
     ...base, id: `measure:${mode}` as const, labelKey,
     keywords: `measure measurement ${mode}`, keywordsKey: 'commandPalette.paths.measure' as const, detailKey: 'commandPalette.paths.measure' as const,
-    category: 'Tools', icon: Ruler,
+    category: 'Tools', icon: Measure,
     run: () => {
       const s = useViewerStore.getState();
       s.setMeasureMode(mode);
@@ -40,12 +41,12 @@ export const DESTINATION_SURFACE_COMMANDS = [
   ...(['list', 'point', 'quantities', 'centreline'] as const).map(tab => ({
     ...base, id: `measure-panel:${tab}` as const, labelKey: `measure.section.${tab}.title` as const,
     keywords: `measurements panel ${tab}`, keywordsKey: 'commandPalette.paths.measurePanel' as const, detailKey: 'commandPalette.paths.measurePanel' as const,
-    category: 'Panels', icon: Ruler, run: () => openMeasurementDestination(tab),
+    category: 'Panels', icon: Measure, run: () => openMeasurementDestination(tab),
   } satisfies SurfaceCommandDefinition)),
   ...SECTION_ADD_ENTRIES.map(({ kind, labelKey, titleKey }) => ({
     ...base, id: `section-add:${kind}` as const, labelKey,
     keywords: `section cut add ${kind}`, keywordsKey: 'commandPalette.paths.sectionAdd' as const, detailKey: titleKey,
-    category: 'Tools', icon: Scissors,
+    category: 'Tools', icon: Section,
     run: (context) => {
       if (!context.addSectionPlane) throw new Error('Section destination requires its mounted host');
       context.addSectionPlane(kind);

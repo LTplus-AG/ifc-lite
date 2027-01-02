@@ -5,6 +5,7 @@
 export { decodeIfcString, encodeIfcString } from './ifc-string.js';
 export { decodeStepStringLiteral } from './step-string-literal.js';
 export { isStepPageQuoteOperand, stepStringLiteralEnd } from './step-string-end.js';
+export { AMBIGUITY_REASONS, OPEN_FILE_REASONS, ambiguityOf, sourceAmbiguity, type Ambiguity } from './step-ambiguity.js';
 export { splitStepTopLevel } from './step-top-level-split.js';
 export { stepRecordWidthRefusal } from './step-record-width.js';
 export {

@@ -11,7 +11,7 @@ import type { SurfaceCommandId } from '../surface-command-registry';
 
 /** The Author tab's groups, by the commands each holds. */
 export const AUTHOR_GROUPS = {
-  edit: ['author:undo', 'author:redo', 'panel:changeSets', 'panel:changes'],
+  edit: ['panel:changeSets', 'panel:changes'],
   create: ['panel:appearance'],
   definitions: ['panel:parametric'],
   properties: ['author:bulk-properties', 'author:import-data'],

@@ -1358,6 +1358,7 @@ for (const [open, scanFails] of [['cold', false], ['cold', true], ['warm', false
       markGlobalRendererConfigured(renderer);
       setGlobalRendererRef({ current: renderer });
       useViewerStore.getState().clearAllModels();
+      localStorage.setItem('ifc-lite:properties:section:model-technical-details', 'open');
       const panel = render(createElement(LoadedModelInfo));
       const row = (label: string) => [...panel.querySelectorAll('.inspector-kv')]
         .find((el) => el.children[0]?.textContent === label)?.children[1]?.textContent;

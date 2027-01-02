@@ -4411,12 +4411,15 @@ jobs:
   geometry-census:
     name: Geometry watertightness census
     needs: changes
-    # OFF THE PR LANE, ON push to main and the merge queue (CI redesign,
-    # step 5). Measured at 6.6 min on a hosted runner; it stays in the
+    # ON push to main and the merge queue (CI redesign, step 5), and on a PR
+    # labelled `ci:full`, so a moved baseline can show before it dequeues a
+    # batch. Measured at 6.6 min on a hosted runner; it stays in the
     # aggregate's `needs:`, so in the queue a moved baseline fails the required
-    # check and dequeues the batch. The heavy-fixture variant is weekly
-    # (geometry-census-heavy.yml).
-    if: needs.changes.outputs.geometry == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.batch == 'true') && needs.changes.outputs.replay_queue != 'true'
+    # check and dequeues the batch. On a PR it is NOT REQUIRED yet: a failed
+    # measurement is a warning on a green job. Only the exact string `false` in
+    # `batch` allows that: with any other value, or none, a failure fails the job.
+    # The heavy-fixture variant is weekly (geometry-census-heavy.yml).
+    if: needs.changes.outputs.geometry == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.batch == 'true' || needs.changes.outputs.lane != 'fast') && needs.changes.outputs.replay_queue != 'true'
     # This lane must not consume metered runner minutes.
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
@@ -4475,12 +4478,16 @@ jobs:
       - name: Assert the census target contains runnable tests
         run: node scripts/ci-assert-runnable-cargo-tests.mjs --package ifc-lite-geometry --features triangulation-alt --test triangulation_invariance
       - name: Census
+        id: census
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         run: cargo test -p ifc-lite-geometry --features triangulation-alt --test triangulation_invariance -- --nocapture
       # The ISSUE_129 mixed-opening oracle pins its own readings with the prism
       # route off, and nothing ran that mode, so a strict count moved there
       # unseen (#8533). Same binary, flag read at run time: seconds, no build.
       # Grep the count so a renamed test cannot turn this into a no-op.
       - name: Census, prism route off (ISSUE_129 oracle)
+        id: census_prism_off
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         env:
           IFC_LITE_PRISM_CUT: '0'
         run: |
@@ -4492,13 +4499,21 @@ jobs:
       # lists truncated, so without this a run that disagrees with the golden
       # could only be diagnosed by reproducing a ~20-minute sweep over a 1.4 GB
       # fixture corpus locally. Re-blessing is now: download, replace the golden.
+      # A census that crashes writes no rows; on a PR that must not turn the job red.
       - name: Upload the census rows
         if: always()
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: watertightness-census-rows
           path: target/watertightness_census.run.tsv
           if-no-files-found: error
+      - name: Warn about a failure that is not required yet
+        if: always() && github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' && (steps.census.outcome == 'failure' || steps.census_prism_off.outcome == 'failure')
+        run: |
+          msg="The census FAILED. Not required on a PR yet, but the merge queue will refuse this change. See the Census step."
+          echo "::warning title=Geometry watertightness census::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
   # The boolean accept gates' feature builds (#3871).
   #
   # `csg_manifold_gate` (#3440) and `csg_topology_gate` (#3717) are off by
@@ -4526,9 +4541,10 @@ jobs:
   # parse path, and the per-fixture numbers they pin move with the fixture
   # corpus, so `tests/models/manifest.json` is in that filter too.
   #
-  # Push-to-main and merge-queue only, like geometry-census: three feature
-  # builds of the geometry crate and its test targets are not free, and the
-  # queue runs them on the exact merge result before anything reaches main.
+  # Push to main, the merge queue and `ci:full` PRs, like geometry-census: three
+  # feature builds of the geometry crate and its test targets are not free, and
+  # the queue runs them on the exact merge result before anything reaches main.
+  # On a `ci:full` PR they report a moved pin early and are NOT REQUIRED yet.
   #
   # ONE MATRIX LEG PER FEATURE COMBINATION. The two gates measure different
   # defect classes and reject different hosts, so each combination has its
@@ -4539,7 +4555,7 @@ jobs:
   csg-accept-gates:
     name: CSG accept gates (${{ matrix.gate }})
     needs: changes
-    if: needs.changes.outputs.geometry == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.batch == 'true') && needs.changes.outputs.replay_queue != 'true'
+    if: needs.changes.outputs.geometry == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.batch == 'true' || needs.changes.outputs.lane != 'fast') && needs.changes.outputs.replay_queue != 'true'
     # This lane must not consume metered runner minutes.
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
@@ -4617,12 +4633,16 @@ jobs:
       # run, and `--all-targets` type-checks the test targets the steps below
       # then run.
       - name: Clippy
+        id: clippy
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         env:
           RUST_CI_CACHE_HIT: ${{ steps.csg_cache.outputs.cache-hit }}
         run: node scripts/ci-rust-metrics.mjs csg-ifc-lite-geometry-native-${{ matrix.features }} clippy -p ifc-lite-geometry --features ${{ matrix.features }} --all-targets -- -D warnings
 
       # Fixtures were verified above; missing fixtures must fail the pin tests.
       - name: Rust tests
+        id: tests
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         env:
           IFC_LITE_REQUIRE_FIXTURES: "1"
           RUST_CI_CACHE_HIT: ${{ steps.csg_cache.outputs.cache-hit }}
@@ -4638,6 +4658,12 @@ jobs:
       - name: Disk left on the runner
         if: always()
         run: df -h .
+      - name: Warn about a failure that is not required yet
+        if: always() && github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' && (steps.clippy.outcome == 'failure' || steps.tests.outcome == 'failure')
+        run: |
+          msg="The accept gates FAILED. Not required on a PR yet, but the merge queue will refuse this change. See the Clippy and Rust tests steps."
+          echo "::warning title=CSG accept gates::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
 
   # Plato clash-math single-source freshness gate. The clash narrow-phase math
@@ -5042,9 +5068,9 @@ jobs:
   # (~6 s of callgrind; the rest of this job is the cargo build and valgrind
   # install). Instruction counts are deterministic (run-to-run <= 1e-6) and
   # track kernel/parse changes of ~0.1%, so `perf-ratchet` gates them at 0.05%.
-  # ISSUE_129 (~2.5 min under callgrind) is measured only by the daily
-  # perf-ratchet-lower.yml. Like `build`, this job only MEASURES; `perf-ratchet`
-  # judges, so a breach goes red there and the aggregate sees both.
+  # Like `build`, this job only MEASURES that family; `perf-ratchet` judges, so
+  # a breach goes red there and the aggregate sees both. ISSUE_129 (~2.5 min
+  # under callgrind) is measured and judged in the last step, NOT REQUIRED yet.
   native-instructions:
     name: Native instruction counts
     needs: changes
@@ -5084,6 +5110,27 @@ jobs:
           name: perf-ratchet-measured-native
           path: ${{ runner.temp }}/perf-ratchet-native/
           if-no-files-found: error
+      # NOT REQUIRED yet: a breach, a failed download or a timeout shows as a
+      # warning and never fails this job; a breach also puts the table in the job
+      # summary. Last, so the required measurement above is uploaded first. The
+      # `native-instructions-large` ceilings are also measured and lowered daily
+      # (perf-ratchet-lower.yml).
+      - name: ISSUE_129 instruction counts (not required yet)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          out="$RUNNER_TEMP/perf-ratchet-native-large"
+          status=0
+          {
+            node scripts/fixtures/fetch-fixtures.mjs ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc &&
+              node scripts/perf-ratchet/measure-native-instructions.mjs --set large --out "$out/native-instructions-large.json" &&
+              node scripts/perf-ratchet/perf-ratchet.mjs check --measured-dir "$out" --markdown "$out/report.md"
+          } || status=$?
+          if [ -f "$out/report.md" ]; then cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=ISSUE_129 instruction counts::above the ceiling or not measured (exit $status). Not required yet; see this step's log."
+          fi
+          exit "$status"
 
   # PERF RATCHET (#6959): measured values against the committed ceilings in
   # tests/perf-ratchets/<family>.json. A value above ceiling + tolerance fails;

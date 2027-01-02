@@ -8,6 +8,7 @@ import { useTranslation } from '@/i18n';
 import { surfaceCommand, type SurfaceCommandContext, type SurfaceCommandDefinition, type SurfaceCommandId } from '../surface-command-registry';
 import { runSurfaceCommand } from '../surface-command-run';
 import { isSurfaceCommandAvailable } from '../surface-command-features';
+import { commandIcon } from '../house-icons';
 import { RibbonContentLargeButton, RibbonContentSmallButton, type RibbonContentButtonProps } from './primitives';
 
 type RibbonCommandContext = Omit<SurfaceCommandContext, 'surface'>
@@ -18,8 +19,8 @@ export type RibbonCommandButtonProps = Omit<
   'icon' | 'contentLabel' | 'contentSource' | 'contentId' | 'shortcut' | 'aria-label' | 'onClick'
 > & {
   commandId: SurfaceCommandId;
-  /** Ribbon commands must supply an established 1px house icon (`@/icons`). */
-  icon: RibbonContentButtonProps['icon'];
+  /** A symbol that shows a state (loading), in place of the command's own 1px one from `house-icons`. */
+  stateIcon?: RibbonContentButtonProps['icon'];
   /** Mounted hosts supply only the inputs their registered command needs. */
   commandContext?: RibbonCommandContext;
 } & (
@@ -84,25 +85,25 @@ function commandHandlers(
 }
 
 export const RibbonCommandLargeButton = forwardRef<HTMLButtonElement, RibbonCommandButtonProps>(
-  function RibbonCommandLargeButton({ commandId, icon, triggerOnly, commandContext, ...props }, ref) {
+  function RibbonCommandLargeButton({ commandId, stateIcon, triggerOnly, commandContext, ...props }, ref) {
     const { command, label, tooltip } = useRibbonCommandPresentation(commandId);
     if (!isSurfaceCommandAvailable(command)) return null;
     const handlers = commandHandlers(command, props, triggerOnly, commandContext);
     return <RibbonContentLargeButton {...props} ref={ref} data-command-id={command.id}
       data-command-trigger={triggerOnly || undefined}
-      icon={icon} contentLabel={label} contentSource="registered" contentId={command.id} aria-label={label}
+      icon={stateIcon ?? commandIcon(command)} contentLabel={label} contentSource="registered" contentId={command.id} aria-label={label}
       tooltip={props.tooltip ?? tooltip} shortcut={command.shortcut} {...handlers} />;
   },
 );
 
 export const RibbonCommandSmallButton = forwardRef<HTMLButtonElement, RibbonCommandButtonProps>(
-  function RibbonCommandSmallButton({ commandId, icon, triggerOnly, commandContext, ...props }, ref) {
+  function RibbonCommandSmallButton({ commandId, stateIcon, triggerOnly, commandContext, ...props }, ref) {
     const { command, label, tooltip } = useRibbonCommandPresentation(commandId);
     if (!isSurfaceCommandAvailable(command)) return null;
     const handlers = commandHandlers(command, props, triggerOnly, commandContext);
     return <RibbonContentSmallButton {...props} ref={ref} data-command-id={command.id}
       data-command-trigger={triggerOnly || undefined}
-      icon={icon} contentLabel={label} contentSource="registered" contentId={command.id} aria-label={label}
+      icon={stateIcon ?? commandIcon(command)} contentLabel={label} contentSource="registered" contentId={command.id} aria-label={label}
       tooltip={props.tooltip ?? tooltip} shortcut={command.shortcut} {...handlers} />;
   },
 );

@@ -76,6 +76,36 @@ test('#14777 an anonymized export says in the language of the user which positio
   ]);
 });
 
+test('#16106 says how much too small or too large elements are, with numbers in the format of the language', () => {
+  const line = (code: 'deletedProjectElements' | 'deletedProjectMap', factor: string, unit = 'm', readIn = 'mm') => exportWarnings({
+    warnings: ['x'], warningDetails: [{ message: 'x', code, params: { project: '#1', unit, readIn, factor, total: 128 } }],
+  })[0];
+  const said = (locale: string, factor: string) => {
+    setLocale(locale);
+    return shownWarning(line('deletedProjectElements', factor)).replace(/^.*?\bmm\b[^.]*\. /, '');
+  };
+  assert.equal(said('en', '0.001'), 'This makes the elements 1000 times too small (elements affected: 128).');
+  assert.equal(said('en', '3.28084'), 'This makes the elements 3.28084 times too large (elements affected: 128).');
+  assert.equal(said('de', '0.001'), 'Dadurch sind die Bauteile 1000-mal zu klein (betroffene Bauteile: 128).');
+  assert.equal(said('de', '0.3048'), 'Dadurch sind die Bauteile 3,28084-mal zu klein (betroffene Bauteile: 128).');
+  // A third, as the exporter rounds it, is three times and not 3.000003; the two feet still differ.
+  assert.equal(said('de', '0.333333'), 'Dadurch sind die Bauteile 3-mal zu klein (betroffene Bauteile: 128).');
+  assert.equal(said('de', '0.999998'), 'Dadurch sind die Bauteile 1,000002-mal zu klein (betroffene Bauteile: 128).');
+  assert.equal(said('fr', '0.3048'), 'Les éléments sont donc 3,28084 fois trop petits (éléments concernés : 128).');
+  assert.equal(said('it', '1000'), 'Gli elementi sono quindi 1000 volte troppo grandi (elementi interessati: 128).');
+  assert.equal(said('ru', '0.001'), 'Поэтому элементы в 1000 раз меньше, чем нужно (затронуто элементов: 128).');
+  assert.equal(said('ru', '0.333333'), 'Поэтому элементы в 3 раза меньше, чем нужно (затронуто элементов: 128).');
+  assert.equal(said('ru', '3.28084'), 'Поэтому элементы в 3,28084 раза больше, чем нужно (затронуто элементов: 128).');
+
+  const map = line('deletedProjectMap', '0.001', '0.304801 m', 'm');
+  setLocale('de');
+  assert.match(shownWarning(map), /Längen in 0,304801 m und .* auf Längen in m angewendet\..*\(Faktor 0,001\)\.$/);
+  // The same warning after a change of the language, and for scripts.
+  setLocale('en');
+  assert.match(shownWarning(map), /lengths in 0\.304801 m .*\(factor 0\.001\)\.$/);
+  assert.equal(englishWarning(map), 'x');
+});
+
 test('#16082 what a deleted project leaves in another length unit is reported in the language of the user', async () => {
   const left = async (unit: string) => {
     const dataStore = await store([
@@ -89,7 +119,7 @@ test('#16082 what a deleted project leaves in another length unit is reported in
     return germanLines(new StepExporter(dataStore, view).export({ schema: 'IFC4' }).stats).filter((line) => line.startsWith('IfcProject '));
   };
   assert.deepEqual(await left('.METRE.'), [
-    'IfcProject #30 "Annex" wurde gelöscht, aber seine Bauteile bleiben in der Datei. Die Zahlen sind in mm und werden jetzt in m gelesen. Dadurch haben die Bauteile das 1000-Fache der wirklichen Größe (betroffene Bauteile: 1).',
+    'IfcProject #30 "Annex" wurde gelöscht, aber seine Bauteile bleiben in der Datei. Die Zahlen sind in mm und werden jetzt in m gelesen. Dadurch sind die Bauteile 1000-mal zu groß (betroffene Bauteile: 1).',
     'IfcProject #30 "Annex" wurde gelöscht, aber seine IfcMapConversion bleibt in der Datei. Die Werte gelten für Längen in mm und werden jetzt auf Längen in m angewendet. Lage und Größe auf der Karte sind dadurch falsch (Faktor 1000).',
   ]);
   assert.deepEqual(await left('.CUBIT.'), [

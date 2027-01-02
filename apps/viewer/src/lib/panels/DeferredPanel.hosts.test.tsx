@@ -55,7 +55,7 @@ for (const [id, mobile] of [['gantt', false], ['lists', true]] as const) {
       click(handle);
       assert.equal(sheet.style.height, '360px', 'activating mobile resize handle again restores default snap height');
     }
-    const close = [...document.querySelectorAll('button')].filter(button => button.getAttribute('aria-label') === 'Close');
+    const close = [...document.querySelectorAll('button')].filter(button => /^Close( |$)/.test(button.getAttribute('aria-label') ?? ''));
     assert.equal(close.length, 1, 'host header remains the only title/close row from its initial mount');
     assert.deepEqual([...document.querySelectorAll('[data-panel-close]')], close, 'the host Close carries the hook every panel Close carries');
     click(close[0]);

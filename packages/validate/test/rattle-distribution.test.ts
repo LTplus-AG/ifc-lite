@@ -462,7 +462,7 @@ describe('the programs and rule tables of a Docker image', () => {
     const fake = docker();
     await validate(fake);
     const [create, inspect, copyPrograms, copyTables, ...rest] = fake.calls.map(({ args }) => args);
-    expect(create).toEqual(['create', '--network=none', '--read-only', '--platform=linux/amd64', IMAGE, '/usr/local/bin/ifc-certify']);
+    expect(create).toEqual(['create', '--network=none', '--read-only', '--platform=linux/amd64', IMAGE, '/usr/local/bin/ifc-schema-check']);
     expect(inspect).toEqual(['inspect', '--type=container', '--format={{.Image}}', CONTAINER]);
     expect(copyPrograms.slice(0, 2)).toEqual(['cp', `${CONTAINER}:/usr/local/bin/.`]);
     expect(copyTables.slice(0, 2)).toEqual(['cp', `${CONTAINER}:/usr/local/share/rattle/.`]);
@@ -536,7 +536,7 @@ describe('the programs and rule tables of a Docker image', () => {
     expect(fake.calls.filter(({ args }) => args[0] === 'run')).toEqual([]);
   });
 
-  it.skipIf(!installed.binaries['ifc-certify'] || Object.keys(installed.bundles).length < 6)('give the same report as the programs in a folder', async () => {
+  it.skipIf((!installed.binaries['ifc-schema-check'] && !installed.binaries['ifc-certify']) || Object.keys(installed.bundles).length < 6)('give the same report as the programs in a folder', async () => {
     // Not Docker: a script that answers its five commands with the installed programs.
     const script = join(makeTempDir('rattle-docker-'), 'docker');
     writeFileSync(script, [
@@ -556,6 +556,64 @@ describe('the programs and rule tables of a Docker image', () => {
 
   it('keep their verdict when the container cannot be removed', async () => {
     expect((await validate(docker({ rm: { exitCode: 1, stderr: 'busy' } }))).findings).toHaveLength(1);
+  });
+
+  it('runs a Docker image with ifc-schema-check and matching verifySums', async () => {
+    const newAnswers: Record<string, string> = {
+      'ifc-parse': answers['ifc-parse'],
+      'ifc-check': answers['ifc-check'],
+      'ifc-schema-check': answers['ifc-certify'],
+      'ifc-where': answers['ifc-where'],
+      'ifc-type': answers['ifc-type'],
+    };
+    const newPrograms = Object.fromEntries(Object.keys(newAnswers).map(name => [name, `PROGRAM ${name}`]));
+    const fake = createFakeSpawn((_command, args) => {
+      const cmd = args[0] as 'create' | 'inspect' | 'cp' | 'rm' | 'run';
+      if (cmd === 'create') return { stdout: `${CONTAINER}\n` };
+      if (cmd === 'inspect') return { stdout: `${IMAGE_ID}\n` };
+      if (cmd === 'cp') return copyInto(args[2], args[1].includes('/usr/local/bin') ? newPrograms : tables);
+      return cmd === 'run' ? { stdout: newAnswers[args.at(-1)!.replace('/usr/local/bin/', '')] } : {};
+    });
+    const report = await validateWithRattle(source, {
+      dockerImage: IMAGE,
+      dockerTransport: { spawn: fake.spawn },
+      verifySums: Buffer.from(sumsOf({ ...newPrograms, ...tables })),
+    });
+    expect(report.findings).toMatchObject([{ rule: 'IfcDirection.MagnitudeGreaterZero', instance: 1 }]);
+    expect(report.attestation.binariesUsed.map(b => b.name).sort()).toEqual(['ifc-check', 'ifc-parse', 'ifc-schema-check', 'ifc-type', 'ifc-where']);
+  });
+
+  it.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('accepts ifc-schema-check and ifc-certify locally with matching verifySums, and refuses cross-version mismatch', async () => {
+    const cleanStep = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;#1=IFCDIRECTION((1.,0.));ENDSEC;END-ISO-10303-21;";
+    const okCertify = '#!/bin/sh\n/bin/cat > /dev/null\necho "CERTIFY 1"\necho "S 1 0 0 0 0 0 0 0 0 0 0 0 0 0"\necho "R 1 174 1 0 70 77 48 0"\n';
+    const okParse = '#!/bin/sh\n/bin/cat > /dev/null\necho "R 1 57 69 54 78"\n';
+    const okCheck = '#!/bin/sh\n/bin/cat > /dev/null\nexit 0\n';
+
+    const makeDir = (unified: 'ifc-schema-check' | 'ifc-certify') => {
+      const dir = makeTempDir(`rattle-${unified}-`);
+      const files: Record<string, string> = { 'ifc-parse': okParse, 'ifc-check': okCheck, [unified]: okCertify };
+      for (const [name, content] of Object.entries(files)) {
+        const file = join(dir, name);
+        writeFileSync(file, content);
+        chmodSync(file, 0o755);
+      }
+      const sums = Buffer.from(Object.entries(files).map(([name, content]) => `${sha256(content)}  ${name}\n`).join(''));
+      return { dir, sums };
+    };
+
+    const v030 = makeDir('ifc-schema-check');
+    const v020 = makeDir('ifc-certify');
+
+    const r3 = await validateWithRattle(cleanStep, { binDir: v030.dir, verifySums: v030.sums, ordinaryChecks: false });
+    expect(r3.attestation.binariesUsed.map(b => b.name).sort()).toEqual(['ifc-check', 'ifc-parse', 'ifc-schema-check']);
+
+    const r2 = await validateWithRattle(cleanStep, { binDir: v020.dir, verifySums: v020.sums, ordinaryChecks: false });
+    expect(r2.attestation.binariesUsed.map(b => b.name).sort()).toEqual(['ifc-certify', 'ifc-check', 'ifc-parse']);
+
+    await expect(validateWithRattle(cleanStep, { binDir: v020.dir, verifySums: v030.sums, ordinaryChecks: false }))
+      .rejects.toThrow(/missing or unpinned ifc-certify/);
+    await expect(validateWithRattle(cleanStep, { binDir: v030.dir, verifySums: v020.sums, ordinaryChecks: false }))
+      .rejects.toThrow(/missing or unpinned ifc-schema-check/);
   });
 });
 

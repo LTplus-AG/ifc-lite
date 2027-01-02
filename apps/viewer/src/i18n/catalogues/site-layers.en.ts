@@ -6,7 +6,6 @@ import type { TranslationValue } from '../types';
 
 export const siteLayersEn = {
   'siteContext.plan.treeCoverageUnknown': 'Tree locations · Coverage unknown',
-  'siteContext.workspace.close': 'Close Site panel',
   'siteContext.workspace.offline': 'Layers and Base map are unavailable because third-party services are disabled.',
   'siteContext.section.unload': 'Unload surroundings',
   'siteContext.worldwide.confirmHeight': 'Declare {crs}',

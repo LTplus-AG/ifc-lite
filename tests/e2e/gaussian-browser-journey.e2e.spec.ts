@@ -109,11 +109,11 @@ test('Gaussian capture load → inspect → clip → select → save/reopen → 
   await expect(page.locator('#file-input-open')).toBeAttached();
   const [pickedSetup] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByRole('button', { name: 'Reopen federation setup', exact: true }).click(),
+    page.getByRole('button', { name: 'Reopen project setup', exact: true }).click(),
   ]);
   expect(pickedSetup.isMultiple()).toBe(false);
   await pickedSetup.setFiles(saved);
-  const review = page.getByRole('dialog', { name: 'Reopen federation setup', exact: true });
+  const review = page.getByRole('dialog', { name: 'Reopen project setup', exact: true });
   await expect(review.getByText('plant.splat', { exact: true })).toBeVisible();
   const [sources] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -121,7 +121,7 @@ test('Gaussian capture load → inspect → clip → select → save/reopen → 
   ]);
   expect(sources.isMultiple()).toBe(true);
   await sources.setFiles([IFC, CAPTURE]);
-  await review.getByRole('button', { name: 'Restore federation', exact: true }).click();
+  await review.getByRole('button', { name: 'Restore project', exact: true }).click();
   await expect.poll(() => page.evaluate(() => {
     const s = globalThis.__ifc_lite_viewer_store__.getState();
     return !s.loading && s.models.size === 2 && [...s.models.values()].some((m) => m.gaussianSplat?.count === 113_648);

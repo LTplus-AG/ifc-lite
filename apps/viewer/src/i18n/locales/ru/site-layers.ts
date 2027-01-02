@@ -4,7 +4,6 @@
 
 export const siteLayersRu = {
   "siteContext.plan.treeCoverageUnknown": "Расположение деревьев · Охват неизвестен",
-  "siteContext.workspace.close": "Закрыть панель Участок",
   "siteContext.workspace.offline": "Слои и базовая карта недоступны, так как сторонние сервисы отключены.",
   "siteContext.section.unload": "Выгрузить окружение",
   "siteContext.worldwide.confirmHeight": "Указать {crs}",

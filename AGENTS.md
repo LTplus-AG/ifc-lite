@@ -215,12 +215,15 @@ allowlist is `scripts/refwalk-guard-allowlist.txt` and is empty.
 - The tour demo kit reuses the committed `building-architecture.ifc` sample as its base; its variants (`building-architecture-rev-b.ifc`, `building-architecture.ids`, `demo-kit.json`) are derived from that base by `tools/demo-kit/derive-variants.mts`. Revision B preserves the base's GlobalIds (diff matches on GlobalId, so a regenerated base would make compare read as 100% added/deleted) and carries the injected clash. Never hand-edit or regenerate one artifact in isolation; rerun the derivation script, which self-verifies the IDS/clash/diff invariants.
 
 ## This repository is public
-- Everything here is world-readable the moment it is pushed: code, docs, comments, commit messages, PR titles and bodies, changesets, issue text. Write as if a competitor and a client are both reading, because they are.
-- Never name a client, customer, prospect, or partner organisation, and never describe a commercial relationship (engagement, contract, statement of work, pricing, fee, or the intent to convert one into another). Use a generic segment instead: "an AEC design platform", "a desktop authoring client", "an enterprise buyer".
-- The same rule applies to anything a named party would consider non-public: their customer base or buyer profile, internal or unreleased API schemas, unreleased product plans, architecture they have not published, and any data they supplied.
-- This binds commit messages and PR text as much as file contents. A commit that removes a client name but explains itself by naming the client has published it again.
-- Roadmap, strategy and ecosystem docs are the usual offenders, because naming a real partner feels like it makes the argument concrete. It does not; the generic segment carries the same argument. If a claim only works with the real name attached, it belongs in a private repo.
-- If you find such a reference, remove it and say so without repeating it. Removing it from the working tree stops further publication but does not erase git history, so flag it rather than assuming the fix is complete.
+- Commits, PRs, issues and changesets are public. Never name clients, customers, prospects or partners, or describe commercial relationships or plans. Use generic segments (e.g. "an AEC design platform").
+- Protect all their non-public information, including supplied data, buyer profiles, schemas, plans and architecture. If a claim needs a real name, keep it private.
+- Remove and report leaks without repeating them. Editing the working tree leaves history intact.
+
+## Storage and job closeout
+- **Nothing is kept only on a machine.** At each step, push approved source, scripts, notes and useful results to the authorized public PR branch or private working repo. Verify in a fresh clone. A local commit or bundle alone doesn't count.
+- Keep results outside `target`, `node_modules`, `dist` and caches. Never commit secrets, `.env` files, keys, customer materials, private models or their names, databases, memory dumps or files ≥ 20 MB.
+- Before removing any Git folder or worktree, verify remote recovery, check uncommitted work and confirm a second copy of each ignored non-build file by checksum. Check dependencies both ways (`git worktree list`, other clones' `objects/info/alternates`, `gitdir:` pointers, submodules and active processes). Keep it if any check is incomplete.
+- Delete only your own verified disposable outputs by exact path. Never use `--force`, wildcards, `git gc` or `git prune`. Record the owner and expiry of each temporary exception.
 
 ## New source files
 - MPL-2.0 header on every new file: see [`./LICENSE_HEADER.md`](./LICENSE_HEADER.md).

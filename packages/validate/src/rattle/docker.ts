@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Cross-platform container transport for the formally verified Linux x64 Rattle
+ * Cross-platform container transport for the Linux x64 Rattle
  * programs via Docker / WSL2. Runs each tool inside a strictly isolated container
  * (`--rm -i --network=none --read-only --platform=linux/amd64`) using the exact
  * same stdin/stdout/exit-code protocol as local execution.
@@ -209,7 +209,7 @@ export async function withDockerImage<T>(
 ): Promise<T> {
   const ref = validateDockerImageRef(image);
   const docker = async (args: readonly string[]) => (await runDocker(args, `${ref} ${args[0]}`, [], [0], timeoutMs, options)).stdout.toString('utf8').trim();
-  const container = await docker(['create', '--network=none', '--read-only', '--platform=linux/amd64', ref, `${RATTLE_DOCKER_BIN_DIR}/ifc-certify`]);
+  const container = await docker(['create', '--network=none', '--read-only', '--platform=linux/amd64', ref, `${RATTLE_DOCKER_BIN_DIR}/ifc-schema-check`]);
   if (!/^[0-9a-f]{12,64}$/.test(container)) throw new RattleExecutionError(`docker create gave no container id: ${container.slice(0, 80)}`);
   const directory = await mkdtemp(join(tmpdir(), 'ifc-lite-rattle-'));
   try {

@@ -23,7 +23,7 @@ export const ifcrenderRu = {
   "ifcrender.useLocalRender": "Использовать локальный рендеринг",
   "ifcrender.currentView": "Текущий вид",
   "ifcrender.moreContext": "Показать больше окружения",
-  "ifcrender.frameSelection": "Вписать выделение в кадр",
+  "ifcrender.frameSelection": "Вписать выбранное",
   "ifcrender.includeSelectionAsAFinish": "Показать выделение как ориентир для отделки. ИИ может изменить и другие области.",
   "ifcrender.selectionGuide": "Ориентир по выделению",
   "ifcrender.checkTheCropGroundContact": "Настройте камеру в окне просмотра и повторите снимок. Проверьте кадрирование и видимые материалы.",

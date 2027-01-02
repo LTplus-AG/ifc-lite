@@ -1346,12 +1346,20 @@ scene:
 
 ```typescript
 import { decodeInstancedShard } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
 const device = renderer.getGPUDevice();
 
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes, true);
+    // Without type geometry: shapes of IFC type objects that have no place in the building
+    const placed = event.meshes.filter(
+      (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+    );
+    renderer.addMeshes(placed, true);
     for (const bytes of event.instancedShards ?? []) {
       const shard = decodeInstancedShard(new Uint8Array(bytes));
       if (shard && device) renderer.getScene().addInstancedShard(device, shard);

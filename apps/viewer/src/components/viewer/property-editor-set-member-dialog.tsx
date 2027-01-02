@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { useDialogOpen, type DialogControl } from './useDialogOpen';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
 import { EDIT_TOOL_CLS } from './PropertyEditor';
@@ -30,6 +31,8 @@ export interface SchemaMemberOption {
 }
 
 export interface SchemaSetMemberDialogProps<TSet extends SchemaSetOption, TMember extends SchemaMemberOption> {
+  /** Opened from elsewhere, such as a menu: no button of its own. */
+  control?: DialogControl;
   triggerLabel: string;
   triggerIcon: ReactNode;
   titleIcon: ReactNode;
@@ -59,6 +62,7 @@ export interface SchemaSetMemberDialogProps<TSet extends SchemaSetOption, TMembe
 }
 
 export function SchemaSetMemberDialog<TSet extends SchemaSetOption, TMember extends SchemaMemberOption>({
+  control,
   triggerLabel,
   triggerIcon,
   titleIcon,
@@ -88,7 +92,7 @@ export function SchemaSetMemberDialog<TSet extends SchemaSetOption, TMember exte
 }: SchemaSetMemberDialogProps<TSet, TMember>) {
   const { t } = useTranslation();
 
-  const [open, setOpen] = useState(false);
+  const { open, setOpen } = useDialogOpen(control);
   const [setName, setSetName] = useState('');
   const [isCustomSet, setIsCustomSet] = useState(false);
   const [customSetName, setCustomSetName] = useState('');
@@ -144,7 +148,7 @@ export function SchemaSetMemberDialog<TSet extends SchemaSetOption, TMember exte
     if (!onSubmit({ effectiveSetName, effectiveMemberName, value })) return;
     resetForm();
     setOpen(false);
-  }, [effectiveSetName, effectiveMemberName, value, onSubmit, resetForm]);
+  }, [effectiveSetName, effectiveMemberName, value, onSubmit, resetForm, setOpen]);
 
   const setToggle = (
     <Button
@@ -165,12 +169,12 @@ export function SchemaSetMemberDialog<TSet extends SchemaSetOption, TMember exte
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) resetForm(); }}>
-      <DialogTrigger asChild>
+      {!control && <DialogTrigger asChild>
         <IconButton label={triggerLabel} className={EDIT_TOOL_CLS}>
           {triggerIcon}
         </IconButton>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-lg">
+      </DialogTrigger>}
+      <DialogContent onCloseAutoFocus={control?.onCloseAutoFocus} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {titleIcon}

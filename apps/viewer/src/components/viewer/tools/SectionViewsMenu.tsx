@@ -100,7 +100,7 @@ export function SectionViewsMenu({ compact = false }: { compact?: boolean }) {
             onClick={save}
             disabled={!canSave}
             title={canSave ? undefined : t('sectionPlanes.views.nothingToSave')}
-            className="h-6 rounded-sm bg-overlay-accent-soft px-2 text-overlay-accent disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-overlay-accent-soft"
+            className="h-6 rounded-sm bg-active-surface px-2 text-active disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-active-surface"
           >
             {t('sectionPlanes.views.save')}
           </Button>
@@ -130,7 +130,7 @@ export function SectionViewsMenu({ compact = false }: { compact?: boolean }) {
                     title={t('sectionPlanes.views.applyTitle', { count: cut.planes.length })}
                     aria-current={activeCutId === cut.id ? 'true' : undefined}
                     onClick={() => { applySavedSectionCut(cut.id); setOpen(false); }}
-                    className={cn('block h-6 min-w-0 flex-1 truncate rounded-sm px-1 text-left font-normal', activeCutId === cut.id && 'text-overlay-accent')}
+                    className={cn('block h-6 min-w-0 flex-1 truncate rounded-sm px-1 text-left font-normal', activeCutId === cut.id && 'text-active')}
                   >
                     {cut.name}
                     <span className="ml-1 text-2xs text-muted-foreground">{t('sectionPlanes.views.planeCount', { count: cut.planes.length })}</span>

@@ -25,6 +25,7 @@ interface LcaCsvRow {
   PE_kWhOilEq: number | null;
   UncalculatedShares: number | null;
   UncalculatedReasons: string | null;
+  AssumedEqualShares: number | null;
 }
 
 const CSV_COLUMNS: readonly TableColumn<LcaCsvRow>[] = [
@@ -42,6 +43,7 @@ const CSV_COLUMNS: readonly TableColumn<LcaCsvRow>[] = [
   'PE_kWhOilEq',
   'UncalculatedShares',
   'UncalculatedReasons',
+  'AssumedEqualShares',
 ];
 
 const TOTAL_LINES = [['GWP', 'gwp'], ['UBP', 'ubp21'], ['Primary energy', 'pe']] as const;
@@ -59,6 +61,7 @@ const EMPTY_CSV_ROW = {
   PE_kWhOilEq: null,
   UncalculatedShares: null,
   UncalculatedReasons: null,
+  AssumedEqualShares: null,
 } as const satisfies Partial<LcaCsvRow>;
 
 type MaterialRow = LcaReport['materials'][number];
@@ -128,6 +131,11 @@ export function formatLcaText(report: LcaReport): string {
     );
   }
 
+  if (report.summary.assumedEqualShares > 0) {
+    const n = report.summary.assumedEqualShares;
+    lines.push('', `  Note: ${formatCount(n)} calculated material ${n === 1 ? 'share uses' : 'shares use'} an equal split because proportions were missing.`);
+  }
+
   if (report.summary.partial) {
     lines.push(
       '',
@@ -162,6 +170,7 @@ export function formatLcaCsv(report: LcaReport, delimiter: string): string {
     UBP: m.impacts?.ubp21.total ?? null,
     PE_kWhOilEq: m.impacts?.pe.total ?? null,
     UncalculatedShares: m.issueCount,
+    AssumedEqualShares: null,
     UncalculatedReasons: m.issues.length > 0 ? m.issues.map((i) => `${i.reason}:${i.count}`).join('; ') : null,
   }));
 
@@ -176,6 +185,7 @@ export function formatLcaCsv(report: LcaReport, delimiter: string): string {
     UBP: report.totals.ubp21.total,
     PE_kWhOilEq: report.totals.pe.total,
     UncalculatedShares: report.summary.uncalculatedShares,
+    AssumedEqualShares: report.summary.assumedEqualShares,
     UncalculatedReasons: report.summary.partial ? 'partial' : 'complete',
   });
 

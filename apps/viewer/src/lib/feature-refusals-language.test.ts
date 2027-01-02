@@ -260,11 +260,11 @@ it('#14777 a CSV or lens file that cannot be read says so in the chosen language
   assert.equal(shownRefusal(csv.refusal), 'Die CSV-Datei ist nicht lesbar: Ein Anführungszeichen wird nicht geschlossen.');
   const lens = await importLensFile(new File(['{'], 'lenses.json'), () => ({ ok: true }));
   assert.ok(!lens.ok);
-  assert.equal(shownRefusal(lens.refusal), 'Die Datei enthält keine lesbaren Linsen.');
+  assert.equal(shownRefusal(lens.refusal), 'Die Datei enthält keine lesbaren Einfärbungen.');
   const { saveFailureOf } = await import('@/lib/storage/save-result');
   const unsaved = await importLensFile(new File(['[]'], 'lenses.json'), () => saveFailureOf('quota', 'notices.save.full', 'lenses'));
   assert.ok(!unsaved.ok);
-  assert.match(unsaved.refusal.reason, /lens changes/);
+  assert.match(unsaved.refusal.reason, /changes to colorings/);
   assert.notEqual(shownRefusal(unsaved.refusal), unsaved.refusal.reason, 'a file the browser could not store says so in the language too');
 });
 
@@ -280,10 +280,10 @@ it('#14777 a stored BCF queue entry follows the language, the record keeps Engli
     check: { at, result: 'ambiguous', candidates: [{ guid: 'g', fields }], note: checkNote('topic-differs', fields).reason, noteCode: 'topic-differs' } };
   const entry = decodeEntry(JSON.parse(JSON.stringify(stored)));
   assert.ok(entry?.failure && entry.check);
-  assert.equal(entry.failure.message, 'The server does not allow update on this topic.');
-  assert.equal(shownRefusal(failureRefusal(entry.failure)), 'Der Server erlaubt die Aktion „update“ bei diesem Thema nicht.');
-  assert.equal(entry.check.note, 'The server topic differs from both the update and its baseline: {"title":"Wand"}');
-  assert.match(shownRefusal(noteRefusal(entry.check)!), /^Das Thema auf dem Server weicht .* ab: \{"title":"Wand"\}$/);
+  assert.equal(entry.failure.message, 'The server does not allow update on this issue.');
+  assert.equal(shownRefusal(failureRefusal(entry.failure)), 'Der Server erlaubt die Aktion „update“ bei diesem Issue nicht.');
+  assert.equal(entry.check.note, 'The server issue differs from both the update and its baseline: {"title":"Wand"}');
+  assert.match(shownRefusal(noteRefusal(entry.check)!), /^Das Issue auf dem Server weicht .* ab: \{"title":"Wand"\}$/);
   assert.equal(shownRefusal(failureRefusal({ code: 'permission', message: 'Forbidden by policy 7' })), 'Forbidden by policy 7');
   assert.equal(shownRefusal(failureRefusal({ code: 'interrupted', message: 'any older wording' })),
     'Die Seite wurde während des Sendens geschlossen oder neu geladen.');

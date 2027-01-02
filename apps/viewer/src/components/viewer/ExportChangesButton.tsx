@@ -20,6 +20,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { zipArtifacts } from '@/lib/export/artifact-bundle';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -29,8 +30,10 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
 import { hasChangesToReview } from '@/lib/export/model-changes';
-import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, georefReviewNotes, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, exportedEdits, georefReviewNotes, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
+import { drawingEdits } from '@/lib/export/viewer-drawing-annotations';
+import { askBeforeExport } from './ask-before-export';
 import { reportChangesExport } from './ExportChangesWarnings';
 import {
   ExportChangesReviewDialog,
@@ -59,6 +62,8 @@ function formatDate(): string {
   const day = String(now.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+const sameEdits = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((edit, index) => edit === b[index]);
 
 /**
  * Structural equality for two `buildReviewGroups()` outputs (issue: review
@@ -176,6 +181,7 @@ export function useReviewGroups(
 
 export function ExportChangesButton({ surface, className, trigger }: ExportChangesButtonProps) {
   const { t } = useTranslation();
+  const { confirmDialog } = useDialogs();
   const [isExporting, setIsExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<'idle' | 'success' | 'error'>('idle');
   // The success/error tick reverts to idle on a timer owned by the latest export.
@@ -212,11 +218,11 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     setExportStatus('idle');
 
     try {
-      const { files, skipped, scheduleRefused } = await buildChangedArtifacts(
-        useViewerStore.getState(),
-        defaultBuildArtifactsDeps,
-      );
-
+      const exported = useViewerStore.getState();
+      const modelIds = reviewedGroups.map(({ modelId }) => modelId);
+      const editsOf = (state: typeof exported) => [...exportedEdits(state, modelIds), ...drawingEdits(state, modelIds)];
+      const edits = editsOf(exported);
+      const { files, skipped, scheduleRefused } = await buildChangedArtifacts(exported, defaultBuildArtifactsDeps);
       // `buildChangedArtifacts` is async and yields to the event loop while it
       // runs (`StepExporter.exportAsync` pauses with `setTimeout(0)` between
       // its progress phases before it reads the overlay) — `handleConfirm`'s
@@ -228,20 +234,25 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       // against what was actually reviewed and refuse the same way
       // `handleConfirm` does, rather than hand out a file that may no longer
       // match it.
-      const postState = useViewerStore.getState();
-      if (hasUnboundedStreamingModel(postState.models)) {
-        flashStatus('error', 3000);
-        toast.error(t(UNBOUNDED_READ_ONLY_REASON));
-        return;
-      }
-      const postGroups = buildReviewGroups(postState.mutationViews, collectExportableModels(postState));
-      if (!reviewGroupsEqual(reviewedGroups, postGroups)) {
+      const refusedSinceReview = (): boolean => {
+        const postState = useViewerStore.getState();
+        if (hasUnboundedStreamingModel(postState.models)) {
+          flashStatus('error', 3000);
+          toast.error(t(UNBOUNDED_READ_ONLY_REASON));
+          return true;
+        }
+        const postGroups = buildReviewGroups(postState.mutationViews, collectExportableModels(postState));
+        if (reviewGroupsEqual(reviewedGroups, postGroups) && sameEdits(edits, editsOf(postState))) return false;
         flashStatus('error', 3000);
         toast.error(t('notices.export.changedMeanwhile'));
         setGroups(postGroups);
         setReviewOpen(true);
-        return;
-      }
+        return true;
+      };
+      // Before the question too: an edit in the file that is reversed while it is open would not be seen after it (#16106).
+      if (refusedSinceReview()) return;
+      const told = await askBeforeExport(files.map(({ base, modelId, warnings }) => ({ name: base, models: modelId, warnings })), exported.georefMutations, t, confirmDialog);
+      if (!told || refusedSinceReview()) return;
 
       if (files.length === 0) {
         if (skipped.length > 0) {
@@ -276,7 +287,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      reportChangesExport(files, skipped, exportedChanges, t, scheduleRefused);
+      reportChangesExport(files.map((file, index) => ({ ...file, warnings: told[index] })), skipped, exportedChanges, t, scheduleRefused);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);
@@ -284,7 +295,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     } finally {
       setIsExporting(false);
     }
-  }, [surface, statusReset, flashStatus, setGroups, t]);
+  }, [surface, statusReset, flashStatus, setGroups, t, confirmDialog]);
 
   const handleConfirm = useCallback(() => {
     // Re-derive fresh, synchronously, at click time — comparing against
@@ -372,7 +383,9 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
             ) : (
               <Download className="h-4 w-4 mr-2" />
             )}
-            {t('exportChangesButton.buttonLabel')}
+            {/* Below 1536 px the strip keeps its room for the search box: one word to see, the full name to read out. */}
+            <span className="max-2xl:sr-only">{t('exportChangesButton.buttonLabel')}</span>
+            <span aria-hidden className="2xl:hidden">{t('exportChangesReviewDialog.exportButton')}</span>
             {totalCount > 0 && (
               <Badge className="ml-2 text-xs bg-warn-solid text-solid-foreground border-transparent hover:bg-warn-solid">{totalCount}</Badge>
             )}

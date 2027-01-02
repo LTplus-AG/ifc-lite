@@ -163,9 +163,9 @@ this check uses an original authoring-tool model, not a fabricated screenshot.
 
 ## Finding a panel
 
-The right-hand activity rail and **Analyze → Browse panels** in the ribbon use
+The right-hand activity rail and **Analyze → All panels** in the ribbon use
 the same task groups. A panel can be opened from either place. Customize mode
-can hide or reorder rail icons; Browse panels still lists every available panel.
+can hide or reorder rail icons; All panels still lists every available panel.
 
 | Group | Use it for |
 | --- | --- |
@@ -302,6 +302,14 @@ With multiple models loaded, **Building Storeys** groups floors by relative
 elevation rounded to the nearest half metre. The height beside a row can
 include a geographic offset. Two floors can therefore show the same height
 and name yet occupy separate rows.
+
+To see one kind of element on one floor, point at the floor in the hierarchy and
+click **Show only…** (the funnel), then **Walls**, **Doors** or another kind.
+**Whole storey** shows the floor with everything on it. The chips below the tree
+name what is filtered, and each can be removed by itself.
+
+While **Solo** shows one floor, a click on another floor in the hierarchy shows
+that one instead.
 
 To isolate floors manually, expand each building in **Models**. Choose
 **Solo storey** on the first floor, then **Add to Solo** on another floor.
@@ -491,7 +499,8 @@ Hiding a presentation layer also hides its curve-only IFC annotations. Annotatio
 overlays follow isolation and section clipping. Click an annotation curve, filled
 region or label in 3D to select its owning `IfcAnnotation`, including in large
 models. Thin curves have a four-pixel click tolerance; hidden and clipped portions
-do not select. Grid references remain a separate, unpickable overlay.
+do not select. Where an annotation is drawn over a building part, the first click
+selects the part and a second click on it selects the annotation. Grid references remain a separate, unpickable overlay.
 
 ### Orthophoto backgrounds
 

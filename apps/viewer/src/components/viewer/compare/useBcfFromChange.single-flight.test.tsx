@@ -87,7 +87,7 @@ test('C-2 compare: a double submit captures one viewpoint, adds one topic and di
   press('[data-open]');
   const form = q('form'); assert.ok(form, 'form');
   act(() => { form.dispatchEvent(submitEvent()); form.dispatchEvent(submitEvent()); });
-  assert.equal(buttonNamed('Create Topic')?.disabled, true, 'submit is disabled while the topic is being created');
+  assert.equal(buttonNamed('Create issue')?.disabled, true, 'submit is disabled while the topic is being created');
   capture.releaseAll();
   await waitFor(() => topicCount() > 0, 'the topic is created');
   await settle();

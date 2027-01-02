@@ -5,7 +5,7 @@
 /**
  * Building element parameter types for IFC creation from scratch.
  *
- * All coordinate values are in metres. All angles are in radians.
+ * IfcCreator takes coordinates in project units (metres by default). Angles are in radians.
  * Uses IFC PascalCase names per AGENTS.md. Re-exported from `./types.js`.
  */
 

@@ -28,6 +28,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { IconButton } from '@/components/ui/icon-button';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { PanelHostHeaderContext } from '@/lib/panels/DeferredPanel';
+import { PanelFrameContext } from '@/components/ui/panel-frame';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { HdriPicker, NumberField, SettingSelect, SettingSwitch, Slider } from './render-panel-controls';
 import { RenderPanelIcon } from './render-panel-icon';
@@ -78,7 +79,9 @@ function useRenderState() {
 export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<RenderTab>('local');
-  const hostHasHeader = useContext(PanelHostHeaderContext);
+  const hosted = useContext(PanelHostHeaderContext);
+  // A docked side panel's title row brings a Close while this tab has no header of its own.
+  const hostHasHeader = useContext(PanelFrameContext) !== null || hosted;
   if (!isIfcRenderEnabled()) return <LocalRenderPanel onClose={onClose} />;
 
   return <Tabs value={tab} onValueChange={value => {

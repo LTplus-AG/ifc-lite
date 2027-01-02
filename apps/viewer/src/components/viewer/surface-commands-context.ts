@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Entity-menu-only command metadata. The mounted menu supplies its active target action. */
-import { Building2, Copy, CopyPlus, Layers, ShieldQuestion, Trash2 } from 'lucide-react';
+import { Building2, Copy, CopyPlus, Layers, MessageSquare, ShieldQuestion, Trash2 } from 'lucide-react';
 import { ACTION_NAME_KEYS } from '@/lib/commands/action-names';
+import { useViewerStore } from '@/store';
 import type { DuplicateDirection } from '@/store/slices/mutationSlice';
 import type { SurfaceCommandDefinition, SurfaceCommandContext, SurfaceCommandState } from './surface-commands';
 
@@ -23,7 +24,18 @@ export function runContextOr(context: SurfaceCommandContext, fallback: () => voi
   else fallback();
 }
 
+/** Opens the issues with the form of a new one; the form pictures the view and the selected element. */
+export function writeIssue(): void {
+  useViewerStore.setState({ bcfTopicFormRequested: true });
+  useViewerStore.getState().openPanelInHome('bcf', 'context');
+}
+
 export const CONTEXT_SURFACE_COMMANDS = [
+  {
+    id: 'context:write-issue', panelId: 'bcf', labelKey: 'properties.entityHeaderActions.issue',
+    keywords: 'issue note comment bcf', category: 'Tools', icon: MessageSquare,
+    surfaces: contextOnly, enabled: alwaysEnabled, run: runContextAction,
+  },
   {
     id: 'context:select-all-type', labelKey: 'entityContextMenu.selectAllType',
     contextLabelParams: (state: SurfaceCommandState) => ({ type: state.contextEntityType ?? '' }),

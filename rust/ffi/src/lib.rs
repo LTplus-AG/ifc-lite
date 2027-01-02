@@ -10,6 +10,11 @@
 //! - `ifc_lite_parse_with_flags`: bit 0 opts into material-layer wall slicing; zero stays unsliced
 //! - `ifc_lite_free`: free a buffer previously returned by parse functions
 //!
+//! In the JSON, the `positions` of a mesh are relative to that mesh's `origin`:
+//! `vertex = origin + position`, in metres, Z up. Add the two in f64, for every
+//! mesh. `origin` is `[x, y, z]` and is left out when it is zero. The sum is in
+//! the frame that `mesh_coordinate_space` names.
+//!
 //! Build: `cargo build --profile server-release -p ifc-lite-ffi`
 //! Output: `target/server-release/ifc_lite_ffi.dll`
 //!

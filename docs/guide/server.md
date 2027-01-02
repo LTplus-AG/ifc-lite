@@ -778,9 +778,9 @@ Add the two in f64. Both are Y-up metres, and the sum is in the frame
 `mesh_coordinate_space` names. A mesh whose bounding-box centre lies 1 km or
 more from the origin of that frame, on any axis, carries its place in `origin`
 and holds positions relative to it: 50 km out an f32 position is only good to
-4 mm. Meshes nearer than that usually have a zero origin, but not always, so add
-it for every mesh. JSON meshes carry it as `origin: [x, y, z]` and leave the
-field out when it is zero; the Parquet mesh table always has the columns.
+4 mm. A nearer mesh can have an `origin` too, so add it for every mesh. JSON
+meshes carry it as `origin: [x, y, z]` and leave the field out when it is zero;
+the Parquet mesh table always has the columns.
 `@ifc-lite/server-client` hands it on as `MeshData.origin` and does not add it to
 `positions`. The optimized and shared-shape layouts also turn the position:
 `origin + R * position`.

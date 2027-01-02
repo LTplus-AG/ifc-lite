@@ -82,6 +82,13 @@ export interface QueryBackendMethods {
   documents(ref: EntityRef): DocumentData[];
   relationships(ref: EntityRef): EntityRelationshipsData;
   related(ref: EntityRef, relType: string, direction: 'forward' | 'inverse'): EntityRef[];
+  /**
+   * Optional single-walk decomposition traversal over `IfcRelAggregates` and
+   * `IfcRelNests`. Used by `bim.decomposes(ref, { transitive: true })` so
+   * backends resolve unsaved relationship edits once for the whole walk.
+   * Returns descendant refs nearest level first, each once, without `ref` itself.
+   */
+  decomposes?(ref: EntityRef, options?: { transitive?: boolean }): EntityRef[];
 }
 
 export interface SelectionBackendMethods {

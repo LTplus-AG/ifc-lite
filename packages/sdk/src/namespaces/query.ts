@@ -279,6 +279,20 @@ export class QueryReader {
       return result;
     }
 
+    if (typeof this.backend.query.decomposes === 'function') {
+      const refs = this.backend.query.decomposes(ref, { transitive: true });
+      const seen = new Set<string>([`${ref.modelId}:${ref.expressId}`]);
+      const result: EntityData[] = [];
+      for (const related of refs) {
+        const key = `${related.modelId}:${related.expressId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const data = this.backend.query.entityData(related);
+        if (data) result.push(data);
+      }
+      return result;
+    }
+
     const visited = new Set<string>([`${ref.modelId}:${ref.expressId}`]);
     const queue: EntityRef[] = [ref];
     const result: EntityData[] = [];

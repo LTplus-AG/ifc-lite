@@ -39,6 +39,7 @@ import { foldRelationshipRows } from './backend-query-relationships.js';
 import { createTypePropertiesReader } from './backend-query-type-properties.js';
 import { iterateQueryCandidates, validatePagination } from './backend-query-fast.js';
 import { filterQueryCandidates } from './backend-query-filter.js';
+import { resolveHeadlessDecomposeOverlay, walkDecomposes } from './backend-query-decompose.js';
 import { createEntityUnitsResolver, createStoreQuantityMapper } from './quantity-unit-mapper.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
@@ -371,6 +372,12 @@ export function createQueryAdapter(
         if (edge.direction === direction) take(edge.targetId);
       }
       return out.map((expressId: number) => ({ modelId: ref.modelId, expressId }));
+    },
+    decomposes(ref: EntityRef, options?: { transitive?: boolean }): EntityRef[] {
+      const view = mutationView();
+      const relOverlay = resolveHeadlessDecomposeOverlay(store, view);
+      const isDeleted = view ? (id: number) => view.isDeleted(id) : () => false;
+      return walkDecomposes(store, ref, options, relOverlay, isDeleted);
     },
   };
   return adapter;

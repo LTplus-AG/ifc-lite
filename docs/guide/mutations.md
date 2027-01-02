@@ -589,8 +589,6 @@ In the IFClite viewer:
 6. **Undo/Redo** — Ctrl+Z / Ctrl+Shift+Z to undo/redo edits
 7. **Export** — Use **Export modified IFC…** or **Changes only (JSON delta)** from Changes. Both open the viewer's existing export flow. If sizes, positions or values in the IFC file are or may be wrong, for example after a project in another length unit was deleted, the viewer asks before it exports.
 
-USD, USDZ, Rhino, Energy Model (HBJSON, DFJSON and Radiance), Anonymized IFC, IFCX, Cesium ion and CityJSON (`.city.json` and `.city.jsonl`) also ask before saving or uploading when edits, anonymization or format limits could change sizes, positions or unit-affected values. The USD writer, Rhino with **Attributes, property sets and quantities**, IFCX, Cesium ion and CityJSON also ask about property or length-unit warnings; textured USDZ mesh stages, the other Rhino modes and energy files omit those properties. **Cancel** writes or uploads nothing. Confirming saves or uploads the reviewed artifact and lists any other warnings once.
-
 The viewer saves the **Update quantities of edited elements** setting with the
 edits for each asynchronous STEP export. Switching it during a save affects
 the panel and future saves. The file being written keeps the original choice.

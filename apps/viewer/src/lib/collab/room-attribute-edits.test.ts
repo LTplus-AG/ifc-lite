@@ -703,4 +703,64 @@ describe('existing shared rooms seeded before ordinary ObjectType was populated'
     const cleared = await exported((await late({ doc, blobs })).model);
     assert.match(cleared, /#1=IFCPROJECT\('0proj00000000000000000',\$,'P',\$,\*,\$,\$,\(#7\),#9\);/);
   });
+
+  it('exports $ when an older room deletes ObjectType on a group (IfcSystem) through an IFCX overlay', async () => {
+    const sysGuid = '0000000000000000000050';
+    const stepWithSystem = STEP.replace(
+      `#50=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`,
+      `#50=IFCSYSTEM('${sysGuid}',$,'Electrical',$,'ELEC');\n#51=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`,
+    ).replace('(#50),#30);', '(#51),#30);');
+    const store = await parse(stepWithSystem), doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+    registerStoreSlot(store, SLOT);
+    await ownerShare(doc, blobs, [{
+      modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(stepWithSystem),
+    }], new Map([['owner', SLOT]]));
+    const sysPath = path(sysGuid);
+    assert.equal(attributes(doc, sysGuid)['bsi::ifc::prop::ObjectType'], 'ELEC');
+
+    // Simulate an older room: no marker, wall ObjectType was never seeded, while IfcSystem's was seeded and then deleted by an IFCX overlay.
+    doc.getMap('meta').delete(`stepObjectType:${SLOT.slotId}`);
+    collab.deleteAttribute(doc, path(WALL), 'bsi::ifc::prop::ObjectType');
+    const overlay = collab.snapshotToIfcx(doc);
+    collab.applyIfcxOverlay(doc, {
+      ...overlay,
+      data: [{ path: sysPath, attributes: { 'bsi::ifc::prop::ObjectType': null } }],
+    });
+    assert.equal('bsi::ifc::prop::ObjectType' in attributes(doc, sysGuid), false);
+
+    const step = await exported((await late({ doc, blobs })).model);
+    assert.match(step, /#50=IFCSYSTEM\('0000000000000000000050',\$,'Electrical',\$,\$\);/);
+    assert.match(step, /#51=IFCWALL\('0wall00000000000000000',\$,'Wall','As drawn','Type A',/);
+  });
+
+  it('writes literal "*" quoted when edited over unquoted derived * in a newly seeded room', async () => {
+    const derivedStep = STEP
+      .replace("#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);", "#1=IFCPROJECT('0proj00000000000000000',$,'P',*,*,$,$,(#7),#9);")
+      .replace(`#50=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`, `#50=IFCWALL('${WALL}',$,'Wall',*,*,$,$,$,$);`);
+    const store = await parse(derivedStep), doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+    registerStoreSlot(store, SLOT);
+    await ownerShare(doc, blobs, [{
+      modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(derivedStep),
+    }], new Map([['owner', SLOT]]));
+    const projectPath = path('0proj00000000000000000');
+    assert.equal(doc.getMap('meta').get(`stepObjectType:${SLOT.slotId}`), true);
+    assert.equal('bsi::ifc::prop::Description' in attributes(doc, '0proj00000000000000000'), false);
+    assert.equal('bsi::ifc::prop::ObjectType' in attributes(doc, '0proj00000000000000000'), false);
+
+    // Unedited export preserves unquoted derived *,*.
+    const unedited = await exported((await late({ doc, blobs })).model);
+    assert.match(unedited, /#1=IFCPROJECT\('0proj00000000000000000',\$,'P',\*,\*,\$,\$,\(#7\),#9\);/);
+    assert.match(unedited, /#50=IFCWALL\('0wall00000000000000000',\$,'Wall',\*,\*,\$,\$,\$,\$\);/);
+
+    // Editing to literal '*' in a marked room must write quoted '*' for both Description and ObjectType.
+    collab.setAttribute(doc, projectPath, 'bsi::ifc::prop::Description', '*');
+    collab.setAttribute(doc, projectPath, 'bsi::ifc::prop::ObjectType', '*');
+    collab.setAttribute(doc, path(WALL), 'bsi::ifc::prop::Description', '*');
+    collab.setAttribute(doc, path(WALL), 'bsi::ifc::prop::ObjectType', '*');
+    const edited = await exported((await late({ doc, blobs })).model);
+    assert.match(edited, /#1=IFCPROJECT\('0proj00000000000000000',\$,'P','\*','\*',\$,\$,\(#7\),#9\);/);
+    assert.match(edited, /#50=IFCWALL\('0wall00000000000000000',\$,'Wall','\*','\*',\$,\$,\$,\$\);/);
+  });
 });

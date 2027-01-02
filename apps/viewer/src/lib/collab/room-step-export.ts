@@ -4,7 +4,7 @@
 
 import { authoredText } from '@/utils/authoredText';
 import { createModelMutationView } from '@/utils/model-mutation-view';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { entityForPath, pathForEntity, registerEntityMaps, registeredPaths } from './entity-paths';
@@ -21,6 +21,13 @@ import { propertyUnitsOf } from './room-property-omissions';
 import { reconcileOwnerProperties, type AttributeOmission, type RoomSnapshot } from './room-step-owner-properties';
 
 export { omittedPropertiesWarning } from './room-step-export-properties';
+
+/** Older parsers populated ObjectType only for `IfcGroup` descendants (`groupRefs`); all other classes left it empty. */
+function legacySeededObjectType(store: IfcDataStore, sourceId: number, type: string): boolean {
+  // @raw-entity-enumeration-ok point class lookup for one portable STEP source entity
+  const rawType = type && type !== 'Unknown' ? type : store.entityIndex.byId.get(sourceId)?.type ?? type;
+  return getInheritanceChainAcrossSchemas(normalizeIfcTypeName(rawType)).includes('IfcGroup');
+}
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -185,15 +192,19 @@ function snapshotView(
       if (value === null) {
         if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
       } else if (value === undefined) {
-        // An absent key is only a deletion when this room slot seeded that column; older rooms left
-        // ordinary elements' ObjectType unseeded, so keep the file's value unless cleared with `null`.
-        if (!originalValue || (name === 'ObjectType' && !portable.objectTypeSeeded)) continue;
+        // Older rooms only seeded ObjectType for IfcGroup descendants; keep the file's value on other
+        // classes unless cleared with `null`. An older viewer still leaves a key-deleted ObjectType unchanged in a new room.
+        if (!originalValue || (name === 'ObjectType' && !portable.objectTypeSeeded && !legacySeededObjectType(portable.dataStore, sourceId, type))) continue;
         if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
       } else {
         const text = authoredText(value);
         if (typeof text !== 'string' || text === originalValue) continue;
-        // The table may lack a value that the record has, such as the ObjectType of a roof plane (#14903). That is no edit.
-        if (!originalValue && index >= 0 && text === portable.dataStore.getEntity(sourceId)?.attributes[index]) continue;
+        // The table may lack a value that the record has, such as the ObjectType of a roof plane (#14903).
+        // Unmarked older rooms also carry seeded '*' from unquoted derived `*`; marked rooms never do,
+        // so '*' on Name/Description/ObjectType in a marked room is an explicit literal edit and must be quoted.
+        const keepUneditedDerivedStar = text === '*' && (!portable.objectTypeSeeded || name === 'Tag');
+        if (!originalValue && index >= 0 && (text !== '*' || keepUneditedDerivedStar)
+          && text === portable.dataStore.getEntity(sourceId)?.attributes[index]) continue;
         // Keep ordinary strings on the named path; use positional only when a typed literal marker is required.
         const slotValue = index >= 0 ? roomSlotAttributeValue(portable.dataStore, type, index, text, true) : text;
         if (index >= 0 && typeof slotValue !== 'string') {

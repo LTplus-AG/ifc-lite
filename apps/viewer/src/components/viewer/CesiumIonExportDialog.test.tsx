@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { act } from 'react';
 import { PropertyValueType } from '@ifc-lite/data';
-import { IfcParser } from '@ifc-lite/parser';
+import { extractPropertiesOnDemand, IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { configureMutationView } from '@/utils/configureMutationView';
@@ -203,7 +203,7 @@ test('#14672 #16117 a value saved without its unit asks before upload; Cancel, E
   await waitFor(() => sent.length === 1, 'confirmed upload must run once');
   await waitFor(() => !!document.querySelector('[data-export-dialog-shell]')?.textContent?.includes('Submitted for tiling'), 'the upload must succeed');
   const uploaded = await new IfcParser().parseColumnar(sent[0].bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
-  assert.ok(uploaded.properties.getForEntity(FIXTURE_WALL_A).some(ps => ps.name === 'Pset_New' && ps.properties.some(p => p.name === 'A')));
+  assert.ok(extractPropertiesOnDemand(uploaded, FIXTURE_WALL_A).some(ps => ps.name === 'Pset_New' && ps.properties.some(p => p.name === 'A')));
   assert.doesNotMatch(document.querySelector('[data-export-dialog-shell]')?.textContent ?? '', /furlong/, 'asked warning is not repeated');
 });
 

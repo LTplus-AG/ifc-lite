@@ -6,11 +6,11 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import { act } from 'react';
 import { PropertyValueType } from '@ifc-lite/data';
 import { parseIfcx } from '@ifc-lite/ifcx';
-import { extractGeoreferencingOnDemand, IfcParser } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, extractPropertiesOnDemand, IfcParser } from '@ifc-lite/parser';
 import { ServerEntityIndex, type DataModel } from '@ifc-lite/server-client';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { englishCatalogue } from '@/i18n/en';
@@ -25,6 +25,7 @@ import { advance, cleanup, click, press, render, type as typeInto, waitFor } fro
 import { convertServerDataModel, type ServerParseResult } from '@/utils/serverDataModel';
 import { AnonymizedExportDialog } from './anonymized-export/AnonymizedExportDialog';
 import { CesiumIonExportDialog } from './CesiumIonExportDialog';
+import { initializeIonExportWasm } from './CesiumIonExportDialog.wasm.test-support';
 import { CityJsonExportDialog } from './CityJsonExportDialog';
 import { ExportDialog } from './ExportDialog';
 
@@ -210,6 +211,7 @@ describe('Export-dialog IFCX confirmation (#16117)', () => {
 });
 
 describe('Cesium ion mixed refusal and ordinary upload (#16117)', () => {
+  before(initializeIonExportWasm);
   it('hard-refuses mixed non-unit + unit warnings without asking, and uploads an ordinary georeferenced model silently', async () => {
     seed([fixtureStepModel('wall', await parseStep(await fileBytes(HELLO_WALL)), { schemaVersion: 'IFC4' })]);
     act(() => {
@@ -226,7 +228,7 @@ describe('Cesium ion mixed refusal and ordinary upload (#16117)', () => {
     await waitFor(() => (sent.length === 1 && /Submitted for tiling/.test(shell())) || !!question(), 'ordinary ion upload');
     assert.equal(question(), null);
     const parsed = await new IfcParser().parseColumnar(sent[0].bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
-    assert.ok(parsed.properties.getForEntity(WALL_ID).some((ps) => ps.name === 'Pset_New'));
+    assert.ok(extractPropertiesOnDemand(parsed, WALL_ID).some((ps) => ps.name === 'Pset_New'));
 
     // Mixed non-unit (georefMapUnit) + unit (unwrittenUnit) must still hard-refuse with zero uploads.
     act(() => {

@@ -426,7 +426,7 @@ ifc-lite query model.ifc --type IfcWall --limit 10 --offset 20
 | `--all` | Include all data (properties, quantities, materials, etc.) |
 | `--count` | Return count instead of entities |
 | `--sum` / `--avg` / `--min` / `--max <Qty>` | Aggregate a quantity across matches |
-| `--group-by <key>` | Group results (e.g. `material`) |
+| `--group-by <key>` | Group results (`type`, `storey`, `material`, or `PsetName.PropName`; duplicate or unnamed storeys keep separate `#id` labels) |
 | `--unique <prop>` | List distinct values of a property |
 | `--quantity-names` | List quantity names present on a type (requires `--type`) |
 | `--property-names` | List property names present on a type (requires `--type`) |
@@ -1280,6 +1280,8 @@ ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode=products --out produc
 | `products` | IFC4 or IFC4X3 entities for product types, occurrences, shared geometry, ports, materials, classifications, catalogue data and typed properties | No |
 
 The [product writer](exporting.md#ifcx-with-parametric-products-to-ifc4-or-ifc43) uses the geometry stored in [ifcx-param](https://www.npmjs.com/package/ifcx-param) files. It reports omissions such as colours, georeferencing and openings on stderr or in the JSON `warnings` array. Each warning gives the node path. The prefix `dropped` means a whole node was omitted, `loss` means a detail changed or was omitted, and `notice` gives additional information.
+
+If a shape listed in `outputDigest` is missing, lacks a valid bake marker, is stored at a content path that does not match its digest, or disagrees with its checksum, `--ifcx-mode products` exits with code 1 before writing the output, including with `--json` or `--ifcx-geometry solids`. The error on stderr names the element path and the affected output. Regenerate the stored geometry in the authoring tool and retry. Absent checksums, checks that could not finish and port digest problems remain warnings.
 
 Product export uses the stored triangles by default. To evaluate the embedded definitions and write extrusions and revolutions, add `--ifcx-geometry solids`. When a representation needs a boolean operation or a supplied mesh, the writer keeps its stored triangles and reports why. A source hash mismatch excludes the occurrence from the file.
 
@@ -2606,7 +2608,20 @@ bands whose combined outer skin is closed. OBJ identifies each band with
 `# layer <index> material #<id>` before its faces. Report parts include optional
 `layer: { index, materialId }` metadata; their `volumeM3` is measured before the
 internal interface caps are removed. The product's `volumeM3` measures the published
-assembled outer skin after seam conformity. The report includes `layeredProducts` and
+assembled outer skin after seam conformity. For non-layer parts, `volumeM3` is
+reported as `null` unless every edge is used once in each direction, counted on
+the placed corner coordinates as in the native comparison (rejecting open shells,
+reversed or doubled faces, non-manifold edges, repeated-corner triangles, and
+two closed bodies in one part that touch along a whole edge); any product
+containing such a part also reports `volumeM3: null` (even where the volume sum
+would overflow) while its shape is still exported to OBJ. In mixed products,
+ordinary parts are checked one by one while wall-layer bands keep their own
+rule. Closed bodies turned completely inside out, a doubled single triangle
+(keeps `0`), an inward shell lying outside another closed shell (an inward shell
+inside a body can be a real hollow; only one outside is wrong), and geometric
+self-intersections without a repeated edge keep their computed volume (an
+intersection that also repeats an edge can lose its number). The report includes
+`layeredProducts` and
 `bands` counts. Failed cap matching or seam validation refuses the whole product
 with `layer_caps_unresolved`.
 

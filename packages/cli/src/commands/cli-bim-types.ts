@@ -80,7 +80,7 @@ export interface CliScheduleBim extends CliColumnBim {
 }
 
 export interface CliGroupBim extends CliPropertyQuantityBim {
-  storey(ref: CliEntityRef): { name?: string } | null | undefined;
+  storey(ref: CliEntityRef): { ref?: { expressId: number }; name?: string } | null | undefined;
   materials(ref: CliEntityRef): CliMaterialLike | null | undefined;
 }
 

@@ -171,7 +171,7 @@ async function readTopics(
   // Match at any depth so zipped project folders are read. Deduplicate on
   // parsed Guid below when two folders refer to the same topic (#3960).
   const topicFolders = discoverTopicMarkupPaths(zip, root, warn);
-  const topicFiles = indexTopicFiles(zip, topicFolders.keys());
+  const topicFiles = indexTopicFiles(zip, topicFolders.keys(), root, warn);
 
   // Parse each topic
   for (const [topicGuid, markupPath] of topicFolders) {

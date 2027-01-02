@@ -196,7 +196,7 @@ export class DXFExporter {
     }
 
     for (const line of drawing.lines) {
-      if (!showHiddenLines && line.visibility === 'hidden') continue;
+      if (!showHiddenLines && styleCategoryOf(line) === 'hidden') continue;
       this.writeLine(writer, line, categoryLayers, map, color);
     }
 

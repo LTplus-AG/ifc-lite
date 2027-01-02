@@ -35,19 +35,25 @@ async function loadRulesJson(input: Record<string, unknown>, readText: ReadText)
   }
 }
 
+const RULES_SOURCE_RULE = 'rules_json takes precedence over rules_path.';
+const RULES_V1_EXAMPLE = '{"version":1,"name":"Walls","rules":[{"id":"r1","name":"Named","applicability":{"groups":[{"combinator":"AND","rules":[{"kind":"ifcType","op":"in","values":["IfcWall"]}]}]},"requirement":{"kind":"element","block":{"groups":[{"combinator":"AND","rules":[{"kind":"name","op":"ne","value":""}]}]}}}]}';
+
 const checkRules: Tool = {
   name: 'check_rules', title: 'Check information rules', annotations: READ_ONLY,
-  description: 'Run a .rules.json information-validation rule set against every model in scope. Either pass `rules_json` inline or `rules_path` to read from disk.',
+  description:
+    `Validate models against a v1 .rules.json set (not ids_validate or ids_read). Pass rules_json or rules_path (${RULES_SOURCE_RULE}) Example: ${RULES_V1_EXAMPLE}`,
   scope: 'validate',
   inputSchema: {
     type: 'object',
     properties: {
-      rules_json: { type: 'string', description: 'Inline .rules.json content.' },
-      rules_path: { type: 'string', description: 'Path to .rules.json file (subject to allowedPaths).' },
+      rules_json: { type: 'string', description: `Inline v1 .rules.json content; ${RULES_SOURCE_RULE}` },
+      rules_path: { type: 'string', description: `Path to .rules.json (cwd-relative, under allowedPaths); ${RULES_SOURCE_RULE}` },
     },
+    anyOf: [{ required: ['rules_json'] }, { required: ['rules_path'] }],
     additionalProperties: false,
   },
   handler: withSafeReads(async (input: Record<string, unknown>, ctx: ToolContext, read) => {
+    const bothProvided = typeof input.rules_json === 'string' && typeof input.rules_path === 'string';
     const raw = await loadRulesJson(input, read.text);
     const parsed = parseRuleSetFile(raw);
     if (!parsed.ok) {
@@ -78,9 +84,10 @@ const checkRules: Tool = {
       const report = await runRuleSet({ ruleSet: parsed.file, models, signal: ctx.signal });
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       read.keep(retainedReport(ctx, capture, report));
+      const note = bothProvided ? ' (used inline rules_json; ignored rules_path)' : '';
       return okResult(
-        `Rules: ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed.`,
-        { report },
+        `Rules: ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed.${note}`,
+        { report, ...(bothProvided ? { sourceUsed: 'rules_json', ignoredSource: 'rules_path' } : {}) },
       );
     } catch (error) {
       captures.abandon(capture, ctx.signal.aborted ? 'aborted' : 'producer-failed');

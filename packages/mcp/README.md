@@ -244,7 +244,7 @@ The same `npx` command works as a stdio server in any MCP-aware client.
 | Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_select`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection` |
 
-Six registered tools return `UNSUPPORTED_OPERATION` in this release. They are `geometry_get`, `raycast`, `ids_preview`, `ids_infer`, `ids_coverage` and `ids_test`. Use `ids_validate` for model checks and `ids_lint` for static checks.
+Four registered tools return `UNSUPPORTED_OPERATION` in this release: `ids_preview`, `ids_infer`, `ids_coverage` and `ids_test` (use `ids_validate` for model checks and `ids_lint` for static checks). Planned mesh/ray tools (`geometry_get`, `raycast`) are hidden from `tools/list` until the mesh/ray geometry pipeline is available; direct calls return `UNSUPPORTED_OPERATION`.
 
 `join_walls` joins two straight walls in the same placement frame through the
 viewer/SDK core. It writes `IfcRelConnectsPathElements` and rewrites bodies and
@@ -766,9 +766,11 @@ area), clash, IDS validation, mutation, BCF, bSDD, diff, export (IFC, CSV, JSON,
 GLB, OBJ, IFCX), and live viewer control.
 
 Planned: mesh geometry (`geometry_get`), `raycast`, and the IDS model-loop /
-test-suite tools (`ids_preview`, `ids_infer`, `ids_coverage`, `ids_test`). All
-six tools are registered but currently return `UNSUPPORTED_OPERATION` (use
-`ids_validate` for model checks and `ids_lint` for static checks). For
+test-suite tools (`ids_preview`, `ids_infer`, `ids_coverage`, `ids_test`).
+`geometry_get` and `raycast` are hidden from `tools/list` until the mesh/ray
+geometry pipeline is available (direct calls return `UNSUPPORTED_OPERATION`);
+the four IDS tools are registered and currently return `UNSUPPORTED_OPERATION`
+(use `ids_validate` for model checks and `ids_lint` for static checks). For
 2026-07-28 clients, planned: the
 `subscriptions/listen` protocol method (until then they get no change
 notifications) and log forwarding (the per-request

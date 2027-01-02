@@ -95,3 +95,33 @@ for (const [name, parts] of [
     assert.deepEqual(result.scopedVolumeRows, []);
   });
 }
+
+test('#16171 parity handles null retained volumeM3 without coercing null, empty or missing fields', () => {
+  const closedNative = tsv('model\tid\tstatus\tcode\tclosed\tvolume_m3\nm\t27\tpublished\t\ttrue\t6\n');
+  const openNative = tsv('model\tid\tstatus\tcode\tclosed\tvolume_m3\nm\t27\tpublished\t\tfalse\t0.1666667\n');
+  const emptyNative = tsv('model\tid\tstatus\tcode\tvolume_m3\nm\t27\tpublished\t\t\n');
+  const closedEmptyNative = tsv('model\tid\tstatus\tcode\tclosed\tvolume_m3\nm\t27\tpublished\t\ttrue\t\n');
+  const truncatedClosedNative = tsv('model\tid\tstatus\tcode\tclosed\tvolume_m3\nm\t27\tpublished\t\ttrue\n');
+  const nanOpenNative = tsv('model\tid\tstatus\tcode\tclosed\tvolume_m3\nm\t27\tpublished\t\tfalse\tNaN\n');
+
+  // Open or explicitly empty native rows match actual null.
+  assert.deepEqual(compare(openNative, [{ model: 'm', id: 27, status: 'published', volumeM3: null }], openNative, 1e-9).violations, []);
+  assert.deepEqual(compare(emptyNative, [{ model: 'm', id: 27, status: 'published', volumeM3: null }], emptyNative, 1e-9).violations, []);
+
+  // Closed numeric native fails cleanly when actual is null without poisoning maxVolumeRelative.
+  const missing = compare(closedNative, [{ model: 'm', id: 27, status: 'published', volumeM3: null }], closedNative, 1e-9);
+  assert.equal(missing.violations.length, 1);
+  assert.match(missing.violations[0], /volume null/);
+  assert.equal(missing.maxVolumeRelative, 0);
+
+  // Truncated or closed-but-empty native rows fail against actual null (malformed native evidence).
+  assert.equal(compare(truncatedClosedNative, [{ model: 'm', id: 27, status: 'published', volumeM3: null }], truncatedClosedNative, 1e-9).violations.length, 1);
+  assert.equal(compare(closedEmptyNative, [{ model: 'm', id: 27, status: 'published', volumeM3: null }], closedEmptyNative, 1e-9).violations.length, 1);
+
+  // Actual numbers fail against empty or unclosed native rows (never coerced via Number('') === 0).
+  assert.equal(compare(emptyNative, [{ model: 'm', id: 27, status: 'published', volumeM3: 0 }], emptyNative, 1e-9).violations.length, 1);
+  assert.equal(compare(openNative, [{ model: 'm', id: 27, status: 'published', volumeM3: 0.1666667 }], openNative, 1e-9).violations.length, 1);
+
+  // Corrupt nonfinite native volume still fails even when marked unclosed.
+  assert.equal(compare(nanOpenNative, [{ model: 'm', id: 27, status: 'published', volumeM3: null }], nanOpenNative, 1e-9).violations.length, 1);
+});

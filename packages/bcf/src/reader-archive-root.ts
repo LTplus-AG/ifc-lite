@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type JSZip from 'jszip';
+import { isValidUuid } from '@ifc-lite/encoding';
 import { BCFArchiveFormatError } from './archive-errors.js';
 import type { ReportWarning } from './reader-warning.js';
 
@@ -114,7 +115,12 @@ interface TopicFolderNode {
  * single pass over the archive. Stops at the first path segment leading to no
  * topic so deep non-topic paths cost O(1).
  */
-export function indexTopicFiles(zip: JSZip, topicFolders: Iterable<string>): Map<string, TopicFileIndex> {
+export function indexTopicFiles(
+  zip: JSZip,
+  topicFolders: Iterable<string>,
+  root = '',
+  warn?: ReportWarning,
+): Map<string, TopicFileIndex> {
   const result = new Map<string, TopicFileIndex>();
   const archive: TopicFolderNode = { children: new Map() };
   for (const folder of topicFolders) {
@@ -126,16 +132,19 @@ export function indexTopicFiles(zip: JSZip, topicFolders: Iterable<string>): Map
     }
     result.set(folder, node.index ??= { viewpoints: [], entries: new Map() });
   }
+  const missingMarkupFolders = new Set<string>();
   zip.forEach((relativePath, entry) => {
     if (entry.dir) return;
     let node: TopicFolderNode | undefined = archive;
     let start = 0;
     let lowerPath: string | undefined;
     let isBcfv = false;
+    let matchedTopic = false;
     for (let end = relativePath.indexOf('/'); end !== -1; end = relativePath.indexOf('/', start)) {
       node = node.children.get(relativePath.slice(start, end));
-      if (!node) return;
+      if (!node) break;
       if (node.index) {
+        matchedTopic = true;
         if (lowerPath === undefined) {
           lowerPath = relativePath.toLowerCase();
           isBcfv = lowerPath.endsWith('.bcfv');
@@ -146,6 +155,26 @@ export function indexTopicFiles(zip: JSZip, topicFolders: Iterable<string>): Map
         }
       }
       start = end + 1;
+    }
+    if (
+      !matchedTopic
+      && warn
+      && /\.bcfv$/i.test(relativePath)
+      && (!root || relativePath.startsWith(root))
+      && !isMacOsxShadowPath(relativePath)
+    ) {
+      const lastSlash = relativePath.lastIndexOf('/');
+      if (
+        lastSlash > root.length
+        && relativePath.indexOf('/', root.length) === lastSlash
+        && isValidUuid(relativePath.slice(root.length, lastSlash))
+      ) {
+        const folder = relativePath.slice(0, lastSlash);
+        if (!missingMarkupFolders.has(folder)) {
+          missingMarkupFolders.add(folder);
+          warn(`Topic folder "${folder}" is missing markup.bcf; its topic was not read`);
+        }
+      }
     }
   });
   return result;

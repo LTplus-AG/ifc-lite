@@ -76,8 +76,7 @@ many.
 `get_entities_bulk`, `properties_unique`, `quantity_diff`.
 
 **Geometry** — `geometry_bbox`, `geometry_area`, `geometry_volume` (all read
-from `IfcElementQuantity`). `geometry_get` and `raycast` are declared in the
-schema, but these handlers always throw `UNSUPPORTED_OPERATION`. Skip them.
+from `IfcElementQuantity`).
 
 **Validation** — `ids_validate`, `ids_explain`, `check_rules` (a `.rules.json`
 rule set), `review_findings`, `cost_evaluate`.

@@ -1,0 +1,13 @@
+diff --git b/examples/threejs-viewer/src/ifc-to-threejs.ts a/examples/threejs-viewer/src/ifc-to-threejs.ts
+index 5794b366426..63ae3b06ce7 100644
+--- b/examples/threejs-viewer/src/ifc-to-threejs.ts
++++ a/examples/threejs-viewer/src/ifc-to-threejs.ts
+@@ -40,7 +40,7 @@ export type TriangleMaps = Map<THREE.Mesh, TriangleRange[]>;
+  * it every element ends up around the zero point of the scene.
+  */
+ export function copyScenePositions(mesh: MeshData, target: Float32Array, offset: number): void {
+-  const [ox, oy, oz] = [0, 0, 0];
++  const [ox, oy, oz] = mesh.origin ?? [0, 0, 0];
+   const source = mesh.positions;
+   for (let i = 0; i < source.length; i += 3) {
+     target[offset + i] = source[i] + ox;

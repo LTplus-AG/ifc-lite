@@ -19,10 +19,11 @@
  * const result = await client.parse(file);
  * console.log(`Processed ${result.stats.total_meshes} meshes`);
  *
- * // Streaming parse
+ * // Streaming parse. The README shows how to draw the meshes: which ones to
+ * // leave out, and how to keep each part in its place.
  * for await (const event of client.parseStream(file)) {
  *   if (event.type === 'batch') {
- *     renderer.addMeshes(event.meshes);
+ *     console.log(`${event.meshes.length} more meshes`);
  *   }
  * }
  * ```

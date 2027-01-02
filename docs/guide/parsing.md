@@ -932,7 +932,7 @@ const result = await client.parseParquet(file);
 // Streaming for large files (onBatch callback fires per geometry batch)
 await client.parseParquetStream(file, (batch) => {
   // batch.meshes are server MeshData (snake_case fields like express_id);
-  // map them to your renderer's mesh format before uploading.
+  // the Server Guide shows how to map them for the renderer and which to leave out.
   console.log(`Batch ${batch.batch_number}: ${batch.meshes.length} meshes`);
 });
 ```

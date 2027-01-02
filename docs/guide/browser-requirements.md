@@ -227,6 +227,8 @@ the browser and repeat the check there.
       ));
     }
     ```
+    With this filter, a file that holds only types (a type library) draws nothing. The
+    [streaming example](geometry.md#streaming-example) explains what to do for such a file.
 
 ## Next Steps
 

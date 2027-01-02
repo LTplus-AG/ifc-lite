@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { test } from 'node:test';
+import { FAR, makeHall } from '../../../packages/create-ifc-lite/test/support/hall.js';
 import type { WorkerResult } from '../src/messages.mjs';
 
 const repo = new URL('../../../', import.meta.url);
@@ -73,6 +74,53 @@ test('the geometry recipe writes a GLB compatibility envelope (DX4)', {
     const receipt = JSON.parse(result.stdout) as { meshes: number; report: { completeness: string } };
     assert.ok(receipt.meshes > 0);
     assert.equal(receipt.report.completeness, 'complete');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+interface Gltf {
+  scenes: Array<{ nodes: number[] }>;
+  nodes: Array<{ matrix?: number[]; translation?: number[]; mesh?: number; children?: number[] }>;
+  meshes: Array<{ primitives: Array<{ attributes: { POSITION: number } }> }>;
+  accessors: Array<{ min: number[]; max: number[] }>;
+}
+
+test('the geometry recipe puts a model far from zero back in its place (#16103)', {
+  skip: hasRuntime ? false : 'Build WASM or run pnpm build:wasm:fetch',
+}, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ifclite-headless-far-'));
+  try {
+    const hall = makeHall({ at: FAR, posts: 20 });
+    const input = join(dir, 'far.ifc');
+    const output = join(dir, 'far.glb');
+    writeFileSync(input, hall.bytes);
+    const result = run('geometry', [input, output]);
+    assert.equal(result.status, 0, result.stderr);
+
+    const glb = readFileSync(output);
+    const { scenes, nodes, meshes, accessors } = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8')) as Gltf;
+    const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+    const visit = (index: number, [x, y, z]: number[]): void => {
+      const { matrix, translation, mesh, children = [] } = nodes[index];
+      const [dx, dy, dz] = matrix?.slice(12, 15) ?? translation ?? [0, 0, 0]; // nothing in this model is turned
+      const at = [x + dx, y + dy, z + dz];
+      for (const { attributes } of mesh === undefined ? [] : meshes[mesh].primitives) {
+        const { min, max } = accessors[attributes.POSITION];
+        box.min = box.min.map((value, axis) => Math.min(value, at[axis] + min[axis]));
+        box.max = box.max.map((value, axis) => Math.max(value, at[axis] + max[axis]));
+      }
+      for (const child of children) visit(child, at);
+    };
+    for (const root of scenes[0].nodes) visit(root, [0, 0, 0]);
+
+    // The hall's own numbers, in the same axes as a GLB: x is east, -z is north.
+    const places = [...hall.places.values()];
+    const right = {
+      min: [0, 1, 2].map(axis => Math.min(...places.map(place => place.min[axis]))),
+      max: [0, 1, 2].map(axis => Math.max(...places.map(place => place.max[axis]))),
+    };
+    for (const end of ['min', 'max'] as const) {
+      box[end].forEach((value, axis) => assert.ok(Math.abs(value - right[end][axis]) < 0.001, `${end} ${box[end]}, in the file ${right[end]}`));
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

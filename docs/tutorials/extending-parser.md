@@ -185,13 +185,16 @@ and transform the `MeshData[]` yourself:
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
 const gp = new GeometryProcessor();
 await gp.init();
 const result = await gp.process(new Uint8Array(buffer));
 
-// Post-process the produced meshes (custom simplification, tagging, etc.)
-const processed = result.meshes.map((mesh) => transformMesh(mesh));
+// Post-process the produced meshes (custom simplification, tagging, etc.),
+// without type geometry: shapes of IFC type objects that have no place in the building.
+// Positions are relative to `mesh.origin`: render position = origin + position.
+const processed = selectModelMeshes(result.meshes).map((mesh) => transformMesh(mesh));
 ```
 
 ## Schema Extensions

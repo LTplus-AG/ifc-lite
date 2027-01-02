@@ -463,6 +463,7 @@ function buildSpatialIndex(meshes: MeshData[]): SpatialIndex;
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 import { Renderer } from '@ifc-lite/renderer';
 
@@ -470,12 +471,17 @@ const geometry = new GeometryProcessor();
 await geometry.init();
 const result = await geometry.process(new Uint8Array(buffer));
 
-// Build spatial index for frustum culling
-const spatialIndex = buildSpatialIndex(result.meshes);
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(result.meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+
+// Build spatial index for frustum culling, from the same meshes the renderer gets
+const spatialIndex = buildSpatialIndex(model);
 
 const renderer = new Renderer(canvas);
 await renderer.init();
-renderer.loadGeometry(result);
+renderer.loadGeometry(model);
 
 // Render with frustum culling
 renderer.render({

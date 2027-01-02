@@ -4,6 +4,7 @@
 
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { writeModelMeshesSource } from './model-meshes.js';
 import { getPinnedPackageVersion, MODULE_WORKER_CONFIG } from '../utils/config-fixers.js';
 import { writeGitignore } from '../utils/gitignore.js';
 
@@ -54,15 +55,21 @@ export function createThreejsTemplate(targetDir: string, projectName: string) {
   // vite.config.ts
   writeFileSync(join(targetDir, 'vite.config.ts'), `import { defineConfig } from 'vite';
 
+const isolationHeaders = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
 export default defineConfig({
 ${MODULE_WORKER_CONFIG}  optimizeDeps: {
-    exclude: ['@ifc-lite/wasm'],
+    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
   },
   server: {
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-    },
+    headers: isolationHeaders,
+  },
+  preview: {
+    headers: isolationHeaders,
   },
 });
 `);
@@ -120,7 +127,8 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 
   const [r, g, b, a] = mesh.color;
   const material = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(r, g, b),
+    // IFC colours are sRGB. new THREE.Color(r, g, b) would read them as linear and draw them too pale.
+    color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
     transparent: a < 1,
     opacity: a,
     // DoubleSide even for opaque: IFC triangle winding isn't reliably outward,
@@ -132,7 +140,7 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 
   const threeMesh = new THREE.Mesh(geometry, material);
   // Fold the per-element local frame: \`positions\` are relative to \`origin\`,
-  // so the world position of vertex i is origin + positions[3i..3i+3]. Most
+  // so the render position of vertex i is origin + positions[3i..3i+3]. Most
   // elements carry one (it is what keeps building-scale coordinates inside f32
   // precision); dropping it scatters every element to its local offset.
   if (mesh.origin) threeMesh.position.fromArray(mesh.origin);
@@ -141,10 +149,13 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 }
 `);
 
+  // src/model-meshes.ts
+  writeModelMeshesSource(targetDir);
+
   // src/main.ts
   writeFileSync(join(targetDir, 'src', 'main.ts'), `import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 import { meshDataToThree } from './ifc-to-threejs.js';
 
 const canvas = document.getElementById('viewer') as HTMLCanvasElement;
@@ -172,13 +183,13 @@ const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = false;
 
 // Lighting
-scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+scene.add(new THREE.AmbientLight(0xffffff, 1.4));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.8);
 dirLight.position.set(50, 80, 50);
 scene.add(dirLight);
 
 // IFC-Lite geometry processor
-const geometry = new GeometryProcessor();
+const geometry = createGeometryProcessor();
 
 // Resize
 function resize() {
@@ -198,65 +209,75 @@ resize();
 })();
 
 // File loading
-fileInput.addEventListener('change', async () => {
+// One load at a time. A new file stops the load before it, or the parts of both
+// models end up in one scene.
+let current = new AbortController();
+let running: Promise<void> = Promise.resolve();
+fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
   if (!file) return;
+  current.abort();
+  const { signal } = (current = new AbortController());
+  running = running.then(() => load(file, signal));
+});
 
+let model = new THREE.Group();
+
+async function load(file: File, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
   status.textContent = 'Loading ' + file.name + '...';
 
   try {
     await geometry.init();
     const buffer = new Uint8Array(await file.arrayBuffer());
+    if (signal.aborted) return;
 
     // Clear previous model and release GPU resources
-    const toRemove = scene.children.filter(
-      (c) => c instanceof THREE.Mesh || c instanceof THREE.Group
-    );
-    for (const obj of toRemove) {
-      scene.remove(obj);
-      obj.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) {
-            child.material.forEach((m) => m.dispose());
-          } else {
-            child.material.dispose();
-          }
-        }
-      });
-    }
+    scene.remove(model);
+    model.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.geometry.dispose();
+      child.material.dispose();
+    });
+    model = new THREE.Group();
+    scene.add(model);
 
     // Stream geometry
     let count = 0;
-    for await (const event of geometry.processStreaming(buffer)) {
-      if (event.type === 'batch') {
-        for (const mesh of event.meshes) {
-          scene.add(meshDataToThree(mesh));
-        }
-        count += event.meshes.length;
-        status.textContent = 'Loaded ' + count + ' meshes...';
+    for await (const meshes of streamModelMeshes(geometry, buffer, { signal })) {
+      if (signal.aborted) return;
+      for (const mesh of meshes) {
+        model.add(meshDataToThree(mesh));
       }
-      if (event.type === 'complete') {
-        // Fit camera
-        const box = new THREE.Box3().setFromObject(scene);
-        const center = box.getCenter(new THREE.Vector3());
-        const size = box.getSize(new THREE.Vector3());
-        const d = Math.max(size.x, size.y, size.z) * 1.5;
-        camera.position.set(center.x + d * 0.5, center.y + d * 0.5, center.z + d * 0.5);
-        controls.target.copy(center);
-        controls.update();
-        camera.near = Math.max(size.x, size.y, size.z) * 0.001;
-        camera.far = Math.max(size.x, size.y, size.z) * 100;
-        camera.updateProjectionMatrix();
-
-        status.textContent = file.name + ' — ' + event.totalMeshes + ' meshes';
-      }
+      count += meshes.length;
+      status.textContent = 'Loaded ' + count + ' meshes...';
     }
+
+    if (signal.aborted) return;
+    if (count === 0) {
+      status.textContent = file.name + ' — no drawable parts';
+      return; // nothing to fit the camera to: it stays as it is
+    }
+
+    // Fit camera
+    const box = new THREE.Box3().setFromObject(model);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const d = Math.max(size.x, size.y, size.z) * 1.5;
+    camera.position.set(center.x + d * 0.5, center.y + d * 0.5, center.z + d * 0.5);
+    controls.target.copy(center);
+    controls.update();
+    camera.near = Math.max(size.x, size.y, size.z) * 0.001;
+    camera.far = Math.max(size.x, size.y, size.z) * 100;
+    camera.updateProjectionMatrix();
+
+    status.textContent = file.name + ' — ' + count + ' meshes';
   } catch (err) {
+    if (signal.aborted) return;
     status.textContent = 'Error: ' + (err instanceof Error ? err.message : String(err));
     console.error(err);
   }
-});
+}
 `);
 
   writeGitignore(targetDir);
@@ -276,6 +297,10 @@ npm run dev
 Open the URL Vite prints (http://localhost:5173 by default) and pick an IFC file.
 
 No IFC file handy? [AC20-FZK-Haus.ifc](https://github.com/LTplus-AG/ifc-lite/releases/download/fixtures-v1/d42ab0dee01173106c16cd823b4614efe188fa15dd65195d95b9879bec59acc5) is a small public test model.
+
+## Hosting
+
+\`npm run dev\` and \`npm run preview\` send the headers \`Cross-Origin-Opener-Policy: same-origin\` and \`Cross-Origin-Embedder-Policy: require-corp\`. Send them from your own server too, so that the geometry workers can share one copy of the file. Without them the viewer still works, but every worker needs its own copy. For large files it then starts fewer workers, or loads on the main thread.
 
 ## Learn More
 

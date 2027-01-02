@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { writeServerClientFiles } from './server-client-files.js';
+import { DRAW_MESHES, MESH_COUNT_NOTE } from './server-meshes-readme.js';
 import { getPinnedPackageVersion } from '../utils/config-fixers.js';
 
 /**
@@ -311,16 +312,11 @@ const result = await client.parseParquet(ifcBuffer);
 console.log(\`Meshes: \${result.meshes.length}\`);
 \`\`\`
 
+${MESH_COUNT_NOTE}
+
 ### Streaming (Large Files)
 
-\`\`\`typescript
-await client.parseParquetStream(ifcBuffer, (batch) => {
-  // Render each batch immediately
-  for (const mesh of batch.meshes) {
-    scene.addMesh(mesh);
-  }
-});
-\`\`\`
+${DRAW_MESHES}
 
 ### Cache-First Pattern
 

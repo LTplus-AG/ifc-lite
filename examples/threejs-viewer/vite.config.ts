@@ -5,6 +5,15 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
 
+// Cross-origin isolation enables SharedArrayBuffer, which the geometry worker
+// pool uses to share the IFC file bytes across workers (each worker runs its
+// own single-threaded WASM instance, not in-WASM threads). Without these
+// headers every worker gets its own copy of the bytes.
+const isolationHeaders = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
 export default defineConfig({
   // The @ifc-lite geometry worker pool ships ES-module workers. Rollup's
   // default worker format is IIFE, which it refuses to emit for a
@@ -21,15 +30,13 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
+    // Enough with Vite 8. Vite 7 also needs '@ifc-lite/geometry' here, or it can't find the workers.
     exclude: ['@ifc-lite/wasm'],
   },
   server: {
-    headers: {
-      // Cross-origin isolation enables SharedArrayBuffer, which the geometry
-      // worker pool uses to share the IFC file bytes across workers (each
-      // worker runs its own single-threaded WASM instance — not in-WASM threads).
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-    },
+    headers: isolationHeaders,
+  },
+  preview: {
+    headers: isolationHeaders,
   },
 });

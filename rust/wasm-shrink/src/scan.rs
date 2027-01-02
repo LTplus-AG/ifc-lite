@@ -3,16 +3,17 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Scans a core WebAssembly module to extract function shapes and the set of
-//! function indices whose identity is externally observable (exports,
-//! imported/exported function tables, and exported function globals).
+//! function indices whose identity may be externally observable (exports,
+//! imported/exported/`table.get`-read/transitively `table.copy`-fed function
+//! tables, `funcref` global initializers, and `ref.func` instructions).
 
 use std::collections::HashSet;
 use std::convert::Infallible;
 use wasm_encoder::reencode::{self, Reencode};
 use wasm_encoder::{CodeSection, Encode, Instruction};
 use wasmparser::{
-    BinaryReaderError, ConstExpr, ElementItems, ElementKind, ExternalKind, GlobalType, Operator,
-    Parser, Payload, RefType, TableInit, TypeRef, ValType,
+    BinaryReaderError, ConstExpr, ElementItems, ElementKind, ExternalKind, Operator, Parser,
+    Payload, RefType, TableInit, TypeRef,
 };
 
 type EncodeError = reencode::Error<Infallible>;
@@ -25,6 +26,8 @@ const COPIED: [&str; 2] = ["producers", "target_features"];
 struct Shape {
     functions: Vec<u32>,
     ref_funcs: Vec<u32>,
+    table_gets: Vec<u32>,
+    table_copies: Vec<(u32, u32)>,
 }
 
 impl Reencode for Shape {
@@ -36,8 +39,14 @@ impl Reencode for Shape {
     }
 
     fn instruction<'a>(&mut self, arg: Operator<'a>) -> Result<Instruction<'a>, EncodeError> {
-        if let Operator::RefFunc { function_index } = &arg {
-            self.ref_funcs.push(*function_index);
+        match &arg {
+            Operator::RefFunc { function_index } => self.ref_funcs.push(*function_index),
+            Operator::TableGet { table } => self.table_gets.push(*table),
+            Operator::TableCopy {
+                dst_table,
+                src_table,
+            } => self.table_copies.push((*dst_table, *src_table)),
+            _ => {}
         }
         reencode::utils::instruction(self, arg)
     }
@@ -86,40 +95,42 @@ struct ObservableScan {
     table_types: Vec<RefType>,
     observable_tables: HashSet<u32>,
     table_init_funcs: Vec<(u32, Vec<u32>)>,
-    global_types: Vec<GlobalType>,
-    observable_globals: HashSet<u32>,
-    global_init_funcs: Vec<(u32, Vec<u32>)>,
+    global_init_funcs: Vec<u32>,
     active_elements: Vec<(u32, Vec<u32>)>,
     passive_elements: Vec<u32>,
 }
 
 impl ObservableScan {
-    fn finish(mut self, body_ref_funcs: Vec<u32>) -> HashSet<u32> {
+    fn finish(
+        mut self,
+        body_ref_funcs: Vec<u32>,
+        table_gets: Vec<u32>,
+        table_copies: Vec<(u32, u32)>,
+    ) -> HashSet<u32> {
+        self.observable_tables.extend(table_gets);
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &(dst, src) in &table_copies {
+                if self.observable_tables.contains(&dst) && self.observable_tables.insert(src) {
+                    changed = true;
+                }
+            }
+        }
         for (idx, funcs) in self.active_elements.into_iter().chain(self.table_init_funcs) {
             if self.observable_tables.contains(&idx) {
                 self.pinned.extend(funcs);
             }
         }
-        for (idx, funcs) in self.global_init_funcs {
-            if self.observable_globals.contains(&idx) {
-                self.pinned.extend(funcs);
-            }
-        }
+        self.pinned.extend(self.global_init_funcs);
+        self.pinned.extend(body_ref_funcs);
         let has_func_table = self.observable_tables.iter().any(|&idx| {
             self.table_types
                 .get(idx as usize)
                 .is_some_and(|&ty| can_hold_func(ty))
         });
-        let has_func_global = self.observable_globals.iter().any(|&idx| {
-            self.global_types.get(idx as usize).is_some_and(|ty| {
-                ty.mutable && matches!(ty.content_type, ValType::Ref(r) if can_hold_func(r))
-            })
-        });
         if has_func_table {
             self.pinned.extend(self.passive_elements);
-        }
-        if has_func_table || has_func_global {
-            self.pinned.extend(body_ref_funcs);
         }
         self.pinned
     }
@@ -129,6 +140,8 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
     let (mut imports, mut types, mut shapes) = (0, Vec::new(), Vec::new());
     let mut obs = ObservableScan::default();
     let mut body_ref_funcs = Vec::new();
+    let mut table_gets = Vec::new();
+    let mut table_copies = Vec::new();
 
     for payload in Parser::new(0).parse_all(wasm) {
         match payload? {
@@ -140,11 +153,6 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
                             let idx = obs.table_types.len() as u32;
                             obs.table_types.push(table.element_type);
                             obs.observable_tables.insert(idx);
-                        }
-                        TypeRef::Global(global) => {
-                            let idx = obs.global_types.len() as u32;
-                            obs.global_types.push(global);
-                            obs.observable_globals.insert(idx);
                         }
                         _ => {}
                     }
@@ -170,13 +178,7 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
             Payload::GlobalSection(section) => {
                 for global in section {
                     let global = global?;
-                    let idx = obs.global_types.len() as u32;
-                    obs.global_types.push(global.ty);
-                    let mut funcs = Vec::new();
-                    const_expr_funcs(global.init_expr, &mut funcs)?;
-                    if !funcs.is_empty() {
-                        obs.global_init_funcs.push((idx, funcs));
-                    }
+                    const_expr_funcs(global.init_expr, &mut obs.global_init_funcs)?;
                 }
             }
             Payload::ExportSection(section) => {
@@ -188,9 +190,6 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
                         }
                         ExternalKind::Table => {
                             obs.observable_tables.insert(export.index);
-                        }
-                        ExternalKind::Global => {
-                            obs.observable_globals.insert(export.index);
                         }
                         _ => {}
                     }
@@ -217,6 +216,8 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
                 reencode::utils::parse_function_body(&mut shape, &mut code, body)?;
                 code.encode(&mut bytes);
                 body_ref_funcs.extend(shape.ref_funcs);
+                table_gets.extend(shape.table_gets);
+                table_copies.extend(shape.table_copies);
                 shapes.push((bytes, shape.functions));
             }
             Payload::CustomSection(section)
@@ -236,6 +237,6 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
         imports,
         types,
         shapes,
-        pinned: obs.finish(body_ref_funcs),
+        pinned: obs.finish(body_ref_funcs, table_gets, table_copies),
     })
 }

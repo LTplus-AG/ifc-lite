@@ -9,10 +9,12 @@
 //! instructions, and wasm-ld has no identical-code folding. Two functions are
 //! the same here when their type, locals and instructions match and their calls
 //! go to functions that are the same in turn, so copies that only call
-//! themselves are found too. Functions whose identity is externally observable
-//! (exported functions, elements of imported or exported function tables, and
-//! exported function globals) keep distinct function indices so JavaScript
-//! reference equality (`===`) is preserved. Nothing else is rewritten: the kept
+//! themselves are found too. Functions whose identity may be externally
+//! observable (exported functions, elements of imported, exported,
+//! `table.get`-read, or transitively `table.copy`-fed function tables,
+//! `funcref` global initializers, and `ref.func` targets) keep distinct
+//! function indices so JavaScript reference equality (`===`) is preserved.
+//! Nothing else is rewritten: the kept
 //! bodies differ only in function numbers, and every table slot stays, so
 //! function pointers keep their values and compare as before. The result is
 //! validated.

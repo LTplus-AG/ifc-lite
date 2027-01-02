@@ -313,22 +313,23 @@ fn start_globals_references_and_indirect_calls_follow_the_merge() {
     };
     let input = with_bodies(
         &[
-            (0, &[I32Const(7), Drop]), // 0
-            (0, &[I32Const(7), Drop]), // 0 again
-            (0, &[I32Const(9), Drop]), // 1, the start function
-            (0, &[RefFunc(0), Drop]),  // 2
-            (0, &[RefFunc(1), Drop]),  // 2 again, since 0 and 1 are the same
-            (0, &[RefFunc(2), Drop]),  // 3
-            (0, &indirect(0, 0)),      // 4
-            (0, &indirect(0, 1)),      // 5, another table
-            (0, &indirect(1, 0)),      // 6, another type
-            (0, &indirect(0, 0)),      // 4 again
+            (0, &[I32Const(7), Drop]),  // 0
+            (0, &[I32Const(7), Drop]),  // 0 again (unreferenced duplicate)
+            (0, &[I32Const(9), Drop]),  // 1, the start function (pinned via RefFunc)
+            (0, &[RefFunc(2), Drop]),   // 2
+            (0, &[RefFunc(2), Drop]),   // 2 again (same RefFunc target)
+            (0, &[I32Const(11), Drop]), // 3 (pinned via RefFunc & global)
+            (0, &[RefFunc(5), Drop]),   // 4 (pinned via global)
+            (0, &indirect(0, 0)),       // 5
+            (0, &indirect(0, 1)),       // 6, another table
+            (0, &indirect(1, 0)),       // 7, another type
+            (0, &indirect(0, 0)),       // 5 again
         ],
-        &[5, 9],
+        &[5, 6],
         Some(2),
     );
     let merged = shrink(&input).unwrap();
-    assert_eq!(read(&merged).1, [0, 0, 1, 2, 2, 3, 4, 5, 6, 4]);
+    assert_eq!(read(&merged).1, [0, 0, 1, 2, 2, 3, 4, 5, 6, 7, 5]);
 
     let (mut start, mut globals) = (None, Vec::new());
     let (mut references, mut indirect_calls) = (Vec::new(), Vec::new());
@@ -361,7 +362,7 @@ fn start_globals_references_and_indirect_calls_follow_the_merge() {
     }
     assert_eq!(start, Some(1));
     assert_eq!(globals, [3, 4]);
-    assert_eq!(references, [0, 1]);
+    assert_eq!(references, [1, 3]);
     assert_eq!(indirect_calls, [(0, 0), (0, 1), (1, 0)]);
 }
 
@@ -484,8 +485,10 @@ fn exported_funcref_table_preserves_identities_while_unexported_table_merges() {
         module
             .section(&types)
             .section(&functions)
-            .section(&tables)
-            .section(&globals);
+            .section(&tables);
+        if export_globals {
+            module.section(&globals);
+        }
         if exported_table.is_some() || export_globals {
             module.section(&exports);
         }
@@ -507,6 +510,360 @@ fn exported_funcref_table_preserves_identities_while_unexported_table_merges() {
     let (_, slots, calls) = read(&exported_globals);
     assert_eq!(slots, [0, 1], "exported funcref globals keep distinct targets");
     assert_eq!(calls.len(), 2);
+}
+
+/// Copying from a private `funcref` table into an exported `funcref` table
+/// (directly or through intermediate private tables via `table.copy`) exposes
+/// slot identities, so identical private functions in the source table must
+/// keep distinct indices.
+#[test]
+fn table_copy_into_exported_table_preserves_identities() {
+    let build = |hops: u32| -> Vec<u8> {
+        let (mut types, mut functions, mut tables) = (
+            TypeSection::new(),
+            FunctionSection::new(),
+            TableSection::new(),
+        );
+        types.ty().function([], []);
+        let mut code = CodeSection::new();
+        // Functions 0 and 1: identical private functions.
+        for _ in 0..2 {
+            functions.function(0);
+            let mut body = Function::new([]);
+            body.instruction(&Instruction::End);
+            code.function(&body);
+        }
+        // Function 2: start function performing table.copy chain 0 -> 1 -> ... -> hops.
+        functions.function(0);
+        let mut start = Function::new([]);
+        for src in 0..hops {
+            start.instruction(&Instruction::I32Const(0));
+            start.instruction(&Instruction::I32Const(0));
+            start.instruction(&Instruction::I32Const(2));
+            start.instruction(&Instruction::TableCopy {
+                dst_table: src + 1,
+                src_table: src,
+            });
+        }
+        start.instruction(&Instruction::End);
+        code.function(&start);
+
+        for _ in 0..=hops {
+            tables.table(TableType {
+                element_type: RefType::FUNCREF,
+                minimum: 2,
+                maximum: Some(2),
+                table64: false,
+                shared: false,
+            });
+        }
+        let mut exports = ExportSection::new();
+        exports.export("tbl", ExportKind::Table, hops);
+        let mut elements = ElementSection::new();
+        elements.active(
+            Some(0),
+            &ConstExpr::i32_const(0),
+            Elements::Functions(vec![0, 1].into()),
+        );
+        let mut module = Module::new();
+        module
+            .section(&types)
+            .section(&functions)
+            .section(&tables)
+            .section(&exports)
+            .section(&StartSection { function_index: 2 })
+            .section(&elements)
+            .section(&code);
+        module.finish()
+    };
+
+    for hops in [1, 2] {
+        let merged = shrink(&build(hops)).unwrap();
+        let (_, slots, calls) = read(&merged);
+        assert_eq!(
+            slots,
+            [0, 1],
+            "{hops}-hop table.copy into exported table must preserve distinct indices"
+        );
+        assert_eq!(calls.len(), 3);
+    }
+}
+
+/// Exported getters returning `ref.func` for two distinct declared identical
+/// private functions must keep those targets distinct whether the module
+/// exports only `__wbindgen_externrefs` or exports no tables at all.
+#[test]
+fn exported_getters_returning_ref_func_preserve_identities() {
+    let build = |with_externrefs: bool| -> Vec<u8> {
+        let (mut types, mut functions, mut code) = (
+            TypeSection::new(),
+            FunctionSection::new(),
+            CodeSection::new(),
+        );
+        types.ty().function([], []); // type 0: private copies
+        types.ty().function([], [ValType::FUNCREF]); // type 1: getters
+
+        // Functions 0 and 1: identical private copies.
+        for _ in 0..2 {
+            functions.function(0);
+            let mut body = Function::new([]);
+            body.instruction(&Instruction::End);
+            code.function(&body);
+        }
+        // Functions 2 and 3: exported getters returning ref.func 0 and ref.func 1.
+        for target in [0u32, 1] {
+            functions.function(1);
+            let mut body = Function::new([]);
+            body.instruction(&Instruction::RefFunc(target));
+            body.instruction(&Instruction::End);
+            code.function(&body);
+        }
+
+        let mut tables = TableSection::new();
+        let mut exports = ExportSection::new();
+        exports.export("get_a", ExportKind::Func, 2);
+        exports.export("get_b", ExportKind::Func, 3);
+        if with_externrefs {
+            tables.table(TableType {
+                element_type: RefType::EXTERNREF,
+                minimum: 1,
+                maximum: None,
+                table64: false,
+                shared: false,
+            });
+            exports.export("__wbindgen_externrefs", ExportKind::Table, 0);
+        }
+        let mut elements = ElementSection::new();
+        elements.declared(Elements::Functions(vec![0, 1].into()));
+
+        let mut module = Module::new();
+        module.section(&types).section(&functions);
+        if with_externrefs {
+            module.section(&tables);
+        }
+        module
+            .section(&exports)
+            .section(&elements)
+            .section(&code);
+        module.finish()
+    };
+
+    for with_externrefs in [true, false] {
+        let merged = shrink(&build(with_externrefs)).unwrap();
+        let mut ref_funcs = Vec::new();
+        let mut body_count = 0usize;
+        for payload in Parser::new(0).parse_all(&merged) {
+            if let Payload::CodeSectionEntry(body) = payload.unwrap() {
+                body_count += 1;
+                for op in body.get_operators_reader().unwrap() {
+                    if let Operator::RefFunc { function_index } = op.unwrap() {
+                        ref_funcs.push(function_index);
+                    }
+                }
+            }
+        }
+        assert_eq!(body_count, 4, "with_externrefs={with_externrefs}");
+        assert_eq!(ref_funcs, [0, 1], "with_externrefs={with_externrefs}");
+    }
+}
+
+/// An exported getter reading an unexported `funcref` table via `table.get`
+/// can expose slot identities to JavaScript, so identical private functions in
+/// that table must keep distinct indices.
+#[test]
+fn table_get_from_private_table_preserves_identities() {
+    let (mut types, mut functions, mut tables, mut code) = (
+        TypeSection::new(),
+        FunctionSection::new(),
+        TableSection::new(),
+        CodeSection::new(),
+    );
+    types.ty().function([], []); // type 0: private copies
+    types.ty().function([ValType::I32], [ValType::FUNCREF]); // type 1: getter
+
+    for _ in 0..2 {
+        functions.function(0);
+        let mut body = Function::new([]);
+        body.instruction(&Instruction::End);
+        code.function(&body);
+    }
+    functions.function(1);
+    let mut getter = Function::new([]);
+    getter.instruction(&Instruction::LocalGet(0));
+    getter.instruction(&Instruction::TableGet(0));
+    getter.instruction(&Instruction::End);
+    code.function(&getter);
+
+    tables.table(TableType {
+        element_type: RefType::FUNCREF,
+        minimum: 2,
+        maximum: Some(2),
+        table64: false,
+        shared: false,
+    });
+    let mut exports = ExportSection::new();
+    exports.export("get", ExportKind::Func, 2);
+    let mut elements = ElementSection::new();
+    elements.active(
+        Some(0),
+        &ConstExpr::i32_const(0),
+        Elements::Functions(vec![0, 1].into()),
+    );
+    let mut module = Module::new();
+    module
+        .section(&types)
+        .section(&functions)
+        .section(&tables)
+        .section(&exports)
+        .section(&elements)
+        .section(&code);
+
+    let merged = shrink(&module.finish()).unwrap();
+    let (_, slots, calls) = read(&merged);
+    assert_eq!(slots, [0, 1], "table.get on private table must pin its slots");
+    assert_eq!(calls.len(), 3);
+}
+
+/// Exported getters reading private `funcref` globals via `global.get` can
+/// expose their initialized function references, so those targets must stay
+/// distinct.
+#[test]
+fn private_funcref_globals_read_via_global_get_preserve_identities() {
+    let (mut types, mut functions, mut globals, mut code) = (
+        TypeSection::new(),
+        FunctionSection::new(),
+        GlobalSection::new(),
+        CodeSection::new(),
+    );
+    types.ty().function([], []); // type 0: private copies
+    types.ty().function([], [ValType::FUNCREF]); // type 1: getters
+
+    for _ in 0..2 {
+        functions.function(0);
+        let mut body = Function::new([]);
+        body.instruction(&Instruction::End);
+        code.function(&body);
+    }
+    for global_idx in [0u32, 1] {
+        globals.global(
+            GlobalType {
+                val_type: ValType::FUNCREF,
+                mutable: false,
+                shared: false,
+            },
+            &ConstExpr::ref_func(global_idx),
+        );
+        functions.function(1);
+        let mut getter = Function::new([]);
+        getter.instruction(&Instruction::GlobalGet(global_idx));
+        getter.instruction(&Instruction::End);
+        code.function(&getter);
+    }
+    let mut exports = ExportSection::new();
+    exports.export("get_g0", ExportKind::Func, 2);
+    exports.export("get_g1", ExportKind::Func, 3);
+    let mut module = Module::new();
+    module
+        .section(&types)
+        .section(&functions)
+        .section(&globals)
+        .section(&exports)
+        .section(&code);
+
+    let merged = shrink(&module.finish()).unwrap();
+    let mut global_targets = Vec::new();
+    let mut body_count = 0usize;
+    for payload in Parser::new(0).parse_all(&merged) {
+        match payload.unwrap() {
+            Payload::GlobalSection(section) => {
+                for global in section {
+                    for op in global.unwrap().init_expr.get_operators_reader() {
+                        if let Operator::RefFunc { function_index } = op.unwrap() {
+                            global_targets.push(function_index);
+                        }
+                    }
+                }
+            }
+            Payload::CodeSectionEntry(_) => body_count += 1,
+            _ => {}
+        }
+    }
+    assert_eq!(body_count, 4);
+    assert_eq!(
+        global_targets,
+        [0, 1],
+        "private funcref globals read via global.get must keep distinct targets"
+    );
+}
+
+/// Positive control: two identical private functions placed only in unexported
+/// table 0 and invoked solely via `call_indirect` alongside an exported
+/// `__wbindgen_externrefs` table (no `table.get`, no `table.copy` to an
+/// observable table, no `ref.func`) must still fold into 1 function.
+#[test]
+fn unexported_table_call_indirect_only_with_exported_externrefs_still_folds() {
+    let (mut types, mut functions, mut tables, mut code) = (
+        TypeSection::new(),
+        FunctionSection::new(),
+        TableSection::new(),
+        CodeSection::new(),
+    );
+    types.ty().function([], []); // type 0: private copies
+    types.ty().function([ValType::I32], []); // type 1: indirect caller
+
+    for _ in 0..2 {
+        functions.function(0);
+        let mut body = Function::new([]);
+        body.instruction(&Instruction::End);
+        code.function(&body);
+    }
+    functions.function(1);
+    let mut caller = Function::new([]);
+    caller.instruction(&Instruction::LocalGet(0));
+    caller.instruction(&Instruction::CallIndirect {
+        type_index: 0,
+        table_index: 0,
+    });
+    caller.instruction(&Instruction::End);
+    code.function(&caller);
+
+    tables.table(TableType {
+        element_type: RefType::FUNCREF,
+        minimum: 2,
+        maximum: Some(2),
+        table64: false,
+        shared: false,
+    });
+    tables.table(TableType {
+        element_type: RefType::EXTERNREF,
+        minimum: 1,
+        maximum: None,
+        table64: false,
+        shared: false,
+    });
+    let mut exports = ExportSection::new();
+    exports.export("call", ExportKind::Func, 2);
+    exports.export("__wbindgen_externrefs", ExportKind::Table, 1);
+    let mut elements = ElementSection::new();
+    elements.active(
+        Some(0),
+        &ConstExpr::i32_const(0),
+        Elements::Functions(vec![0, 1].into()),
+    );
+    let mut module = Module::new();
+    module
+        .section(&types)
+        .section(&functions)
+        .section(&tables)
+        .section(&exports)
+        .section(&elements)
+        .section(&code);
+
+    let merged = shrink(&module.finish()).unwrap();
+    let (exports, slots, calls) = read(&merged);
+    assert_eq!(slots, [0, 0], "unexported call_indirect-only duplicates must fold");
+    assert_eq!(calls.len(), 2, "two private copies fold into one plus exported caller");
+    assert_eq!(exports, [1, 1], "exported caller shifts to 1 alongside table 1");
 }
 
 /// The custom sections of a file, in order.

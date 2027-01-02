@@ -1,5 +1,7 @@
 # Autodesk Data Exchange worker
 
+> **For self-host operators and maintainers.** Private Windows .NET 8 worker invoked by [`apps/autodesk-service`](../autodesk-service/README.md).
+
 A Windows .NET 8 process using the published Autodesk Data Exchange SDK 8.0.0 to export a user's current exchange as IFC. It receives a delegated access token on stdin from the authenticated service. It does not need an application secret, prompt for a second login, or persist OAuth tokens.
 
 Build on Windows with `dotnet publish apps/autodesk-exchange-worker/AutodeskExchangeWorker.csproj -c Release -p:RestoreLockedMode=true`. Set `AUTODESK_EXCHANGE_WORKER` to the absolute published executable path in the Node service. Run the service on the same Windows host to enable both native adapters; build the Rust Forma converter for Windows and set `AUTODESK_FORMA_CONVERTER` to its executable. Reverse-proxy that service on the viewer's HTTPS origin. The SDK includes native Windows dependencies; a Linux container cannot run the exchange worker.

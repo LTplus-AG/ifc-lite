@@ -1,5 +1,7 @@
 # IFClite landing page
 
+> **For maintainers.** Private workspace app for the public landing site and docs shell.
+
 [ifclite.dev](https://ifclite.dev): an endless zoom from a landscape down to the bits of an IFC file, and round
 again. Vite, TypeScript, three.js. No framework. The deployed site also carries the MkDocs documentation under `/docs/`.
 

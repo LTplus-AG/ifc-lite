@@ -1,5 +1,7 @@
 # IFClite Autodesk service
 
+> **For self-host operators and maintainers.** Private Node backend paired with [`@ifc-lite/source-autodesk`](../../packages/source-autodesk/README.md).
+
 A Node service for the viewer's hosted Autodesk connection. It owns APS OAuth tokens, proxies only fixed read operations, and streams signed model files without forwarding Autodesk credentials to storage.
 
 ## Run locally

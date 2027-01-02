@@ -1,5 +1,7 @@
 # Hosted cloud gateway
 
+> **For self-host operators and maintainers.** Private OAuth gateway paired with [`@ifc-lite/source-dropbox`](../../packages/source-dropbox/README.md) and [`@ifc-lite/source-msgraph`](../../packages/source-msgraph/README.md).
+
 Linux Node 24 backend for Dropbox and Microsoft OneDrive. Users authenticate on
 vendor pages. OAuth secrets and access/refresh tokens stay in process memory;
 the browser receives an opaque HttpOnly cookie, identity and a CSRF token.

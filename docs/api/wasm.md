@@ -1,6 +1,8 @@
 # WASM Bindings API
 
-API documentation for the WebAssembly bindings.
+API documentation for the low-level WebAssembly bindings (`@ifc-lite/wasm`).
+
+> **Most apps should not call `@ifc-lite/wasm` directly.** Use `openModel` for scripts and close the session in `finally`. For a viewer or pipeline use `parseModel` for data and `GeometryProcessor` for geometry. Dispose the processor in `finally`. For raw bindings use `@ifc-lite/wasm`.
 
 ## Overview
 
@@ -70,15 +72,23 @@ out-pointer call. Rust consumers also need to handle the extraction APIs' new
 
 ### Automatic Loading
 
-The TypeScript packages handle WASM loading automatically:
+`parseModel` reads STEP or IFCZIP bytes without requiring you to initialise WASM. `GeometryProcessor.processAdaptive` initialises the geometry engine when needed:
 
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 
-// WASM is loaded automatically
-const parser = new IfcParser();
-await parser.parseColumnar(buffer);
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
+
+// Check record-scan completeness before using counts
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan: ${report.completeness}`);
+}
 ```
+
+Other ways: use `new IfcParser().parseColumnar(buffer)` only when you want to read a damaged file on purpose.
 
 ### Manual Loading
 
@@ -1164,7 +1174,7 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Bundle | Output directory | When it is built |
 |--------|------------------|------------------|
 | Default engine | `packages/wasm/pkg/` | Always |
-| Geometry core (`@ifc-lite/wasm/core`) | `packages/wasm/pkg-core/` | `BUILD_CORE=1` (set by the release workflow) |
+| Geometry core (`@ifc-lite/wasm/core`) | `packages/wasm/pkg-core/` | `BUILD_CORE=1` (set by the release workflow; for JavaScript and TypeScript use the default `@ifc-lite/wasm` entry point) |
 | Threaded (atomics + shared memory) | `packages/wasm/pkg-threaded/` | `BUILD_THREADED=1` |
 | Retained browser executor (`@ifc-lite/wasm/retained`) | `packages/wasm/pkg-retained/` | `BUILD_RETAINED=1` |
 | Diff (`@ifc-lite/wasm/diff`) | `packages/wasm/pkg-diff/` | Always (separate crate `rust/diff-wasm`) |

@@ -295,6 +295,30 @@ export function getDescriptionAttributeIndex(type: string, schema: string | unde
   return tuple[0];
 }
 
+const NON_OBJECT_IFC2X3_ROOTS: ReadonlySet<string> = new Set([
+  'IFCELECTRICALBASEPROPERTIES',
+  'IFCENERGYPROPERTIES',
+  'IFCFLUIDFLOWPROPERTIES',
+  'IFCSERVICELIFEFACTOR',
+  'IFCSOUNDPROPERTIES',
+  'IFCSOUNDVALUE',
+  'IFCSPACETHERMALLOADPROPERTIES',
+]);
+
+/** ObjectType slot for a class, or -1 when the class does not declare ObjectType.
+ *  Unknown vendor classes keep the IfcObject fallback at index 4. */
+export function getObjectTypeAttributeIndex(type: string): number {
+  const { tuple } = lookupIfc4RootAttrTuple(type);
+  if (tuple !== undefined) return tuple[3];
+  const upper = type.toUpperCase();
+  const packed = lookupAliased(upper);
+  if (packed !== undefined) {
+    if ((packed & FLAG_ROOT) === 0) return -1;
+    if (upper.startsWith('IFCREL') || upper.endsWith('TYPE') || NON_OBJECT_IFC2X3_ROOTS.has(upper)) return -1;
+  }
+  return 4;
+}
+
 export interface Ifc4RootAttrLookup {
   tuple: readonly [number, number, number, number, number, number] | undefined;
   /** True when the result came from the immutable bundled table and may be memoised. */

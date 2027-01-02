@@ -41,7 +41,7 @@ DATA;
 #7=IFCSITE('${gid('Site')}',$,'Site',$,$,#3,$,$,.ELEMENT.,$,$,$,$,$);
 #8=IFCBUILDING('${gid('Building')}',$,'Building',$,$,#3,$,$,.ELEMENT.,$,$,$);
 #9=IFCBUILDINGSTOREY('${gid('Storey')}',$,'Ground Floor',$,$,#3,$,$,.ELEMENT.,0.);
-#10=IFCWALL('${gid('WallA')}',$,'Wall A',$,$,#3,$,$,$);
+#10=IFCWALL('${gid('WallA')}',$,'Wall A',$,'Level',#3,$,$,$);
 #11=IFCWALL('${gid('WallB')}',$,'Wall B',$,$,#3,$,$,$);
 #12=IFCRELAGGREGATES('${gid('RelP2S')}',$,$,$,#6,(#7));
 #13=IFCRELAGGREGATES('${gid('RelS2B')}',$,$,$,#7,(#8));
@@ -159,6 +159,10 @@ describe('toCacheDataStore -> BinaryCacheWriter -> BinaryCacheReader round trip'
     expect(result.dataStore.entityCount).toBe(store.entityCount);
     expect(result.dataStore.entities.count).toBe(store.entities.count);
     expect(store.entities.count).toBeGreaterThan(0);
+    expect(store.entities.getObjectType(10)).toBe('Level');
+    expect(result.dataStore.entities.getObjectType(10)).toBe('Level');
+    expect(result.dataStore.entities.getObjectType(11)).toBe('');
+    expect(result.dataStore.entities.getObjectType(20)).toBe('');
   });
 
   it.each([

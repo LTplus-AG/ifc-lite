@@ -8,12 +8,13 @@
  * Read STEP entity attributes directly from Uint8Array buffers.
  */
 
-import type { DescriptionReader } from './columnar-description.js';
+import type { RootTextReader } from './columnar-description.js';
 import type { EntityRef } from './types.js';
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString } from '@ifc-lite/encoding';
+import { isDerivedAttr } from './decoded-step-kind.js';
 import { isIndexableExpressId } from './express-id.js';
-import { isSpaceByte, opensComment, skipComment, skipGap, skipStringLiteral, skipTrivia } from './step-lexing.js';
+import { isSpaceByte, opensComment, skipComment, skipGap, skipStringLiteral } from './step-lexing.js';
 import { findArgumentListOpen } from './step-record-boundary.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getRootAttrIndices } from './root-attribute-indices.js';
@@ -36,14 +37,13 @@ function hasCommentOpener(buffer: Uint8Array, ref: EntityRef): boolean {
  * @param entityLen - byte length of the entity
  * @param attrIndex - 0-based attribute index (0=GlobalId, 2=Name)
  */
-export function findQuotedAttrRange(
-    buffer: Uint8Array,
-    entityStart: number,
-    entityLen: number,
-    attrIndex: number,
-): [number, number] | null {
+export function findQuotedAttrRange(buffer: Uint8Array, entityStart: number, entityLen: number, attrIndex: number): [number, number] | null {
     const end = entityStart + entityLen;
-    const open = findArgumentListOpen(buffer, entityStart, end);
+    return findQuotedAttrRangeAfterOpen(buffer, findArgumentListOpen(buffer, entityStart, end), end, attrIndex);
+}
+
+/** Same as {@link findQuotedAttrRange} when `open` (`(` offset) is already known. */
+export function findQuotedAttrRangeAfterOpen(buffer: Uint8Array, open: number, end: number, attrIndex: number): [number, number] | null {
     if (open < 0) return null;
     const pos = quotedAttrStart(buffer, open + 1, end, attrIndex);
     if (pos < 0) return null;
@@ -107,20 +107,16 @@ function quotedAttrStart(buffer: Uint8Array, pos: number, end: number, attrIndex
  * six-byte whitespace test here previously read `,/* omitted *\/$,` as
  * landing ON the `/` and reported the attribute present (#4725 review).
  */
-export function hasAttrValueAt(
-    buffer: Uint8Array,
-    entityStart: number,
-    entityLen: number,
-    attrIndex: number,
-): boolean {
+export function hasAttrValueAt(buffer: Uint8Array, entityStart: number, entityLen: number, attrIndex: number): boolean {
     const end = entityStart + entityLen;
-    const open = findArgumentListOpen(buffer, entityStart, end);
+    return hasAttrValueAfterOpen(buffer, findArgumentListOpen(buffer, entityStart, end), end, attrIndex);
+}
+
+/** Same as {@link hasAttrValueAt} when `open` (`(` offset) is already known. */
+export function hasAttrValueAfterOpen(buffer: Uint8Array, open: number, end: number, attrIndex: number): boolean {
     if (open < 0) return false;
-    let pos = skipCommas(buffer, open + 1, end, attrIndex);
-    const trivia = skipTrivia(buffer, pos, end);
-    pos = trivia.next;
-    if (trivia.stop || pos >= end) return false;
-    return buffer[pos] !== 0x24 /* $ */;
+    const pos = skipGap(buffer, skipCommas(buffer, open + 1, end, attrIndex), end);
+    return pos >= 0 && pos < end && buffer[pos] !== 0x24 /* $ */;
 }
 
 /**
@@ -325,20 +321,16 @@ class QuotedColumn {
     }
 }
 
-type BatchRow = { globalId: string; name: string | undefined; description?: string };
+type BatchRow = { globalId: string; name: string | undefined; description?: string; objectType?: string };
 
-/** Extract identity fields and, for the entity table, the source Description. */
+/** Extract identity fields and, for the entity table, Description and ObjectType in one walk. */
 export async function batchExtractGlobalIdAndName(
     buffer: Uint8Array,
     refs: EntityRef[],
     yieldIfNeeded?: () => Promise<void>,
-    readDescription?: DescriptionReader,
+    readRootText?: RootTextReader,
 ): Promise<Map<number, BatchRow>> {
     const result = new Map<number, BatchRow>();
-    const save = (ref: EntityRef, row: BatchRow) => {
-        if (readDescription) row.description = readDescription(ref.type, buffer, ref.byteOffset, ref.byteLength);
-        result.set(ref.expressId, row);
-    };
     const gids = new QuotedColumn();
     const names = new QuotedColumn();
     const suspects: EntityRef[] = [];
@@ -351,7 +343,7 @@ export async function batchExtractGlobalIdAndName(
         const gidIndex = schema.known ? schema.globalId : 0;
         const nameIndex = schema.known ? schema.name : 2;
         const end = ref.byteOffset + ref.byteLength;
-        const open = gidIndex < 0 && nameIndex < 0 ? -1 : findArgumentListOpen(buffer, ref.byteOffset, end);
+        const open = gidIndex < 0 && nameIndex < 0 ? -2 : findArgumentListOpen(buffer, ref.byteOffset, end);
         const start = open < 0 ? -1 : open + 1;
         const globalId = gids.read(buffer, start, end, gidIndex, i);
         // A quoted first slot contains no top-level commas. Resume just
@@ -365,7 +357,15 @@ export async function batchExtractGlobalIdAndName(
         // directives. An explicit empty Name is distinct from $ (#4930).
         const name = names.next < 0 ? undefined
             : names.plain ? raw : decodeIfcString(raw.replace(/''/g, "'"));
-        save(ref, { globalId, name });
+
+        if (readRootText) {
+            const useName = names.next >= 0 && nameIndex >= 0;
+            const resumePos = useName ? names.next : (gids.next >= 0 && gidIndex >= 0 ? gids.next : -1);
+            readRootText.read(ref.type, buffer, ref.byteOffset, ref.byteLength, open, resumePos, useName ? nameIndex : gidIndex);
+            result.set(ref.expressId, { globalId, name, description: readRootText.description, objectType: readRootText.objectType });
+        } else {
+            result.set(ref.expressId, { globalId, name });
+        }
     }
 
     // Comment-suspect rows still win over plain duplicates, in input order.
@@ -374,12 +374,18 @@ export async function batchExtractGlobalIdAndName(
         for (const ref of suspects) {
             const attrs = fallback.extractEntity(ref)?.attributes ?? [];
             const schema = getRootAttrIndices(ref.type);
-            const globalId = attrs[schema.known ? schema.globalId : 0];
-            const name = attrs[schema.known ? schema.name : 2];
-            save(ref, {
-                globalId: typeof globalId === 'string' ? globalId : '',
-                name: typeof name === 'string' ? name : undefined,
-            });
+            const gidSlot = schema.known ? schema.globalId : 0;
+            const nameSlot = schema.known ? schema.name : 2;
+            const rawGid = gidSlot >= 0 ? attrs[gidSlot] : undefined;
+            const rawName = nameSlot >= 0 ? attrs[nameSlot] : undefined;
+            const globalId = typeof rawGid === 'string' && !isDerivedAttr(attrs, gidSlot) ? rawGid : '';
+            const name = typeof rawName === 'string' && !isDerivedAttr(attrs, nameSlot) ? rawName : undefined;
+            if (readRootText) {
+                readRootText.read(ref.type, buffer, ref.byteOffset, ref.byteLength, -2, -1, -1);
+                result.set(ref.expressId, { globalId, name, description: readRootText.description, objectType: readRootText.objectType });
+            } else {
+                result.set(ref.expressId, { globalId, name });
+            }
         }
     }
     return result;

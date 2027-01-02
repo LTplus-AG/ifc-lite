@@ -8,7 +8,7 @@
 
 import { createLogger, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { decodedStepArray, keepIntegerDigits, nominalTargets } from './decoded-step-kind.js';
+import { decodedStepArray, keepIntegerDigits, markDerivedAttr, nominalTargets } from './decoded-step-kind.js';
 import { isIndexableExpressId } from './express-id.js';
 import { reportedRecords, reportTooWide } from './record-width.js';
 import { entityParameters } from './step-entity-parameters.js';
@@ -211,6 +211,7 @@ export class EntityExtractor {
       // A trailing empty token is not an attribute; an empty slot (`,,`) is.
       if (!token && index === tokens.length - 1) return;
       if (isBareEnumToken(token)) (enumAttrIndices ??= []).push(attributes.length);
+      else if (token === '*') markDerivedAttr(attributes, attributes.length);
       attributes.push(this.parseAttributeValue(token));
     });
 

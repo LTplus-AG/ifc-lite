@@ -13,6 +13,7 @@
  */
 
 import type { IfcEntity } from '@ifc-lite/data';
+import { isDerivedAttr } from './decoded-step-kind.js';
 import { lookupIfc4RootAttrTuple } from './worker-schema-facts.js';
 
 export interface RootAttrIndices {
@@ -81,6 +82,7 @@ export function extractRootAttributesFromEntity(
         const i = idx.known ? schemaIndex : fallbackIndex;
         const raw = i >= 0 ? attrs[i] : undefined;
         if (typeof raw !== 'string') return '';
+        if (isDerivedAttr(attrs, i)) return '';
         // Unknown-type fallback only: a fixed index can land on a STEP bare-enum
         // token — e.g. a PredefinedType at attr 7 for a non-IfcElement layout —
         // which must not leak into a Tag/Description cell. Reject by token KIND
@@ -111,6 +113,7 @@ export function extractRootAttributesFromEntity(
 export function pickLongName(entity: IfcEntity): string {
     const idx = getRootAttrIndices(entity.type);
     if (!idx.known || idx.longName < 0) return '';
-    const raw = (entity.attributes || [])[idx.longName];
-    return typeof raw === 'string' ? raw : '';
+    const attrs = entity.attributes || [];
+    const raw = attrs[idx.longName];
+    return typeof raw === 'string' && !isDerivedAttr(attrs, idx.longName) ? raw : '';
 }

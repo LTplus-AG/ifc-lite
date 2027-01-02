@@ -62,3 +62,19 @@ export function carryNominalTarget(
   if (target === undefined || named.some(([name]) => name === 'NominalValue') || positional.some(([i]) => i === 2)) return;
   nominalTargets.set(copy, target);
 }
+
+// Top-level slots whose STEP source token was an unquoted `*` (derived/omitted).
+// Kept out of string display columns while preserving raw `'*'` for callers such
+// as IfcSIUnit dimensions and keeping quoted `'*'` literals intact.
+const derivedAttrIndices = new WeakMap<readonly unknown[], number[]>();
+
+export function markDerivedAttr(attrs: readonly unknown[], index: number): void {
+  const list = derivedAttrIndices.get(attrs);
+  if (list) list.push(index);
+  else derivedAttrIndices.set(attrs, [index]);
+}
+
+export function isDerivedAttr(attrs: readonly unknown[], index: number): boolean {
+  const list = derivedAttrIndices.get(attrs);
+  return list !== undefined && list.includes(index);
+}

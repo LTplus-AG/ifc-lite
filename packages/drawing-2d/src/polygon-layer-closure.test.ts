@@ -47,7 +47,7 @@ const path = (...points: XZ[]): Array<[XZ, XZ]> => points.slice(1).map((p, i) =>
 const box = (x0: number, x1: number, z0: number, z1: number): XZ[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 
 /** Cut lines of one colour as they are, for what the cutter would sort out as an open surface. */
-const cut = (color: Color, ...lines: Array<[XZ, XZ]>): CutSegment[] => lines.map(([a, b]) => ({
+const cut = (color: Color | undefined, ...lines: Array<[XZ, XZ]>): CutSegment[] => lines.map(([a, b]) => ({
   p0: { x: a[0], y: 0, z: a[1] }, p1: { x: b[0], y: 0, z: b[1] },
   p0_2d: { x: a[0], y: a[1] }, p1_2d: { x: b[0], y: b[1] }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, color,
 }));

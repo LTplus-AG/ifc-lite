@@ -7,7 +7,7 @@ import { join } from 'path';
 
 /** Write `src/model-meshes.ts`: the loading code that all browser viewers share. */
 export function writeModelMeshesSource(targetDir: string): void {
-  writeFileSync(join(targetDir, 'src', 'model-meshes.ts'), `import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+  writeFileSync(join(targetDir, 'src', 'model-meshes.ts'), `import { DEFAULT_HUNG_JOB_TIMEOUT_MS, GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import {
   geometryClassOf,
   isPlacedGeometryClass,
@@ -29,6 +29,13 @@ export function createGeometryProcessor(): GeometryProcessor {
 /** Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors. */
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
+/** Singular or plural, for a status line. */
+export function describeSkipped(count: number): string {
+  return count === 1
+    ? '1 shape did not finish and was skipped'
+    : count + ' shapes did not finish and were skipped';
+}
+
 /**
  * Stream the meshes of the model, ready to draw, in batches.
  *
@@ -42,16 +49,30 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
  * \`signal\` stops the load and its workers.
  *
  * \`positions\` are relative to \`mesh.origin\`: render position = origin + position.
+ *
+ * A length unit the engine cannot use stops the load. A shape that never
+ * finishes is skipped; \`onSkipped\` reports how many, and the rest is still
+ * delivered so the camera can be fitted.
  */
 export async function* streamModelMeshes(
   geometry: GeometryProcessor,
   bytes: Uint8Array,
-  { signal }: { signal?: AbortSignal } = {},
+  { signal, onSkipped }: { signal?: AbortSignal; onSkipped?: (count: number) => void } = {},
 ): AsyncGenerator<MeshData[], void, undefined> {
   const typeGeometry: MeshData[] = [];
   let hasPlacedGeometry = false;
+  let skippedCount = 0;
 
-  for await (const event of geometry.processAdaptive(bytes, { signal })) {
+  for await (const event of geometry.processAdaptive(bytes, {
+    signal,
+    hungJobTimeoutMs: DEFAULT_HUNG_JOB_TIMEOUT_MS,
+  })) {
+    if (event.type === 'unitRefused') {
+      throw new Error("This file's length unit cannot be used.");
+    }
+    if (event.type === 'complete' && event.skippedHungElements) {
+      skippedCount = event.skippedHungElements.expressIds.length;
+    }
     if (event.type !== 'batch') continue;
     const visible: MeshData[] = [];
     for (const mesh of event.meshes) {
@@ -65,9 +86,35 @@ export async function* streamModelMeshes(
     if (visible.length > 0) yield visible;
   }
 
-  if (hasPlacedGeometry || signal?.aborted) return;
-  const library = selectModelMeshes(typeGeometry);
-  if (library.length > 0) yield library;
+  if (signal?.aborted) return;
+  if (!hasPlacedGeometry) {
+    const library = selectModelMeshes(typeGeometry);
+    if (library.length > 0) yield library;
+  }
+  if (skippedCount > 0) onSkipped?.(skippedCount);
+}
+
+/** What \`Renderer.addMeshes\` reports when the graphics card refuses the upload. */
+type GpuUploadOutcome =
+  | { ok: true }
+  | { ok: false; reason: 'device-lost' }
+  | { ok: false; reason: 'error'; error: unknown };
+
+/**
+ * Hand streamed meshes to the WebGPU renderer.
+ * Stops with a message if the graphics card refuses the upload.
+ */
+export function uploadMeshes(
+  renderer: { addMeshes(meshes: MeshData[], streaming?: boolean): GpuUploadOutcome },
+  meshes: MeshData[],
+): void {
+  const upload = renderer.addMeshes(meshes, true);
+  if (upload.ok) return;
+  if (upload.reason === 'device-lost') {
+    throw new Error('The graphics card refused the upload.');
+  }
+  const detail = upload.error instanceof Error ? upload.error.message : String(upload.error);
+  throw new Error('The graphics card refused the upload: ' + detail);
 }
 `);
 }

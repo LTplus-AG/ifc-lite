@@ -64,6 +64,7 @@ it('the README example draws every part in its place, and nothing else', async (
             drawn.add(expressId, positions[i] + origin[0], positions[i + 1] + origin[1], positions[i + 2] + origin[2]);
           }
         }
+        return { ok: true, value: undefined };
       },
     },
     hall.bytes,

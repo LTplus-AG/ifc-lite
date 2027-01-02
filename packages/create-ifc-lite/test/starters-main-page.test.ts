@@ -6,6 +6,7 @@
  * The starters' own `main.ts`, with a page that has no screen (#16103):
  * - A second file is chosen while the first one is loading. Only its parts may be in the scene.
  * - A file without drawable parts leaves the camera alone, and the next file is visible.
+ * - A refused length unit, and shapes the engine skipped, show a message instead of a silent gap.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,6 +18,11 @@ import { makeHall } from './support/hall.js';
 import { installNodeWorkers } from './support/node-worker.js';
 
 const drawn = vi.hoisted(() => ({ scene: undefined as unknown, camera: undefined as unknown }));
+/** When set, the next complete event reports these skipped shapes. */
+const skip = vi.hoisted(() => ({
+  report: undefined as undefined | { expressIds: number[]; byType: Array<{ ifcType: string; count: number }> },
+  hungJobTimeoutMs: 0,
+}));
 
 /**
  * How many steps of a load are running: start the engine, read the file, stream.
@@ -44,7 +50,15 @@ vi.mock('@ifc-lite/geometry', async (importOriginal) => {
       }
       override async *processAdaptive(...args: Parameters<InstanceType<typeof actual.GeometryProcessor>['processAdaptive']>) {
         loads.begin();
-        try { yield* super.processAdaptive(...args); } finally { loads.end(); }
+        try {
+          skip.hungJobTimeoutMs = args[1]?.hungJobTimeoutMs ?? 0;
+          for await (const event of super.processAdaptive(...args)) {
+            // The engine skips hung shapes only when recovery was requested.
+            if (skip.report && event.type === 'complete' && skip.hungJobTimeoutMs > 0) {
+              yield { ...event, skippedHungElements: skip.report };
+            } else yield event;
+          }
+        } finally { loads.end(); }
       }
     },
   };
@@ -86,6 +100,8 @@ class TestFile extends File {
 const first = new TestFile([makeHall().bytes as BlobPart], 'first.ifc');
 const second = new TestFile([hall.bytes as BlobPart], 'second.ifc');
 const empty = new TestFile([makeHall({ nothingBuilt: true }).bytes as BlobPart], 'empty.ifc');
+const refused = new TestFile([makeHall({ refusedLengthUnit: true }).bytes as BlobPart], 'refused.ifc');
+const smallRefused = new TestFile([makeHall({ refusedLengthUnit: true, small: true, posts: 2, beams: 1 }).bytes as BlobPart], 'small-refused.ifc');
 
 let workers: ReturnType<typeof installNodeWorkers>;
 let fileInput: EventTarget & { files?: File[] };
@@ -95,6 +111,8 @@ let onStatus: (text: string) => void;
 
 beforeAll(() => { workers = installNodeWorkers(); });
 beforeEach(() => {
+  skip.report = undefined;
+  skip.hungJobTimeoutMs = 0;
   fileInput = new EventTarget();
   onStatus = () => {};
   let text = '';
@@ -189,7 +207,7 @@ describe.each([
     await allLoaded();
     expect(camera()).toEqual(start);
     expect(read()).toEqual([]);
-    expect(status.textContent).toBe('empty.ifc — no drawable parts');
+    expect(status.textContent).toBe('empty.ifc — no drawable parts. An unsupported length unit can also leave nothing to show.');
 
     choose(second);
     await allLoaded();
@@ -197,5 +215,57 @@ describe.each([
     expect(camera()).toEqual(fitted);
     expect(fitted).not.toEqual(start);
     expect(fitted.every(Number.isFinite)).toBe(true);
+  }, 40_000);
+
+  it('a file whose length unit cannot be used says so, and does not call it empty', async () => {
+    await startPage(template);
+    choose(refused);
+    await vi.waitFor(() => {
+      expect(loads.running).toBe(0);
+      expect(status.textContent).toMatch(/length unit cannot be used/);
+    }, { timeout: 20_000 });
+    expect(status.textContent).not.toMatch(/no drawable parts/);
+    expect(read()).toEqual([]);
+  }, 40_000);
+
+  it('a small file that comes back with nothing names an unsupported length unit as a possible reason', async () => {
+    await startPage(template);
+    const start = camera();
+    choose(smallRefused);
+    await allLoaded();
+    expect(camera()).toEqual(start);
+    expect(read()).toEqual([]);
+    expect(status.textContent).toBe('small-refused.ifc — no drawable parts. An unsupported length unit can also leave nothing to show.');
+  }, 40_000);
+
+  it.each([
+    [1, '1 shape did not finish and was skipped'],
+    [2, '2 shapes did not finish and were skipped'],
+  ] as const)('skipped shapes stay on screen, the camera is fitted, and the message uses the right number: %s', async (count, wording) => {
+    skip.report = {
+      expressIds: [hall.ids.get('Floor')!, hall.ids.get('Beam 1')!].slice(0, count),
+      byType: [{ ifcType: 'IFCSLAB', count }],
+    };
+    await startPage(template);
+    const start = camera();
+    choose(second);
+    await allLoaded();
+    expect(skip.hungJobTimeoutMs).toBeGreaterThan(0);
+    expect(read().length).toBeGreaterThan(0);
+    expect(camera()).not.toEqual(start);
+    expect(camera().every(Number.isFinite)).toBe(true);
+    expect(status.textContent).toBe(`second.ifc — ${hall.places.size} meshes (${wording})`);
+  }, 40_000);
+
+  it('when every shape was skipped, the status says nothing is left and the camera stays', async () => {
+    skip.report = { expressIds: [1], byType: [{ ifcType: 'IFCSLAB', count: 1 }] };
+    await startPage(template);
+    const start = camera();
+    choose(empty);
+    await allLoaded();
+    expect(skip.hungJobTimeoutMs).toBeGreaterThan(0);
+    expect(camera()).toEqual(start);
+    expect(read()).toEqual([]);
+    expect(status.textContent).toBe('empty.ifc — 1 shape did not finish and was skipped; nothing left to show');
   }, 40_000);
 });

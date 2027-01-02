@@ -175,7 +175,7 @@ export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   Engine, ArcRotateCamera, HemisphericLight, DirectionalLight,
   Vector3, Color3, Color4,
 } from '@babylonjs/core';
-import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
+import { createGeometryProcessor, describeSkipped, streamModelMeshes } from './model-meshes.js';
 import { createIfcScene, meshDataToBabylon } from './ifc-to-babylon.js';
 
 const canvas = document.getElementById('viewer') as HTMLCanvasElement;
@@ -238,7 +238,8 @@ async function load(file: File, signal: AbortSignal): Promise<void> {
 
     // Stream geometry
     let count = 0;
-    for await (const meshes of streamModelMeshes(geometry, buffer, { signal })) {
+    let skipped = 0;
+    for await (const meshes of streamModelMeshes(geometry, buffer, { signal, onSkipped: (n) => { skipped = n; } })) {
       if (signal.aborted) return;
       for (const mesh of meshes) {
         meshDataToBabylon(mesh, scene);
@@ -249,7 +250,9 @@ async function load(file: File, signal: AbortSignal): Promise<void> {
 
     if (signal.aborted) return;
     if (count === 0) {
-      status.textContent = file.name + ' — no drawable parts';
+      status.textContent = skipped > 0
+        ? file.name + ' — ' + describeSkipped(skipped) + '; nothing left to show'
+        : file.name + ' — no drawable parts. An unsupported length unit can also leave nothing to show.';
       return; // nothing to fit the camera to: it stays as it is
     }
 
@@ -275,7 +278,9 @@ async function load(file: File, signal: AbortSignal): Promise<void> {
     camera.minZ = maxDim * 0.001;
     camera.maxZ = maxDim * 100;
 
-    status.textContent = file.name + ' — ' + count + ' meshes';
+    status.textContent = skipped > 0
+      ? file.name + ' — ' + count + ' meshes (' + describeSkipped(skipped) + ')'
+      : file.name + ' — ' + count + ' meshes';
   } catch (err) {
     if (signal.aborted) return;
     status.textContent = 'Error: ' + (err instanceof Error ? err.message : String(err));

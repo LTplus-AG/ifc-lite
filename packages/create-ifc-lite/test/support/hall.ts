@@ -34,6 +34,10 @@ export interface HallOptions {
   annexPosts?: number;
   /** Only rooms, openings and the like, and a type: nothing that a viewer may draw. */
   nothingBuilt?: boolean;
+  /** Length unit whose conversion factor cannot be used, so the engine refuses the scale. */
+  refusedLengthUnit?: boolean;
+  /** Leave the file under 2 MB, the size below which \`processAdaptive\` used to skip the streaming events. */
+  small?: boolean;
 }
 
 /** Away from zero, in another direction on each axis, but too near for a shift. */
@@ -45,7 +49,7 @@ const LAST_ATTRIBUTES: Record<string, number> = { IFCSPACE: 4, IFCVIRTUALELEMENT
 /** `processAdaptive()` uses its worker pool from 2 MiB. */
 const POOL_SIZE = 2.1 * 1024 * 1024;
 
-export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0, nothingBuilt = false }: HallOptions = {}): Hall {
+export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0, nothingBuilt = false, refusedLengthUnit = false, small = false }: HallOptions = {}): Hall {
   if (nothingBuilt) posts = beams = 0;
   const lines: string[] = [];
   const places = new Map<number, Box>();
@@ -63,7 +67,15 @@ export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0, n
   const zero = axes(0, 0, 0);
   const context = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${zero},$)`);
   const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
-  const units = add(`IFCUNITASSIGNMENT((${metre}))`);
+  // A conversion-based length unit whose factor overflows: the engine refuses the scale (#7678).
+  const lengthUnit = refusedLengthUnit
+    ? (() => {
+      const dims = add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)');
+      const measure = add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),${metre})`);
+      return add(`IFCCONVERSIONBASEDUNIT(${dims},.LENGTHUNIT.,'CUSTOM',${measure})`);
+    })()
+    : metre;
+  const units = add(`IFCUNITASSIGNMENT((${lengthUnit}))`);
   const project = add(`IFCPROJECT(${guid()},$,'Hall',$,$,$,$,(${context}),${units})`);
   const ground = add(`IFCLOCALPLACEMENT($,${zero})`);
   const building = add(`IFCBUILDING(${guid()},$,'Hall',$,$,${ground},$,$,.ELEMENT.,$,$,$)`);
@@ -130,11 +142,13 @@ export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0, n
   if (elements.length > 0) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},$,$,$,(${elements}),${storey})`);
 
   // Fill the file up with property records until the worker pool takes it.
-  const filler = 'x'.repeat(200);
-  let size = lines.reduce((sum, line) => sum + line.length + 1, 0);
-  while (size < POOL_SIZE) {
-    add(`IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('${filler}'),$)`);
-    size += lines[lines.length - 1].length + 1;
+  if (!small) {
+    const filler = 'x'.repeat(200);
+    let size = lines.reduce((sum, line) => sum + line.length + 1, 0);
+    while (size < POOL_SIZE) {
+      add(`IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('${filler}'),$)`);
+      size += lines[lines.length - 1].length + 1;
+    }
   }
 
   const text = [

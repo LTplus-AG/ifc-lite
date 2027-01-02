@@ -230,7 +230,7 @@ cache
   // README.md
   writeFileSync(join(targetDir, 'README.md'), `# ${projectName}
 
-IFC processing server using [IFC-Lite](https://github.com/LTplus-AG/ifc-lite).
+Docker IFC processing server using [IFC-Lite](https://github.com/LTplus-AG/ifc-lite), for production and containerized deployments (port 3001). For a local trial without Docker, use \`npx create-ifc-lite my-server --template server-native\` (\`npx @ifc-lite/server-bin\`, port 8080).
 
 ## Quick Start
 
@@ -250,7 +250,7 @@ npm run example ./your-model.ifc
 | Feature | Description |
 |---------|-------------|
 | **Content-Addressable Cache** | Same file = instant response (no reprocessing) |
-| **Parquet Format** | 15x smaller payloads than JSON |
+| **Parquet Format** | Compact binary geometry payloads |
 | **Streaming** | Progressive geometry for large files |
 | **Parallel Processing** | Multi-threaded geometry processing |
 
@@ -293,7 +293,7 @@ See \`.env.example\` for all options with documentation.
 |----------|-------------|
 | \`GET /api/v1/health\` | Health check |
 | \`POST /api/v1/parse\` | Full parse (JSON response) |
-| \`POST /api/v1/parse/parquet\` | Full parse (Parquet, 15x smaller) |
+| \`POST /api/v1/parse/parquet\` | Full parse (Parquet) |
 | \`POST /api/v1/parse/parquet-stream\` | Streaming parse (SSE + Parquet) |
 | \`GET /api/v1/cache/check/:hash\` | Check if file is cached |
 

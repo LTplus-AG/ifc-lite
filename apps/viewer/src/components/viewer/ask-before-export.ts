@@ -43,7 +43,7 @@ const VIEWER_WRONG: ReadonlyMap<string, Wrong> = new Map<string, Wrong>([
   ['exportDialog.ifcxGeoref.factors', 'sizes'],
   ['exportDialog.ifcxGeoref.recordEdits', 'sizes'],
   ['notices.export.serverLengthUnitNote', 'values'],
-  ['cityJsonExport.localNotice', 'sizes'],
+  ['exportWarning.cityJson.localFallback', 'sizes'],
 ]);
 
 /** One file of the export. `models`: the id of its model, or for a merge the ids by the names the warnings give the models. */
@@ -113,6 +113,15 @@ function canUndo(warning: ExportWarning, models: FileToExport['models']): boolea
   });
 }
 
+/** Ensure the lazy export-warnings English catalogue is loaded before reading `exportWarning.*` keys. */
+export async function loadExportWarningsEnglish(): Promise<void> {
+  if (!englishMessage('exportWarning.ask.sizesTitle') || !englishMessage('exportWarning.ask.valuesTitle')
+    || !englishMessage('exportWarning.ask.intro') || !englishMessage('exportWarning.cityJson.localFallback')) {
+    const { exportWarningsEn } = await import('@/i18n/catalogues/export-warnings.en');
+    registerEnglish(exportWarningsEn);
+  }
+}
+
 /**
  * Ask once for all `files`. `null`: the user cancelled. Otherwise the warnings of each file that were not in the
  * question, for the message after the download. An export without such a warning is not asked about. `georef` is taken
@@ -128,13 +137,7 @@ export async function askBeforeExport(
     .filter(({ wrong }) => scope === 'all' || wrong !== 'values'));
   const asked = judged.flat().filter(({ wrong }) => wrong !== null);
   if (asked.length > 0) {
-    // Load the lazy export-warnings English catalogue before resolving `exportWarning.ask.*`
-    // and `exportWarning.ofModel`, so callers bypassing STEP warning formatting (IFCX,
-    // CityJSON local fallback) never display raw keys on a fresh English session.
-    if (!englishMessage('exportWarning.ask.sizesTitle') || !englishMessage('exportWarning.ask.valuesTitle') || !englishMessage('exportWarning.ask.intro')) {
-      const { exportWarningsEn } = await import('@/i18n/catalogues/export-warnings.en');
-      registerEnglish(exportWarningsEn);
-    }
+    await loadExportWarningsEnglish();
     if (!await confirmDialog({
       title: t(asked.some(({ wrong }) => wrong === 'sizes') ? 'exportWarning.ask.sizesTitle' : 'exportWarning.ask.valuesTitle'),
       description: t('exportWarning.ask.intro'),

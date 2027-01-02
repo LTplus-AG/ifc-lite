@@ -186,4 +186,5 @@ export const exportWarningsDe = {
   'exportWarning.ask.valuesTitle': 'Mit falschen Werten exportieren?',
   'exportWarning.ask.intro': 'In der exportierten Datei:',
   'exportWarning.ask.undo': 'Um die richtigen Größen zu behalten: abbrechen und das Löschen rückgängig machen.',
+  'exportWarning.cityJson.localFallback': 'Die Georeferenzierung des Modells konnte in CityJSON nicht übernommen werden. Statt Kartenkoordinaten werden lokale Koordinaten geschrieben.',
 } as const;

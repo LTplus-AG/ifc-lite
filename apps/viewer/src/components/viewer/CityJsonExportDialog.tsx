@@ -20,7 +20,7 @@ import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
 import { shownWarning } from '@/lib/export/shown-warning';
 import { refusal } from '@/lib/refusal';
 import { cityJsonEngine, cityJsonFilename, produceNativeCityJson, type CityJsonEngine } from '@/lib/export/native-cityjson';
-import { askBeforeExport } from './ask-before-export';
+import { askBeforeExport, loadExportWarningsEnglish } from './ask-before-export';
 import { hasGeorefEdits, isStepSourceModel, writesSessionGeoref } from './step-export-source';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
 import { ExportTriggerButton, useSelectedExportModel } from './export-dialog-controls';
@@ -65,7 +65,8 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
       const sourceGeoreferenced = expectedGeoref ? expectedGeoref.hasGeoreference : result.sourceHasGeoref;
       if (sourceGeoreferenced && result.referenceSystem === null
         && !warnings.some((w) => typeof w !== 'string' && /^exportWarning\.sessionLeftOut/.test(w.message?.labelKey ?? ''))) {
-        warnings.push(refusal('cityJsonExport.localNotice'));
+        await loadExportWarningsEnglish();
+        warnings.push(refusal('exportWarning.cityJson.localFallback'));
       }
       const remaining = await askBeforeExport(
         [{ name: model.name, models: model.id, warnings }],

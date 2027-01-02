@@ -249,7 +249,7 @@ describe('which warnings are asked about', () => {
     assert.equal(askedCount, 1);
     assert.deepEqual(sized, [[]]);
     assert.equal(await asks(refusal('exportDialog.ifcxGeoref.notCarried')), false);
-    for (const key of ['exportDialog.ifcxGeoref.epsgCode', 'exportDialog.ifcxGeoref.factors', 'notices.export.serverLengthUnitNote', 'cityJsonExport.localNotice'] as const) {
+    for (const key of ['exportDialog.ifcxGeoref.epsgCode', 'exportDialog.ifcxGeoref.factors', 'notices.export.serverLengthUnitNote', 'exportWarning.cityJson.localFallback'] as const) {
       assert.equal(await asks(refusal(key)), true, key);
     }
   });

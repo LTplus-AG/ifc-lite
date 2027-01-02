@@ -699,7 +699,7 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     const badCases: Array<[string, string | Array<string | number | boolean | null | string[]>, RegExp]> = [
       ['NullItem', [1, null], /#20.*Pset_OnlyBad.*NullItem.*empty member \(null\)/],
       ['SparseGap', sparse, /#20.*Pset_OnlyBad.*SparseGap.*missing member \(sparse gap\)/],
-      ['Nested', [['a,b'], ['a', 'b']], /#20.*Pset_OnlyBad.*Nested.*nested list/],
+      ['NestedItems', [['a,b'], ['a', 'b']], /#20.*Pset_OnlyBad.*NestedItems.*nested list/],
       ['NestedLong', [['😀'.repeat(256)]], /#20.*Pset_OnlyBad.*NestedLong.*nested list/],
       ['ScalarText', 'a, b', /#20.*Pset_OnlyBad.*ScalarText.*non-list string/],
     ];

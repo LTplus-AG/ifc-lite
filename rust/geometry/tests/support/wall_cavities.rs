@@ -618,6 +618,35 @@ pub fn window_behind_a_sloping_face() -> Case {
     Case::new("IFCWALL", wall, &[window, hole], left).lines(&[[window[0], [0.0, 0.5], window[2]], hole], &[], 3.0, |x| [0.0, 0.38 + 0.02 * x])
 }
 
+/// A cavity 16 to 31 mm behind a face that slopes by 1 in 64, and a hole through
+/// both faces beside it. The cavity starts level with the near end of that face,
+/// a metre away from it along the wall. The wall comes three times, with each
+/// corner of its triangles listed first. That must not change the cut.
+pub fn a_cavity_behind_a_sloping_face_whichever_corner_is_first() -> Vec<Case> {
+    let cavity = [[1.0, 2.0], [0.0, 0.1875], [1.0, 2.0]];
+    let hole = [[1.75, 2.25], [-0.125, 0.375], [1.25, 1.75]];
+    let points = "(0.,0.,0.),(4.,-0.0625,0.),(4.,-0.0625,3.),(0.,0.,3.),\
+                  (0.,0.25,0.),(4.,0.25,0.),(4.,0.25,3.),(0.,0.25,3.)";
+    let triangles = [
+        [1, 2, 3], [1, 3, 4], [5, 8, 7], [5, 7, 6], [1, 5, 6], [1, 6, 2],
+        [4, 3, 7], [4, 7, 8], [1, 4, 8], [1, 8, 5], [2, 6, 7], [2, 7, 3],
+    ];
+    let case = |first: usize| {
+        let corners = triangles.map(|t| format!("({},{},{})", t[first], t[(first + 1) % 3], t[(first + 2) % 3]));
+        let wall = format!(
+            "#103=IFCCARTESIANPOINTLIST3D(({points}));\n\
+             #105=IFCTRIANGULATEDFACESET(#103,$,.T.,({}),$);\n\
+             #106=IFCSHAPEREPRESENTATION(#6,'Body','Tessellation',(#105));\n\
+             #107=IFCPRODUCTDEFINITIONSHAPE($,$,(#106));\n",
+            corners.join(","),
+        );
+        // The hole is 0.28125 m deep in its middle, and shares 0.1875 m with the cavity.
+        let left = 4.0 * 0.28125 * 3.0 - 0.1875 - 0.5 * 0.5 * 0.28125 + 0.25 * 0.5 * 0.1875;
+        Case::new("IFCWALL", wall, &[cavity, hole], left).lines(&[cavity, hole], &[], 3.0, |x| [-x / 64.0, 0.25])
+    };
+    (0..3).map(case).collect()
+}
+
 /// A wall 0.3 m thick with a recess 1 m wide around `x = 1.2` that is open at the
 /// near face, and a hole of that size around `x = 2.15`, each turned in plan. The
 /// wall is cut in the frame of the recess, and its bounds reach past the recess
@@ -1036,6 +1065,7 @@ macro_rules! test_each_cavity {
             a_window_in_parts_whose_merging_a_cavity_could_change,
             a_slot_close_beside_a_cavity,
             a_cavity_as_wide_as_a_window_past_the_top_in_every_order,
+            a_cavity_behind_a_sloping_face_whichever_corner_is_first,
         }
     };
 }
@@ -1053,7 +1083,8 @@ macro_rules! tests_of {
 }
 pub(crate) use tests_of;
 
-/// The order of the openings in the file does not matter, nor do their ids.
+/// The order of the openings in the file does not matter, nor do their ids or the
+/// corner a triangle of the wall starts with.
 macro_rules! tests_in_every_order {
     ($check:path, $($cases:ident,)*) => {
         mod in_every_order {

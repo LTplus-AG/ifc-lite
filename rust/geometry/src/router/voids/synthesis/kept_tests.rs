@@ -260,6 +260,31 @@ fn a_cavity_is_never_joined_while_cover_is_left() {
     assert!(covered > 0 && joined > 0, "{covered} with cover, {joined} joined");
 }
 
+/// Neither end of a kept opening is moved, whichever corner the triangles of the
+/// wall list first. The front of this wall slopes by 1 in 64, and 1 m beside the
+/// opening it is level with its end. An opening that isn't kept is pulled back
+/// by 1 mm for that, if the corner listed first lies there.
+#[test]
+fn both_ends_of_a_kept_opening_stay_where_they_are_drawn() {
+    let mut host = GeometryRouter::make_box_mesh(Point3::origin(), Point3::new(4.0, 0.25, 3.0));
+    for p in host.positions.chunks_exact_mut(3).filter(|p| p[0] == 4.0 && p[1] == 0.0) {
+        p[1] = -0.0625;
+    }
+    let cavity = opening(0.0, 0.1875);
+    let hole = boxed([1.75, 2.25], [-0.125, 0.375], [1.25, 1.75]);
+    let drawn = GeometryRouter::make_box_mesh(cavity.0, cavity.1);
+    for first in 0..3 {
+        assert_eq!(count(&host, vec![cutter(cavity), cutter(hole)]), 1, "corner {first}");
+        for along in [Vector3::y(), -Vector3::y()] {
+            let cut = GeometryRouter::extend_or_keep_opening_mesh(&drawn, &host, along, true);
+            assert_eq!(cut.positions, drawn.positions, "corner {first}, along {along:?}");
+        }
+        for triangle in host.indices.chunks_exact_mut(3) {
+            triangle.rotate_left(1);
+        }
+    }
+}
+
 /// The opening itself carries the answer through every change of frame and into
 /// what a cut leaves over. None of them asks the wall again.
 #[test]

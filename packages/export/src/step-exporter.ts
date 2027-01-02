@@ -101,8 +101,9 @@ export class StepExporter {
 
   /**
    * Export to STEP format. Uses the file's own schema version when `schema` is omitted
-   * (throwing naming `schema` if unknown or unwritable); calls `onWarnings` once when
-   * warnings occur. Sandbox scripts and remote backends cannot pass callbacks.
+   * (throwing naming `schema` if unknown or unwritable); delivers warnings once to
+   * `onWarnings`, or logs one `console.warn` summary when `onWarnings` is omitted.
+   * Sandbox scripts and remote backends cannot pass callbacks.
    */
   export(options?: Omit<StepExportOptions, 'schema'> & { schema?: StepTargetIdentifier }): StepExportResult;
   export(options: StepExportOptions): StepExportResult;

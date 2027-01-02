@@ -81,7 +81,7 @@ async function prepareAssignments(options: PrepareAssignmentsOptions) {
       const { StepExporter } = await import('@/lib/export/step-export-runtime');
       validate();
       const exported = await new StepExporter(model.ifcDataStore, shadow).exportAsync({ schema: snapshot.schema,
-        applyMutations: true, includeGeometry: true, visibleOnly: false, onProgress: validate });
+        applyMutations: true, includeGeometry: true, visibleOnly: false, onProgress: validate, onWarnings: () => {} });
       validate();
       const bytes = typeof exported.content === 'string' ? new TextEncoder().encode(exported.content) : exported.content;
       if (bytes.byteLength > 128 * 1024 * 1024) throw new Error('A staged appearance model exceeds the 128 MiB planner limit.');

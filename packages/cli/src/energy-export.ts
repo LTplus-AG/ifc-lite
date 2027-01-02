@@ -25,7 +25,7 @@ async function withEffectiveBytes<T>(
   // source bytes when there are no records to use.
   if (mutationView?.hasPendingChanges() && store.source.byteLength > 0) {
     const schema = store.schemaVersion ?? 'IFC4';
-    const baked = new StepExporter(store, mutationView).export({ schema });
+    const baked = new StepExporter(store, mutationView).export({ schema, onWarnings: () => {} });
     for (const warning of baked.stats.warnings ?? []) logger.warn(warning);
     return consume(baked.content);
   }

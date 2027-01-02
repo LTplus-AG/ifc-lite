@@ -70,11 +70,19 @@ END-ISO-10303-21;
   const [model] = bim.model.list();
   bim.store.removeEntity({ modelId: model.id, expressId: 8 });
 
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const calls: Array<[readonly string[], readonly ExportWarningDetail[]]> = [];
   bim.export.ifc(undefined, { onWarnings: (warnings, details) => { calls.push([warnings, details]); } });
   expect(calls).toHaveLength(1);
   expect(calls[0][1]).toHaveLength(calls[0][0].length);
   expect(calls[0][1]).toEqual([expect.objectContaining({ code: 'relationshipWithheld', routine: true })]);
+  expect(warn).not.toHaveBeenCalled();
+
+  // Without onWarnings, HeadlessBackend logs via [bim.export.ifc] only (no duplicate [StepExporter] print).
+  bim.export.ifc();
+  expect(warn.mock.calls.flat().map(String).some((line) => line.includes('[StepExporter]'))).toBe(false);
+  expect(warn.mock.calls.flat().map(String).filter((line) => line.includes('[bim.export.ifc]'))).toHaveLength(1);
+  warn.mockRestore();
 
   // Existing one-argument callbacks keep working.
   const oneArg: string[] = [];

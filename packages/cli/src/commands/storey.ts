@@ -140,7 +140,7 @@ export async function storeyCommand(args: string[]): Promise<void> {
   const save = async (summary: Record<string, unknown>) => {
     if (!out) refuse('--out <file.ifc> is required (or use --dry-run)');
     const schema = (store.schemaVersion ?? 'IFC4') as Schema;
-    const exported = new StepExporter(store, backend.getMutationView() ?? undefined).export({ schema, applyMutations: true });
+    const exported = new StepExporter(store, backend.getMutationView() ?? undefined).export({ schema, applyMutations: true, onWarnings: () => {} });
     const { warnings } = exported.stats;
     await writeFile(out!, exported.content);
     if (json) printJson({ ...summary, output: out, storeys: rows() });

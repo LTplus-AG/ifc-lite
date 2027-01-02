@@ -36,7 +36,7 @@ function editedSource(store: IfcDataStore, view: MutablePropertyView | null) {
 }
 
 function options(store: IfcDataStore) {
-  return { schema: store.schemaVersion, applyMutations: true, includeGeometry: true, includeQuantities: true };
+  return { schema: store.schemaVersion, applyMutations: true, includeGeometry: true, includeQuantities: true, onWarnings: () => {} };
 }
 
 function exported({ content, stats }: StepExportResult, onWarning?: (message: string) => void): Uint8Array {

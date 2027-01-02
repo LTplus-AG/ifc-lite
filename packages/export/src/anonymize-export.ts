@@ -306,6 +306,7 @@ export function exportAnonymizedSubset(
     ...((options.scrubOwnerHistory ?? true) ? { originatingSystem: '' } : {}),
     timeStamp: options.timeStamp,
     guidRandom: options.guidRandom,
+    onWarnings: () => {},
   });
 
   const includedRootEntityCount = [...finalIncludedIds]

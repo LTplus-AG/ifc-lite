@@ -154,7 +154,7 @@ export async function exportSectionedStep(content: Uint8Array, options: SectionE
   pruneReplacedSubgraphs(store, editor, oldReps, false, report);
   pruneUnusedTypeMaps(store, view, editor, entity, new Set(oldReps.keys()));
   const result = new StepExporter(store, view).export({
-    schema: store.schemaVersion ?? 'IFC4', applyMutations: true, visibleOnly: true, hiddenEntityIds: new Set(plan.outside),
+    schema: store.schemaVersion ?? 'IFC4', applyMutations: true, visibleOnly: true, hiddenEntityIds: new Set(plan.outside), onWarnings: () => {},
   });
   return { content: result.content, trimmed: plan.replacements.map(element => element.expressId), outside: plan.outside };
 }

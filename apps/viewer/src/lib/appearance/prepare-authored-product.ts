@@ -42,7 +42,7 @@ export async function prepareAuthoredProduct(modelId: string, signal?: AbortSign
   validate();
   const serialized = prepareAppearanceSerialization(modelId, model.ifcDataStore, view);
   const exported = await new StepExporter(model.ifcDataStore, serialized.view).exportAsync({
-    schema, applyMutations: true, includeGeometry: true, visibleOnly: false, onProgress: validate,
+    schema, applyMutations: true, includeGeometry: true, visibleOnly: false, onProgress: validate, onWarnings: () => {},
   });
   validate();
   const bytes = typeof exported.content === 'string' ? new TextEncoder().encode(exported.content) : exported.content;

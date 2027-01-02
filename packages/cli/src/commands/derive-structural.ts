@@ -93,7 +93,7 @@ export async function deriveStructuralCommand(args: string[]): Promise<void> {
       fatal(error instanceof Error ? error.message : String(error));
     }
     const schema = (store.schemaVersion ?? 'IFC4') as 'IFC2X3' | 'IFC4' | 'IFC4X3';
-    const exported = new StepExporter(store, backend.getMutationView() ?? undefined).export({ schema, applyMutations: true });
+    const exported = new StepExporter(store, backend.getMutationView() ?? undefined).export({ schema, applyMutations: true, onWarnings: () => {} });
     warnings = exported.stats.warnings;
     await writeOutput(exported.content, out);
   }

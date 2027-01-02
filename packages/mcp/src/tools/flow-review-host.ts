@@ -27,7 +27,7 @@ const refusal = (message: string) => new ToolExecutionError({ code: ToolErrorCod
 /** Hash the native effective export with a fixed timestamp, including all overlay-created attributes. */
 function modelDigest(model: LoadedModel): string {
   const exporter = new StepExporter(model.store, model.backend.getMutationView() ?? undefined);
-  const bytes = exporter.export({ schema: model.store.schemaVersion ?? 'IFC4', timeStamp: '1970-01-01T00:00:00' }).content;
+  const bytes = exporter.export({ schema: model.store.schemaVersion ?? 'IFC4', timeStamp: '1970-01-01T00:00:00', onWarnings: () => {} }).content;
   return createHash('sha256').update(bytes).digest('hex');
 }
 

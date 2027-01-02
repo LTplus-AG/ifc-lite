@@ -167,6 +167,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       hiddenEntityIds,
       isolatedEntityIds,
       georefMutations,
+      onWarnings: () => {},
     };
 
     // Splice any in-memory schedule (parsed-and-cached, or generated

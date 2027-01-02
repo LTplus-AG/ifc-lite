@@ -135,6 +135,7 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
             applyMutations: true,
             deltaOnly: false,
             application: 'ifc-lite',
+            onWarnings: () => {},
           }).content,
         );
       } else {

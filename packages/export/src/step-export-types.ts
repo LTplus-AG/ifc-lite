@@ -128,7 +128,9 @@ export interface StepExportOptions extends StepCoordinateNormalizationOptions, S
   onProgress?: (progress: StepExportProgress) => void;
   /**
    * Called once when export finishes with warnings, receiving the English lines
-   * and one `ExportWarningDetail` per line (`routine: true` on harmless clean-up).
+   * and structured `ExportWarningDetail` entries (`routine: true` on harmless
+   * clean-up). Suppresses the default `console.warn` summary; when omitted and
+   * warnings occur, `StepExporter` logs one `console.warn` summary instead.
    * Not called when there are no warnings; thrown errors propagate. Not
    * available in sandbox scripts or over the remote SDK backend.
    */

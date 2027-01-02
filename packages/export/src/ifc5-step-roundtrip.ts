@@ -163,7 +163,7 @@ export function attachStepRoundtrip(
   const original = scanStepForIfcx(decoded.text);
   let scanned = original;
   if (hasPendingEdits) {
-    const options = { schema: sourceSchema, preserveSource: true, georefMutations };
+    const options = { schema: sourceSchema, preserveSource: true, georefMutations, onWarnings: () => {} };
     const baked = decoded.encoding === 'latin1'
       ? trySourceSave(dataStore, mutationView, options)
       : new StepExporter(dataStore, mutationView ?? undefined).export(options);

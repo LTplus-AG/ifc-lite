@@ -152,7 +152,7 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
   if (!dryRun && out && res.totalEmitted > 0) {
     const schema = (store.schemaVersion ?? 'IFC4') as Schema;
     const exporter = new StepExporter(store, view);
-    const exported = exporter.export({ schema, applyMutations: true });
+    const exported = exporter.export({ schema, applyMutations: true, onWarnings: () => {} });
     warnings = exported.stats.warnings;
     await writeFile(out, exported.content);
   }

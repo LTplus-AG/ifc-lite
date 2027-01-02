@@ -69,7 +69,7 @@ export async function prepareAppearanceSnapshot(
   const serialized = prepareAppearanceSerialization(modelId, dataStore, view);
   const exported = await new StepExporter(dataStore, serialized.view).exportAsync({
     schema, applyMutations: true, includeGeometry: true, visibleOnly: false,
-    onProgress: () => checkAbort(signal),
+    onProgress: () => checkAbort(signal), onWarnings: () => {},
   });
   checkAbort(signal); validate();
   const bytes = typeof exported.content === 'string' ? new TextEncoder().encode(exported.content) : exported.content;

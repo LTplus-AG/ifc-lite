@@ -301,6 +301,7 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
   const result = new StepExporter(store).export({
     schema: resolvedTarget.normalized,
     preserveSource: true,
+    onWarnings: () => {},
   });
   const content = result.content;
   const warnings = [...extraWarnings, ...result.stats.warnings];

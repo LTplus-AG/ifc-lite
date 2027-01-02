@@ -193,7 +193,6 @@ export function* generatePropertyAndQuantitySetEntities(
     pass.warningDetails.push(detail);
     warnAboutElements(pass, recordIds, message);
     pass.unitWarnings.push(message);
-    console.warn(`[StepExporter] ${message}`);
   }
 
   // Point every affected type object's HasPropertySets at the psets this

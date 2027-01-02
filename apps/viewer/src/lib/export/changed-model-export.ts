@@ -63,6 +63,7 @@ export async function exportChangedModelToStep(
     preserveSource,
     description: invocation.description,
     application: 'ifc-lite',
+    onWarnings: () => {},
   }).catch((error: unknown) => { throw exportRefusalError(error); });
 
   let exported: ExportResultLike = { content: result.content };

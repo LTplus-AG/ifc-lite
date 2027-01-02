@@ -50,6 +50,7 @@ export async function exportModelStep(input: {
     preserveSource,
     hiddenEntityIds: portable ? portable.toSourceIds(options.hiddenEntityIds) ?? undefined : options.hiddenEntityIds,
     isolatedEntityIds: portable ? portable.toSourceIds(options.isolatedEntityIds) : options.isolatedEntityIds,
+    onWarnings: options.onWarnings ?? (() => {}),
   }).catch((error: unknown) => { throw exportRefusalError(error); });
   // Crop first: its visible-only closure keeps only what products and relationships
   // reference, so a schedule spliced earlier would lose its unattached tasks.

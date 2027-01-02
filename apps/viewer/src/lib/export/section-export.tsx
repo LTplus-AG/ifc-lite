@@ -80,6 +80,7 @@ export async function sectionMergeInputs(
       schema, visibleOnly: true, hiddenEntityIds: visibility.hidden.get(input.id), isolatedEntityIds: visibility.isolated.get(input.id),
       georefMutations,
       freshEditedSetGlobalIds: inputs.length > 1, // merged next, as bakeMutatedModels does (#12616, #12648)
+      onWarnings: () => {},
     });
     // As the merge bake does: an edit the exporter refuses (IFC2X3, a partial position) is left out and named.
     const source = await crop(input.georefMutations).catch((error: unknown) => {

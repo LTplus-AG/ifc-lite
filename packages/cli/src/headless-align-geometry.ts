@@ -9,7 +9,7 @@ import { planBoxOf, storeyPlanFrame, roomFramePlanOffsets, roomFrameToModelWorld
 
 /** Prepare actual current-overlay meshes, including cuts and placements. */
 export const provideCliAlignGeometry: AlignGeometryProvider = async (model, storeyId, ids) => {
-  const bytes = new StepExporter(model.store, model.mutationView).export({ schema: model.store.schemaVersion ?? 'IFC4', applyMutations: true }).content;
+  const bytes = new StepExporter(model.store, model.mutationView).export({ schema: model.store.schemaVersion ?? 'IFC4', applyMutations: true, onWarnings: () => {} }).content;
   const source = await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
   const plan = storeyPlanFrame(source, storeyId);
   if (!plan) throw new Error('Align storey placement is not a supported upright plane');

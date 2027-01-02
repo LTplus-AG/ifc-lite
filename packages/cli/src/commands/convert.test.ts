@@ -631,5 +631,30 @@ END-ISO`));
       expect(stderrBuf).toMatch(/Cannot convert .*IfcProject/);
       expect(await readFile(out, 'utf8')).toBe('previous export');
     });
+
+    it('reports STEP export warnings once without duplicating them via StepExporter console.warn', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const { dir, src } = await makeInput();
+        await writeFile(src, MODEL.replace('ENDSEC;\nEND-ISO', "#90=IFCSCHEDULETIMECONTROL('0000000000000000000TC1',$,$,$,$,$,$,$,$,$,$,$,$,345600.,$,$,$,$,.F.,$,$,$,$);\nENDSEC;\nEND-ISO"));
+        const outJson = join(dir, 'out-json.ifc');
+        captureStdout(); captureStderr();
+        await convertCommand([src, '--schema', 'IFC4', '--out', outJson, '--json']);
+        const parsed = JSON.parse(stdoutBuf);
+        expect(parsed.warnings).toEqual([
+          expect.stringContaining('IfcScheduleTimeControl'),
+        ]);
+        expect(warn).not.toHaveBeenCalled();
+
+        const outText = join(dir, 'out-text.ifc');
+        captureStdout(); captureStderr();
+        await convertCommand([src, '--schema', 'IFC4', '--out', outText]);
+        expect(stdoutBuf).toBe('');
+        expect(stderrBuf.match(/IfcScheduleTimeControl/g)?.length).toBe(1);
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 });

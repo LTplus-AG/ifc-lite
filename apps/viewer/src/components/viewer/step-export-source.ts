@@ -84,6 +84,7 @@ export async function resolveStepExportSource(
     return new StepExporter(store, view ?? undefined).export({
       schema: store.schemaVersion,
       ...(georef ? { georefMutations: georef } : {}),
+      onWarnings: () => {},
     });
   };
   // Georeferencing edits live outside the mutation view, so they regenerate on their own. The exporter

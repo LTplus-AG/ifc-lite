@@ -282,12 +282,11 @@ export function addWarning<C extends ExportWarningCode>(sink: WarningDetailSink,
   sink.warningDetails.push(detail);
 }
 
-/** Adds the warning to the pass and to the console. */
+/** Adds the warning to the pass (`notifyStepWarnings` handles console output once at export end). */
 export function reportWarning<C extends ExportWarningCode>(sink: WarningDetailSink, code: C, ...args: ParamsOf<C>): void {
   const detail = warningDetail(code, ...args);
   sink.warnings.push(detail.message);
   sink.warningDetails.push(detail);
-  console.warn(`[StepExporter] ${detail.message}`);
 }
 
 /** Which refusal an error of {@link georefRefusal} is. Kept beside the error: callers get a plain `Error`, as before #14777. */

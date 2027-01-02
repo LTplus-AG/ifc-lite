@@ -220,6 +220,7 @@ export async function prepareShareSeed(
         applyMutations: true,
         visibleOnly: false,
         application: 'ifc-lite',
+        onWarnings: () => {},
       });
       const bytes = result.content.slice();
       const liveStore = item.store;

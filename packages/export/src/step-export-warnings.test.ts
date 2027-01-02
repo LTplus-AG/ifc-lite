@@ -750,3 +750,132 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
     }
   });
 });
+
+describe('step3/print-export-warnings: default console.warn summary when onWarnings is omitted', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('prints once via console.warn on export, exportAsync, and exportSnapshotAsync when onWarnings is omitted, stays silent with onWarnings or no warnings, and keeps bytes identical', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store } = await parseStore([
+      `#20=IFCWALL('${guid('wall')}',$,'W1',$,$,$,$,$,.STANDARD.);`,
+      "#30=IFCQUANTITYNUMBER('Ratio',$,$,0.5,$);",
+      `#31=IFCELEMENTQUANTITY('${guid('qto')}',$,'Qto_A',$,$,(#30));`,
+      `#32=IFCRELDEFINESBYPROPERTIES('${guid('rel')}',$,$,$,(#20),#31);`,
+    ], 'IFC4X3_ADD2');
+
+    // Clean saves print nothing.
+    new StepExporter(store).export({ timeStamp: TIME });
+    await new StepExporter(store).exportAsync({ timeStamp: TIME });
+    await new StepExporter(store).exportSnapshotAsync({ schema: 'IFC4X3', timeStamp: TIME });
+    expect(warn).not.toHaveBeenCalled();
+
+    // Lossy saves without onWarnings print exactly ONE console.warn per save, with every warning text and `onWarnings` hint.
+    for (const run of [
+      () => new StepExporter(store).export({ schema: 'IFC4', timeStamp: TIME }),
+      () => new StepExporter(store).exportAsync({ schema: 'IFC4', timeStamp: TIME }),
+      () => new StepExporter(store).exportSnapshotAsync({ schema: 'IFC4', timeStamp: TIME }),
+    ]) {
+      warn.mockClear();
+      const res = await run();
+      expect(dec(res.content)).toBe(EXPECTED_DOWNGRADED_IFC4);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const printed = String(warn.mock.calls[0][0]);
+      expect(printed).toContain('onWarnings');
+      for (const line of res.stats.warnings) expect(printed).toContain(line);
+    }
+
+    // With onWarnings: nothing printed (including for unit warnings that previously logged mid-export).
+    warn.mockClear();
+    const { store: unitStore, view: unitView } = await parseStore([
+      `#20=IFCWALL('${guid('wallu')}',$,'W1',$,$,$,$,$,.STANDARD.);`,
+    ]);
+    unitView.setProperty(20, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    const seen: string[] = [];
+    const withCb = new StepExporter(unitStore, unitView).export({
+      schema: 'IFC4',
+      timeStamp: TIME,
+      onWarnings: (warnings) => { seen.push(...warnings); },
+    });
+    expect(seen).toEqual(withCb.stats.warnings);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(warn).not.toHaveBeenCalled();
+
+    // Same file without onWarnings prints once and writes identical bytes.
+    const withoutCb = new StepExporter(unitStore, unitView).export({ schema: 'IFC4', timeStamp: TIME });
+    expect(withoutCb.content).toEqual(withCb.content);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('"furlong"');
+  });
+
+  it('prints routine-only warnings too, marking harmless ones, and caps printed output at 20 lines with a pointer to the full list', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store: routineStore, view: routineView } = await parseStore([
+      `#20=IFCBUILDINGSTOREY('${guid('stR')}',$,'L1',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#21=IFCRELAGGREGATES('${guid('agR')}',$,$,$,#1,(#20));`,
+      '#22=IFCPOLYLINE((#10,#11));',
+      `#25=IFCWALL('${guid('waR')}',$,'W1',$,$,$,$,$,.STANDARD.);`,
+      `#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('coR')}',$,$,$,(#25),#20);`,
+      "#27=IFCPRESENTATIONLAYERASSIGNMENT('Walls',$,(#22),$);",
+    ]);
+    routineView.deleteEntity(25);
+    routineView.deleteEntity(22);
+
+    const routineOut = new StepExporter(routineStore, routineView).export();
+    expect(routineOut.stats.warnings).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const routineText = String(warn.mock.calls[0][0]);
+    expect(routineText).toContain('routine');
+    expect(routineText).toContain('harmless');
+    expect(routineText).toContain('onWarnings');
+    for (const line of routineOut.stats.warnings) expect(routineText).toContain(line);
+
+    // More than 20 warnings: prints first 20 in full, then count of the rest and where the full list lives.
+    warn.mockClear();
+    const { store: manyStore, view: manyView } = await parseStore([
+      `#20=IFCWALL('${guid('waMany')}',$,'W1',$,$,$,$,$,.STANDARD.);`,
+    ]);
+    for (let i = 1; i <= 25; i++) manyView.setAttribute(20, `MissingAttr${String(i).padStart(2, '0')}`, 'x');
+    const manyOut = new StepExporter(manyStore, manyView).export();
+    expect(manyOut.stats.warnings).toHaveLength(25);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const manyText = String(warn.mock.calls[0][0]);
+    expect(manyText).toContain('MissingAttr01');
+    expect(manyText).toContain('MissingAttr20');
+    expect(manyText).not.toContain('MissingAttr21');
+    expect(manyText).toContain('5 more');
+    expect(manyText).toContain('stats.warnings');
+  });
+
+  it('keeps MergedExporter (baked) and exportAnonymizedSubset silent on console.warn because they return stats.warnings', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store: storeA, view: viewA } = await parseStore([
+      `#20=IFCBUILDINGSTOREY('${guid('stM')}',$,'L1',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#25=IFCWALL('${guid('waM')}',$,'W1',$,$,$,$,$,.STANDARD.);`,
+      `#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('coM')}',$,$,$,(#25),#20);`,
+    ]);
+    viewA.deleteEntity(25);
+    const { store: storeB } = await parseStore([]);
+
+    const merged = await new MergedExporter([
+      { id: 'a', name: 'ModelA', dataStore: storeA, mutationView: viewA },
+      { id: 'b', name: 'ModelB', dataStore: storeB },
+    ]).exportAsync({ schema: 'IFC4' });
+    expect(merged.stats.warnings.length).toBeGreaterThan(0);
+
+    const { store: anonStore } = await parseStore([
+      '#22=IFCPOLYLINE((#10,#11));',
+      "#23=IFCSHAPEREPRESENTATION(#14,'Axis','Curve2D',(#22));",
+      '#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));',
+      `#25=IFCWALL('${guid('waAn')}',$,'Hidden',$,$,$,#24,$,.STANDARD.);`,
+      `#26=IFCWALL('${guid('waAk')}',$,'Visible',$,$,$,$,$,.STANDARD.);`,
+      "#31=IFCCOLOURRGB($,1.,0.,0.);",
+      "#30=IFCSURFACESTYLERENDERING(#31,$,$,$,$,$,$,$,.FLAT.);",
+      "#29=IFCSURFACESTYLE('Red',.BOTH.,(#30));",
+      '#27=IFCSTYLEDITEM(#22,(#29),$);',
+      "#28=IFCSTYLEDREPRESENTATION(#14,'Style','Style',(#27));",
+    ]);
+    const anon = exportAnonymizedSubset(anonStore, new Set([1, 26]));
+    expect(anon.stats.warnings.length).toBeGreaterThan(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});

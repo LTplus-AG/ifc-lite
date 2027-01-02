@@ -79,14 +79,42 @@ export function resolveStepExportSchema(
   return { explicitTarget: undefined, schema: validateInferredSchema(raw, "the model's schema version") };
 }
 
-/** Invoke `onWarnings` once when `result.stats.warnings` is non-empty; callback errors propagate. */
+const MAX_PRINTED_WARNINGS = 20;
+
+function formatStepExportWarnings(warnings: readonly string[], details: readonly ExportWarningDetail[]): string {
+  const routineByMessage = new Map<string, boolean[]>();
+  for (const detail of details) {
+    const flags = routineByMessage.get(detail.message);
+    if (flags) flags.push(detail.routine === true);
+    else routineByMessage.set(detail.message, [detail.routine === true]);
+  }
+  const seen = new Map<string, number>(), total = warnings.length, shown = Math.min(total, MAX_PRINTED_WARNINGS);
+  const lines = [`[StepExporter] Saved with ${total} warning${total === 1 ? '' : 's'} (pass \`onWarnings\` to handle them in code):`];
+  for (let i = 0; i < shown; i++) {
+    const message = warnings[i], idx = seen.get(message) ?? 0;
+    seen.set(message, idx + 1);
+    lines.push(routineByMessage.get(message)?.[idx] === true ? `  - [routine clean-up, harmless] ${message}` : `  - ${message}`);
+  }
+  if (total > MAX_PRINTED_WARNINGS) {
+    lines.push(`  ... and ${total - MAX_PRINTED_WARNINGS} more (see result.stats.warnings / result.stats.warningDetails for the full list).`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Deliver export warnings once when `result.stats.warnings` is non-empty:
+ * calls `onWarnings` if given (errors propagate, nothing printed), otherwise
+ * prints one `console.warn` summary (first 20 in full, routine clean-up marked).
+ */
 export function notifyStepWarnings(
   result: StepExportResult,
   onWarnings?: StepExportOptions['onWarnings'],
 ): StepExportResult {
-  if (result.stats.warnings.length > 0 && typeof onWarnings === 'function') {
-    onWarnings(result.stats.warnings, result.stats.warningDetails ?? []);
-  }
+  const { warnings } = result.stats;
+  if (warnings.length === 0) return result;
+  const details = result.stats.warningDetails ?? [];
+  if (typeof onWarnings === 'function') onWarnings(warnings, details);
+  else console.warn(formatStepExportWarnings(warnings, details));
   return result;
 }
 

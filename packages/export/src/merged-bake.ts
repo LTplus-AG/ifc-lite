@@ -118,6 +118,7 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
       freshEditedSetGlobalIds: models.length > 1,
       keepQuantityNumbers: true,
       countSchema: targetSchema,
+      onWarnings: () => {},
     });
     let exported: ReturnType<typeof bake> | null = null;
     if (georef) {

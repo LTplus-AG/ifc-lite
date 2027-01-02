@@ -265,6 +265,7 @@ export async function mutateCommand(rawArgs: string[]): Promise<void> {
     schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5',
     applyMutations: true,
     preserveSource: attributeMutations.length === 0,
+    onWarnings: () => {},
   });
 
   // Apply attribute mutations via STEP text post-processing

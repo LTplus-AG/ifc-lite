@@ -75,13 +75,14 @@ describe('warnings of bim.export.ifc in the viewer (#14882)', () => {
     );
   });
 
-  it('are shown and logged otherwise', async () => {
+  it('are shown and logged otherwise, without duplicating StepExporter console output', async () => {
     const warn = mock.method(console, 'warn', () => {});
 
     (await ifcExport())(undefined, {});
 
     assert.ok(getToasts().some(({ message }) => message.includes(MESSAGE)));
     assert.ok(warn.mock.calls.some(({ arguments: [text] }) => String(text).includes(MESSAGE)));
+    assert.ok(!warn.mock.calls.some(({ arguments: [text] }) => String(text).includes('[StepExporter]')));
   });
 
   it('stay on screen until dismissed, as one notice for the same export run again (#15091)', async () => {

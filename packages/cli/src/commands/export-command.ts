@@ -122,7 +122,7 @@ export async function exportCommand(rawArgs: string[], internal?: { retainedChil
     if (requestedSchema === undefined || requestedSchema.family === store.schemaVersion) {
       if (!outPath) fatal('--out is required for IFC export');
       const { StepExporter } = await import('@ifc-lite/export');
-      const result = new StepExporter(store).export({ schema: requestedIfcSchema ?? store.schemaVersion, preserveSource: true });
+      const result = new StepExporter(store).export({ schema: requestedIfcSchema ?? store.schemaVersion, preserveSource: true, onWarnings: () => {} });
       await writeFile(outPath, result.content); writeWarnings(result.stats.warnings);
       process.stderr.write(`Written to ${outPath}\n`);
       return;

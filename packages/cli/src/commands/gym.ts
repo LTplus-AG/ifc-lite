@@ -257,7 +257,7 @@ export async function gymCommand(args: string[], io: GymIO = {}): Promise<void> 
   async function materializeStore(): Promise<IfcDataStore> {
     const schema = (originalStore.schemaVersion ?? 'IFC4') as 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
     const exporter = new StepExporter(originalStore, mutationView);
-    const result = exporter.export({ schema, applyMutations: true });
+    const result = exporter.export({ schema, applyMutations: true, onWarnings: () => {} });
     return loadIfcBytes(result.content, modelId);
   }
 

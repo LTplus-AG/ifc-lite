@@ -23,6 +23,7 @@ export async function materializeEffectiveIfcStore(
     applyMutations: true,
     includeGeometry: true,
     includeQuantities: true,
+    onWarnings: () => {},
   });
   // slice() yields an exact-length ArrayBuffer-backed copy for the parser.
   return new IfcParser().parseColumnar(exported.content.slice().buffer, { disableWorkerScan: true });

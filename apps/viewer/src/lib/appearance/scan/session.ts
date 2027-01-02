@@ -114,7 +114,7 @@ export async function prepareScanSession(sourceModelId: string, selector: ScanSo
   const serialized = prepareAppearanceSerialization(targetModelId, target.ifcDataStore, view);
   const { StepExporter } = await import('@/lib/export/step-export-runtime');
   validate();
-  const exported = await new StepExporter(target.ifcDataStore, serialized.view).exportAsync({ schema, applyMutations: true, includeGeometry: true, visibleOnly: false, onProgress: validate });
+  const exported = await new StepExporter(target.ifcDataStore, serialized.view).exportAsync({ schema, applyMutations: true, includeGeometry: true, visibleOnly: false, onProgress: validate, onWarnings: () => {} });
   validate();
   const bytes = typeof exported.content === 'string' ? new TextEncoder().encode(exported.content) : exported.content;
   const targetHash = await computeFullSourceHash(bytes);

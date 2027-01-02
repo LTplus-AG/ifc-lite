@@ -261,7 +261,7 @@ export class DemeshSession {
       // IfcTriangulatedFaceSet is IFC4+. The schema conversion is a
       // line-faithful rewrite (express ids preserved), so the session's
       // element ids stay valid against the converted buffer.
-      const converted = new StepExporter(store).export({ schema: 'IFC4' });
+      const converted = new StepExporter(store).export({ schema: 'IFC4', onWarnings: () => {} });
       sourceBytes = converted.content;
       store = await new IfcParser().parseColumnar(toArrayBuffer(sourceBytes), {
         disableWorkerScan: true,

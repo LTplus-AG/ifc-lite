@@ -289,7 +289,11 @@ describe('a unit named by an edit', () => {
       `The unit "cubit" could not be written for Pset_New.C of IfcWall (#${unnamed}). The value was saved without a unit and will be read in the project's unit.`,
       `The unit "METRE" could not be written for Qto_New.Q of IfcBeam "Beam" (#${BEAM}). The value was saved without a unit and will be read in the project's unit.`,
     ]);
-    expect(warn.mock.calls.filter((call: unknown[]) => String(call[0]).includes('could not be written'))).toHaveLength(3);
+    const printed = warn.mock.calls.filter((call: unknown[]) => String(call[0]).includes('could not be written'));
+    expect(printed).toHaveLength(1);
+    expect(String(printed[0][0])).toContain('"furlong"');
+    expect(String(printed[0][0])).toContain('"cubit"');
+    expect(String(printed[0][0])).toContain('"METRE"');
   });
 
   it.each(['l/s', 'metre/s', 'foot/s', 'm in', 'bar/s'])('never writes one part of the unit %s', async unit => {

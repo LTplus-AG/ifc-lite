@@ -235,8 +235,9 @@ does not change partial/final source accessor identity or cache keys.
 snapshot when the parse completes), `trace` (a `LoadTrace` that records the
 worker and hydrate spans) and `waitForEntityIndex`. With `waitForEntityIndex`,
 the worker waits for `parser.setEntityIndex(ids, starts, lengths,
-oversizedIdCount?, malformedRecordCount?)` instead of running its own WASM scan;
-pass both counts from the geometry pre-pass so refused records stay reported.
+oversizedIdCount?, malformedRecordCount?, typeIndices?, typeStrings?)` instead
+of running its own WASM scan; pass the refusal counts (and optional pre-pass
+type index arrays) from the geometry pre-pass so refused records stay reported.
 To use a custom worker script, pass `new WorkerParser({ workerUrl })`, or
 `workerUrl` in a single call's `WorkerParserOptions` (the per-call value wins).
 `@ifc-lite/parser/browser` also exports `prepareSpareParser`,

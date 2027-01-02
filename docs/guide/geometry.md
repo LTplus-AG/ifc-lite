@@ -1158,11 +1158,13 @@ Normal loads create their own geometry and prepass workers and terminate them
 when the load ends. Idle compilation of the shared WASM module remains available
 through `prewarmSharedWasmModule()`.
 
-The experimental `prewarmMainThreadEngine`, `prewarmGeometryWorkers`,
-`releaseWarmGeometryWorkers`, `warmGeometryWorkerPoolStats` and
+The experimental `prewarmMainThreadEngine`, `warmGeometryWorkerPoolStats`,
 `GeometryWorkerPoolStats` exports, and the `ProcessParallelOptions.workerPool`
-option, have been removed. Custom hosts should let the normal loader initialize
-its engine and workers.
+option, have been removed from the root entry. Standby worker helpers
+(`prewarmGeometryWorkers`, `releaseWarmGeometryWorkers`, and
+`hasWarmGeometryWorker`) remain available from the dedicated
+`@ifc-lite/geometry/scout` subpath; custom hosts that do not need prefix
+scouting should let the normal loader initialize its engine and workers.
 
 ## Experimental retained model output
 

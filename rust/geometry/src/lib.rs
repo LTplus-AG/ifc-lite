@@ -32,19 +32,23 @@
 //! ## Quick Start
 //!
 //! ```rust,ignore
-//! use ifc_lite_geometry::{
-//!     Profile2D, extrude_profile, triangulate_polygon,
-//!     Point2, Point3, Vector3
-//! };
+//! use ifc_lite_geometry::{extrude_profile, Point2, Profile2D};
 //!
-//! // Create a rectangular profile
-//! let profile = Profile2D::rectangle(2.0, 1.0);
+//! # fn run() -> ifc_lite_geometry::Result<()> {
+//! // Create a 2 x 1 rectangular profile (counter-clockwise)
+//! let profile = Profile2D::new(vec![
+//!     Point2::new(-1.0, -0.5),
+//!     Point2::new(1.0, -0.5),
+//!     Point2::new(1.0, 0.5),
+//!     Point2::new(-1.0, 0.5),
+//! ]);
 //!
-//! // Extrude to 3D
-//! let direction = Vector3::new(0.0, 0.0, 1.0);
-//! let mesh = extrude_profile(&profile, direction, 3.0)?;
+//! // Extrude along +Z by 3.0 units
+//! let mesh = extrude_profile(&profile, 3.0, None)?;
 //!
 //! println!("Generated {} triangles", mesh.triangle_count());
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! ## Geometry Router
@@ -52,14 +56,15 @@
 //! Use the [`GeometryRouter`] to automatically dispatch entities to appropriate processors:
 //!
 //! ```rust,ignore
-//! use ifc_lite_geometry::{GeometryRouter, GeometryProcessor};
+//! use ifc_lite_core::{DecodedEntity, EntityDecoder};
+//! use ifc_lite_geometry::GeometryRouter;
 //!
+//! # fn run(decoder: &mut EntityDecoder, entity: &DecodedEntity) -> ifc_lite_geometry::Result<()> {
 //! let router = GeometryRouter::new();
-//!
-//! // Process entity
-//! if let Some(mesh) = router.process(&decoder, &entity)? {
-//!     renderer.add_mesh(mesh);
-//! }
+//! let mesh = router.process_element(entity, decoder)?;
+//! println!("Generated {} triangles", mesh.triangle_count());
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! ## Performance

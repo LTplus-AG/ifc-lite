@@ -1353,11 +1353,12 @@ describe('mixed unreadable and proven IDS failures (#16208)', () => {
     expect(perReq[1].title).toContain('Broken Wall');
   });
 
-  it('filters file-wide (expressId: null) and space-joined multi-gap reasons from failure topics', () => {
+  it('filters file-wide (expressId: null) and multiple distinct gap entries on one entity from failure topics', () => {
     const report = mixedSameEntityReport();
     report.specificationResults[0].notEvaluated = [
       { expressId: null, reason: MISSING_UNITS },
-      { expressId: 100, reason: `${UNREADABLE_FIRE} ${UNREADABLE_LOAD}` },
+      { expressId: 100, reason: UNREADABLE_FIRE },
+      { expressId: 100, reason: UNREADABLE_LOAD },
     ];
     report.specificationResults[0].entityResults[0].requirementResults.push(
       {
@@ -1378,8 +1379,55 @@ describe('mixed unreadable and proven IDS failures (#16208)', () => {
     expect(topics[1].title).toContain(MISSING_ACOUSTIC);
   });
 
-  it.each(['per-entity', 'per-requirement'] as const)(
-    'retains cardinality failure topic when the only failing entities were unreadable (%s)',
+  it.each(['per-entity', 'per-specification', 'per-requirement'] as const)(
+    'does not suppress a missing-material failure when a broken property set is named "No material assigned" (%s)',
+    topicGrouping => {
+      const gapReason = 'No material assigned refers to missing member #994.';
+      const report: IDSReportInput = {
+        title: 'Prefix Collision',
+        specificationResults: [{
+          specification: { name: 'Wall material and properties' },
+          status: 'fail',
+          applicableCount: 1,
+          passedCount: 0,
+          failedCount: 1,
+          notEvaluated: [{ expressId: 100, reason: gapReason }],
+          entityResults: [{
+            expressId: 100,
+            modelId: 'model-1',
+            entityType: 'IfcWall',
+            entityName: 'Wall A',
+            globalId: '2O2Fr$t4X7Zf8NOew3FL01',
+            passed: false,
+            requirementResults: [
+              {
+                status: 'fail',
+                facetType: 'property',
+                checkedDescription: 'No material assigned.Code must exist',
+                failureReason: gapReason,
+              },
+              {
+                status: 'fail',
+                facetType: 'material',
+                checkedDescription: 'Material must be Concrete',
+                failureReason: 'No material assigned',
+              },
+            ],
+          }],
+        }],
+      };
+      const topics = [...createBCFFromIDSReport(report, { topicGrouping }).topics.values()];
+      expect(topics).toHaveLength(2);
+      expect(topics[0].title).toContain('could not be checked');
+      expect(topics[1].topicType).toBe('Error');
+      const detail = `${topics[1].title}\n${topics[1].comments.map(c => c.comment).join('\n')}`;
+      expect(detail).toContain('No material assigned');
+      expect(detail).not.toContain('#994');
+    },
+  );
+
+  it.each(['per-entity', 'per-requirement', 'per-specification'] as const)(
+    'reports truthful cardinality diagnostics when the only failing entities were unreadable (%s)',
     topicGrouping => {
       const report: IDSReportInput = {
         title: 'Mixed Cardinality',
@@ -1415,7 +1463,79 @@ describe('mixed unreadable and proven IDS failures (#16208)', () => {
       const topics = [...createBCFFromIDSReport(report, { topicGrouping }).topics.values()];
       expect(topics).toHaveLength(2);
       expect(topics[0].title).toContain('could not be checked');
-      expect(topics[1].title).toContain('cardinality requirement not met');
+      expect(topics[1].description).toContain('Expected at least 5, found 1');
+      expect(topics[1].description).not.toContain('0 applicable');
+      if (topicGrouping !== 'per-specification') {
+        expect(topics[1].title).toContain('cardinality requirement not met');
+        expect(topics[1].description).toContain('(1 applicable entity matched).');
+      } else {
+        expect(topics[1].description).toContain('Cardinality: Expected at least 5, found 1');
+      }
     },
   );
+
+  it('keeps passing entity topics alongside cardinality and incomplete topics when includePassingEntities is true', () => {
+    const report: IDSReportInput = {
+      title: 'Cardinality With Passing Entity',
+      specificationResults: [{
+        specification: { name: 'At least five walls' },
+        status: 'fail',
+        applicableCount: 2,
+        passedCount: 1,
+        failedCount: 1,
+        notEvaluated: [{ expressId: 100, reason: UNREADABLE_FIRE }],
+        cardinalityResult: {
+          passed: false,
+          actualCount: 2,
+          minExpected: 5,
+          message: 'Expected at least 5, found 2',
+        },
+        entityResults: [
+          {
+            expressId: 100,
+            modelId: 'model-1',
+            entityType: 'IfcWall',
+            entityName: 'Unreadable Wall',
+            globalId: '2O2Fr$t4X7Zf8NOew3FL01',
+            passed: false,
+            requirementResults: [{
+              status: 'fail',
+              facetType: 'property',
+              checkedDescription: 'Pset_WallCommon.FireRating must exist',
+              failureReason: UNREADABLE_FIRE,
+            }],
+          },
+          {
+            expressId: 300,
+            modelId: 'model-1',
+            entityType: 'IfcWall',
+            entityName: 'Clean Wall',
+            globalId: '1A1Br$s3W6Ye7MPex2EK03',
+            passed: true,
+            requirementResults: [{
+              status: 'pass',
+              facetType: 'property',
+              checkedDescription: 'Pset_WallCommon.FireRating must exist',
+            }],
+          },
+        ],
+      }],
+    };
+    const withoutPassing = [...createBCFFromIDSReport(report, { topicGrouping: 'per-entity' }).topics.values()];
+    expect(withoutPassing.map(t => t.title)).toEqual([
+      'At least five walls could not be checked',
+      'At least five walls: cardinality requirement not met',
+    ]);
+    expect(withoutPassing[1].description).toContain('(2 applicable entities matched).');
+
+    const withPassing = [...createBCFFromIDSReport(report, {
+      topicGrouping: 'per-entity',
+      includePassingEntities: true,
+    }).topics.values()];
+    expect(withPassing.map(t => t.title)).toEqual([
+      'At least five walls could not be checked',
+      'At least five walls: cardinality requirement not met',
+      'IfcWall: Clean Wall',
+    ]);
+  });
 });

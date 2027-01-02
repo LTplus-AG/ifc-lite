@@ -151,6 +151,16 @@ describe('unreadable inputs survive applicability, requirements and aggregation'
     expect(reqReason).toBeDefined();
     expect(result.notEvaluated).toEqual([{ expressId: 40, reason: reqReason }]);
   });
+
+  it('emits distinct notEvaluated entries per reason on the same entity', async () => {
+    const report = await run(broken, spec('', fire + quantity('Length')));
+    const [result] = report.specificationResults;
+    const reasons = result.entityResults[0].requirementResults.map(r => r.failureReason);
+    expect(result.notEvaluated).toEqual([
+      { expressId: 40, reason: reasons[0] },
+      { expressId: 40, reason: reasons[1] },
+    ]);
+  });
 });
 
 // #16153: a reference to an unavailable value cannot prove absence or presence.

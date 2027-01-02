@@ -173,3 +173,56 @@ it('matches the reporter on mixed unreadable and proven failures across all grou
   assert.equal(estimateIdsBcfTopicCount(mixed, { topicGrouping: 'per-entity', includePassingEntities: true }), 5);
   assert.equal(estimateIdsBcfTopicCount(mixed, { topicGrouping: 'per-specification', includePassingEntities: false }), 4);
 });
+
+it('does not suppress missing-material failures or passing topics under cardinality failure (#16208)', () => {
+  const prefixCollision: IDSReportInput = {
+    title: 'Prefix Collision',
+    specificationResults: [{
+      specification: { name: 'Wall checks' },
+      status: 'fail',
+      applicableCount: 1,
+      passedCount: 0,
+      failedCount: 1,
+      notEvaluated: [{ expressId: 1, reason: 'No material assigned refers to missing member #994.' }],
+      entityResults: [{
+        expressId: 1, modelId: 'A', entityType: 'IfcWall', entityName: 'Wall 1', globalId: 'guid-A-1',
+        passed: false,
+        requirementResults: [
+          { status: 'fail', facetType: 'property', checkedDescription: 'Code', failureReason: 'No material assigned refers to missing member #994.' },
+          { status: 'fail', facetType: 'material', checkedDescription: 'Material', failureReason: 'No material assigned' },
+        ],
+      }],
+    }],
+  };
+  for (const topicGrouping of GROUPINGS) {
+    assert.equal(estimateIdsBcfTopicCount(prefixCollision, { topicGrouping, includePassingEntities: false }), 2);
+    assert.equal(reporterTopicCount(prefixCollision, topicGrouping, false), 2);
+  }
+
+  const cardinalityWithPassing: IDSReportInput = {
+    title: 'Cardinality With Passing',
+    specificationResults: [{
+      specification: { name: 'At least five walls' },
+      status: 'fail',
+      applicableCount: 2,
+      passedCount: 1,
+      failedCount: 1,
+      notEvaluated: [{ expressId: 1, reason: 'Pset_WallCommon.FireRating refers to missing value #9999.' }],
+      cardinalityResult: { passed: false, actualCount: 2, minExpected: 5, message: 'Expected at least 5, found 2' },
+      entityResults: [
+        {
+          expressId: 1, modelId: 'A', entityType: 'IfcWall', entityName: 'Wall 1', globalId: 'guid-A-1',
+          passed: false,
+          requirementResults: [
+            { status: 'fail', facetType: 'property', checkedDescription: 'FireRating', failureReason: 'Pset_WallCommon.FireRating refers to missing value #9999.' },
+          ],
+        },
+        entity(2, 'A', 0),
+      ],
+    }],
+  };
+  assert.equal(estimateIdsBcfTopicCount(cardinalityWithPassing, { topicGrouping: 'per-entity', includePassingEntities: false }), 2);
+  assert.equal(reporterTopicCount(cardinalityWithPassing, 'per-entity', false), 2);
+  assert.equal(estimateIdsBcfTopicCount(cardinalityWithPassing, { topicGrouping: 'per-entity', includePassingEntities: true }), 3);
+  assert.equal(reporterTopicCount(cardinalityWithPassing, 'per-entity', true), 3);
+});

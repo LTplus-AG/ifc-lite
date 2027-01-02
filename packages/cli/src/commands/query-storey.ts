@@ -16,7 +16,8 @@
  */
 
 import type { BimContext, EntityData } from '@ifc-lite/sdk';
-import { fatal } from '../output.js';
+import { fatal, firstNonBlank } from '../output.js';
+import type { CliEntityLike, CliGroupBim } from './cli-bim-types.js';
 
 /**
  * Resolve `--storey <filter>` to the set of expressIds of every entity
@@ -92,7 +93,11 @@ export function resolveStoreys(bim: Pick<BimContext, 'storeys'>, storeyFilter: s
  * and each round lengthens their keys with an id that differs per entity, so
  * it terminates.
  */
-export function storeyTreeKeys(entities: readonly EntityData[], fallbackPrefix = 'Storey'): string[] {
+export function storeyTreeKeys(
+  entities: readonly { ref: { expressId: number }; name?: string }[],
+  fallbackPrefix = 'Storey',
+  reservedLabels?: ReadonlySet<string>,
+): string[] {
   const keys = entities.map((e) => (e.name && e.name.trim() !== '' ? e.name : `${fallbackPrefix} #${e.ref.expressId}`));
   for (;;) {
     // Distinct entities per key: the same entity listed twice shares a key harmlessly.
@@ -104,11 +109,62 @@ export function storeyTreeKeys(entities: readonly EntityData[], fallbackPrefix =
     }
     let changed = false;
     for (const [i, k] of keys.entries()) {
-      if ((owners.get(k)?.size ?? 0) > 1) {
+      if ((owners.get(k)?.size ?? 0) > 1 || reservedLabels?.has(k)) {
         keys[i] = `${k} #${entities[i].ref.expressId}`;
         changed = true;
       }
     }
     if (!changed) return keys;
   }
+}
+
+/**
+ * Group entities by storey expressId (when available) so distinct storeys that
+ * share a Name never merge, then assign display labels with `storeyTreeKeys`.
+ * Unique storey names produce the exact same keys and order as before; duplicate,
+ * unnamed, or reserved-label-colliding storeys are disambiguated with `#id`.
+ */
+export function groupEntitiesByStorey(
+  entities: readonly CliEntityLike[],
+  bim: Pick<CliGroupBim, 'storey'>,
+  maxGroups: number,
+): Map<string, CliEntityLike[]> {
+  const buckets = new Map<number | string, CliEntityLike[]>();
+  const storeys = new Map<number, { ref: { expressId: number }; name?: string }>();
+  const reservedLabels = new Set<string>();
+
+  for (const e of entities) {
+    const storey = bim.storey(e.ref);
+    const expressId = storey?.ref?.expressId;
+    let bucketKey: number | string;
+    if (expressId !== undefined) {
+      bucketKey = expressId;
+      if (!storeys.has(expressId)) storeys.set(expressId, { ref: { expressId }, name: storey?.name });
+    } else {
+      bucketKey = firstNonBlank(storey?.name) ?? '(no storey)';
+      if (bucketKey === '(no storey)') reservedLabels.add(bucketKey);
+    }
+    const existing = buckets.get(bucketKey);
+    if (existing) {
+      existing.push(e);
+    } else if (buckets.size < maxGroups) {
+      buckets.set(bucketKey, [e]);
+      if (typeof bucketKey === 'string') reservedLabels.add(bucketKey);
+    }
+  }
+
+  const labelById = new Map<number, string>();
+  if (storeys.size > 0) {
+    const storeyList = [...storeys.values()];
+    const labels = storeyTreeKeys(storeyList, 'Storey', reservedLabels);
+    for (let i = 0; i < storeyList.length; i++) {
+      labelById.set(storeyList[i].ref.expressId, labels[i]);
+    }
+  }
+
+  const groups = new Map<string, CliEntityLike[]>();
+  for (const [key, list] of buckets) {
+    groups.set(typeof key === 'number' ? labelById.get(key)! : key, list);
+  }
+  return groups;
 }

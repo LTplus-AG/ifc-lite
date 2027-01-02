@@ -10,6 +10,7 @@
 import { findPropertyInSets } from '@ifc-lite/query';
 import { printJson, formatTable, hasFlag, fatal, firstNonBlank } from '../output.js';
 import { getQuantityValue, aggregateFinite } from './query-aggregation.js';
+import { groupEntitiesByStorey } from './query-storey.js';
 import {
   extractFirstMaterialName,
   type CliDetailBim, type CliEntityLike, type CliGroupBim, type CliPropertyItem, type CliQuantityBim,
@@ -196,38 +197,36 @@ export function outputGroupBy(entities: readonly CliEntityLike[], groupByKey: st
     fatal(`Unknown grouping "${groupByKey}". Valid options: ${VALID_GROUP_BY_KEYS.join(', ')}, or PsetName.PropName`);
   }
 
-  // JSON keeps the first groups seen (zero means unlimited). Keep accepting
-  // later members of those groups. Text needs all groups to rank them by size.
+  // JSON keeps the first groups seen (0 = unlimited); text needs all groups to rank by size.
   const maxGroups = jsonOutput && groupLimit ? groupLimit : Infinity;
-  const groups = new Map<string, CliEntityLike[]>();
+  const groups = groupByKey === 'storey' ? groupEntitiesByStorey(entities, bim, maxGroups) : new Map<string, CliEntityLike[]>();
 
-  for (const e of entities) {
-    let groupValue: string;
+  if (groupByKey !== 'storey') {
+    for (const e of entities) {
+      let groupValue: string;
 
-    if (groupByKey === 'type') {
-      groupValue = e.type ?? '(no type)';
-    } else if (groupByKey === 'storey') {
-      const storey = bim.storey(e.ref);
-      groupValue = firstNonBlank(storey?.name) ?? '(no storey)';
-    } else if (groupByKey === 'material') {
-      const mat = bim.materials(e.ref);
-      groupValue = firstNonBlank(extractFirstMaterialName(mat), mat?.name) ?? '(no material)';
-    } else if (groupByKey.includes('.')) {
-      // PsetName.PropName
-      const [psetName, propName] = groupByKey.split('.', 2);
-      const props = bim.properties(e.ref);
-      const prop = findPropertyInSets<CliPropertyItem>(props, psetName, propName);
-      groupValue = prop?.value != null ? String(prop.value) : `(no ${propName})`;
-    } else {
-      const raw: unknown = Reflect.get(e, groupByKey);
-      groupValue = typeof raw === 'string' && raw.length > 0 ? raw : `(no ${groupByKey})`;
-    }
+      if (groupByKey === 'type') {
+        groupValue = e.type ?? '(no type)';
+      } else if (groupByKey === 'material') {
+        const mat = bim.materials(e.ref);
+        groupValue = firstNonBlank(extractFirstMaterialName(mat), mat?.name) ?? '(no material)';
+      } else if (groupByKey.includes('.')) {
+        // PsetName.PropName
+        const [psetName, propName] = groupByKey.split('.', 2);
+        const props = bim.properties(e.ref);
+        const prop = findPropertyInSets<CliPropertyItem>(props, psetName, propName);
+        groupValue = prop?.value != null ? String(prop.value) : `(no ${propName})`;
+      } else {
+        const raw: unknown = Reflect.get(e, groupByKey);
+        groupValue = typeof raw === 'string' && raw.length > 0 ? raw : `(no ${groupByKey})`;
+      }
 
-    const existing = groups.get(groupValue);
-    if (existing) {
-      existing.push(e);
-    } else if (groups.size < maxGroups) {
-      groups.set(groupValue, [e]);
+      const existing = groups.get(groupValue);
+      if (existing) {
+        existing.push(e);
+      } else if (groups.size < maxGroups) {
+        groups.set(groupValue, [e]);
+      }
     }
   }
 

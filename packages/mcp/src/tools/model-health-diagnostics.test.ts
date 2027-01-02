@@ -299,4 +299,101 @@ describe('model_audit geometry coverage reporting', () => {
       },
     });
   });
+
+  it('reports unattributed CSG failures without fabricating product entity counts', async () => {
+    const filePath = join(root, 'audit-unattributed.ifc');
+    await writeFile(filePath, cutProxyIfc("'DIFFERENCE'"), 'utf-8');
+    ctx.registry.add(await loadIfcModel(filePath, { modelId: 'unattributed' }));
+
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'ensureExtras').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'getApi').mockReturnValue({} as unknown as ReturnType<GeometryProcessor['getApi']>);
+    vi.spyOn(GeometryProcessor.prototype, 'diagnoseGeometry').mockReturnValue({
+      ...sampleFailureDiagnostics(),
+      totalCsgFailures: 1,
+      productsWithFailures: 0,
+      failuresByReason: [{ reason: 'EmptyOperand', count: 1 }],
+    });
+
+    const diag = await runTool('model_diagnose_geometry', {});
+    const diagText = textOf(diag);
+    expect(diagText).toContain('1 unattributed CSG failure (EmptyOperand: 1)');
+    expect(diagText).not.toMatch(/across\s+0\s+products?/i);
+    expect(diag.structuredContent).toMatchObject({
+      status: 'issues_found',
+      totalCsgFailures: 1,
+      productsWithFailures: 0,
+      failuresByReason: [{ reason: 'EmptyOperand', count: 1 }],
+    });
+
+    const audited = await runTool('model_audit', {});
+    const auditedText = textOf(audited);
+    expect(auditedText).toContain('1 unattributed CSG failure (EmptyOperand: 1)');
+    expect(auditedText).not.toMatch(/across\s+0\s+products?/i);
+    const payload = audited.structuredContent as {
+      issues: Array<{ category: string; rule: string; severity: string; message: string; entityCount?: number }>;
+      geometryCoverage: { checked: boolean; status: string; totalCsgFailures: number; productsWithFailures: number; note: string };
+    };
+    expect(payload.geometryCoverage).toMatchObject({
+      checked: true,
+      status: 'issues_found',
+      totalCsgFailures: 1,
+      productsWithFailures: 0,
+    });
+    expect(payload.geometryCoverage.note).toContain('1 unattributed CSG failure (EmptyOperand: 1)');
+    expect(payload.geometryCoverage.note).not.toMatch(/across\s+0\s+products?/i);
+    const csgIssue = payload.issues.find((i) => i.rule === 'geometry-csg-failures');
+    expect(csgIssue).toBeDefined();
+    expect(csgIssue).toMatchObject({
+      severity: 'error',
+      category: 'geometry',
+      rule: 'geometry-csg-failures',
+    });
+    expect(csgIssue?.message).toContain('1 unattributed CSG failure (EmptyOperand: 1)');
+    expect(csgIssue?.message).not.toMatch(/across\s+0\s+products?/i);
+    expect(csgIssue).not.toHaveProperty('entityCount');
+  });
+
+  it('reports unsaved edits pending in model_audit after a georeferencing-only edit', async () => {
+    const filePath = join(root, 'audit-georef-edit.ifc');
+    await writeFile(filePath, cutProxyIfc('.DIFFERENCE.'), 'utf-8');
+    const model = await loadIfcModel(filePath, { modelId: 'georef' });
+    ctx.registry.add(model);
+
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'ensureExtras').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'getApi').mockReturnValue({} as unknown as ReturnType<GeometryProcessor['getApi']>);
+    vi.spyOn(GeometryProcessor.prototype, 'diagnoseGeometry').mockReturnValue(sampleFailureDiagnostics());
+
+    await runTool('model_diagnose_geometry', {});
+    const beforeGeoref = await runTool('model_audit', {});
+    expect(beforeGeoref.structuredContent).toMatchObject({
+      geometryCoverage: { checked: true, status: 'issues_found' },
+    });
+
+    await runTool('georeferencing_write', {
+      action: 'set',
+      epsg: 2056,
+      ProjectedCRS: { MapUnit: 'METRE' },
+      MapConversion: { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400 },
+    });
+    expect(model.backend.pendingOverlay()).toBeNull();
+    expect(model.backend.hasPendingChanges()).toBe(true);
+
+    await expect(runTool('model_diagnose_geometry', {})).rejects.toMatchObject({
+      code: ToolErrorCode.INVALID_INPUT,
+      message: expect.stringMatching(/save and load/i),
+    });
+
+    const afterGeoref = await runTool('model_audit', {});
+    expect(textOf(afterGeoref)).toMatch(/geometry unchecked due to unsaved edits/i);
+    expect(afterGeoref.structuredContent).toMatchObject({
+      geometryCoverage: {
+        checked: false,
+        status: 'unchecked',
+        note: expect.stringMatching(/unsaved edits pending.*save and reload/i),
+        recommendedTool: 'model_diagnose_geometry',
+      },
+    });
+  });
 });

@@ -307,7 +307,7 @@ const modelAudit: Tool = {
     // 5. Geometry coverage: model_audit does not mesh geometry on its own.
     // Surface cached diagnostics for the same source revision or state clearly
     // that geometry was unchecked and point to model_diagnose_geometry.
-    const geometry = buildAuditGeometryCoverage(m, overlay !== null);
+    const geometry = buildAuditGeometryCoverage(m, m.backend.hasPendingChanges());
     issues.push(...geometry.issues);
 
     // Lighthouse-style category scores: % of entities that pass each category check.

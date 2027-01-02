@@ -39,6 +39,22 @@ export function formatReasonCounts(rows: ReadonlyArray<{ reason: string; count: 
   return rows.map((r) => `${r.reason}: ${r.count}`).join(', ');
 }
 
+function formatCsgFailureSummary(
+  totalCsgFailures: number,
+  productsWithFailures: number,
+  failuresByReason: ReadonlyArray<{ reason: string; count: number }>,
+): string {
+  const reasons = failuresByReason.length > 0 ? ` (${formatReasonCounts(failuresByReason)})` : '';
+  const failureUnit = totalCsgFailures === 1 ? 'CSG failure' : 'CSG failures';
+  if (productsWithFailures <= 0) {
+    return `${totalCsgFailures} unattributed ${failureUnit}${reasons}`;
+  }
+  return (
+    `${totalCsgFailures} ${failureUnit} across `
+    + `${productsWithFailures} product${productsWithFailures === 1 ? '' : 's'}${reasons}`
+  );
+}
+
 export function summarizeDiagnosticsRun(run: DiagnosticsRun): CachedGeometryDiagnosticsSummary {
   if (run.kind === 'completed_empty') {
     return {
@@ -105,11 +121,7 @@ export function formatGeometryDiagnosticsPayload(
   const summary = summarizeDiagnosticsRun(run);
   const lead: string[] = [];
   if (summary.totalCsgFailures > 0) {
-    const reasons = summary.failuresByReason.length > 0 ? ` (${formatReasonCounts(summary.failuresByReason)})` : '';
-    lead.push(
-      `${summary.totalCsgFailures} CSG failure${summary.totalCsgFailures === 1 ? '' : 's'} across `
-      + `${summary.productsWithFailures} product${summary.productsWithFailures === 1 ? '' : 's'}${reasons}`,
-    );
+    lead.push(formatCsgFailureSummary(summary.totalCsgFailures, summary.productsWithFailures, summary.failuresByReason));
   } else {
     const openingNote = run.diagnostics.hostsWithOpenings > 0
       ? ` (${run.diagnostics.hostsWithOpenings} host${run.diagnostics.hostsWithOpenings === 1 ? '' : 's'} with openings)`
@@ -180,15 +192,13 @@ export function buildAuditGeometryCoverageFromSummary(
     const parts: string[] = [];
     const issues: AuditIssueEntry[] = [];
     if (cached.totalCsgFailures > 0) {
-      const reasons = cached.failuresByReason.length > 0 ? ` (${formatReasonCounts(cached.failuresByReason)})` : '';
-      const msg = `${cached.totalCsgFailures} CSG failure${cached.totalCsgFailures === 1 ? '' : 's'} across `
-        + `${cached.productsWithFailures} product${cached.productsWithFailures === 1 ? '' : 's'}${reasons}`;
+      const msg = formatCsgFailureSummary(cached.totalCsgFailures, cached.productsWithFailures, cached.failuresByReason);
       parts.push(msg);
       issues.push({
         severity: 'error',
         category: 'geometry',
         rule: 'geometry-csg-failures',
-        entityCount: cached.productsWithFailures || cached.totalCsgFailures,
+        ...(cached.productsWithFailures > 0 ? { entityCount: cached.productsWithFailures } : {}),
         message: `Cached geometry diagnostics for this revision reported ${msg}.`,
       });
     }

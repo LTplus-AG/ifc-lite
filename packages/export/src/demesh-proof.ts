@@ -164,7 +164,12 @@ export class DemeshProof {
     };
     if (!this.options.geometryProcessor) return load(gp);
     const { mergeLayers, tessellationQuality } = gp.meshingSettings();
-    using own = new GeometryProcessor({ mergeLayers, tessellationQuality: tessellationQuality ?? undefined });
+    using own = new GeometryProcessor({
+      enableInstancing: false,
+      gpuParametric: false,
+      mergeLayers,
+      tessellationQuality: tessellationQuality ?? undefined,
+    });
     await own.init();
     return await load(own);
   }

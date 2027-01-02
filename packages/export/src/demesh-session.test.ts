@@ -347,8 +347,12 @@ it('#15540 keeps shared geometry for a pending duplicate wall and preserves IFC4
   expect(wallRepId).not.toBe(100);
   const wallPds = read(wallRepId as number);
   expect(wallPds?.ref.type.toUpperCase()).toBe('IFCPRODUCTDEFINITIONSHAPE');
-  const wallShape = read((wallPds?.entity?.attributes?.[2] as number[])[0]);
-  expect(read((wallShape?.entity?.attributes?.[3] as number[])[0])?.ref.type.toUpperCase()).toBe('IFCTRIANGULATEDFACESET');
+  const wallReps = wallPds?.entity?.attributes?.[2];
+  expect(Array.isArray(wallReps)).toBe(true);
+  const wallShape = read((wallReps as number[])[0]);
+  const wallItems = wallShape?.entity?.attributes?.[3];
+  expect(Array.isArray(wallItems)).toBe(true);
+  expect(read((wallItems as number[])[0])?.ref.type.toUpperCase()).toBe('IFCTRIANGULATEDFACESET');
   expect(simplify).toHaveBeenCalledTimes(1);
 });
 
@@ -392,4 +396,14 @@ it('#16107 answers an empty selection without preparing anything', async () => {
     await expect(new DemeshSession(source, options).simplify([])).resolves.toEqual({ renderMeshes: [], elements: [], skipped: [] });
   }
   expect(init).not.toHaveBeenCalled();
+});
+
+it('#16107 clears the supplied frame on destroy()', () => {
+  const session = new DemeshSession(source, {
+    meshes: [],
+    coordinateInfo: { originShift: { x: 10, y: 20, z: 30 }, wasmRtcOffset: { x: 100, y: 200, z: 300 } },
+  });
+  expect(session.getOriginShift()).toEqual({ x: 10, y: 20, z: 30 });
+  session.destroy();
+  expect(session.getOriginShift()).toEqual({ x: 0, y: 0, z: 0 });
 });

@@ -447,7 +447,7 @@ describe('convex opening solids (#16107)', () => {
       { ...mesh(i === 4 ? outer.slice(9) : outer), expressId: id },
       { ...mesh(shapes[i] ?? inside.slice(9)), expressId: id + 100 },
     ]);
-    using processor = new GeometryProcessor();
+    using processor = new GeometryProcessor({ enableInstancing: false });
     await processor.init();
     vi.spyOn(processor, 'processAdaptive').mockImplementation(async function* () {
       yield { type: 'batch' as const, meshes, totalSoFar: meshes.length };
@@ -911,7 +911,9 @@ ENDSEC;\nEND-ISO`);
     for (let ticks = 0; ticks < 20; ticks++) {
       const session = new DemeshSession(source, { ...uncut, geometryProcessor: gp });
       await session.simplify([WALL], 1);
-      const pending = session.simplify([WALL_B], 1).catch(() => {});
+      const pending = session.simplify([WALL_B], 1).catch(() => {
+        // swallow-ok: destroy() intentionally rejects the superseded simplify() call
+      });
       for (let i = 0; i < ticks; i++) await Promise.resolve();
       session.destroy();
       await pending;

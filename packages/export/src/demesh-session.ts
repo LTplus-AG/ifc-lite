@@ -26,11 +26,7 @@
  * between those touch only mesh data in wasm.
  */
 
-import {
-  GeometryProcessor,
-  type MeshData,
-  type SimplifiedElementMesh,
-} from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData, type SimplifiedElementMesh } from '@ifc-lite/geometry';
 import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geometry-class';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
@@ -40,11 +36,7 @@ import { DemeshProof, listed } from './demesh-proof.js';
 import { elementLengthScales } from './element-length-scales.js';
 import { collectExportMeshes } from './export-geometry.js';
 import { StepExporter } from './step-exporter.js';
-import {
-  applySimplifiedGeometry,
-  type DemeshApplyReport,
-  type SimplifiedElementGeometry,
-} from './demesh-writer.js';
+import { applySimplifiedGeometry, type DemeshApplyReport, type SimplifiedElementGeometry } from './demesh-writer.js';
 
 export interface DemeshSessionOptions {
   /**
@@ -298,10 +290,7 @@ export class DemeshSession {
     for (const expressId of kept) report.skipped.push({ expressId, reason: 'invalid-geometry' });
     report.warnings.push(...warnings);
 
-    const schema = ((store.schemaVersion ?? 'IFC4').toUpperCase() === 'IFC2X3' ? 'IFC4' : (store.schemaVersion ?? 'IFC4')) as
-      | 'IFC4'
-      | 'IFC4X3'
-      | 'IFC5';
+    const schema = ((store.schemaVersion ?? 'IFC4').toUpperCase() === 'IFC2X3' ? 'IFC4' : (store.schemaVersion ?? 'IFC4')) as 'IFC4' | 'IFC4X3' | 'IFC5';
     const result = new StepExporter(store, view).export({ schema, applyMutations: true });
     return {
       bytes: result.content,
@@ -322,6 +311,7 @@ export class DemeshSession {
     this.meshesPromise = null;
     this.unitScalePromise = null;
     this.index = null;
+    this.frame = {};
     this.proof = new DemeshProof(this.source, this.options, false, () => this.ensureIndex()); // a running call fills the old one
     this.applied.clear();
     owned?.dispose();

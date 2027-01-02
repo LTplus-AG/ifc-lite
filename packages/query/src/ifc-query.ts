@@ -59,7 +59,7 @@ export class IfcQuery {
   // ═══════════════════════════════════════════════════════════════
   
   walls(): EntityQuery {
-    return this.ofType('IfcWall', 'IfcWallStandardCase');
+    return this.ofType('IfcWall', 'IfcWallStandardCase', 'IfcWallElementedCase');
   }
   
   doors(): EntityQuery {
@@ -71,7 +71,7 @@ export class IfcQuery {
   }
   
   slabs(): EntityQuery {
-    return this.ofType('IfcSlab');
+    return this.ofType('IfcSlab', 'IfcSlabElementedCase');
   }
   
   columns(): EntityQuery {

@@ -90,10 +90,10 @@ const columns = query.ofType('IFCCOLUMN').execute();
 
 | Method | Entity Type |
 |--------|-------------|
-| `.walls()` | IFCWALL, IFCWALLSTANDARDCASE |
+| `.walls()` | IFCWALL, IFCWALLSTANDARDCASE, IFCWALLELEMENTEDCASE |
 | `.doors()` | IFCDOOR |
 | `.windows()` | IFCWINDOW |
-| `.slabs()` | IFCSLAB |
+| `.slabs()` | IFCSLAB, IFCSLABELEMENTEDCASE |
 | `.columns()` | IFCCOLUMN |
 | `.beams()` | IFCBEAM |
 | `.spaces()` | IFCSPACE |
@@ -514,7 +514,7 @@ for (let i = 0; i < store.entities.count; i++) {
   const type = store.entities.getTypeName(expressId);
 }
 
-// Find external IfcWall and IfcWallStandardCase occurrences (works on STEP .ifc files)
+// Find external IfcWall, IfcWallStandardCase, and IfcWallElementedCase occurrences (works on STEP .ifc files)
 const wallIds = query.walls().execute().map(wall => wall.expressId);
 const externalWallIds = wallIds.filter(id => {
   const psets = extractPropertiesOnDemand(store, id);
@@ -560,7 +560,7 @@ const alsoExternalWalls = query
   .all()
   .whereProperty('Pset_WallCommon', 'IsExternal', '=', true)
   .execute()
-  .filter(e => e.type === 'IfcWall' || e.type === 'IfcWallStandardCase');
+  .filter(e => e.type === 'IfcWall' || e.type === 'IfcWallStandardCase' || e.type === 'IfcWallElementedCase');
 ```
 
 ## Captured populations

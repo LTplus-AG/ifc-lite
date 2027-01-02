@@ -2,8 +2,27 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { parseModel } from '@ifc-lite/parser';
 import { IfcQuery } from '../src/ifc-query.js';
 import { createMockStore, PropertyValueType } from './mock-store.js';
+
+const ELEMENTED_CASE_IFC = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('elemented-cases.ifc','2027-01-02T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCOWNERHISTORY($,$,$,$,$,$,$,0);
+#10=IFCWALL('0000000000000000000001',#1,'Wall Base',$,$,$,$,$,.SOLIDWALL.);
+#11=IFCWALLSTANDARDCASE('0000000000000000000002',#1,'Wall Standard',$,$,$,$,$,.STANDARD.);
+#12=IFCWALLELEMENTEDCASE('0000000000000000000003',#1,'Wall Elemented',$,$,$,$,$,.ELEMENTEDWALL.);
+#20=IFCSLAB('0000000000000000000004',#1,'Slab Base',$,$,$,$,$,.FLOOR.);
+#21=IFCSLABSTANDARDCASE('0000000000000000000005',#1,'Slab Standard',$,$,$,$,$,.FLOOR.);
+#22=IFCSLABELEMENTEDCASE('0000000000000000000006',#1,'Slab Elemented',$,$,$,$,$,.FLOOR.);
+#30=IFCCHILLER('0000000000000000000007',#1,'Unrelated Chiller',$,$,$,$,$,.AIRCOOLED.);
+ENDSEC;
+END-ISO-10303-21;`;
 
 function makeStore() {
   return createMockStore({
@@ -33,6 +52,42 @@ describe('IfcQuery', () => {
       const results = query.walls().execute();
       const ids = results.map(r => r.expressId).sort();
       expect(ids).toEqual([1, 2]);
+    });
+
+    it('walls() returns IfcWall, IfcWallStandardCase, and IfcWallElementedCase on parsed IFC4 STEP while ofType(IfcWall) stays exact', async () => {
+      const { store, report } = await parseModel(new TextEncoder().encode(ELEMENTED_CASE_IFC), {
+        disableWorkerScan: true,
+      });
+      expect(report.completeness).toBe('complete');
+
+      const query = new IfcQuery(store);
+      const walls = query.walls().execute().sort((a, b) => a.expressId - b.expressId);
+      expect(walls.map(r => r.expressId)).toEqual([10, 11, 12]);
+      expect(walls.map(r => r.type)).toEqual(['IfcWall', 'IfcWallStandardCase', 'IfcWallElementedCase']);
+      expect(await query.walls().count()).toBe(3);
+      expect((await query.walls().ids()).sort((a, b) => a - b)).toEqual([10, 11, 12]);
+
+      const exactWalls = query.ofType('IfcWall').execute();
+      expect(exactWalls.map(r => r.expressId)).toEqual([10]);
+    });
+
+    it('slabs() returns IfcSlab, IfcSlabStandardCase, and IfcSlabElementedCase on parsed IFC4 STEP while ofType(IfcSlab) excludes IfcSlabElementedCase', async () => {
+      const { store, report } = await parseModel(new TextEncoder().encode(ELEMENTED_CASE_IFC), {
+        disableWorkerScan: true,
+      });
+      expect(report.completeness).toBe('complete');
+
+      const query = new IfcQuery(store);
+      const slabs = query.slabs().execute().sort((a, b) => a.expressId - b.expressId);
+      expect(slabs.map(r => r.expressId)).toEqual([20, 21, 22]);
+      expect(slabs.find(r => r.expressId === 22)?.type).toBe('IfcSlabElementedCase');
+      expect(await query.slabs().count()).toBe(3);
+      expect((await query.slabs().ids()).sort((a, b) => a - b)).toEqual([20, 21, 22]);
+
+      // IfcSlabStandardCase coalesces onto IfcTypeEnum.IfcSlab in the enum table,
+      // while IfcSlabElementedCase stays separate until requested via slabs() or ofType('IfcSlabElementedCase').
+      const exactSlabBucket = query.ofType('IfcSlab').execute().sort((a, b) => a.expressId - b.expressId);
+      expect(exactSlabBucket.map(r => r.expressId)).toEqual([20, 21]);
     });
 
   });

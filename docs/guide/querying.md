@@ -4,11 +4,19 @@ Guide to querying IFC data with IFClite.
 
 ## Overview
 
-IFClite provides multiple query interfaces:
+Choose the query surface that fits where your code runs:
+
+| Where you are | Use | Guide |
+|---|---|---|
+| Scripts and apps (`openModel` from `@ifc-lite/sdk/headless`, or viewer SDK) | `bim.query()` (tracks live mutations too) | [Scripting SDK](scripting-sdk.md) |
+| Viewer QuickJS sandbox | `bim.query.byType(...)` (plain object, not a function call) | [Scripting SDK](scripting-sdk.md) |
+| Your own pipeline with an `IfcDataStore` | `new IfcQuery(store)` fluent API | This page |
+| One-line filters (CLI `query --select`, MCP `query_entities.selector`, viewer Filter) | Selector syntax (`parseSelector`). The CLI and MCP accept class terms and exact-name property or quantity comparisons. Unsupported terms are rejected. | [Selector Syntax](selector-syntax.md) |
+| Browser-only SQL over columnar tables | `query.sql(...)` (DuckDB-WASM; STEP property/quantity tables are empty) | [SQL Queries](#sql-queries) |
 
 `IfcQuery`'s fluent and SQL bulk queries read the parsed `IfcDataStore` passed
 to its constructor. They do not include entities created or deleted in a
-session's mutation view. Use the SDK query backend for live edited models.
+session's mutation view. Use `bim.query()` from the SDK for live edited models.
 
 ```mermaid
 flowchart TB
@@ -43,10 +51,13 @@ Start with the bytes of an IFC file in an `ArrayBuffer` named `buffer`
 five rows so you can check the model before applying any property filters.
 
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 import { IfcQuery } from '@ifc-lite/query';
 
-const store = await new IfcParser().parseColumnar(buffer);
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete parse: ${report.completeness}`);
+}
 const query = new IfcQuery(store);
 const wallQuery = query.walls().limit(5);
 console.log('Total walls', await wallQuery.count());
@@ -297,12 +308,12 @@ model's IFC schema. IFC2X3 `IfcRelAssociates` is excluded because it has no
 `IfcRelPositions` (IFC4X3). `forward` follows the EXPRESS relating-to-related
 slots; `inverse` walks them in reverse.
 
-The SDK's `bim.relationships(ref)` also returns `relations`, alongside
-the convenience `voids`, `fills`, `groups`, and `connections` arrays. Each
-entry identifies one relationship record and its opposite endpoint:
+In scripts and apps using `@ifc-lite/sdk` (for example via `openModel` from `@ifc-lite/sdk/headless`), `bim.relationships(ref)` returns `relations` alongside the convenience `voids`, `fills`, `groups`, and `connections` arrays. Each entry identifies one relationship record and its opposite endpoint:
 
 ```typescript
-const { relations = [] } = bim.relationships({ modelId, expressId: wallId });
+const wallRef = bim.query().byType('IfcWall').refs()[0];
+if (!wallRef) throw new Error('This example needs an IfcWall');
+const { relations = [] } = bim.relationships(wallRef);
 for (const edge of relations) {
   console.log(
     edge.relationshipId,   // express id of the IfcRel* record
@@ -319,10 +330,7 @@ older server that did not provide relationship record ids.
 
 ## SQL Queries
 
-For complex analytics, use SQL via DuckDB. SQL support is optional: install the
-`@duckdb/duckdb-wasm` package in your app (it is lazy-loaded on the first `sql()`
-call, so it adds nothing to your bundle until used; `sql()` throws if the package
-is not installed):
+For complex browser analytics, use SQL via DuckDB. SQL support is **browser-only** and optional: install `@duckdb/duckdb-wasm` in your app (it is lazy-loaded on the first `sql()` call, so it adds nothing to your bundle until used; `sql()` throws if the package is not installed). Use the browser SQL examples only where the runtime can resolve `@duckdb/duckdb-wasm` and start the selected worker. Run each `SELECT` separately with `await query.sql(...)`.
 
 !!! note "The `properties` and `quantities` tables need a materialised store"
     `sql()` copies the store's columnar tables into DuckDB. A STEP parse leaves the
@@ -346,17 +354,17 @@ is not installed):
 ```typescript
 import { IfcQuery } from '@ifc-lite/query';
 
-const query = new IfcQuery(store); // store from parseColumnar()
+const query = new IfcQuery(store); // store from parseModel()
 
 // sql() lazily initializes DuckDB-WASM on first call
-// This query reads only the entities table, so it returns rows for a STEP parse
+// This query reads only entities and returns one row per matching wall class
 const result = await query.sql(`
   SELECT
     e.type,
     COUNT(*) as count,
     COUNT(*) FILTER (WHERE e.has_geometry) as with_geometry
   FROM entities e
-  WHERE e.type LIKE 'IfcWall%'
+  WHERE e.type IN ('IfcWall', 'IfcWallStandardCase')
   GROUP BY e.type
   ORDER BY count DESC
 `);
@@ -421,6 +429,8 @@ interface RelationshipsTable {
 
 ### Complex SQL Examples
 
+The two queries below read `entities` and `relationships`, so they work on STEP `.ifc` files as well as IFCX models (run each `SELECT` separately with `await query.sql(...)`; a model without direct storey containment returns no rows):
+
 ```sql
 -- Find walls with their storey names
 -- IfcRelContainedInSpatialStructure edges run storey (source_id) -> element (target_id)
@@ -431,11 +441,26 @@ SELECT
 FROM entities e
 JOIN relationships r ON e.express_id = r.target_id
 JOIN entities s ON r.source_id = s.express_id
-WHERE e.type LIKE 'IfcWall%'
+WHERE e.type IN ('IfcWall', 'IfcWallStandardCase')
   AND r.rel_type = 'IfcRelContainedInSpatialStructure'
   AND s.type = 'IfcBuildingStorey';
 
--- Calculate total area by entity type
+-- Count distinct elements per storey ID and class
+SELECT s.express_id AS storey_id, s.name AS storey_name, e.type,
+       COUNT(DISTINCT e.express_id) AS element_count
+FROM entities e
+JOIN relationships r ON e.express_id = r.target_id
+JOIN entities s ON r.source_id = s.express_id
+WHERE r.rel_type = 'IfcRelContainedInSpatialStructure'
+  AND s.type = 'IfcBuildingStorey'
+GROUP BY s.express_id, s.name, e.type
+ORDER BY storey_id, element_count DESC;
+```
+
+For a materialised quantity table, group `NetArea` by type only after checking units (on a STEP `.ifc` parse, DuckDB's `properties` and `quantities` tables are empty, so `JOIN quantities` returns zero rows and `NOT EXISTS (... FROM properties ...)` falsely matches every entity):
+
+```sql
+-- Materialised stores only (empty on STEP .ifc parses): check units first
 SELECT
   e.type,
   SUM(q.value) as total_area
@@ -444,17 +469,26 @@ JOIN quantities q ON e.express_id = q.entity_id
 WHERE q.quantity_name = 'NetArea'
 GROUP BY e.type
 ORDER BY total_area DESC;
+```
 
--- Find walls with missing fire ratings
-SELECT e.express_id, e.name, e.type
-FROM entities e
-WHERE e.type LIKE 'IfcWall%'
-  AND NOT EXISTS (
-    SELECT 1 FROM properties p
-    WHERE p.entity_id = e.express_id
-      AND p.pset_name = 'Pset_WallCommon'
-      AND p.prop_name = 'FireRating'
-  );
+On STEP `.ifc` files, use `IfcQuery` with `.includeProperties()` / `.includeQuantities()` instead of SQL for properties and quantities:
+
+```typescript
+// Find walls with a missing or null occurrence FireRating
+const wallsMissingFireRating = query
+  .walls()
+  .includeProperties()
+  .execute()
+  .filter(wall => wall.getProperty('Pset_WallCommon', 'FireRating') == null);
+
+// List the reported NetSideArea values. Check quantity units and project area
+// units before adding them. An empty list means no matching quantity was found.
+const wallAreas = query.walls().includeQuantities().execute().map(wall => ({
+  expressId: wall.expressId,
+  areas: wall.quantities
+    .filter(set => ['Qto_WallBaseQuantities', 'BaseQuantities'].includes(set.name))
+    .flatMap(set => set.quantities.filter(q => q.name === 'NetSideArea')),
+}));
 ```
 
 ## Direct Data Access
@@ -464,9 +498,11 @@ When fetching candidate sets for `findQuantityInSets`, use `legacyQuantitySetNam
 For performance-critical operations, access columnar data directly:
 
 ```typescript
-import { IfcTypeEnumFromString } from '@ifc-lite/data';
+import { extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { IfcQuery } from '@ifc-lite/query';
 
-// store is the IfcDataStore from parseColumnar()
+// store is the IfcDataStore from parseModel()
+const query = new IfcQuery(store);
 
 // Access the entity table
 console.log(`Total entities: ${store.entities.count}`);
@@ -478,21 +514,16 @@ for (let i = 0; i < store.entities.count; i++) {
   const type = store.entities.getTypeName(expressId);
 }
 
-// Fetch every entity of a given type
-const wallIds = store.entities.getByType(IfcTypeEnumFromString('IfcWall'));
-
-// Match entities by property value (prop, operator, value, psetName)
-const externalWallIds = store.properties.findByProperty(
-  'IsExternal', '=', true, 'Pset_WallCommon',
-);
+// Find external IfcWall and IfcWallStandardCase occurrences (works on STEP .ifc files)
+const wallIds = query.walls().execute().map(wall => wall.expressId);
+const externalWallIds = wallIds.filter(id => {
+  const psets = extractPropertiesOnDemand(store, id);
+  const common = psets.find(p => p.name === 'Pset_WallCommon');
+  return common?.properties.find(p => p.name === 'IsExternal')?.value === true;
+});
 ```
 
-`findByProperty` reads the columnar property table, which a STEP parse leaves
-empty on purpose (`store.properties.count === 0`) — on a `.ifc` model it returns
-`[]`, and it still returns `[]` after that model is restored from cache, because
-the empty table is what was cached. Use `query.walls().whereProperty(...)`, which
-picks the right source for the store it is given, unless you know the table is
-materialised.
+Do not call `store.properties.findByProperty(...)` on a STEP `.ifc` file (or a cache restored from one): a STEP parse leaves `store.properties` empty on purpose (`store.properties.count === 0`), so `findByProperty` always returns `[]`. Use `query.walls().whereProperty(...)` or `extractPropertiesOnDemand(store, id)` instead.
 
 ## Query Performance
 

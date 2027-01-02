@@ -21,8 +21,8 @@ use ifcx_param::definition::{Bake, Definition, Evaluation, Stamp};
 use ifcx_param::hash::{digest, identity_uuid, inputs_hash};
 use ifcx_param::jcs::{canonical_string, parse, Value};
 
-/// The evaluator name a derived record states (Annex C item 21). Moves with the `ifcx-param`
-/// pin in the root Cargo.toml, by hand, so a bump is an edit beside [`PARAM_SLICE_DIGEST`].
+/// The evaluator that baked the stored `param-slice.ifcx` sample. Keep its stamp when
+/// reproducing the sample byte for byte with a newer evaluator.
 pub const EVALUATOR: &str = "ifcx-param@0.6.0";
 
 /// The digest of [`write_slice`]'s bytes. A change to the bake, the writer or [`EVALUATOR`]

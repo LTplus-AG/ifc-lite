@@ -17,7 +17,7 @@ use ifcx_param::document::Document;
 use ifcx_param::hash::{digest, identity_uuid, inputs_hash};
 use ifcx_param::jcs::{canonical_string, parse, Value};
 
-const EVALUATOR: &str = "ifcx-param@0.6.0";
+const EVALUATOR: &str = "ifcx-param@0.6.1";
 const PROFILE: [&str; 2] = ["Body", "Clearance"];
 
 struct MaterialSpec {

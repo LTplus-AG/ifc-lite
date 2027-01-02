@@ -15,6 +15,8 @@ import type {
   AddWallInStoreParams,
   AddWindowInStoreParams,
   EntityRef,
+  RemoveWithPartsOptions,
+  RemoveWithPartsResult,
   StoreBackendMethods,
 } from '../types.js';
 
@@ -102,6 +104,35 @@ export class StoreNamespace extends StoreStructuralNamespace {
    */
   removeEntity(ref: EntityRef): boolean {
     return this.backend.store.removeEntity(ref);
+  }
+
+  /**
+   * Remove an entity together with its decomposed parts (`IfcRelAggregates`
+   * and `IfcRelNests`) at every level in a single undo step.
+   *
+   * Returns `{ removed, kept, preview }`: `removed` lists the whole and its
+   * removed parts (not helper records such as shapes, placements, hosted
+   * features or relationships); `kept` lists parts that stay because another
+   * living whole outside the removed set still holds them (along with
+   * anything below them). Pass `{ preview: true }` to inspect the result
+   * without changing the model, history, revision or dirty flag. Returns an
+   * empty `removed` list when `ref` is unknown or already deleted.
+   *
+   * Refuses cycles and spatial elements (`IfcProject`, `IfcSite`,
+   * `IfcBuilding`, `IfcBuildingStorey`, `IfcSpace`, etc.) without changing
+   * anything: use `deleteStorey` for storeys, or rehome/remove contents
+   * explicitly and use `removeEntity` for other spatial elements. Doors and
+   * windows filling a removed opening stay, as with `removeEntity`.
+   */
+  removeWithParts(ref: EntityRef, options?: RemoveWithPartsOptions): RemoveWithPartsResult {
+    const method = this.backend.store.removeWithParts;
+    if (!method) {
+      throw new Error('bim.store.removeWithParts: not available on this backend');
+    }
+    const opts = typeof options === 'object' && options !== null && !Array.isArray(options)
+      ? options
+      : undefined;
+    return method.call(this.backend.store, ref, opts);
   }
 
   /**

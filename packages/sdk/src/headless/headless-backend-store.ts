@@ -4,8 +4,8 @@
 
 /** Store adapter kept apart from read/export adapters (#6232 D5). */
 import { unsupportedOperation } from './capabilities.js';
-import type { StoreBackendMethods } from '../index.js';
-import type { StoreEditor } from '@ifc-lite/mutations';
+import type { RemoveWithPartsOptions, RemoveWithPartsResult, StoreBackendMethods } from '../index.js';
+import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { unsupportedStoreAuthoring } from './headless-backend-store-stubs.js';
 import { createHeadlessAlignBackend } from './align-backend.js';
@@ -13,13 +13,14 @@ import { resolvedGeometryOptions, type HeadlessBackendOptions } from './options.
 import { createHeadlessRoomBackend } from './headless-backend-room.js';
 import { createRecordedModellingBackend } from './headless-backend-modelling.js';
 import { createRecordedRoofBackend } from './headless-backend-roof.js';
-import { removeProductRecorded, withWallAutojoinAppend } from '@ifc-lite/create';
+import { removeProductRecorded, removeProductWithPartsInStore, withWallAutojoinAppend } from '@ifc-lite/create';
 import { createLeftBehindPartsTracker } from './left-behind-parts.js';
 
 export function createHeadlessStoreAdapter(
   dataStore: IfcDataStore, modelId: string, get: () => StoreEditor, assertKnownModelId: (id: string) => void,
   getPeerScopes: () => import('@ifc-lite/create').ElementSplitOptions['globalIdScopes'],
   options: HeadlessBackendOptions,
+  getView?: () => MutablePropertyView | null,
 ): StoreBackendMethods & { disposeRooms(): void } {
   const resolveModel = (requestedModelId?: string) => {
     if (requestedModelId !== undefined) assertKnownModelId(requestedModelId);
@@ -48,6 +49,25 @@ export function createHeadlessStoreAdapter(
       const removed = removeProductRecorded(dataStore, editor, ref.expressId);
       if (removed) leftBehind.afterRemove(view, ref.expressId, info);
       return removed;
+    },
+    removeWithParts: (ref, options?: RemoveWithPartsOptions): RemoveWithPartsResult => {
+      assertKnownModelId(ref.modelId);
+      const preview = typeof options === 'object' && options !== null && !Array.isArray(options) && options.preview === true;
+      const view = getView ? getView() : get().getMutationView();
+      const outcome = removeProductWithPartsInStore(
+        dataStore,
+        preview ? null : get,
+        ref.expressId,
+        { preview, view, recordCompound: !preview },
+      );
+      return {
+        removed: outcome.removed.map((expressId) => ({ modelId: ref.modelId, expressId })),
+        kept: outcome.kept.map(({ expressId, reason }) => ({
+          ref: { modelId: ref.modelId, expressId },
+          reason,
+        })),
+        preview: outcome.preview,
+      };
     },
     setPositionalAttribute: (ref, index, value) => {
       get().setPositionalAttribute(ref.expressId, index, value as Parameters<StoreEditor['setPositionalAttribute']>[2]);

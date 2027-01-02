@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** CLI host adapters over the SDK's shared headless implementation. */
-import type { BimBackend, BimEventType, EntityRef, SpacesBackendMethods, StoreBackendMethods } from '@ifc-lite/sdk';
+import type { BimBackend, BimEventType, EntityRef, RemoveWithPartsOptions, RemoveWithPartsResult, SpacesBackendMethods, StoreBackendMethods } from '@ifc-lite/sdk';
 import { resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { HeadlessBackend as SharedHeadlessBackend, createQueryAdapter } from '@ifc-lite/sdk/headless';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -121,6 +121,7 @@ export class HeadlessBackend implements BimBackend {
       // Share raw-append and removal handling with the SDK, including wall endpoints and assembly-part warnings.
       addEntity: (modelId, def) => this.shared.store.addEntity(modelId, def),
       removeEntity: (ref: EntityRef): boolean => this.shared.store.removeEntity(ref),
+      removeWithParts: (ref: EntityRef, options?: RemoveWithPartsOptions): RemoveWithPartsResult => this.shared.store.removeWithParts!(ref, options),
       setPositionalAttribute(ref: EntityRef, index: number, value: unknown): void {
         get().setPositionalAttribute(ref.expressId, index, value as Parameters<StoreEditor['setPositionalAttribute']>[2]);
       },

@@ -51,6 +51,8 @@ export type {
 
   // Mutation
   MutationRecord,
+  RemoveWithPartsOptions,
+  RemoveWithPartsResult,
 
   // Events
   BimEventType,

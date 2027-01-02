@@ -24,7 +24,7 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
 import type { StoreApi } from 'zustand';
 import { MutablePropertyView, StoreEditor, type Mutation, type NewEntity } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { readRelatedLists, removeProductInStore } from '@ifc-lite/create';
+import { readRelatedLists, removeProductInStore, removeProductWithPartsInStore } from '@ifc-lite/create';
 import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { roomSlotFor } from '@/lib/collab/room-model-target';
 import { collectRoomTreeMoves } from '@/lib/collab/room-tree-moves.js';
@@ -32,7 +32,7 @@ import { noteSentTogether, sentByUs } from '@/lib/collab/sent-edits';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
 import type { ViewerState } from '../index.js';
 import { withSessionEdits } from '@/lib/effective-entity';
-import { completeEntityRemoval, mayBeDrawn } from './mutation-mesh-stash.js';
+import { completeEntitiesRemoval, completeEntityRemoval, mayBeDrawn } from './mutation-mesh-stash.js';
 import { markUnmirrored, rememberPublishedEdit, rememberTreeMoves } from './mutation-room-history.js';
 
 // Without the storey methods (#9200): storey edits have their own history path
@@ -229,4 +229,40 @@ export function removeProductWithHistory(store: ModellingStore, target: ModelEdi
     if (entity && mayBeDrawn(entity)) completeEntityRemoval(store.getState, store.setState, modelId, id, record);
   }
   return removed.length > 0;
+}
+
+/**
+ * Delete `expressId` and its non-shared decomposed parts (`IfcRelAggregates` / `IfcRelNests`)
+ * together with their hosted features and unique helper records as one undo batch, updating
+ * the 3D scene and spatial tree in one batch pass.
+ */
+export function removeProductWithPartsWithHistory(
+  store: ModellingStore,
+  target: ModelEditTarget,
+  expressId: number,
+  mirror = true,
+) {
+  const { modelId, dataStore, view } = target;
+  const outcome = recordResolvedModellingCommit(
+    store,
+    target,
+    (editor, source) => removeProductWithPartsInStore(source, editor, expressId),
+    undefined,
+    false,
+    undefined,
+    undefined,
+    mirror,
+  );
+  const elementSet = new Set(outcome.removed);
+  const stashedNew = store.getState().removedNewEntities;
+  const items: Array<{ expressId: number; record: NewEntity | null | undefined; mayBeDrawn: boolean }> = [];
+  for (const id of outcome.deletedIds) {
+    const record = stashedNew.get(`${modelId}:${id}`);
+    const source = record ? null : dataStore.getEntity(id);
+    const entity = record ? { type: record.type, attributes: [] } : source && withSessionEdits(dataStore, id, source, view);
+    const drawn = Boolean(entity && mayBeDrawn(entity));
+    if (drawn || elementSet.has(id)) items.push({ expressId: id, record, mayBeDrawn: drawn });
+  }
+  completeEntitiesRemoval(store.getState, store.setState, modelId, items);
+  return outcome;
 }

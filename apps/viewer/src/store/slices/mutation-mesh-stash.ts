@@ -38,6 +38,93 @@ export function completeEntityRemoval(get: Get, set: Set, modelId: string, expre
   }
 }
 
+/** Batch counterpart of {@link completeEntityRemoval} for multi-element deletions: one mesh scan and one store update. */
+export function completeEntitiesRemoval(
+  get: Get,
+  set: Set,
+  modelId: string,
+  items: ReadonlyArray<{ expressId: number; record: NewEntity | null | undefined; mayBeDrawn: boolean }>,
+): void {
+  if (items.length === 0) return;
+  const state = get();
+  const model = state.models.get(modelId);
+  const allMeshes = model?.geometryResult?.meshes ?? [];
+  const drawnEntries: Array<{ expressId: number; globalId: number }> = [];
+  const drawnByGlobalId = new Map<number, number>();
+
+  for (const { expressId, record, mayBeDrawn: drawn } of items) {
+    syncAuthoredTreeEntry(state, modelId, expressId, record, false);
+    if (!drawn) continue;
+    const globalId = toGlobalIdFromModels(state.models, modelId, expressId);
+    if (drawnByGlobalId.has(globalId)) continue;
+    drawnByGlobalId.set(globalId, expressId);
+    drawnEntries.push({ expressId, globalId });
+  }
+  if (drawnEntries.length === 0) return;
+
+  const removableByGlobalId = new Map<number, { meshes: MeshData[]; indices: number[] }>();
+  const sharedGlobalIds = new Set<number>();
+  for (let i = 0; i < allMeshes.length; i++) {
+    const mesh = allMeshes[i];
+    if (hostsOtherEntities(mesh)) {
+      if (mesh.entityIds) {
+        for (let j = 0; j < mesh.entityIds.length; j++) {
+          const gid = mesh.entityIds[j];
+          if (drawnByGlobalId.has(gid)) sharedGlobalIds.add(gid);
+        }
+      }
+      continue;
+    }
+    if (!drawnByGlobalId.has(mesh.expressId)) continue;
+    let bucket = removableByGlobalId.get(mesh.expressId);
+    if (!bucket) { bucket = { meshes: [], indices: [] }; removableByGlobalId.set(mesh.expressId, bucket); }
+    bucket.meshes.push(mesh);
+    bucket.indices.push(i);
+  }
+
+  const snap = model?.preAlignment;
+  const stashedEntries: Array<[string, RemovedMeshStash]> = [];
+  const prunedGlobalIds = new Set<number>();
+  const hiddenGlobalIds: number[] = [];
+
+  for (const { expressId, globalId } of drawnEntries) {
+    const bucket = removableByGlobalId.get(globalId);
+    if (bucket && bucket.meshes.length > 0) {
+      const pristine = bucket.meshes.map((m) => modelRotationBaker.inModelFrame(m));
+      const preAlignment: (PreAlignmentMeshBaseline | undefined)[] | undefined = snap
+        ? bucket.indices.map((idx): PreAlignmentMeshBaseline | undefined => {
+          if (idx < 0 || idx >= snap.positions.length) return undefined;
+          const origin = snap.origins[idx];
+          return {
+            positions: copyLiftedPositions(snap.positions[idx]),
+            normals: snap.normals[idx] ? new Float32Array(snap.normals[idx]!) : undefined,
+            origin: origin ? [...origin] : undefined,
+            geometryAabb: snap.geometryAabbs[idx],
+          };
+        })
+        : undefined;
+      stashedEntries.push([`${modelId}:${expressId}`, { meshes: pristine, preAlignment }]);
+      prunedGlobalIds.add(globalId);
+      if (sharedGlobalIds.has(globalId)) hiddenGlobalIds.push(globalId);
+    } else {
+      hiddenGlobalIds.push(globalId);
+    }
+  }
+
+  if (stashedEntries.length > 0) {
+    set((s) => {
+      const next = new Map(s.removedMeshes);
+      for (const [key, entry] of stashedEntries) next.set(key, entry);
+      return { removedMeshes: next };
+    });
+    get().pruneGeometryMeshes(prunedGlobalIds);
+    get().setPendingMeshRemovals(prunedGlobalIds);
+  }
+  if (hiddenGlobalIds.length > 0) {
+    get().hideEntities(hiddenGlobalIds);
+  }
+}
+
 /** `Representation` of an IfcProduct, in every schema. */
 const REPRESENTATION_SLOT = 6;
 

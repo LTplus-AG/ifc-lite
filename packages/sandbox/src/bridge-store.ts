@@ -5,7 +5,7 @@
 /**
  * Bridge schema — bim.store namespace methods.
  *
- * Exposes document-level edits (`addEntity`, `removeEntity`,
+ * Exposes document-level edits (`addEntity`, `removeEntity`, `removeWithParts`,
  * `setPositionalAttribute`) into the QuickJS sandbox.
  */
 
@@ -50,10 +50,26 @@ export function buildStoreNamespace(): NamespaceSchema {
         tsReturn: 'boolean',
         call: (sdk, args) => {
           const ref = toRef(args[0]);
-          if (!ref) {
-            throw new Error('bim.store.removeEntity: invalid entity reference');
-          }
+          if (!ref) throw new Error('bim.store.removeEntity: invalid entity reference');
           return sdk.store.removeEntity(ref);
+        },
+        returns: 'value',
+      },
+      {
+        name: 'removeWithParts',
+        doc: 'Remove an entity together with its decomposed parts (IfcRelAggregates/IfcRelNests) in one undo step. Shared parts stay in `kept`. Refuses spatial elements and cycles. Pass `{ preview: true }` to inspect without changing the model.',
+        args: ['dump', 'dump'],
+        paramNames: ['entity', 'options'],
+        tsParamTypes: ['{ modelId: string; expressId: number }', '{ preview?: boolean } | undefined'],
+        tsReturn: '{ removed: { modelId: string; expressId: number }[]; kept: { ref: { modelId: string; expressId: number }; reason: string }[]; preview: boolean }',
+        call: (sdk, args) => {
+          const ref = toRef(args[0]);
+          if (!ref) throw new Error('bim.store.removeWithParts: invalid entity reference');
+          const raw = args[1];
+          const options = typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+            ? { preview: (raw as { preview?: unknown }).preview === true }
+            : undefined;
+          return sdk.store.removeWithParts(ref, options);
         },
         returns: 'value',
       },

@@ -2263,6 +2263,8 @@ declare const bim: {
     addEntity(modelId: string, def: { type: string; attributes: unknown[] }): { modelId: string; expressId: number };
     /** Remove an entity. Tombstones existing entities; forgets overlay-only ones. Returns false if the id is unknown. */
     removeEntity(entity: { modelId: string; expressId: number }): boolean;
+    /** Remove an entity together with its decomposed parts (IfcRelAggregates/IfcRelNests) in one undo step. Shared parts stay in `kept`. Refuses spatial elements and cycles. Pass `{ preview: true }` to inspect without changing the model. */
+    removeWithParts(entity: { modelId: string; expressId: number }, options?: { preview?: boolean }): { removed: { modelId: string; expressId: number }[]; kept: { ref: { modelId: string; expressId: number }; reason: string }[]; preview: boolean };
     /** Edit a non-IfcRoot attribute by zero-based STEP argument index (e.g. IfcRectangleProfileDef.XDim is index 3). */
     setPositionalAttribute(entity: { modelId: string; expressId: number }, index: number, value: unknown): void;
     /** Add an IfcColumn to a parsed model anchored to an existing IfcBuildingStorey. Returns the new column entity ref. */

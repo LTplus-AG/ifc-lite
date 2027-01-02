@@ -301,6 +301,22 @@ export interface MutationRecord {
   timestamp: number;
 }
 
+/** Options for `bim.store.removeWithParts`. */
+export interface RemoveWithPartsOptions {
+  /** When `true`, compute `removed` and `kept` without modifying the model, history, revision, or dirty state. */
+  preview?: boolean;
+}
+
+/** Result of `bim.store.removeWithParts`. */
+export interface RemoveWithPartsResult {
+  /** Elements removed (or that would be removed when `preview` is `true`): the whole and its removed parts, not helper records. */
+  removed: EntityRef[];
+  /** Parts under the target that stay in the model, each with its ref and a plain reason. */
+  kept: Array<{ ref: EntityRef; reason: string }>;
+  /** `true` when the call only previewed the removal and changed nothing. */
+  preview: boolean;
+}
+
 // ============================================================================
 // Event Types
 // ============================================================================

@@ -56,6 +56,7 @@ import { rememberTreeMoves } from '@/store/slices/mutation-room-history.js';
 import { mirrorNewRoofDefinition } from '@/store/slices/mutation-roof';
 import { toast } from '@/components/ui/toast';
 import { trackImplicitWallJoins } from './store-adapter-wall-autojoin.js';
+import { removeWithPartsInViewer } from './store-adapter-remove-parts.js';
 
 export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
   // One StoreEditor per (modelId, MutablePropertyView) pair. Editors are
@@ -79,7 +80,6 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
 
     const dataStore = resolveDataStore(modelId);
     if (!dataStore) return null;
-
     editor = new StoreEditor(dataStore, view);
     editors.set(view, editor);
     return editor;
@@ -322,6 +322,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       if (removed) store.getState().recordEntityRemoval?.(normalizedModelId, ref.expressId, overlayRecord, !base);
       return removed;
     },
+    removeWithParts: (ref, options) => removeWithPartsInViewer(store, ref, options, { assertCanEdit, resolveDataStore, getEditor, isSharedRoomModel }),
     setPositionalAttribute(ref: EntityRef, index: number, value: unknown): void {
       assertCanEdit('setPositionalAttribute', ref.modelId);
       const editor = getEditor(ref.modelId);

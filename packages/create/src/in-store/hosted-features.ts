@@ -28,6 +28,16 @@ export const featureTie = (reader: FeatureReader, entity: { readonly type: strin
  * nothing says that it needs a host, and whatever a malformed relationship names that is no feature, such as a wall.
  * Each relationship is looked at once per feature it names, however many features the host has. */
 export function hostedFeatures(reader: FeatureReader, removedId: number): { features: number[]; relationships: number[] } {
+  return hostedFeaturesForMany(reader, [removedId]);
+}
+
+/** Batch form of {@link hostedFeatures}: scans each declared feature relationship once for the whole removed set. */
+export function hostedFeaturesForMany(
+  reader: FeatureReader,
+  removedIds: readonly number[],
+): { features: number[]; relationships: number[] } {
+  const removedSet = new Set(removedIds);
+  if (removedSet.size === 0) return { features: [], relationships: [] };
   const ties: Tie[] = HOST_FEATURE_RELATIONS.filter(({ type }) => reader.declares(type)).flatMap(({ type, hostAttr, featureAttr }) => {
     // For each feature, the relationships of this kind that still give it a host.
     const remaining = new Map<number, number>();
@@ -36,14 +46,14 @@ export function hostedFeatures(reader: FeatureReader, removedId: number): { feat
       if (!entity) return [];
       const slot = (name: string) => entity.attributes[entity.names.indexOf(name)];
       const features = new Set(refs(slot(featureAttr)));
-      if (id !== removedId) for (const feature of features) remaining.set(feature, (remaining.get(feature) ?? 0) + 1);
+      if (!removedSet.has(id)) for (const feature of features) remaining.set(feature, (remaining.get(feature) ?? 0) + 1);
       return [{ id, host: refId(slot(hostAttr)), features, remaining }];
     });
   });
   const byHost = new Map<number, Tie[]>();
   for (const tie of ties) {
-    // The removed relationship is taken up in place of a host, by its own id.
-    const key = tie.id === removedId ? removedId : tie.host;
+    // A removed relationship is taken up in place of a host, by its own id.
+    const key = removedSet.has(tie.id) ? tie.id : tie.host;
     if (key === null) continue;
     const hosted = byHost.get(key);
     if (hosted) hosted.push(tie);
@@ -57,15 +67,15 @@ export function hostedFeatures(reader: FeatureReader, removedId: number): { feat
     if (gone.has(host)) return;
     gone.add(host);
     for (const { id, features, remaining } of byHost.get(host) ?? []) {
-      if (id !== removedId) for (const feature of features) remaining.set(feature, remaining.get(feature)! - 1);
+      if (!removedSet.has(id)) for (const feature of features) remaining.set(feature, remaining.get(feature)! - 1);
     }
   };
-  remove(removedId);
+  for (const id of removedSet) remove(id);
   // A Set visits what is added to it on the way, so a feature that hosts another one takes that along.
   for (const host of gone) for (const { id, features, remaining } of byHost.get(host) ?? []) {
-    if (id !== removedId) relationships.push(id);
+    if (!removedSet.has(id)) relationships.push(id);
     for (const feature of features) if (!remaining.get(feature) && isFeature(feature)) remove(feature);
   }
-  gone.delete(removedId);
+  for (const id of removedSet) gone.delete(id);
   return { features: [...gone].reverse(), relationships };
 }

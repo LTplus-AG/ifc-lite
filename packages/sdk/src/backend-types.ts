@@ -47,6 +47,8 @@ import type {
   PropertySetData,
   QuantitySetData,
   QueryDescriptor,
+  RemoveWithPartsOptions,
+  RemoveWithPartsResult,
   RGBAColor,
   SdkEvent,
   SdkRequest,
@@ -146,6 +148,7 @@ export interface MutateBackendMethods {
 export interface StoreBackendMethods extends StoreAuthoringBackendMethods {
   addEntity(modelId: string, def: { type: string; attributes: unknown[] }): EntityRef;
   removeEntity(ref: EntityRef): boolean;
+  removeWithParts?(ref: EntityRef, options?: RemoveWithPartsOptions): RemoveWithPartsResult;
   setPositionalAttribute(ref: EntityRef, index: number, value: unknown): void;
   /**
    * High-level builders: drop an element into an existing parsed model,

@@ -1,0 +1,216 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Viewer backend for `bim.store.removeWithParts` (#16138): single undo step,
+ * working redo, 3D mesh/visibility sync, read-only preview, shared parts,
+ * session-created parts, and spatial/cycle refusals.
+ */
+
+import '@/test/setup-dom.js';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { IfcParser } from '@ifc-lite/parser';
+import { StepExporter } from '@ifc-lite/export';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { useViewerStore } from '@/store';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { emptyPlacementState } from '@/lib/model-placement/state';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
+
+const MODEL = 'm';
+const STOREY = 40;
+const CW1 = 50;
+const CW2 = 55;
+const MULLION = 60;
+const PANEL = 61;
+const SHARED_PANEL = 62;
+const SUB_PART = 63;
+
+const guid = (id: number) => `'${String(id).padStart(22, '0')}'`;
+const FIXTURE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('cw.ifc','2027-01-02T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT(${guid(1)},$,'P',$,$,$,$,(#20),#30);
+#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);
+#21=IFCAXIS2PLACEMENT3D(#22,$,$);
+#22=IFCCARTESIANPOINT((0.,0.,0.));
+#30=IFCUNITASSIGNMENT((#31));
+#31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#40=IFCBUILDINGSTOREY(${guid(40)},$,'L0',$,$,#41,$,$,.ELEMENT.,0.);
+#41=IFCLOCALPLACEMENT($,#21);
+#42=IFCRELAGGREGATES(${guid(42)},$,$,$,#1,(#40));
+#43=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(43)},$,$,$,(#50,#55),#40);
+#50=IFCCURTAINWALL(${guid(50)},$,'CW-1',$,$,#51,$,$,.NOTDEFINED.);
+#51=IFCLOCALPLACEMENT(#41,#21);
+#55=IFCCURTAINWALL(${guid(55)},$,'CW-2',$,$,#56,$,$,.NOTDEFINED.);
+#56=IFCLOCALPLACEMENT(#41,#21);
+#60=IFCMEMBER(${guid(60)},$,'Mullion',$,$,#64,#80,$,.MULLION.);
+#61=IFCPLATE(${guid(61)},$,'Panel',$,$,#65,#81,$,.CURTAIN_PANEL.);
+#62=IFCPLATE(${guid(62)},$,'Shared Panel',$,$,#66,#82,$,.CURTAIN_PANEL.);
+#63=IFCMEMBER(${guid(63)},$,'Sub',$,$,#67,#83,$,.MULLION.);
+#64=IFCLOCALPLACEMENT(#51,#21);
+#65=IFCLOCALPLACEMENT(#51,#21);
+#66=IFCLOCALPLACEMENT(#41,#21);
+#67=IFCLOCALPLACEMENT(#64,#21);
+#80=IFCPRODUCTDEFINITIONSHAPE($,$,(#84));
+#81=IFCPRODUCTDEFINITIONSHAPE($,$,(#84));
+#82=IFCPRODUCTDEFINITIONSHAPE($,$,(#84));
+#83=IFCPRODUCTDEFINITIONSHAPE($,$,(#84));
+#84=IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#85));
+#85=IFCEXTRUDEDAREASOLID($,#21,$,1.);
+#90=IFCRELAGGREGATES(${guid(90)},$,$,$,#50,(#60,#61,#62));
+#91=IFCRELAGGREGATES(${guid(91)},$,$,$,#55,(#62));
+#92=IFCRELNESTS(${guid(92)},$,$,$,#60,(#63));
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+function mesh(expressId: number): MeshData {
+  return {
+    expressId,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0]),
+    normals: new Float32Array(9),
+    indices: new Uint32Array([0, 1, 2]),
+    color: [1, 1, 1, 1],
+  } as MeshData;
+}
+
+async function seed(step = FIXTURE, withInitialView = false) {
+  modelRotationBaker.clear();
+  const ifcDataStore = await new IfcParser().parseColumnar(
+    new TextEncoder().encode(step).buffer as ArrayBuffer,
+    { disableWorkerScan: true },
+  );
+  const meshes = [MULLION, PANEL, SHARED_PANEL, SUB_PART].map(mesh);
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+  const geometryResult = {
+    meshes,
+    totalTriangles: meshes.length,
+    totalVertices: 3 * meshes.length,
+    coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false },
+    instancedGeometryAabbs: new Map(),
+  } as unknown as GeometryResult;
+  const mutationViews = withInitialView
+    ? new Map([[MODEL, new MutablePropertyView(ifcDataStore.properties || null, MODEL)]])
+    : new Map<string, MutablePropertyView>();
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, geometryResult, maxExpressId: 200 }),
+    geometryResult,
+    editEnabled: true,
+    collabRoomId: null,
+    changeSets: new Map(),
+    activeChangeSetId: null,
+    modelPlacement: emptyPlacementState(),
+    mutationViews,
+    storeEditors: new Map(),
+    undoStacks: new Map(),
+    redoStacks: new Map(),
+    mutationBatchTags: new Map(),
+    dirtyModels: new Set(),
+    mutationVersion: 0,
+    removedMeshes: new Map(),
+    removedNewEntities: new Map(),
+    hiddenEntities: new Set(),
+    pendingMeshRemovals: null,
+  });
+  return { ifcDataStore };
+}
+
+const drawn = () => useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes
+  .map((m) => m.expressId)
+  .sort((a, b) => a - b);
+
+describe('viewer bim.store.removeWithParts (#16138)', () => {
+  it('preview: true reports removed and kept without touching history, version, dirty state, or meshes', async () => {
+    await seed();
+    const adapter = createStoreAdapter(useViewerStore);
+    const preview = adapter.removeWithParts!({ modelId: MODEL, expressId: CW1 }, { preview: true });
+
+    assert.deepEqual(preview.removed.map((r) => r.expressId), [CW1, MULLION, SUB_PART, PANEL]);
+    assert.deepEqual(preview.kept.map((k) => k.ref.expressId), [SHARED_PANEL]);
+    assert.equal(preview.preview, true);
+
+    const state = useViewerStore.getState();
+    assert.equal(state.mutationVersion, 0);
+    assert.equal(state.dirtyModels.size, 0);
+    assert.equal(state.mutationViews.size, 0);
+    assert.equal(state.undoStacks.get(MODEL)?.length ?? 0, 0);
+    assert.deepEqual(drawn(), [MULLION, PANEL, SHARED_PANEL, SUB_PART]);
+  });
+
+  it('removes whole and non-shared parts as one undo step, updates 3D meshes, and supports undo and redo', async () => {
+    const { ifcDataStore } = await seed(FIXTURE, true);
+    const adapter = createStoreAdapter(useViewerStore);
+    const result = adapter.removeWithParts!({ modelId: MODEL, expressId: CW1 });
+
+    assert.deepEqual(result.removed.map((r) => r.expressId), [CW1, MULLION, SUB_PART, PANEL]);
+    assert.deepEqual(result.kept.map((k) => k.ref.expressId), [SHARED_PANEL]);
+    assert.equal(result.preview, false);
+    assert.deepEqual(drawn(), [SHARED_PANEL]);
+
+    const stateAfter = useViewerStore.getState();
+    assert.ok(stateAfter.dirtyModels.has(MODEL));
+    assert.ok(stateAfter.mutationVersion > 0);
+    const undoEntries = stateAfter.undoStacks.get(MODEL) ?? [];
+    assert.ok(undoEntries.length > 0);
+    // Every recorded mutation shares one single batchId so one undo reverts everything.
+    const batchIds = new Set(undoEntries.map((m) => stateAfter.mutationBatchTags.get(m.id)));
+    assert.equal(batchIds.size, 1);
+
+    // Exported STEP has no removed parts and retains the shared panel.
+    const exported = new TextDecoder().decode(
+      new StepExporter(ifcDataStore, stateAfter.mutationViews.get(MODEL)).export({
+        schema: 'IFC4',
+        applyMutations: true,
+        timeStamp: '2027-01-02T00:00:00',
+      }).content,
+    );
+    assert.doesNotMatch(exported, /^#50=/m);
+    assert.doesNotMatch(exported, /^#60=/m);
+    assert.doesNotMatch(exported, /^#61=/m);
+    assert.doesNotMatch(exported, /^#63=/m);
+    assert.match(exported, /^#62=/m);
+
+    // One single undo restores all parts and all meshes.
+    useViewerStore.getState().undo(MODEL);
+    assert.deepEqual(drawn(), [MULLION, PANEL, SHARED_PANEL, SUB_PART]);
+    assert.equal(useViewerStore.getState().undoStacks.get(MODEL)?.length ?? 0, 0);
+    const viewAfterUndo = useViewerStore.getState().mutationViews.get(MODEL)!;
+    for (const id of [CW1, MULLION, PANEL, SUB_PART]) {
+      assert.equal(viewAfterUndo.isDeleted(id), false, `#${id} restored on undo`);
+    }
+
+    // One single redo removes them all again without hiding plain helper records.
+    useViewerStore.getState().redo(MODEL);
+    assert.deepEqual(drawn(), [SHARED_PANEL]);
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], []);
+    for (const id of [CW1, MULLION, PANEL, SUB_PART]) {
+      assert.equal(viewAfterUndo.isDeleted(id), true, `#${id} removed again on redo`);
+    }
+  });
+
+  it('refuses a storey without modifying state and returns empty for an unknown ref', async () => {
+    await seed();
+    const adapter = createStoreAdapter(useViewerStore);
+
+    assert.throws(
+      () => adapter.removeWithParts!({ modelId: MODEL, expressId: STOREY }),
+      /IfcBuildingStorey/,
+    );
+    assert.equal(useViewerStore.getState().mutationVersion, 0);
+    assert.equal(useViewerStore.getState().dirtyModels.size, 0);
+    assert.equal(useViewerStore.getState().undoStacks.get(MODEL)?.length ?? 0, 0);
+
+    const unknown = adapter.removeWithParts!({ modelId: MODEL, expressId: 9999 });
+    assert.deepEqual(unknown, { removed: [], kept: [], preview: false });
+    assert.equal(useViewerStore.getState().mutationVersion, 0);
+  });
+});

@@ -526,7 +526,8 @@ describe('selected IFC exports with shared type properties', () => {
         expect(hasType(store, 'IFCPROPERTYSET')).toBe(false);
         expect(hasType(store, 'IFCRELDEFINESBYPROPERTIES')).toBe(false);
         expect(content).toMatch(/^#13=IFCWALLTYPE\('[^']+',\$,'[^']+',\$,\$,\$,\$,\$,\$,\.STANDARD\.\);$/m);
-        expect(type).toBeNull();
+        // The type stays assigned under its replacement name, without any property set.
+        expect(type).toEqual({ typeId: 13, typeName: 'IfcWallType-1', properties: [] });
         expect(occurrence).toEqual([]);
         expect(content).not.toContain('REI60');
       }

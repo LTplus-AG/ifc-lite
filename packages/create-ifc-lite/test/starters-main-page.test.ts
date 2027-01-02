@@ -102,6 +102,11 @@ const second = new TestFile([hall.bytes as BlobPart], 'second.ifc');
 const empty = new TestFile([makeHall({ nothingBuilt: true }).bytes as BlobPart], 'empty.ifc');
 const refused = new TestFile([makeHall({ refusedLengthUnit: true }).bytes as BlobPart], 'refused.ifc');
 const smallRefused = new TestFile([makeHall({ refusedLengthUnit: true, small: true, posts: 2, beams: 1 }).bytes as BlobPart], 'small-refused.ifc');
+const partialHall = makeHall({ posts: 40, beams: 5, at: { x: -80, y: 60 }, extraRefusedProject: true });
+const smallPartialHall = makeHall({ posts: 2, beams: 1, at: { x: -80, y: 60 }, small: true, extraRefusedProject: true });
+const partialFile = new TestFile([partialHall.bytes as BlobPart], 'partial.ifc');
+const smallPartialFile = new TestFile([smallPartialHall.bytes as BlobPart], 'small-partial.ifc');
+const partialEmpty = new TestFile([makeHall({ nothingBuilt: true, extraRefusedProject: true, small: true }).bytes as BlobPart], 'partial-empty.ifc');
 
 let workers: ReturnType<typeof installNodeWorkers>;
 let fileInput: EventTarget & { files?: File[] };
@@ -144,12 +149,12 @@ function choose(file: File): void {
   fileInput.dispatchEvent(new Event('change'));
 }
 
-/** Every load has ended, also one that should have been stopped. */
+/** Every load has ended, also one that should have been stopped or failed. */
 async function allLoaded(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve)); // the load has begun
   await vi.waitFor(() => {
     expect(loads.running).toBe(0);
-    expect(status.textContent).toMatch(/ — /);
+    expect(status.textContent).toMatch(/ — |^Error:/);
   }, { timeout: 20_000 });
 }
 
@@ -166,7 +171,9 @@ const readBabylon = (): Shown => EngineStore.LastCreatedScene!.meshes
   .map((mesh): [number, number] => [mesh.metadata.expressId, mesh.getTotalIndices() / 3])
   .sort(([a], [b]) => a - b);
 
-const placesShown: Shown = [...hall.places].map(([id, place]): [number, number] => [id, place.triangles]).sort(([a], [b]) => a - b);
+const shownFor = (model: ReturnType<typeof makeHall>): Shown =>
+  [...model.places].map(([id, place]): [number, number] => [id, place.triangles]).sort(([a], [b]) => a - b);
+const placesShown: Shown = shownFor(hall);
 
 /** Where the camera stands, how far it sees, and what it makes of that. */
 const threeCamera = (): number[] => {
@@ -217,25 +224,60 @@ describe.each([
     expect(fitted.every(Number.isFinite)).toBe(true);
   }, 40_000);
 
-  it('a file whose length unit cannot be used says so, and does not call it empty', async () => {
+  it.each([
+    ['worker pool', refused],
+    ['small file', smallRefused],
+  ] as const)('a file whose length unit cannot be used says so, and does not call it empty: %s (#16246)', async (_path, file) => {
     await startPage(template);
-    choose(refused);
-    await vi.waitFor(() => {
-      expect(loads.running).toBe(0);
-      expect(status.textContent).toMatch(/length unit cannot be used/);
-    }, { timeout: 20_000 });
-    expect(status.textContent).not.toMatch(/no drawable parts/);
+    const start = camera();
+    choose(file);
+    await allLoaded();
+    expect(status.textContent).toBe("Error: This file's length unit cannot be used.");
+    expect(camera()).toEqual(start);
     expect(read()).toEqual([]);
   }, 40_000);
 
-  it('a small file that comes back with nothing names an unsupported length unit as a possible reason', async () => {
+  it.each([
+    ['worker pool', partialFile, partialHall],
+    ['small file', smallPartialFile, smallPartialHall],
+  ] as const)('when one project has an unusable length unit, other projects stay visible and the camera fits them: %s (#16246)', async (_path, file, expected) => {
     await startPage(template);
     const start = camera();
-    choose(smallRefused);
+    choose(file);
+    await allLoaded();
+    expect(read()).toEqual(shownFor(expected));
+    expect(camera()).not.toEqual(start);
+    expect(camera().every(Number.isFinite)).toBe(true);
+    expect(status.textContent).toBe(
+      `${file.name} — ${expected.places.size} meshes (parts of the file are missing because their length unit cannot be used)`,
+    );
+  }, 40_000);
+
+  it('combines a partial length-unit refusal with skipped shapes (#16246)', async () => {
+    skip.report = { expressIds: [partialHall.ids.get('Floor')!], byType: [{ ifcType: 'IFCSLAB', count: 1 }] };
+    await startPage(template);
+    const start = camera();
+    choose(partialFile);
+    await allLoaded();
+    expect(skip.hungJobTimeoutMs).toBeGreaterThan(0);
+    expect(read()).toEqual(shownFor(partialHall));
+    expect(camera()).not.toEqual(start);
+    expect(camera().every(Number.isFinite)).toBe(true);
+    expect(status.textContent).toBe(
+      `partial.ifc — ${partialHall.places.size} meshes (parts of the file are missing because their length unit cannot be used; 1 shape did not finish and was skipped)`,
+    );
+  }, 40_000);
+
+  it('when nothing is left after a partial length-unit refusal, the status says so and the camera stays (#16246)', async () => {
+    await startPage(template);
+    const start = camera();
+    choose(partialEmpty);
     await allLoaded();
     expect(camera()).toEqual(start);
     expect(read()).toEqual([]);
-    expect(status.textContent).toBe('small-refused.ifc — no drawable parts. An unsupported length unit can also leave nothing to show.');
+    expect(status.textContent).toBe(
+      'partial-empty.ifc — parts of the file are missing because their length unit cannot be used; nothing left to show',
+    );
   }, 40_000);
 
   it.each([

@@ -36,7 +36,9 @@ export interface HallOptions {
   nothingBuilt?: boolean;
   /** Length unit whose conversion factor cannot be used, so the engine refuses the scale. */
   refusedLengthUnit?: boolean;
-  /** Leave the file under 2 MB, the size below which \`processAdaptive\` used to skip the streaming events. */
+  /** Add a second IfcProject whose length unit cannot be used, with one wall in it. */
+  extraRefusedProject?: boolean;
+  /** Leave the file under 2 MiB, so `processAdaptive` takes the one-batch path instead of the worker pool. */
   small?: boolean;
 }
 
@@ -49,7 +51,16 @@ const LAST_ATTRIBUTES: Record<string, number> = { IFCSPACE: 4, IFCVIRTUALELEMENT
 /** `processAdaptive()` uses its worker pool from 2 MiB. */
 const POOL_SIZE = 2.1 * 1024 * 1024;
 
-export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0, nothingBuilt = false, refusedLengthUnit = false, small = false }: HallOptions = {}): Hall {
+export function makeHall({
+  posts = 200,
+  beams = 12,
+  at = NEAR,
+  annexPosts = 0,
+  nothingBuilt = false,
+  refusedLengthUnit = false,
+  extraRefusedProject = false,
+  small = false,
+}: HallOptions = {}): Hall {
   if (nothingBuilt) posts = beams = 0;
   const lines: string[] = [];
   const places = new Map<number, Box>();
@@ -68,13 +79,12 @@ export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0, n
   const context = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${zero},$)`);
   const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
   // A conversion-based length unit whose factor overflows: the engine refuses the scale (#7678).
-  const lengthUnit = refusedLengthUnit
-    ? (() => {
-      const dims = add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)');
-      const measure = add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),${metre})`);
-      return add(`IFCCONVERSIONBASEDUNIT(${dims},.LENGTHUNIT.,'CUSTOM',${measure})`);
-    })()
-    : metre;
+  const overflowingLengthUnit = (): string => {
+    const dims = add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)');
+    const measure = add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),${metre})`);
+    return add(`IFCCONVERSIONBASEDUNIT(${dims},.LENGTHUNIT.,'CUSTOM',${measure})`);
+  };
+  const lengthUnit = refusedLengthUnit ? overflowingLengthUnit() : metre;
   const units = add(`IFCUNITASSIGNMENT((${lengthUnit}))`);
   const project = add(`IFCPROJECT(${guid()},$,'Hall',$,$,$,$,(${context}),${units})`);
   const ground = add(`IFCLOCALPLACEMENT($,${zero})`);
@@ -140,6 +150,21 @@ export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0, n
     elements.pop();
   }
   if (elements.length > 0) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},$,$,$,(${elements}),${storey})`);
+
+  if (extraRefusedProject) {
+    const badUnits = add(`IFCUNITASSIGNMENT((${overflowingLengthUnit()}))`);
+    const badContext = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${zero},$)`);
+    const badProject = add(`IFCPROJECT(${guid()},$,'Unusable',$,$,$,$,(${badContext}),${badUnits})`);
+    const badStorey = add(`IFCBUILDINGSTOREY(${guid()},$,'Unusable',$,$,${ground},$,$,.ELEMENT.,0.)`);
+    add(`IFCRELAGGREGATES(${guid()},$,$,$,${badProject},(${badStorey}))`);
+    const badProfile = add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${centre},1.,1.)`);
+    const badSolid = add(`IFCEXTRUDEDAREASOLID(${badProfile},${zero},${up},3.)`);
+    const badShape = add(`IFCSHAPEREPRESENTATION(${badContext},'Body','SweptSolid',(${badSolid}))`);
+    const badProduct = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${badShape}))`);
+    const badPlacement = add(`IFCLOCALPLACEMENT(${ground},${axes(at.x, at.y, 0)})`);
+    const badWall = add(`IFCWALL(${guid()},$,'Refused wall',$,$,${badPlacement},${badProduct},$,$)`);
+    add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},$,$,$,(${badWall}),${badStorey})`);
+  }
 
   // Fill the file up with property records until the worker pool takes it.
   if (!small) {

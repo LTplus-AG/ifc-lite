@@ -10,7 +10,7 @@ export function writeReactAppSource(targetDir: string, projectName: string): voi
   writeFileSync(join(targetDir, 'src/App.tsx'), `import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import type { GeometryProcessor } from '@ifc-lite/geometry';
 import { Renderer } from '@ifc-lite/renderer';
-import { createGeometryProcessor, describeSkipped, streamModelMeshes, uploadMeshes } from './model-meshes.js';
+import { createGeometryProcessor, describeMissing, streamModelMeshes, uploadMeshes } from './model-meshes.js';
 
 type ViewerSession = {
   renderer: Renderer;
@@ -214,9 +214,14 @@ export default function App() {
 
       let loadedMeshes = 0;
       let skipped = 0;
+      let partialUnitRefused = false;
       setStatus('Streaming geometry...');
 
-      for await (const meshes of streamModelMeshes(processor, bytes, { signal: controller.signal, onSkipped: (n) => { skipped = n; } })) {
+      for await (const meshes of streamModelMeshes(processor, bytes, {
+        signal: controller.signal,
+        onSkipped: (n) => { skipped = n; },
+        onPartialUnitRefused: () => { partialUnitRefused = true; },
+      })) {
         if (loadId !== loadIdRef.current) return;
 
         uploadMeshes(renderer, meshes);
@@ -224,16 +229,17 @@ export default function App() {
         setStatus('Loaded ' + loadedMeshes + ' meshes...');
       }
       if (loadId !== loadIdRef.current || controller.signal.aborted) return;
+      const missing = describeMissing(skipped, partialUnitRefused);
       if (loadedMeshes === 0) {
-        setStatus(skipped > 0
-          ? file.name + ': ' + describeSkipped(skipped) + '; nothing left to show.'
+        setStatus(missing
+          ? file.name + ': ' + missing + '; nothing left to show.'
           : file.name + ' has no drawable parts. An unsupported length unit can also leave nothing to show.');
         return;
       }
 
       renderer.fitToView();
-      setStatus(skipped > 0
-        ? file.name + ' loaded with ' + loadedMeshes + ' meshes (' + describeSkipped(skipped) + ').'
+      setStatus(missing
+        ? file.name + ' loaded with ' + loadedMeshes + ' meshes (' + missing + ').'
         : file.name + ' loaded with ' + loadedMeshes + ' meshes.');
     } catch (error) {
       if (controller.signal.aborted) return;

@@ -36,6 +36,18 @@ export function describeSkipped(count: number): string {
     : count + ' shapes did not finish and were skipped';
 }
 
+/** Plain-words summary of missing parts for a status line, or empty when complete. */
+export function describeMissing(skipped: number, partialUnitRefused: boolean): string {
+  const notes: string[] = [];
+  if (partialUnitRefused) {
+    notes.push('parts of the file are missing because their length unit cannot be used');
+  }
+  if (skipped > 0) {
+    notes.push(describeSkipped(skipped));
+  }
+  return notes.join('; ');
+}
+
 /**
  * Stream the meshes of the model, ready to draw, in batches.
  *
@@ -50,24 +62,39 @@ export function describeSkipped(count: number): string {
  *
  * \`positions\` are relative to \`mesh.origin\`: render position = origin + position.
  *
- * A length unit the engine cannot use stops the load. A shape that never
- * finishes is skipped; \`onSkipped\` reports how many, and the rest is still
- * delivered so the camera can be fitted.
+ * If the whole file's length unit cannot be used, the load stops with an error.
+ * If only some projects have an unusable length unit, \`onPartialUnitRefused\`
+ * runs and the other projects are still delivered. A shape that never finishes
+ * is skipped; \`onSkipped\` reports how many, and the rest is still delivered
+ * so the camera can be fitted.
  */
 export async function* streamModelMeshes(
   geometry: GeometryProcessor,
   bytes: Uint8Array,
-  { signal, onSkipped }: { signal?: AbortSignal; onSkipped?: (count: number) => void } = {},
+  {
+    signal,
+    onSkipped,
+    onPartialUnitRefused,
+  }: {
+    signal?: AbortSignal;
+    onSkipped?: (count: number) => void;
+    onPartialUnitRefused?: () => void;
+  } = {},
 ): AsyncGenerator<MeshData[], void, undefined> {
   const typeGeometry: MeshData[] = [];
   let hasPlacedGeometry = false;
   let skippedCount = 0;
+  let partialUnitRefused = false;
 
   for await (const event of geometry.processAdaptive(bytes, {
     signal,
     hungJobTimeoutMs: DEFAULT_HUNG_JOB_TIMEOUT_MS,
   })) {
     if (event.type === 'unitRefused') {
+      if ('partial' in event && event.partial === true) {
+        partialUnitRefused = true;
+        continue;
+      }
       throw new Error("This file's length unit cannot be used.");
     }
     if (event.type === 'complete' && event.skippedHungElements) {
@@ -92,6 +119,7 @@ export async function* streamModelMeshes(
     if (library.length > 0) yield library;
   }
   if (skippedCount > 0) onSkipped?.(skippedCount);
+  if (partialUnitRefused) onPartialUnitRefused?.();
 }
 
 /** What \`Renderer.addMeshes\` reports when the graphics card refuses the upload. */

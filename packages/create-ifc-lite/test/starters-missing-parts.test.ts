@@ -31,9 +31,10 @@ interface ModelMeshes {
   streamModelMeshes(
     geometry: GeometryProcessor,
     bytes: Uint8Array,
-    options?: { signal?: AbortSignal; onSkipped?: (count: number) => void },
+    options?: { signal?: AbortSignal; onSkipped?: (count: number) => void; onPartialUnitRefused?: () => void },
   ): AsyncGenerator<MeshData[]>;
   describeSkipped(count: number): string;
+  describeMissing(skipped: number, partialUnitRefused: boolean): string;
   uploadMeshes(
     renderer: { addMeshes(meshes: MeshData[], streaming?: boolean): { ok: true } | { ok: false; reason: 'device-lost' } | { ok: false; reason: 'error'; error: unknown } },
     meshes: MeshData[],
@@ -62,16 +63,19 @@ async function sourceOf<T>(dir: string, file: string): Promise<T> {
 }
 
 describe('starters say when parts cannot be shown', () => {
-  it('a file whose length unit cannot be used stops with that message', async () => {
+  it.each([
+    ['worker pool', false],
+    ['small file', true],
+  ] as const)('a file whose length unit cannot be used stops with that message: %s (#16246)', async (_path, small) => {
     const dir = create(createThreejsTemplate);
     const { createGeometryProcessor, streamModelMeshes } = await sourceOf<ModelMeshes>(dir, 'model-meshes.ts');
     const geometry = createGeometryProcessor();
-    const refused = makeHall({ refusedLengthUnit: true });
+    const refused = makeHall({ refusedLengthUnit: true, small, ...(small ? { posts: 2, beams: 1 } : {}) });
     try {
       await geometry.init();
       await expect(async () => {
         for await (const _meshes of streamModelMeshes(geometry, refused.bytes)) { /* drain */ }
-      }).rejects.toThrow(/length unit cannot be used/);
+      }).rejects.toThrow("This file's length unit cannot be used.");
     } finally {
       geometry.dispose();
     }
@@ -88,11 +92,92 @@ describe('starters say when parts cannot be shown', () => {
       await geometry.init();
       await expect(async () => {
         for await (const _meshes of streamModelMeshes(geometry, refused.bytes)) { /* drain */ }
-      }).rejects.toThrow(/length unit cannot be used/);
+      }).rejects.toThrow("This file's length unit cannot be used.");
     } finally {
       geometry.dispose();
       if (hadWorker) Object.defineProperty(globalThis, 'Worker', hadWorker);
     }
+  });
+
+  it.each([
+    ['worker pool', false, true],
+    ['small file', true, true],
+    ['without Worker', false, false],
+  ] as const)('when one project has an unusable length unit, other projects are delivered and partial refusal is reported: %s (#16246)', async (_path, small, withWorker) => {
+    const dir = create(createThreejsTemplate);
+    const { createGeometryProcessor, streamModelMeshes } = await sourceOf<ModelMeshes>(dir, 'model-meshes.ts');
+    const geometry = createGeometryProcessor();
+    const model = makeHall({ posts: 4, beams: 2, extraRefusedProject: true, small });
+    const hadWorker = withWorker ? undefined : Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+    if (!withWorker) Reflect.deleteProperty(globalThis, 'Worker');
+    const delivered: MeshData[] = [];
+    let partialCalls = 0;
+    try {
+      await geometry.init();
+      for await (const meshes of streamModelMeshes(geometry, model.bytes, {
+        onPartialUnitRefused: () => { partialCalls++; },
+      })) {
+        delivered.push(...meshes);
+      }
+    } finally {
+      geometry.dispose();
+      if (hadWorker) Object.defineProperty(globalThis, 'Worker', hadWorker);
+    }
+    expect(partialCalls).toBe(1);
+    expect(delivered.map((m) => m.expressId).sort((a, b) => a - b))
+      .toEqual([...model.places.keys()].sort((a, b) => a - b));
+  });
+
+  it('handles a late or repeated partial length-unit refusal and combines it with skipped shapes (#16246)', async () => {
+    const dir = create(createReactTemplate);
+    const { createGeometryProcessor, describeMissing, streamModelMeshes } = await sourceOf<ModelMeshes>(dir, 'model-meshes.ts');
+    const geometry = createGeometryProcessor();
+    const hall = makeHall({ posts: 2, beams: 1, small: true });
+    const real = geometry.processAdaptive.bind(geometry);
+    const processAdaptive: GeometryProcessor['processAdaptive'] = async function* (...args) {
+      for await (const event of real(...args)) {
+        if (event.type === 'batch') {
+          yield event;
+          // Partial refusal arriving late (after a batch) and repeated.
+          yield { type: 'unitRefused', partial: true };
+          yield { type: 'unitRefused', partial: true };
+        } else if (event.type === 'complete') {
+          yield {
+            ...event,
+            skippedHungElements: {
+              expressIds: [hall.ids.get('Floor')!],
+              byType: [{ ifcType: 'IFCSLAB', count: 1 }],
+            },
+          };
+        } else {
+          yield event;
+        }
+      }
+    };
+    geometry.processAdaptive = processAdaptive;
+    const delivered: MeshData[] = [];
+    let skipped = 0;
+    let partialCalls = 0;
+    try {
+      await geometry.init();
+      for await (const meshes of streamModelMeshes(geometry, hall.bytes, {
+        onSkipped: (n) => { skipped = n; },
+        onPartialUnitRefused: () => { partialCalls++; },
+      })) {
+        delivered.push(...meshes);
+      }
+    } finally {
+      geometry.dispose();
+    }
+    expect(delivered.length).toBe(hall.places.size);
+    expect(partialCalls).toBe(1);
+    expect(skipped).toBe(1);
+    expect(describeMissing(0, false)).toBe('');
+    expect(describeMissing(0, true)).toBe('parts of the file are missing because their length unit cannot be used');
+    expect(describeMissing(2, false)).toBe('2 shapes did not finish and were skipped');
+    expect(describeMissing(skipped, partialCalls > 0)).toBe(
+      'parts of the file are missing because their length unit cannot be used; 1 shape did not finish and was skipped',
+    );
   });
 
   it.each([
@@ -156,7 +241,11 @@ describe('starters say when parts cannot be shown', () => {
     // @source-text-assertion-ok create-ifc-lite has no React dependency, so the generated App cannot be mounted here
     expect(app).toContain('uploadMeshes(renderer, meshes)');
     // @source-text-assertion-ok create-ifc-lite has no React dependency, so the generated App cannot be mounted here
-    expect(app).toContain('streamModelMeshes(processor, bytes, { signal: controller.signal, onSkipped:');
+    expect(app).toMatch(/streamModelMeshes\(processor, bytes, \{\s*signal: controller\.signal,\s*onSkipped:/);
+    // @source-text-assertion-ok create-ifc-lite has no React dependency, so the generated App cannot be mounted here
+    expect(app).toContain('onPartialUnitRefused:');
+    // @source-text-assertion-ok create-ifc-lite has no React dependency, so the generated App cannot be mounted here
+    expect(app).toContain('describeMissing(skipped, partialUnitRefused)');
     // @source-text-assertion-ok create-ifc-lite has no React dependency, so the generated App cannot be mounted here
     expect(app).toContain('busyRef.current');
     // @source-text-assertion-ok create-ifc-lite has no React dependency, so the generated App cannot be mounted here

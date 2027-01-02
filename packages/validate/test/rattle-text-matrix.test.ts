@@ -188,7 +188,9 @@ describe.skipIf(!linux)('texts and numbers, with stand-ins', () => {
 });
 
 const installed = locateRattleBinaries();
-const complete = ['ifc-certify', 'ifc-exp', 'ifc-where', 'ifc-type'].every(name => name in installed.binaries) && Object.keys(installed.bundles).length > 0;
+const complete = Boolean(installed.binaries['ifc-schema-check'] || installed.binaries['ifc-certify'])
+  && ['ifc-exp', 'ifc-where', 'ifc-type'].every(name => name in installed.binaries)
+  && Object.keys(installed.bundles).length > 0;
 
 describe.skipIf(!complete)('texts and numbers, with the real programs', () => {
   it.each(combinations)('%s', async (_label, schema, express, given) => {

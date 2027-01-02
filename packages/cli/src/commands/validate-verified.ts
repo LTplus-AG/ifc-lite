@@ -148,12 +148,15 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
   const { counts, placements } = attestation;
   // This line is about the Rattle programs alone; the ordinary checker has its own line below.
   const open = verified.notEvaluated.some(entry => !isOrdinary(entry, verified));
-  // An unsupported schema is a finding. Without one, the file was left open before a program started.
+  // An unsupported schema is a finding. Without one, either the pre-check stopped before any program ran
+  // or a v0.3.0+ program refused the file directly with exit status 65 (NOT SUPPORTED).
   const stopped = verified.schema === 'unsupported' && verified.findings.length === 0;
+  const programsRan = (attestation.binariesUsed?.length ?? 0) > 0;
   const result = verified.findings.length > 0 || verified.status === 'unsupported' ? `${verified.status}${open ? ', and not fully checked' : ''}`
     : open ? 'not fully checked, no violation found'
       : `no violation found, all ${Object.keys(attestation.checks).length} checks of the Rattle programs complete`;
-  process.stdout.write(stopped ? '  Verified: not checked, no program ran on this file\n'
+  process.stdout.write(stopped
+    ? (programsRan ? '  Verified: not checked, the verified programs refused this file as unsupported\n' : '  Verified: not checked, no program ran on this file\n')
     : `  Verified: ${result} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
   if (attestation.transport === 'docker') {
     process.stdout.write(`  Transport: docker${attestation.dockerImage ? ` (${attestation.dockerImage})` : ''}\n`);

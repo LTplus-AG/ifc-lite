@@ -12,8 +12,9 @@ import type { SchemaRelease } from '../index.js';
 
 /** Every run needs these for record positions and to explain a refused file. */
 const BASE_BINARIES = ['ifc-parse', 'ifc-check'] as const;
-/** One process for every check. It replaces the single-check programs. */
-const UNIFIED_BINARY = 'ifc-certify';
+/** One process for every check. Renamed from `ifc-certify` in v0.3.0; both names are accepted. */
+const UNIFIED_BINARY = 'ifc-schema-check';
+const LEGACY_UNIFIED_BINARY = 'ifc-certify';
 const SINGLE_CHECK_BINARIES = ['ifc-bind', 'ifc-rel', 'ifc-project', 'ifc-place'] as const;
 /** Compiles a raw `.exp` schema. Only needed for IFC2X3 or a caller-supplied schema. */
 const SCHEMA_BINARY = 'ifc-exp';
@@ -21,7 +22,7 @@ const SCHEMA_BINARY = 'ifc-exp';
 const RULE_BINARIES = ['ifc-where', 'ifc-type'] as const;
 export const RATTLE_BUNDLES = ['ifc4.wherebin', 'ifc4.where.json', 'ifc4.typebin', 'ifc4x3.wherebin', 'ifc4x3.where.json', 'ifc4x3.typebin'] as const;
 export const RATTLE_BINARIES = [
-  ...BASE_BINARIES, UNIFIED_BINARY, ...SINGLE_CHECK_BINARIES, SCHEMA_BINARY, ...RULE_BINARIES,
+  ...BASE_BINARIES, UNIFIED_BINARY, LEGACY_UNIFIED_BINARY, ...SINGLE_CHECK_BINARIES, SCHEMA_BINARY, ...RULE_BINARIES,
 ] as const;
 
 export type RattleBundleName = (typeof RATTLE_BUNDLES)[number];
@@ -54,7 +55,7 @@ export interface RattleHost {
 export const RATTLE_PLATFORM_PACKAGE = '@ifc-lite/rattle-linux-x64';
 
 /** Where anyone can get the programs. The npm package is not public. */
-const RATTLE_RELEASE = 'https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0';
+const RATTLE_RELEASE = 'https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.3.0';
 const RATTLE_NEEDS = 'Linux on x86-64 with AVX2';
 
 /**
@@ -123,6 +124,13 @@ export function findBundles(dir: string): RattleBinaries['bundles'] {
   return bundles;
 }
 
+/** The unified checking program present in `binaries`, preferring v0.3.0's `ifc-schema-check` over `ifc-certify`. */
+export function unifiedBinaryName(binaries: RattleBinaries['binaries']): typeof UNIFIED_BINARY | typeof LEGACY_UNIFIED_BINARY | undefined {
+  if (binaries[UNIFIED_BINARY]) return UNIFIED_BINARY;
+  if (binaries[LEGACY_UNIFIED_BINARY]) return LEGACY_UNIFIED_BINARY;
+  return undefined;
+}
+
 function inspectBinDir(dir: string, source: RattleLocationSource): RattleBinaries {
   const binDir = resolve(dir);
   const binaries: RattleBinaries['binaries'] = {};
@@ -132,7 +140,7 @@ function inspectBinDir(dir: string, source: RattleLocationSource): RattleBinarie
   }
   const bundles = findBundles(binDir);
   const missing: string[] = BASE_BINARIES.filter(name => !binaries[name]);
-  if (!binaries[UNIFIED_BINARY]) {
+  if (!unifiedBinaryName(binaries)) {
     const parts = SINGLE_CHECK_BINARIES.filter(name => !binaries[name]);
     if (parts.length) missing.push(`${UNIFIED_BINARY} (or ${parts.join(', ')})`);
   }

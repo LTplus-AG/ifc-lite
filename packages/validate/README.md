@@ -71,7 +71,7 @@ const result = IfcWall.safeParse({
 
 `@ifc-lite/validate/rattle` runs the Rattle programs on a file. “Verified” means that their checking libraries are proved against our own specifications, but the main programs around them are not. The programs are not bundled in this package:
 
-- **Programs:** download and unpack the [v0.2.0 release](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0), then pass the folder as `binDir` or in `IFC_LITE_RATTLE_BIN`.
+- **Programs:** download and unpack the [v0.3.0 release](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.3.0), then pass the folder as `binDir` or in `IFC_LITE_RATTLE_BIN`.
 - **Container transport:** pass `dockerImage` (or set `IFC_LITE_RATTLE_DOCKER`) with an image that you built from `docker/rattle/Dockerfile`. The programs run inside `docker run --rm -i --network=none --read-only --platform=linux/amd64 --entrypoint=`.
 - **Checksum pinning:** pass `verifySums` (path or bytes of `SHA256SUMS`) or call `verifyRattleManifest(binDir, sha256sumsText)` to refuse tampered or mismatched binaries and bundles before execution. `verifySums` covers a directory and a Docker image; for an image, `attestation.dockerImageId` names the one that was checked and run.
 
@@ -103,7 +103,7 @@ Two optional programs add more for IFC4 and IFC4X3. `ifc-where` evaluates the en
 
 `attestation.notCovered` names the rules and limits outside the verified programs. The generated TypeScript validator of this package checks them in the same run, except two rules of the STEP format: capital letters, and at most 32,769 bytes for one text. No proof covers it: a rule that it finds broken, cannot decide or fails on becomes an entry in `report.notEvaluated` with the owner `@ifc-lite/validate`, never a finding. So the file is not valid, but it has no confirmed error either. `report.ordinary` says whether this part ran and how many rules it evaluated. Pass `ordinaryChecks: false` to leave it out; a valid report then says nothing about these families. For IFC2X3 pass `expressSchema: 'IFC2X3_TC1.exp'`; WR11, `INVERSE`, `UNIQUE`, entity `WHERE` rules and attribute types are not covered there.
 
-`ifc-certify` decides everything in one process and is used when it is installed. It gives no report at all for some files, for example when a representation map lacks its representation. The single-check programs then decide the remaining checks if they are installed too.
+`ifc-schema-check` (named `ifc-certify` in earlier releases; both names are accepted when verified) decides everything in one process and is used when it is installed. It gives no report at all for some files, for example when a representation map lacks its representation. The single-check programs then decide the remaining checks if they are installed too.
 
 The proofs cover the libraries that interpret and check the file, against our own written specifications. They do not cover the main programs around them, which read the input, call the libraries, and write the report and the exit code. Some also contain tables of schema rules, which a script generated from the schema. For complex `WHERE` rules, the proof does not show that the compiled rule means what the schema says; that is only tested. Starting the programs, mapping rule numbers to names and naming the record behind a placement error is ordinary TypeScript. `compareWithJsValidator` tests that mapping against the generated validator.
 

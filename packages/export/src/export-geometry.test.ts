@@ -417,6 +417,40 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     expect(firstCentre[2]).toBeCloseTo(-18.288, 5);
   });
 
+  it('rejects non-metre SI length units directly and through conversion chains before LOD0 box fallback', async () => {
+    const directInvalidSi = new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false))
+        .replace('#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.FOOT.);'),
+    );
+    await expect(generateLod1(directInvalidSi, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
+    const laterProjectInvalidSi = new TextEncoder().encode(
+      new TextDecoder().decode(twoProjects())
+        .replace('#201=IFCUNITASSIGNMENT((#10));', '#201=IFCUNITASSIGNMENT((#202));\n#202=IFCSIUNIT(*,.LENGTHUNIT.,$,.FOOT.);'),
+    );
+    await expect(generateLod1(laterProjectInvalidSi, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
+    const conversionInvalidSi = new TextEncoder().encode(
+      new TextDecoder().decode(fixture(walls, false))
+        .replace('#2=IFCUNITASSIGNMENT((#13));', '#2=IFCUNITASSIGNMENT((#10));')
+        .replace(
+          "#10=IFCCONVERSIONBASEDUNITWITHOFFSET(#11,.LENGTHUNIT.,'YARD',#12,10.);",
+          "#10=IFCCONVERSIONBASEDUNIT(#11,.LENGTHUNIT.,'CUSTOM',#12);",
+        )
+        .replace('#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.FOOT.);'),
+    );
+    await expect(generateLod1(conversionInvalidSi, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+
+    const namedConversionInvalidSi = new TextEncoder().encode(
+      new TextDecoder().decode(conversionInvalidSi).replace("'CUSTOM'", "'FOOT'"),
+    );
+    await expect(generateLod1(namedConversionInvalidSi, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
+  });
+
   it('explains why a refused file cannot be simplified', async () => {
     const session = new DemeshSession(fixture(walls, true));
     try {

@@ -5,7 +5,7 @@
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { collectExportMeshes, ExportGeometryError } from './export-geometry.js';
-import { resolveLengthUnit, scanIfcEntities, type EntityRef } from '@ifc-lite/parser';
+import { EntityExtractor, resolveLengthUnit, scanIfcEntities, type EntityRef } from '@ifc-lite/parser';
 import { ifcToViewerAxes, renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 import { extractGlbMapping } from './glb.js';
 import { generateLod0 } from './lod0-generator.js';
@@ -117,6 +117,33 @@ function buildFallbackGeometryFromLod0(lod0: Lod0Json): { meshes: MeshData[]; fa
   return { meshes, failed };
 }
 
+function hasValidLengthSiNames(extractor: EntityExtractor, byId: Map<number, EntityRef>, projectId: number): boolean {
+  const refAt = (ref: EntityRef, i: number, v: unknown) =>
+    typeof v === 'number' && extractor.isReference(ref, i) ? byId.get(v) : undefined;
+  const enumAt = (v: unknown, ok?: boolean) => (ok && typeof v === 'string' ? v.replace(/\./g, '').toUpperCase() : undefined);
+  const projectRef = byId.get(projectId);
+  const assignRef = projectRef ? refAt(projectRef, 8, extractor.extractEntity(projectRef)?.attributes[8]) : undefined;
+  if (!assignRef) return false;
+  const visited = new Set<number>();
+  for (const unitId of extractor.referencesInList(assignRef, 0)) {
+    for (let ref = byId.get(unitId), depth = 0; ref && depth < 16 && !visited.has(ref.expressId); depth++) {
+      visited.add(ref.expressId);
+      const e = extractor.extractEntity(ref);
+      if (!e) break;
+      if (e.type === 'IFCSIUNIT') {
+        if (enumAt(e.attributes[1], e.enumAttrIndices?.includes(1)) === 'LENGTHUNIT'
+          && enumAt(e.attributes[3], e.enumAttrIndices?.includes(3)) !== 'METRE') return false;
+        break;
+      }
+      if (e.type !== 'IFCCONVERSIONBASEDUNIT' && e.type !== 'IFCCONVERSIONBASEDUNITWITHOFFSET') break;
+      const factorRef = refAt(ref, 3, e.attributes[3]);
+      const factor = factorRef ? extractor.extractEntity(factorRef) : null;
+      ref = factorRef && factor?.type === 'IFCMEASUREWITHUNIT' ? refAt(factorRef, 1, factor.attributes[1]) : undefined;
+    }
+  }
+  return true;
+}
+
 /** Fail closed unless the parser confirms a usable length unit for every project. */
 async function everyProjectHasConfirmedLengthUnit(buffer: ArrayBuffer): Promise<boolean> {
   try {
@@ -131,9 +158,11 @@ async function everyProjectHasConfirmedLengthUnit(buffer: ArrayBuffer): Promise<
     }
     if (projectIds.length === 0) return false;
     const index = { byId, byType: new Map([['IFCPROJECT', projectIds]]) };
+    const extractor = new EntityExtractor(source);
     return projectIds.every((projectId) => {
       const unit = resolveLengthUnit(source, index, projectId, undefined, () => {});
-      return unit.source === 'declared' && !unit.unusableFactor && Number.isFinite(unit.scale) && unit.scale > 0;
+      return unit.source === 'declared' && !unit.unusableFactor && Number.isFinite(unit.scale) && unit.scale > 0
+        && hasValidLengthSiNames(extractor, byId, projectId);
     });
   } catch {
     // swallow-ok: fail closed — any unit-read error leaves length units unconfirmed.

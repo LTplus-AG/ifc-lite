@@ -98,6 +98,7 @@ pub(crate) mod bool2d;
 pub(crate) mod contour_bool2d;
 mod contour_composition;
 mod contour_grid_guard;
+mod overlay_grid;
 /// Deterministic Constrained Delaunay Triangulation + bounded Ruppert
 /// min-angle refinement. Backs the quality triangulators in `triangulation`.
 mod cdt;

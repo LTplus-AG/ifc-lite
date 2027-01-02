@@ -6,7 +6,6 @@ use crate::router::voids::prism_cut::paired_cap::paired_exact_jambs;
 use crate::Mesh;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
-use i_overlay::float::single::SingleFloatOverlay;
 
 fn ring_signed_area(ring: &[[f64; 2]]) -> f64 {
     let Some(first) = ring.first() else {
@@ -87,8 +86,8 @@ fn overlay_paths(
     subject: &[Vec<[f64; 2]>],
     clip: &[Vec<[f64; 2]>],
     rule: OverlayRule,
-) -> Vec<Vec<Vec<[f64; 2]>>> {
-    subject.overlay(&clip, rule, FillRule::NonZero)
+) -> Option<Vec<Vec<Vec<[f64; 2]>>>> {
+    crate::overlay_grid::overlay(subject, clip, rule, FillRule::NonZero)
 }
 
 /// Whether every host face on the cap at `cap` lies between two solids (#14571).
@@ -166,9 +165,13 @@ fn between_solids(host: &Mesh, frame: &CutterFrame, cap: f64) -> bool {
     }
     let pos_dilated: Vec<_> = pos_polys.iter().map(|p| dilate_ccw(p, band)).collect();
     let neg_dilated: Vec<_> = neg_polys.iter().map(|p| dilate_ccw(p, band)).collect();
-    let unmatched_pos = overlay_paths(&pos_polys, &neg_dilated, OverlayRule::Difference);
-    let unmatched_neg = overlay_paths(&neg_polys, &pos_dilated, OverlayRule::Difference);
-    let inter = overlay_paths(&pos_polys, &neg_polys, OverlayRule::Intersect);
+    let (Some(unmatched_pos), Some(unmatched_neg), Some(inter)) = (
+        overlay_paths(&pos_polys, &neg_dilated, OverlayRule::Difference),
+        overlay_paths(&neg_polys, &pos_dilated, OverlayRule::Difference),
+        overlay_paths(&pos_polys, &neg_polys, OverlayRule::Intersect),
+    ) else {
+        return false;
+    };
     let inter_area = shapes_area(&inter);
     unmatched_pos.is_empty()
         && unmatched_neg.is_empty()

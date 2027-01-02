@@ -24,7 +24,6 @@
 
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
-use i_overlay::float::single::SingleFloatOverlay;
 
 /// Section axis perpendicular to the cut plane (geometric, WebGL Y-up).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -225,7 +224,8 @@ pub fn mesh_outline_2d(
     let shapes = match (subject.is_empty(), clip.is_empty()) {
         (true, _) => return Err(NoOutline::Empty),
         (false, true) => vec![subject],
-        _ => subject.overlay(&clip, OverlayRule::Union, FillRule::NonZero),
+        _ => crate::overlay_grid::overlay(&subject, &clip, OverlayRule::Union, FillRule::NonZero)
+            .ok_or(NoOutline::Empty)?,
     };
 
     let mut contours: Vec<Vec<[f32; 2]>> = Vec::new();

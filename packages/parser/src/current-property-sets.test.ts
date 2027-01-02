@@ -998,7 +998,7 @@ ENDSEC;END-ISO-10303-21;`;
 
   editor.removeEntity(20);
   expect(effectiveMetadataRecord(store, 20, view)).toBeNull();
-  expect(extractTypePropertiesOnDemand(store, 10, view)).toBeNull();
+  expect(extractTypePropertiesOnDemand(store, 10, view)).toEqual({ typeId: 11, typeName: 'WT1', properties: [] });
 });
 
 it('in-place entityIndex and deferredEntityIndex swaps invalidate effectiveMetadataRecord and selection relationship caches at the same revision', async () => {

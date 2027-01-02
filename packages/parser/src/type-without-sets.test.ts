@@ -5,7 +5,7 @@
 /**
  * A typed occurrence whose type owns no property or quantity sets must still
  * report the type's name and id. Returning null made "no type" and "type
- * without sets" indistinguishable.
+ * without sets" indistinguishable. (#16136)
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -57,17 +57,49 @@ describe('extractTypePropertiesOnDemand type identity without sets', () => {
 
   it('keeps type identity when includePredefined filters every set away', async () => {
     const store = await parse();
+    expect(extractTypePropertiesOnDemand(store, 50)?.properties.map((set) => set.name)).toEqual(['Door Lining']);
     expect(extractTypePropertiesOnDemand(store, 50, undefined, { includePredefined: false })).toEqual({
       typeName: 'DT',
       typeId: 60,
       properties: [],
     });
     const view = new MutablePropertyView(null, 'm');
+    expect(extractTypePropertiesOnDemand(store, 50, view)?.properties.map((set) => set.name)).toEqual(['Door Lining']);
     expect(extractTypePropertiesOnDemand(store, 50, view, { includePredefined: false })).toEqual({
       typeName: 'DT',
       typeId: 60,
       properties: [],
     });
+  });
+
+  it('does not treat a non-type relationship target as a type when it owns no sets', async () => {
+    const store = await parse(`ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#10=IFCWALL('0000000000000000000010',$,'A',$,$,$,$,$,.NOTDEFINED.);
+#11=IFCWALL('0000000000000000000011',$,'B',$,$,$,$,$,.NOTDEFINED.);
+#30=IFCRELDEFINESBYTYPE('0000000000000000000030',$,$,$,(#10),#11);
+ENDSEC;END-ISO-10303-21;`);
+    expect(extractTypePropertiesOnDemand(store, 10)).toBeNull();
+    expect(extractTypePropertiesOnDemand(store, 10, new MutablePropertyView(null, 'm'))).toBeNull();
+  });
+
+  it('still returns sets from a non-type relationship target on the source path', async () => {
+    const store = await parse(`ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#10=IFCWALL('0000000000000000000010',$,'A',$,$,$,$,$,.NOTDEFINED.);
+#11=IFCWALL('0000000000000000000011',$,'B',$,$,$,$,$,.NOTDEFINED.);
+#20=IFCPROPERTYSINGLEVALUE('Mark',$,IFCLABEL('X'),$);
+#21=IFCPROPERTYSET('0000000000000000000021',$,'Pset_WallCommon',$,(#20));
+#22=IFCRELDEFINESBYPROPERTIES('0000000000000000000022',$,$,$,(#11),#21);
+#30=IFCRELDEFINESBYTYPE('0000000000000000000030',$,$,$,(#10),#11);
+ENDSEC;END-ISO-10303-21;`);
+    expect(extractTypePropertiesOnDemand(store, 10)).toMatchObject({
+      typeId: 11,
+      properties: [expect.objectContaining({ name: 'Pset_WallCommon' })],
+    });
+    expect(extractTypePropertiesOnDemand(store, 10, new MutablePropertyView(null, 'm'))).toBeNull();
   });
 });
 
@@ -87,6 +119,6 @@ for (const fixture of fixtures) {
     expect(info).not.toBeNull();
     expect(info?.typeId).toBe(fixture.typeId);
     expect(info?.typeName).toBe(fixture.typeName);
-    expect(Array.isArray(info?.properties)).toBe(true);
+    expect(info?.properties).toEqual([]);
   });
 }

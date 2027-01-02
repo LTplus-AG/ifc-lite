@@ -382,6 +382,8 @@ default display list.
 `extractPropertiesOnDemand` returns only the sets attached to the occurrence
 itself. Properties defined once on the element's `IfcTypeProduct` — where
 `Pset_*Common` usually lives — come from `extractTypePropertiesOnDemand`.
+That extractor still returns the type name and id when the type owns no
+property sets; `null` means no type can be resolved.
 
 For a modelling session, pass its mutation view as the optional third argument
 to either extractor. The read follows current `HasPropertySets` and

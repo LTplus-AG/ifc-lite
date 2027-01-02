@@ -2,4 +2,4 @@
 "@ifc-lite/cli": patch
 ---
 
-`ifc-lite query --group-by storey` previously merged elements from different storeys that had the same name (for example, two `"Level 1"` storeys in two buildings) and grouped unnamed storeys together with elements that have no storey. It now groups by each storey's express ID and uses the same `#id` disambiguation labels as `--spatial` across tables, `--json`, `--count`, `--sum`, `--avg`, `--min`, and `--max`, while keeping output unchanged when every storey has a unique name.
+`ifc-lite query --group-by storey` no longer adds different storeys together because they share a name (for example two `"Level 1"` storeys in two buildings), nor unnamed storeys together with elements that have no storey. Matching storeys that share a name get an `#id` in their label, in tables, `--json`, `--count`, `--sum`, `--avg`, `--min` and `--max`. Output stays the same when every matching storey has its own name other than `(no storey)`.

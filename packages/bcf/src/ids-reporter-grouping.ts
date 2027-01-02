@@ -65,7 +65,10 @@ function addIncompleteTopic(project: BCFProject, spec: IDSSpecResultInput, autho
   const gaps = spec.notEvaluated ?? [];
   const lines = gaps.slice(0, MAX_COMMENTS_PER_TOPIC).map(({ expressId, reason }) =>
     expressId === null ? reason : `#${expressId}: ${reason}`);
-  if (lines.length < gaps.length) lines.push(`… and ${gaps.length - lines.length} more elements`);
+  if (lines.length < gaps.length) {
+    const remaining = gaps.length - lines.length;
+    lines.push(`… and ${remaining} more ${remaining === 1 ? 'diagnostic' : 'diagnostics'}`);
+  }
   const topic = createTopic({
     title: `${spec.specification.name} could not be checked`,
     description: lines.join('\n'),
